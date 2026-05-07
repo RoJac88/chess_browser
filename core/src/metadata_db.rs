@@ -5,6 +5,10 @@ use rusqlite::{params, Connection};
 use crate::types::*;
 use crate::Result;
 
+/// SQLite's default bound parameter limit is 999.
+/// We insert candidates in chunks below that limit to stay safe.
+const CANDIDATE_BATCH_SIZE: usize = 900;
+
 pub(crate) struct MetadataDb {
     conn: Connection,
 }
@@ -80,20 +84,33 @@ impl MetadataDb {
             None => &[],
         };
 
-        let mut sql = String::from("SELECT game_id FROM metadata WHERE 1=1");
-        let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+        let use_temp_table = !candidates.is_empty();
 
-        if !candidates.is_empty() {
-            sql.push_str(" AND game_id IN (");
-            for (i, id) in candidates.iter().enumerate() {
-                if i > 0 {
-                    sql.push_str(", ");
-                }
-                sql.push_str("?");
-                param_values.push(Box::new(id.0 as i64));
+        if use_temp_table {
+            self.conn.execute_batch("BEGIN")?;
+            self.conn.execute_batch(
+                "CREATE TEMPORARY TABLE _candidates (game_id INTEGER PRIMARY KEY)",
+            )?;
+            for chunk in candidates.chunks(CANDIDATE_BATCH_SIZE) {
+                let placeholders = (0..chunk.len()).map(|_| "(?)").collect::<Vec<_>>().join(", ");
+                let sql = format!("INSERT INTO _candidates VALUES {placeholders}");
+                self.conn.execute(
+                    &sql,
+                    rusqlite::params_from_iter(chunk.iter().map(|id| id.0 as i64)),
+                )?;
             }
-            sql.push(')');
+            self.conn.execute_batch("COMMIT")?;
         }
+
+        let mut sql: String = if use_temp_table {
+            "SELECT metadata.game_id FROM metadata \
+             INNER JOIN _candidates c ON metadata.game_id = c.game_id \
+             WHERE 1=1"
+                .into()
+        } else {
+            "SELECT game_id FROM metadata WHERE 1=1".into()
+        };
+        let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
 
         if let Some(ref player) = query.player {
             match player.color {
@@ -180,6 +197,12 @@ impl MetadataDb {
         for row in rows {
             ids.push(GameId(row? as u32));
         }
+
+        if use_temp_table {
+            self.conn
+                .execute_batch("DROP TABLE IF EXISTS _candidates")?;
+        }
+
         Ok(ids)
     }
 
@@ -707,5 +730,18 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(db.search(&query, None).unwrap(), vec![GameId(0)]);
+    }
+
+    #[test]
+    fn test_search_with_large_candidate_set() {
+        let (_dir, db) = setup_db();
+        for i in 0..1001 {
+            db.append(i, &GameTags::default()).unwrap();
+        }
+        let candidates: Vec<GameId> = (0..1001).map(GameId).collect();
+        let results = db
+            .search(&MetadataQuery::default(), Some(&candidates))
+            .unwrap();
+        assert_eq!(results.len(), 1001);
     }
 }
