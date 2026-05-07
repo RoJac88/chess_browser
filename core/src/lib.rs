@@ -10,4 +10,7 @@ pub(crate) mod storage;
 
 pub use database::Database;
 pub use error::{ChessBrowserError, Result};
-pub use types::{GameId, GameInfo, PositionMatch, IngestReport};
+pub use types::{
+    Color, GameDate, GameId, GameInfo, GameResult, GameTags, IngestReport, MetadataQuery,
+    PlayerFilter, PositionMatch, RangeFilter,
+};

@@ -168,6 +168,7 @@ impl Database {
                 id,
                 initial_fen: stored_game.initial_fen,
                 moves: stored_game.moves,
+                tags: GameTags::default(),
             }))
         } else {
             Ok(None)

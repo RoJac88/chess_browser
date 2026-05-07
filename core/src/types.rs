@@ -16,6 +16,7 @@ pub struct GameInfo {
     pub id: GameId,
     pub initial_fen: String,
     pub moves: Vec<String>,
+    pub tags: GameTags,
 }
 
 #[derive(Debug, Clone)]
@@ -24,4 +25,178 @@ pub struct IngestReport {
     pub games_added: u32,
     pub games_skipped: u32,
     pub errors: Vec<(usize, String)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Color {
+    White,
+    Black,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GameResult {
+    WhiteWins,
+    BlackWins,
+    Draw,
+    Unknown,
+}
+
+impl std::str::FromStr for GameResult {
+    type Err = ();
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s.trim() {
+            "1-0"     => Ok(GameResult::WhiteWins),
+            "0-1"     => Ok(GameResult::BlackWins),
+            "1/2-1/2" => Ok(GameResult::Draw),
+            _         => Ok(GameResult::Unknown),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GameDate {
+    pub year:  Option<u16>,
+    pub month: Option<u8>,
+    pub day:   Option<u8>,
+}
+
+impl std::str::FromStr for GameDate {
+    type Err = ();
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        let parts: Vec<&str> = s.trim().splitn(3, '.').collect();
+
+        fn parse_component<T: std::str::FromStr>(s: &str) -> Option<T> {
+            if s == "??" || s == "????" || s.is_empty() {
+                None
+            } else {
+                s.parse().ok()
+            }
+        }
+
+        Ok(GameDate {
+            year:  parts.first().and_then(|s| parse_component(s)),
+            month: parts.get(1).and_then(|s| parse_component(s)),
+            day:   parts.get(2).and_then(|s| parse_component(s)),
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RangeFilter<T> {
+    pub min: Option<T>,
+    pub max: Option<T>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PlayerFilter {
+    pub name:  String,
+    pub color: Option<Color>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct MetadataQuery {
+    pub player:    Option<PlayerFilter>,
+    pub white:     Option<String>,
+    pub black:     Option<String>,
+    pub white_elo: Option<RangeFilter<u16>>,
+    pub black_elo: Option<RangeFilter<u16>>,
+    pub event:     Option<String>,
+    pub site:      Option<String>,
+    pub date:      Option<RangeFilter<GameDate>>,
+    pub result:    Option<GameResult>,
+    pub round:     Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct GameTags {
+    pub white:     Option<String>,
+    pub black:     Option<String>,
+    pub white_elo: Option<u16>,
+    pub black_elo: Option<u16>,
+    pub event:     Option<String>,
+    pub site:      Option<String>,
+    pub date:      Option<GameDate>,
+    pub round:     Option<String>,
+    pub result:    Option<GameResult>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_game_date_full() {
+        let d: GameDate = "2023.05.14".parse().unwrap();
+        assert_eq!(d.year, Some(2023));
+        assert_eq!(d.month, Some(5));
+        assert_eq!(d.day, Some(14));
+    }
+
+    #[test]
+    fn test_game_date_partial_unknown() {
+        let d: GameDate = "2023.??.??".parse().unwrap();
+        assert_eq!(d.year, Some(2023));
+        assert_eq!(d.month, None);
+        assert_eq!(d.day, None);
+    }
+
+    #[test]
+    fn test_game_date_all_unknown() {
+        let d: GameDate = "????.??.??".parse().unwrap();
+        assert_eq!(d.year, None);
+        assert_eq!(d.month, None);
+        assert_eq!(d.day, None);
+    }
+
+    #[test]
+    fn test_game_date_year_month_only() {
+        let d: GameDate = "2023.05".parse().unwrap();
+        assert_eq!(d.year, Some(2023));
+        assert_eq!(d.month, Some(5));
+        assert_eq!(d.day, None);
+    }
+
+    #[test]
+    fn test_game_result_white_wins() {
+        assert_eq!("1-0".parse::<GameResult>().unwrap(), GameResult::WhiteWins);
+    }
+
+    #[test]
+    fn test_game_result_black_wins() {
+        assert_eq!("0-1".parse::<GameResult>().unwrap(), GameResult::BlackWins);
+    }
+
+    #[test]
+    fn test_game_result_draw() {
+        assert_eq!("1/2-1/2".parse::<GameResult>().unwrap(), GameResult::Draw);
+    }
+
+    #[test]
+    fn test_game_result_unknown() {
+        assert_eq!("*".parse::<GameResult>().unwrap(), GameResult::Unknown);
+        assert_eq!("garbage".parse::<GameResult>().unwrap(), GameResult::Unknown);
+    }
+
+    #[test]
+    fn test_game_result_never_err() {
+        assert!("1-0".parse::<GameResult>().is_ok());
+        assert!("0-1".parse::<GameResult>().is_ok());
+        assert!("1/2-1/2".parse::<GameResult>().is_ok());
+        assert!("*".parse::<GameResult>().is_ok());
+        assert!("".parse::<GameResult>().is_ok());
+        assert!("random_string".parse::<GameResult>().is_ok());
+    }
+
+    #[test]
+    fn test_tag_trimming() {
+        assert_eq!("1-0  ".parse::<GameResult>().unwrap(), GameResult::WhiteWins);
+        assert_eq!(" 0-1".parse::<GameResult>().unwrap(), GameResult::BlackWins);
+
+        let d: GameDate = "  2023.05.14  ".parse().unwrap();
+        assert_eq!(d.year, Some(2023));
+        assert_eq!(d.month, Some(5));
+        assert_eq!(d.day, Some(14));
+    }
 }
