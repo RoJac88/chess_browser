@@ -1,0 +1,10 @@
+[workspace]
+members = ["core", "cli"]
+resolver = "3"
+
+[workspace.dependencies]
+clap = { version = "4", features = ["derive"] }
+pgn-reader = "0.29"
+shakmaty = "0.30"
+thiserror = "2"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }

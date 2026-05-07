@@ -1,0 +1,184 @@
+use std::collections::HashSet;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+use crate::{Result, storage::Storage, position_index::PositionIndex, pgn, board::BoardState, types::*};
+
+pub struct Database {
+    path: PathBuf,
+    storage: Storage,
+    position_index: PositionIndex,
+    ingested_files: HashSet<u64>,
+}
+
+impl Database {
+    pub fn open(path: PathBuf) -> Result<Self> {
+        if path.exists() && !path.is_dir() {
+            return Err(crate::ChessBrowserError::Other(
+                format!("Path exists but is not a directory: {}", path.display())
+            ));
+        }
+        std::fs::create_dir_all(&path)?;
+        let storage = Storage::open(&path)?;
+        let position_index = PositionIndex::open(&path)?;
+        let ingested_files = Self::load_file_registry(&path)?;
+        Ok(Self { path, storage, position_index, ingested_files })
+    }
+
+    fn registry_path(db_path: &Path) -> PathBuf {
+        db_path.join("ingested_files")
+    }
+
+    fn load_file_registry(db_path: &Path) -> Result<HashSet<u64>> {
+        let registry_path = Self::registry_path(db_path);
+        let mut hashes = HashSet::new();
+
+        if !registry_path.exists() {
+            return Ok(hashes);
+        }
+
+        let file = File::open(&registry_path)?;
+        let reader = BufReader::new(file);
+
+        for line in reader.lines() {
+            let line = line?;
+            let trimmed = line.trim();
+            if !trimmed.is_empty() && !trimmed.starts_with('#') {
+                if let Ok(hash) = trimmed.parse::<u64>() {
+                    hashes.insert(hash);
+                }
+            }
+        }
+
+        Ok(hashes)
+    }
+
+    fn register_file(&mut self, file_hash: u64) -> Result<()> {
+        self.ingested_files.insert(file_hash);
+
+        let registry_path = Self::registry_path(&self.path);
+        let tmp_path = Self::registry_path(&self.path).with_extension("tmp");
+
+        let mut content = String::from("# ingested PGN files\n");
+        for &hash in &self.ingested_files {
+            content.push_str(&format!("{hash}\n"));
+        }
+
+        std::fs::write(&tmp_path, &content)?;
+        std::fs::rename(&tmp_path, &registry_path)?;
+
+        Ok(())
+    }
+
+    fn hash_file(path: &Path) -> Result<u64> {
+        let mut file = File::open(path)?;
+        let mut buf = Vec::new();
+        file.read_to_end(&mut buf)?;
+        Ok(xxhash_rust::xxh3::xxh3_64(&buf))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn ingest_pgn(&mut self, path: &Path) -> Result<IngestReport> {
+        let file_hash = Self::hash_file(path)?;
+
+        if self.ingested_files.contains(&file_hash) {
+            return Ok(IngestReport {
+                file: path.to_path_buf(),
+                games_added: 0,
+                games_skipped: 0,
+                errors: vec![(0, "File already ingested".to_string())],
+            });
+        }
+
+        let (games, parse_errors) = pgn::collect_games(path)?;
+        let errors = parse_errors;
+
+        let mut new_games = Vec::new();
+        let mut games_skipped = 0;
+
+        for game in &games {
+            let game_hash = pgn::game_hash(&game.moves);
+            if self.storage.has_game(game_hash) {
+                games_skipped += 1;
+            } else {
+                new_games.push((game, game_hash));
+            }
+        }
+
+        let start_id = self.storage.game_count()?;
+        let mut games_added = 0;
+        let mut new_postings = Vec::new();
+
+        for (i, (game, game_hash)) in new_games.iter().enumerate() {
+            let game_id = start_id + i as u32;
+            let moves_uci: Vec<String> = game.moves.iter().map(|m| m.uci.clone()).collect();
+            self.storage.write_game(game_id, &game.initial_fen, &moves_uci, *game_hash)?;
+            games_added += 1;
+
+            let mut board = BoardState::new(Some(&game.initial_fen))?;
+            let initial_hash = board.hash();
+            new_postings.push((initial_hash, game_id, 0));
+
+            for (ply_idx, mv) in game.moves.iter().enumerate() {
+                board.apply_uci(&mv.uci)?;
+                let hash = board.hash();
+                new_postings.push((hash, game_id, (ply_idx + 1) as u32));
+            }
+        }
+
+        if !new_postings.is_empty() {
+            self.position_index.append_segment(&new_postings)?;
+        }
+
+        self.register_file(file_hash)?;
+
+        Ok(IngestReport {
+            file: path.to_path_buf(),
+            games_added,
+            games_skipped,
+            errors,
+        })
+    }
+
+    pub fn search_by_position(&self, fen: &str) -> Result<Vec<PositionMatch>> {
+        let board = BoardState::new(Some(fen))?;
+        let hash = board.hash();
+        let postings = self.position_index.query(hash)?;
+
+        let mut results = Vec::with_capacity(postings.len());
+        for (game_id, ply) in postings {
+            if let Some(stored_game) = self.storage.read_game(game_id)? {
+                results.push(PositionMatch {
+                    game_id: GameId(game_id),
+                    ply,
+                    game_hash: stored_game.game_hash,
+                    initial_fen: stored_game.initial_fen,
+                });
+            }
+        }
+        Ok(results)
+    }
+
+    pub fn get_game(&self, id: GameId) -> Result<Option<GameInfo>> {
+        if let Some(stored_game) = self.storage.read_game(id.0)? {
+            Ok(Some(GameInfo {
+                id,
+                initial_fen: stored_game.initial_fen,
+                moves: stored_game.moves,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn game_count(&self) -> Result<u32> {
+        self.storage.game_count()
+    }
+
+    pub fn close(self) -> Result<()> {
+        Ok(())
+    }
+}
