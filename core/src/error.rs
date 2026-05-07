@@ -35,6 +35,9 @@ pub enum ChessBrowserError {
     #[error("Incompatible version: found {found}, supported {supported}")]
     IncompatibleVersion { found: u16, supported: u16 },
 
+    #[error("SQLite error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+
     #[error("{0}")]
     Other(String),
 }

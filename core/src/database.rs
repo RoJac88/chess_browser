@@ -2,12 +2,13 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use crate::{Result, storage::Storage, position_index::PositionIndex, pgn, board::BoardState, types::*};
+use crate::{metadata_db::MetadataDb, pgn, board::BoardState, position_index::PositionIndex, storage::Storage, types::*, Result};
 
 pub struct Database {
     path: PathBuf,
     storage: Storage,
     position_index: PositionIndex,
+    metadata_db: MetadataDb,
     ingested_files: HashSet<u64>,
 }
 
@@ -21,8 +22,9 @@ impl Database {
         std::fs::create_dir_all(&path)?;
         let storage = Storage::open(&path)?;
         let position_index = PositionIndex::open(&path)?;
+        let metadata_db = MetadataDb::open(&path)?;
         let ingested_files = Self::load_file_registry(&path)?;
-        Ok(Self { path, storage, position_index, ingested_files })
+        Ok(Self { path, storage, position_index, metadata_db, ingested_files })
     }
 
     fn registry_path(db_path: &Path) -> PathBuf {
@@ -116,6 +118,7 @@ impl Database {
             let game_id = start_id + i as u32;
             let moves_uci: Vec<String> = game.moves.iter().map(|m| m.uci.clone()).collect();
             self.storage.write_game(game_id, &game.initial_fen, &moves_uci, *game_hash)?;
+            self.metadata_db.append(game_id, &game.tags)?;
             games_added += 1;
 
             let mut board = BoardState::new(Some(&game.initial_fen))?;
@@ -173,6 +176,34 @@ impl Database {
         } else {
             Ok(None)
         }
+    }
+
+    pub fn search_by_metadata(&self, query: &MetadataQuery) -> Result<Vec<GameId>> {
+        self.metadata_db.search(query, None)
+    }
+
+    pub fn search_by_position_and_metadata(
+        &self,
+        fen: &str,
+        query: &MetadataQuery,
+    ) -> Result<Vec<PositionMatch>> {
+        let position_matches = self.search_by_position(fen)?;
+        if position_matches.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let candidate_ids: Vec<GameId> =
+            position_matches.iter().map(|pm| pm.game_id).collect();
+        let metadata_ids = self.metadata_db.search(query, Some(&candidate_ids))?;
+        if metadata_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let metadata_set: HashSet<GameId> = metadata_ids.into_iter().collect();
+        Ok(position_matches
+            .into_iter()
+            .filter(|pm| metadata_set.contains(&pm.game_id))
+            .collect())
     }
 
     pub fn game_count(&self) -> Result<u32> {
