@@ -27,8 +27,8 @@ pub struct PositionIndex {
 }
 
 impl PositionIndex {
-    pub fn open(db_path: &Path) -> Result<Self> {
-        let dir = db_path.join("positions");
+    pub fn open(db_path: &Path, subdir: &str) -> Result<Self> {
+        let dir = db_path.join(subdir);
         fs::create_dir_all(&dir)?;
 
         let segments = Self::read_manifest(&dir)?;
@@ -149,10 +149,6 @@ impl PositionIndex {
         }
 
         Ok(())
-    }
-
-    pub fn build(&mut self, postings: &[(u64, u32, u32)]) -> Result<()> {
-        self.append_segment(postings)
     }
 
     pub fn append_segment(&mut self, postings: &[(u64, u32, u32)]) -> Result<()> {

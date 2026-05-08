@@ -8,6 +8,7 @@ pub struct Database {
     path: PathBuf,
     storage: Storage,
     position_index: PositionIndex,
+    mask_index: PositionIndex,
     metadata_db: MetadataDb,
     ingested_files: HashSet<u64>,
 }
@@ -21,10 +22,11 @@ impl Database {
         }
         std::fs::create_dir_all(&path)?;
         let storage = Storage::open(&path)?;
-        let position_index = PositionIndex::open(&path)?;
+        let position_index = PositionIndex::open(&path, "positions")?;
+        let mask_index = PositionIndex::open(&path, "mask")?;
         let metadata_db = MetadataDb::open(&path)?;
         let ingested_files = Self::load_file_registry(&path)?;
-        Ok(Self { path, storage, position_index, metadata_db, ingested_files })
+        Ok(Self { path, storage, position_index, mask_index, metadata_db, ingested_files })
     }
 
     fn registry_path(db_path: &Path) -> PathBuf {
@@ -112,7 +114,8 @@ impl Database {
 
         let start_id = self.storage.game_count()?;
         let mut games_added = 0;
-        let mut new_postings = Vec::new();
+        let mut exact_postings = Vec::new();
+        let mut mask_postings = Vec::new();
 
         for (i, (game, game_hash)) in new_games.iter().enumerate() {
             let game_id = start_id + i as u32;
@@ -122,18 +125,30 @@ impl Database {
             games_added += 1;
 
             let mut board = BoardState::new(Some(&game.initial_fen))?;
-            let initial_hash = board.hash();
-            new_postings.push((initial_hash, game_id, 0));
+            exact_postings.push((board.hash(), game_id, 0));
+
+            for (piece, color, square) in board.pieces() {
+                let key = piece_square_key(piece, color, square);
+                mask_postings.push((key, game_id, 0));
+            }
 
             for (ply_idx, mv) in game.moves.iter().enumerate() {
                 board.apply_uci(&mv.uci)?;
                 let hash = board.hash();
-                new_postings.push((hash, game_id, (ply_idx + 1) as u32));
+                exact_postings.push((hash, game_id, (ply_idx + 1) as u32));
+
+                for (piece, color, square) in board.pieces() {
+                    let key = piece_square_key(piece, color, square);
+                    mask_postings.push((key, game_id, (ply_idx + 1) as u32));
+                }
             }
         }
 
-        if !new_postings.is_empty() {
-            self.position_index.append_segment(&new_postings)?;
+        if !exact_postings.is_empty() {
+            self.position_index.append_segment(&exact_postings)?;
+        }
+        if !mask_postings.is_empty() {
+            self.mask_index.append_segment(&mask_postings)?;
         }
 
         self.register_file(file_hash)?;
@@ -150,8 +165,40 @@ impl Database {
         let board = BoardState::new(Some(fen))?;
         let hash = board.hash();
         let postings = self.position_index.query(hash)?;
+        self.postings_to_matches(postings)
+    }
 
-        let mut results = Vec::with_capacity(postings.len());
+    pub fn search_by_mask(&self, constraints: &[MaskConstraint]) -> Result<Vec<PositionMatch>> {
+        if constraints.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let keys: Vec<u64> = constraints
+            .iter()
+            .map(|c| piece_square_key(c.piece, c.color, c.square))
+            .collect();
+
+        let mut lists: Vec<Vec<(u32, u32)>> = Vec::with_capacity(keys.len());
+        for &key in &keys {
+            lists.push(self.mask_index.query(key)?);
+        }
+
+        lists.sort_by_key(|l| l.len());
+
+        let mut candidates: HashSet<(u32, u32)> = lists[0].iter().copied().collect();
+        for list in &lists[1..] {
+            let next: HashSet<(u32, u32)> = list.iter().copied().collect();
+            candidates.retain(|pair| next.contains(pair));
+        }
+
+        self.postings_to_matches(candidates.into_iter())
+    }
+
+    fn postings_to_matches<I>(&self, postings: I) -> Result<Vec<PositionMatch>>
+    where
+        I: IntoIterator<Item = (u32, u32)>,
+    {
+        let mut results = Vec::new();
         for (game_id, ply) in postings {
             if let Some(stored_game) = self.storage.read_game(game_id)? {
                 results.push(PositionMatch {
@@ -178,12 +225,12 @@ impl Database {
         }
     }
 
-    pub fn search_by_metadata(&self, query: &MetadataQuery) -> Result<Vec<GameId>> {
+    pub fn search_by_metadata(&mut self, query: &MetadataQuery) -> Result<Vec<GameId>> {
         self.metadata_db.search(query, None)
     }
 
     pub fn search_by_position_and_metadata(
-        &self,
+        &mut self,
         fen: &str,
         query: &MetadataQuery,
     ) -> Result<Vec<PositionMatch>> {

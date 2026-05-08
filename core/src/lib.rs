@@ -12,6 +12,7 @@ pub(crate) mod storage;
 pub use database::Database;
 pub use error::{ChessBrowserError, Result};
 pub use types::{
-    Color, GameDate, GameId, GameInfo, GameResult, GameTags, IngestReport, MetadataQuery,
-    PlayerFilter, PositionMatch, RangeFilter,
+    Color, GameDate, GameId, GameInfo, GameResult, GameTags, IngestReport, MaskConstraint,
+    MetadataQuery, PieceType, PlayerFilter, PositionMatch, RangeFilter, Square,
+    piece_square_key, parse_square, square_name,
 };

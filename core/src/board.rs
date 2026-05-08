@@ -1,5 +1,6 @@
 use shakmaty::{fen::Fen, san::San, uci::UciMove, Chess, Position as _};
 
+use crate::types::{Color, PieceType, Square};
 use crate::Result;
 
 pub struct BoardState(Chess);
@@ -37,17 +38,25 @@ impl BoardState {
     pub fn fen(&self) -> String {
         Fen::from_position(&self.0, shakmaty::EnPassantMode::Legal).to_string()
     }
-}
 
-pub fn hash_at_ply(
-    initial_fen: &str,
-    moves: &[String],
-    ply: u32,
-) -> Result<u64> {
-    let mut board = BoardState::new(Some(initial_fen))?;
-    let limit = if ply == 0 { 0 } else { ply as usize };
-    for m in moves.iter().take(limit) {
-        board.apply_uci(m)?;
+    pub fn pieces(&self) -> impl Iterator<Item = (PieceType, Color, Square)> + '_ {
+        let board = self.0.board();
+        shakmaty::Square::ALL.iter().filter_map(move |sq| {
+            board.piece_at(*sq).map(|p| {
+                let piece = match p.role {
+                    shakmaty::Role::Pawn => PieceType::Pawn,
+                    shakmaty::Role::Knight => PieceType::Knight,
+                    shakmaty::Role::Bishop => PieceType::Bishop,
+                    shakmaty::Role::Rook => PieceType::Rook,
+                    shakmaty::Role::Queen => PieceType::Queen,
+                    shakmaty::Role::King => PieceType::King,
+                };
+                let color = match p.color {
+                    shakmaty::Color::White => Color::White,
+                    shakmaty::Color::Black => Color::Black,
+                };
+                (piece, color, Square(*sq as u8))
+            })
+        })
     }
-    Ok(board.hash())
 }

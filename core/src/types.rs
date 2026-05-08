@@ -122,6 +122,60 @@ pub struct GameTags {
     pub result:    Option<GameResult>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PieceType {
+    King = 0,
+    Queen = 1,
+    Rook = 2,
+    Bishop = 3,
+    Knight = 4,
+    Pawn = 5,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Square(pub u8);
+
+pub fn parse_square(s: &str) -> Option<Square> {
+    let b = s.as_bytes();
+    if b.len() != 2 {
+        return None;
+    }
+    let file = b[0];
+    let rank = b[1];
+    let f = match file {
+        b'a'..=b'h' => file - b'a',
+        _ => return None,
+    };
+    let r = match rank {
+        b'1'..=b'8' => rank - b'1',
+        _ => return None,
+    };
+    Some(Square(r * 8 + f))
+}
+
+pub fn square_name(sq: Square) -> String {
+    let file = (sq.0 % 8) + b'a';
+    let rank = (sq.0 / 8) + b'1';
+    format!("{}{}", file as char, rank as char)
+}
+
+pub const fn piece_square_key(piece: PieceType, color: Color, square: Square) -> u64 {
+    let p = piece as u64;
+    let c = match color {
+        Color::White => 0u64,
+        Color::Black => 1u64,
+    };
+    let s = square.0 as u64;
+    (p << 7) | (c << 6) | s
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaskConstraint {
+    pub piece: PieceType,
+    pub color: Color,
+    pub square: Square,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Parser;
-use chess_browser_core::{Database, GameId, Result};
+use chess_browser_core::{Color, Database, GameId, MaskConstraint, PieceType, PositionMatch, Result, parse_square};
 
 use crate::cli::{Cli, Command};
 
@@ -13,6 +13,16 @@ fn run_import(db_path: &Path, pgn_file: PathBuf) -> Result<()> {
         return Err(chess_browser_core::ChessBrowserError::Other(
             format!("File not found: {}", pgn_file.display())
         ));
+    }
+
+    if !db_path.exists() {
+        if let Some(parent) = db_path.parent() {
+            if !parent.exists() {
+                return Err(chess_browser_core::ChessBrowserError::Other(
+                    format!("Cannot create database: parent directory does not exist: {}\nPlease create the parent directory first or choose a different path.", parent.display())
+                ));
+            }
+        }
     }
 
     let mut db = Database::open(db_path.to_path_buf())?;
@@ -85,12 +95,7 @@ fn run_show(db_path: &Path, id: u32) -> Result<()> {
     Ok(())
 }
 
-fn run_query_position(db_path: &Path, fen: String) -> Result<()> {
-    let db = Database::open(db_path.to_path_buf())?;
-    let matches = db.search_by_position(&fen)?;
-
-    println!("Position: {fen}");
-
+fn display_matches(matches: &[PositionMatch]) -> Result<()> {
     if matches.is_empty() {
         println!("Found 0 occurrences");
         return Ok(());
@@ -99,7 +104,7 @@ fn run_query_position(db_path: &Path, fen: String) -> Result<()> {
     let match_count = matches.len();
     println!("Found {match_count} occurrences:");
 
-    for m in &matches {
+    for m in matches {
         if m.ply == 0 {
             println!("  Game {}, ply 0 (initial)", m.game_id.0);
         } else {
@@ -116,6 +121,62 @@ fn run_query_position(db_path: &Path, fen: String) -> Result<()> {
     Ok(())
 }
 
+fn parse_constraint(s: &str) -> Result<MaskConstraint> {
+    let b = s.as_bytes();
+    if b.len() < 3 {
+        return Err(chess_browser_core::ChessBrowserError::Other(
+            format!("Invalid constraint '{s}': expected format like wNf3 or bKg8"),
+        ));
+    }
+    let color = match b[0] {
+        b'w' => Color::White,
+        b'b' => Color::Black,
+        _ => {
+            return Err(chess_browser_core::ChessBrowserError::Other(
+                format!("Invalid color '{}' in '{s}': expected 'w' or 'b'", b[0] as char),
+            ));
+        }
+    };
+    let piece = match b[1] {
+        b'K' => PieceType::King,
+        b'Q' => PieceType::Queen,
+        b'R' => PieceType::Rook,
+        b'B' => PieceType::Bishop,
+        b'N' => PieceType::Knight,
+        b'P' => PieceType::Pawn,
+        _ => {
+            return Err(chess_browser_core::ChessBrowserError::Other(
+                format!("Invalid piece '{}' in '{s}': expected K/Q/R/B/N/P", b[1] as char),
+            ));
+        }
+    };
+    let sq_str = &s[2..];
+    let square = parse_square(sq_str).ok_or_else(|| {
+        chess_browser_core::ChessBrowserError::Other(
+            format!("Invalid square '{sq_str}' in '{s}'"),
+        )
+    })?;
+    Ok(MaskConstraint { piece, color, square })
+}
+
+fn run_query_mask(db_path: &Path, constraints: Vec<String>) -> Result<()> {
+    let db = Database::open(db_path.to_path_buf())?;
+    let parsed: Vec<MaskConstraint> = constraints
+        .iter()
+        .map(|s| parse_constraint(s))
+        .collect::<Result<_>>()?;
+
+    let matches = db.search_by_mask(&parsed)?;
+    display_matches(&matches)
+}
+
+fn run_query_position(db_path: &Path, fen: String) -> Result<()> {
+    let db = Database::open(db_path.to_path_buf())?;
+    let matches = db.search_by_position(&fen)?;
+    println!("Position: {fen}");
+    display_matches(&matches)
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
@@ -124,6 +185,7 @@ fn main() -> ExitCode {
         Command::List { db_path } => run_list(&db_path),
         Command::Show { db_path, id } => run_show(&db_path, id),
         Command::QueryPosition { db_path, fen } => run_query_position(&db_path, fen),
+        Command::QueryMask { db_path, constraints } => run_query_mask(&db_path, constraints),
     };
 
     if let Err(e) = result {

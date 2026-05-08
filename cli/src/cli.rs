@@ -36,4 +36,11 @@ pub enum Command {
         /// FEN string of the position to look up
         fen: String,
     },
+    /// Query by piece-square mask (e.g. wNf3 bKg8)
+    QueryMask {
+        /// Path to the database directory
+        db_path: PathBuf,
+        /// Piece-square constraints (e.g. wNf3, bKg8)
+        constraints: Vec<String>,
+    },
 }

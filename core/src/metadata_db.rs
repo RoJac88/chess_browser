@@ -74,7 +74,7 @@ impl MetadataDb {
     }
 
     pub fn search(
-        &self,
+        &mut self,
         query: &MetadataQuery,
         candidates: Option<&[GameId]>,
     ) -> Result<Vec<GameId>> {
@@ -86,20 +86,23 @@ impl MetadataDb {
 
         let use_temp_table = !candidates.is_empty();
 
+        let tx = self.conn.transaction()?;
+
         if use_temp_table {
-            self.conn.execute_batch("BEGIN")?;
-            self.conn.execute_batch(
+            tx.execute_batch(
                 "CREATE TEMPORARY TABLE _candidates (game_id INTEGER PRIMARY KEY)",
             )?;
             for chunk in candidates.chunks(CANDIDATE_BATCH_SIZE) {
-                let placeholders = (0..chunk.len()).map(|_| "(?)").collect::<Vec<_>>().join(", ");
+                let placeholders = (0..chunk.len())
+                    .map(|_| "(?)")
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 let sql = format!("INSERT INTO _candidates VALUES {placeholders}");
-                self.conn.execute(
+                tx.execute(
                     &sql,
                     rusqlite::params_from_iter(chunk.iter().map(|id| id.0 as i64)),
                 )?;
             }
-            self.conn.execute_batch("COMMIT")?;
         }
 
         let mut sql: String = if use_temp_table {
@@ -190,7 +193,7 @@ impl MetadataDb {
 
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
             param_values.iter().map(|p| p.as_ref()).collect();
-        let mut stmt = self.conn.prepare(&sql)?;
+        let mut stmt = tx.prepare(&sql)?;
         let rows = stmt.query_map(param_refs.as_slice(), |row| row.get::<_, i64>(0))?;
 
         let mut ids = Vec::new();
@@ -198,10 +201,8 @@ impl MetadataDb {
             ids.push(GameId(row? as u32));
         }
 
-        if use_temp_table {
-            self.conn
-                .execute_batch("DROP TABLE IF EXISTS _candidates")?;
-        }
+        drop(stmt);
+        tx.commit()?;
 
         Ok(ids)
     }
@@ -324,7 +325,7 @@ mod tests {
 
     #[test]
     fn test_round_trip_all_fields() {
-        let (_dir, db) = setup_db();
+        let (_dir, mut db) = setup_db();
         db.append(0, &sample_tags()).unwrap();
         assert_eq!(db.len().unwrap(), 1);
         let results = db.search(&MetadataQuery::default(), None).unwrap();
@@ -333,7 +334,7 @@ mod tests {
 
     #[test]
     fn test_search_by_white() {
-        let (_dir, db) = setup_db();
+        let (_dir, mut db) = setup_db();
         db.append(0, &sample_tags()).unwrap();
 
         let query = MetadataQuery {
@@ -351,7 +352,7 @@ mod tests {
 
     #[test]
     fn test_search_by_player_color_agnostic() {
-        let (_dir, db) = setup_db();
+        let (_dir, mut db) = setup_db();
         db.append(0, &sample_tags()).unwrap();
 
         let query = MetadataQuery {
@@ -384,7 +385,7 @@ mod tests {
 
     #[test]
     fn test_search_by_player_with_color() {
-        let (_dir, db) = setup_db();
+        let (_dir, mut db) = setup_db();
         db.append(0, &sample_tags()).unwrap();
 
         let query = MetadataQuery {
@@ -408,7 +409,7 @@ mod tests {
 
     #[test]
     fn test_search_by_elo_range() {
-        let (_dir, db) = setup_db();
+        let (_dir, mut db) = setup_db();
         db.append(0, &sample_tags()).unwrap();
 
         let query = MetadataQuery {
@@ -441,7 +442,7 @@ mod tests {
 
     #[test]
     fn test_search_by_date_year_only() {
-        let (_dir, db) = setup_db();
+        let (_dir, mut db) = setup_db();
         db.append(0, &sample_tags()).unwrap();
 
         let query = MetadataQuery {
@@ -473,7 +474,7 @@ mod tests {
 
     #[test]
     fn test_search_by_date_year_month() {
-        let (_dir, db) = setup_db();
+        let (_dir, mut db) = setup_db();
         db.append(0, &sample_tags()).unwrap();
 
         let query = MetadataQuery {
@@ -492,7 +493,7 @@ mod tests {
 
     #[test]
     fn test_search_by_date_full_range() {
-        let (_dir, db) = setup_db();
+        let (_dir, mut db) = setup_db();
         db.append(0, &sample_tags()).unwrap();
 
         let query = MetadataQuery {
@@ -515,7 +516,7 @@ mod tests {
 
     #[test]
     fn test_search_by_result() {
-        let (_dir, db) = setup_db();
+        let (_dir, mut db) = setup_db();
         db.append(0, &sample_tags()).unwrap();
 
         let query = MetadataQuery {
@@ -533,7 +534,7 @@ mod tests {
 
     #[test]
     fn test_search_by_event_and_site() {
-        let (_dir, db) = setup_db();
+        let (_dir, mut db) = setup_db();
         db.append(0, &sample_tags()).unwrap();
 
         let query = MetadataQuery {
@@ -546,7 +547,7 @@ mod tests {
 
     #[test]
     fn test_search_multiple_filters_and_combination() {
-        let (_dir, db) = setup_db();
+        let (_dir, mut db) = setup_db();
         db.append(0, &sample_tags()).unwrap();
         db.append(
             1,
@@ -597,7 +598,7 @@ mod tests {
 
     #[test]
     fn test_empty_query_returns_all() {
-        let (_dir, db) = setup_db();
+        let (_dir, mut db) = setup_db();
         db.append(0, &sample_tags()).unwrap();
         db.append(1, &sample_tags()).unwrap();
 
@@ -607,7 +608,7 @@ mod tests {
 
     #[test]
     fn test_no_match_returns_empty() {
-        let (_dir, db) = setup_db();
+        let (_dir, mut db) = setup_db();
         db.append(0, &sample_tags()).unwrap();
 
         let query = MetadataQuery {
@@ -630,7 +631,7 @@ mod tests {
 
     #[test]
     fn test_date_with_partial_components() {
-        let (_dir, db) = setup_db();
+        let (_dir, mut db) = setup_db();
 
         let tags = GameTags {
             date: Some(GameDate {
@@ -664,7 +665,7 @@ mod tests {
 
     #[test]
     fn test_search_with_empty_candidates_returns_early() {
-        let (_dir, db) = setup_db();
+        let (_dir, mut db) = setup_db();
         db.append(0, &sample_tags()).unwrap();
 
         let results = db.search(&MetadataQuery::default(), Some(&[])).unwrap();
@@ -673,7 +674,7 @@ mod tests {
 
     #[test]
     fn test_search_with_candidates() {
-        let (_dir, db) = setup_db();
+        let (_dir, mut db) = setup_db();
         db.append(0, &sample_tags()).unwrap();
         db.append(1, &sample_tags()).unwrap();
         db.append(2, &sample_tags()).unwrap();
@@ -685,7 +686,7 @@ mod tests {
 
     #[test]
     fn test_search_with_candidates_and_filter() {
-        let (_dir, db) = setup_db();
+        let (_dir, mut db) = setup_db();
         db.append(
             0,
             &GameTags {
@@ -714,7 +715,7 @@ mod tests {
 
     #[test]
     fn test_search_by_round() {
-        let (_dir, db) = setup_db();
+        let (_dir, mut db) = setup_db();
         db.append(0, &sample_tags()).unwrap();
         db.append(
             1,
@@ -734,7 +735,7 @@ mod tests {
 
     #[test]
     fn test_search_with_large_candidate_set() {
-        let (_dir, db) = setup_db();
+        let (_dir, mut db) = setup_db();
         for i in 0..1001 {
             db.append(i, &GameTags::default()).unwrap();
         }
