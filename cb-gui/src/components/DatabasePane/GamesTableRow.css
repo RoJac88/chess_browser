@@ -1,0 +1,41 @@
+.games-table-row {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  max-height: 28px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.games-table-row:hover {
+  background: var(--color-bg-hover);
+}
+
+.games-table-row--selected {
+  background: var(--color-bg-selected);
+}
+
+.games-table-row--selected:hover {
+  background: var(--color-bg-selected);
+}
+
+.games-table-row__cell {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 var(--spacing-xs);
+  font-size: var(--font-size-sm);
+  line-height: 28px;
+}
+
+.games-table-row__cell--result-w {
+  color: var(--color-result-win-w);
+}
+
+.games-table-row__cell--result-b {
+  color: var(--color-result-win-b);
+}
+
+.games-table-row__cell--result-d {
+  color: var(--color-result-draw);
+}

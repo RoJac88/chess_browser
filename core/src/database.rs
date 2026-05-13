@@ -121,7 +121,7 @@ impl Database {
             let game_id = start_id + i as u32;
             let moves_uci: Vec<String> = game.moves.iter().map(|m| m.uci.clone()).collect();
             self.storage.write_game(game_id, &game.initial_fen, &moves_uci, *game_hash)?;
-            self.metadata_db.append(game_id, &game.tags)?;
+            self.metadata_db.append(game_id, &game.tags, game.moves.len() as u16)?;
             games_added += 1;
 
             let mut board = BoardState::new(Some(&game.initial_fen))?;
@@ -255,6 +255,10 @@ impl Database {
 
     pub fn game_count(&self) -> Result<u32> {
         self.storage.game_count()
+    }
+
+    pub fn list_games(&self) -> Result<Vec<ListedGame>> {
+        self.metadata_db.list_all()
     }
 
     pub fn close(self) -> Result<()> {

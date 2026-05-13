@@ -1,6 +1,6 @@
 [workspace]
-members = ["core", "cli"]
-resolver = "3"
+members = ["cb-gui/src-tauri", "core", "cli"]
+resolver = "2"
 
 [workspace.dependencies]
 clap = { version = "4", features = ["derive"] }

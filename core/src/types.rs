@@ -12,6 +12,21 @@ pub struct PositionMatch {
 }
 
 #[derive(Debug, Clone)]
+pub struct ListedGame {
+    pub id: GameId,
+    pub white: Option<String>,
+    pub black: Option<String>,
+    pub white_elo: Option<u16>,
+    pub black_elo: Option<u16>,
+    pub event: Option<String>,
+    pub site: Option<String>,
+    pub date: Option<GameDate>,
+    pub round: Option<String>,
+    pub result: Option<GameResult>,
+    pub moves: u16,
+}
+
+#[derive(Debug, Clone)]
 pub struct GameInfo {
     pub id: GameId,
     pub initial_fen: String,

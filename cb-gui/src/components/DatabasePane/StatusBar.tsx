@@ -1,0 +1,28 @@
+import { Show } from 'solid-js';
+import './StatusBar.css';
+
+interface StatusBarProps {
+  totalCount: number;
+  filteredCount: number;
+  selectedCount: number;
+  filterActive: boolean;
+}
+
+export function StatusBar(props: StatusBarProps) {
+  return (
+    <div class="status-bar">
+      <Show when={props.filterActive} fallback={
+        <span>{props.totalCount.toLocaleString()} games</span>
+      }>
+        <span class="status-bar__filtered">
+          ⊿ {props.filteredCount.toLocaleString()} of {props.totalCount.toLocaleString()} games
+        </span>
+      </Show>
+      <Show when={props.selectedCount > 0}>
+        <span class="status-bar__selected">
+          · {props.selectedCount.toLocaleString()} selected
+        </span>
+      </Show>
+    </div>
+  );
+}

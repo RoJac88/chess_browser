@@ -1,0 +1,52 @@
+.entry-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  width: 100%;
+  padding: var(--spacing-xs) var(--spacing-md);
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-base);
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+}
+
+.entry-row:hover {
+  background: var(--color-bg-hover);
+}
+
+.entry-row--selected {
+  background: var(--color-bg-selected);
+}
+
+.entry-row--selected:hover {
+  background: var(--color-bg-selected);
+}
+
+.entry-row__icon {
+  flex-shrink: 0;
+  width: 24px;
+  text-align: center;
+  font-size: var(--font-size-lg);
+}
+
+.entry-row[data-entry-type='database'] .entry-row__icon {
+  color: var(--color-icon-database);
+}
+
+.entry-row[data-entry-type='directory'] .entry-row__icon {
+  color: var(--color-icon-directory);
+}
+
+.entry-row[data-entry-type='pgn_file'] .entry-row__icon {
+  color: var(--color-icon-pgn);
+}
+
+.entry-row__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

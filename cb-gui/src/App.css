@@ -1,0 +1,42 @@
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-family);
+  font-size: var(--font-size-base);
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+}
+
+.app-layout {
+  display: flex;
+  height: 100%;
+}
+
+.app-layout__sidebar {
+  width: 260px;
+  min-width: 260px;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.app-layout__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-layout__welcome {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-secondary);
+  gap: var(--spacing-md);
+}
+
+.app-layout__welcome-icon {
+  font-size: 48px;
+}

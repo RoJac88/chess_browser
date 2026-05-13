@@ -1,0 +1,45 @@
+:root {
+  --color-bg-primary: #1a1a2e;
+  --color-bg-secondary: #16213e;
+  --color-bg-surface: #1f2b47;
+  --color-bg-hover: #2a3a5c;
+  --color-bg-selected: #0d7377;
+  --color-bg-error: #4a0e0e;
+
+  --color-text-primary: #e0e0e0;
+  --color-text-secondary: #a0a0a0;
+  --color-text-error: #ff6b6b;
+
+  --color-accent: #e94560;
+  --color-accent-hover: #ff6b81;
+
+  --color-icon-database: #ffd700;
+  --color-icon-directory: #64b5f6;
+  --color-icon-pgn: #a8d8a8;
+
+  --color-border: #2a2a4a;
+  --color-separator: #3a3a5a;
+  --color-up-button-bg: #3a3a5a;
+  --color-up-button-disabled: #2a2a3a;
+  --color-up-button-hover: #4a4a6a;
+  --color-up-button-text: #e0e0e0;
+
+  --color-result-win-w: #4a9eff;
+  --color-result-win-b: #ff4a4a;
+  --color-result-draw: #888888;
+  --color-overlay: rgba(0, 0, 0, 0.5);
+  --color-danger-bg: #6b1a1a;
+
+  --font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-size-sm: 0.8rem;
+  --font-size-base: 0.9rem;
+  --font-size-lg: 1rem;
+
+  --spacing-xs: 4px;
+  --spacing-sm: 8px;
+  --spacing-md: 12px;
+  --spacing-lg: 16px;
+
+  --border-radius: 4px;
+  --border-radius-lg: 8px;
+}

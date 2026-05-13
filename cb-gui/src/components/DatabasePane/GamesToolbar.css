@@ -1,0 +1,60 @@
+.games-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--spacing-xs) var(--spacing-md);
+  background: var(--color-bg-secondary);
+  border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
+  gap: var(--spacing-sm);
+}
+
+.games-toolbar__title {
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  color: var(--color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.games-toolbar__actions {
+  display: flex;
+  gap: var(--spacing-xs);
+  flex-shrink: 0;
+}
+
+.games-toolbar__button {
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid var(--color-border);
+  border-radius: var(--border-radius);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.games-toolbar__button:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+}
+
+.games-toolbar__button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.games-toolbar__button--filter-active {
+  color: var(--color-icon-database);
+  border-color: var(--color-icon-database);
+}
+
+.games-toolbar__button--armed {
+  background: var(--color-danger-bg);
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.games-toolbar__button--armed:hover:not(:disabled) {
+  background: var(--color-danger-bg);
+}
