@@ -3,6 +3,7 @@ use shakmaty::{fen::Fen, san::San, uci::UciMove, Chess, Position as _};
 use crate::types::{Color, PieceType, Square};
 use crate::Result;
 
+#[derive(Clone)]
 pub struct BoardState(Chess);
 
 impl BoardState {
@@ -37,6 +38,12 @@ impl BoardState {
 
     pub fn fen(&self) -> String {
         Fen::from_position(&self.0, shakmaty::EnPassantMode::Legal).to_string()
+    }
+
+    pub fn piece_keys(&self) -> Vec<u64> {
+        self.pieces()
+            .map(|(piece, color, square)| crate::types::piece_square_key(piece, color, square))
+            .collect()
     }
 
     pub fn pieces(&self) -> impl Iterator<Item = (PieceType, Color, Square)> + '_ {

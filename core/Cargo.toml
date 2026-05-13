@@ -6,6 +6,8 @@ edition = "2024"
 [dependencies]
 pgn-reader.workspace = true
 rusqlite = { version = "0.31", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 shakmaty.workspace = true
 thiserror.workspace = true
 xxhash-rust.workspace = true

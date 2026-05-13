@@ -557,6 +557,8 @@ version = "0.1.0"
 dependencies = [
  "pgn-reader",
  "rusqlite",
+ "serde",
+ "serde_json",
  "shakmaty",
  "tempfile",
  "thiserror 2.0.18",

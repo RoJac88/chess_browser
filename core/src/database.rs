@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use crate::{metadata_db::MetadataDb, pgn, board::BoardState, position_index::PositionIndex, storage::Storage, types::*, Result};
+use crate::{annotation::AnnotatedGame, metadata_db::MetadataDb, pgn, board::BoardState, position_index::PositionIndex, storage::Storage, types::*, Result};
 
 pub struct Database {
     path: PathBuf,
@@ -75,10 +75,17 @@ impl Database {
     }
 
     fn hash_file(path: &Path) -> Result<u64> {
-        let mut file = File::open(path)?;
-        let mut buf = Vec::new();
-        file.read_to_end(&mut buf)?;
-        Ok(xxhash_rust::xxh3::xxh3_64(&buf))
+        use xxhash_rust::xxh3::Xxh3;
+        let file = File::open(path)?;
+        let mut reader = BufReader::new(file);
+        let mut hasher = Xxh3::new();
+        let mut buf = [0u8; 8192];
+        loop {
+            let n = reader.read(&mut buf)?;
+            if n == 0 { break; }
+            hasher.update(&buf[..n]);
+        }
+        Ok(hasher.digest())
     }
 
     pub fn path(&self) -> &Path {
@@ -117,32 +124,31 @@ impl Database {
         let mut exact_postings = Vec::new();
         let mut mask_postings = Vec::new();
 
+        self.metadata_db.begin_transaction()?;
+
         for (i, (game, game_hash)) in new_games.iter().enumerate() {
             let game_id = start_id + i as u32;
-            let moves_uci: Vec<String> = game.moves.iter().map(|m| m.uci.clone()).collect();
-            self.storage.write_game(game_id, &game.initial_fen, &moves_uci, *game_hash)?;
+            self.storage.write_game(game_id, &game.initial_fen, &game.moves, *game_hash)?;
             self.metadata_db.append(game_id, &game.tags, game.moves.len() as u16)?;
+            if let Some(ref annotations) = game.annotations {
+                self.metadata_db.write_annotations(game_id, annotations)?;
+            }
             games_added += 1;
 
-            let mut board = BoardState::new(Some(&game.initial_fen))?;
-            exact_postings.push((board.hash(), game_id, 0));
-
-            for (piece, color, square) in board.pieces() {
-                let key = piece_square_key(piece, color, square);
+            exact_postings.push((game.initial_hash, game_id, 0));
+            for &key in &game.initial_piece_keys {
                 mask_postings.push((key, game_id, 0));
             }
 
             for (ply_idx, mv) in game.moves.iter().enumerate() {
-                board.apply_uci(&mv.uci)?;
-                let hash = board.hash();
-                exact_postings.push((hash, game_id, (ply_idx + 1) as u32));
-
-                for (piece, color, square) in board.pieces() {
-                    let key = piece_square_key(piece, color, square);
+                exact_postings.push((mv.hash, game_id, (ply_idx + 1) as u32));
+                for &key in &mv.piece_keys {
                     mask_postings.push((key, game_id, (ply_idx + 1) as u32));
                 }
             }
         }
+
+        self.metadata_db.commit()?;
 
         if !exact_postings.is_empty() {
             self.position_index.append_segment(&exact_postings)?;
@@ -214,15 +220,20 @@ impl Database {
 
     pub fn get_game(&self, id: GameId) -> Result<Option<GameInfo>> {
         if let Some(stored_game) = self.storage.read_game(id.0)? {
+            let tags = self.metadata_db.get_by_id(id.0)?.unwrap_or_default();
             Ok(Some(GameInfo {
                 id,
                 initial_fen: stored_game.initial_fen,
                 moves: stored_game.moves,
-                tags: GameTags::default(),
+                tags,
             }))
         } else {
             Ok(None)
         }
+    }
+
+    pub fn get_game_annotations(&self, id: GameId) -> Result<Option<AnnotatedGame>> {
+        self.metadata_db.get_annotations(id.0)
     }
 
     pub fn search_by_metadata(&mut self, query: &MetadataQuery) -> Result<Vec<GameId>> {

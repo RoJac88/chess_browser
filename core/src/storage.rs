@@ -3,7 +3,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use crate::{format, Result};
+use crate::{format, pgn::GameMove, Result};
 
 const IDX_ENTRY_SIZE: u64 = 16;
 
@@ -104,7 +104,7 @@ impl Storage {
         &mut self,
         id: u32,
         initial_fen: &str,
-        moves: &[String],
+        moves: &[GameMove],
         game_hash: u64,
     ) -> Result<()> {
         let mut data_file = OpenOptions::new()
@@ -119,7 +119,7 @@ impl Storage {
         data_file.write_all(initial_fen.as_bytes())?;
         data_file.write_all(&(moves.len() as u16).to_le_bytes())?;
         for m in moves {
-            let bytes = m.as_bytes();
+            let bytes = m.uci.as_bytes();
             data_file.write_all(&(bytes.len() as u8).to_le_bytes())?;
             data_file.write_all(bytes)?;
         }
@@ -198,16 +198,7 @@ impl Storage {
             }
 
             let stored_id = u32::from_le_bytes(id_bytes);
-            let game_hash = crate::pgn::game_hash(
-                &moves.iter()
-                    .map(|s| crate::pgn::GameMove {
-                        san: String::new(),
-                        uci: s.clone(),
-                        fen: String::new(),
-                        hash: 0,
-                    })
-                    .collect::<Vec<_>>()
-            );
+            let game_hash = crate::pgn::game_hash_from_strs(&moves);
 
             games.push(StoredGame {
                 id: stored_id,

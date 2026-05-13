@@ -1,31 +1,49 @@
 use std::{ops::ControlFlow, path::Path};
 
-use pgn_reader::{Reader, SanPlus, Visitor};
+use pgn_reader::{Nag, RawComment, Reader, SanPlus, Skip, Visitor};
 
 use super::board::BoardState;
+use crate::annotation::{AnnotatedGame, AnnotatedMove};
 use crate::types::GameTags;
 #[allow(unused_imports)]
 use crate::types::{GameDate, GameResult};
 use crate::{ChessBrowserError, Result};
 
 pub(crate) struct GameMove {
-    pub san: String,
     pub uci: String,
-    pub fen: String,
     pub hash: u64,
+    pub piece_keys: Vec<u64>,
 }
 
 struct CollectedGame {
     pub moves: Vec<GameMove>,
     pub initial_fen: String,
     pub initial_hash: u64,
+    pub initial_piece_keys: Vec<u64>,
+    pub annotations: Option<AnnotatedGame>,
+}
+
+struct MoveNode {
+    san: String,
+    uci: String,
+    hash: u64,
+    piece_keys: Vec<u64>,
+    nags: Vec<u8>,
+    comment: Option<String>,
+    variations: Vec<Vec<MoveNode>>,
 }
 
 struct MoveCollector {
     board: Option<BoardState>,
+    board_before_last_san: Option<BoardState>,
+    variation_board_stack: Vec<BoardState>,
     game_result: Option<CollectedGame>,
     tags: GameTags,
     error: Option<String>,
+    move_stack: Vec<Vec<MoveNode>>,
+    initial_comment: Option<String>,
+    partial_comment_buffer: Vec<u8>,
+    has_annotations: bool,
 }
 
 #[derive(Default)]
@@ -38,10 +56,41 @@ impl MoveCollector {
     fn new() -> Self {
         Self {
             board: None,
+            board_before_last_san: None,
+            variation_board_stack: Vec::new(),
             game_result: None,
             tags: GameTags::default(),
             error: None,
+            move_stack: Vec::new(),
+            initial_comment: None,
+            partial_comment_buffer: Vec::new(),
+            has_annotations: false,
         }
+    }
+
+    fn attach_comment(&mut self, text: String) {
+        self.has_annotations = true;
+        if let Some(branch) = self.move_stack.last_mut() {
+            if let Some(last_move) = branch.last_mut() {
+                last_move.comment = Some(text);
+            } else {
+                self.initial_comment = Some(text);
+            }
+        }
+    }
+}
+
+fn move_node_to_annotated(node: &MoveNode) -> AnnotatedMove {
+    AnnotatedMove {
+        san: node.san.clone(),
+        uci: node.uci.clone(),
+        nags: node.nags.clone(),
+        comment: node.comment.clone(),
+        variations: node
+            .variations
+            .iter()
+            .map(|v| v.iter().map(move_node_to_annotated).collect())
+            .collect(),
     }
 }
 
@@ -104,14 +153,21 @@ impl Visitor for MoveCollector {
 
         let initial_fen = board.fen();
         let initial_hash = board.hash();
+        let initial_piece_keys = board.piece_keys();
 
         self.board = Some(board);
         self.tags = tags.game_tags;
+        self.move_stack = vec![Vec::new()];
+        self.initial_comment = None;
+        self.partial_comment_buffer = Vec::new();
+        self.has_annotations = false;
 
         self.game_result = Some(CollectedGame {
             moves: Vec::new(),
             initial_fen,
             initial_hash,
+            initial_piece_keys,
+            annotations: None,
         });
 
         ControlFlow::Continue(())
@@ -122,26 +178,120 @@ impl Visitor for MoveCollector {
         _movetext: &mut Self::Movetext,
         san_plus: SanPlus,
     ) -> ControlFlow<Self::Output> {
-        let san_str = san_plus.san.to_string();
-
         let board = self.board.as_mut().unwrap();
         let game_result = self.game_result.as_mut().unwrap();
 
+        self.board_before_last_san = Some(board.clone());
+
+        let san_str = san_plus.san.to_string();
         let uci = match board.apply_san_with_uci(&san_str) {
             Ok(uci) => uci,
             Err(e) => {
-                let msg = format!("Failed to apply move '{san_str}': {e}");
+                let msg = format!("Failed to apply move: {e}");
                 self.error = Some(msg.clone());
                 return ControlFlow::Break(Err(ChessBrowserError::from(msg)));
             }
         };
 
+        let hash = board.hash();
+        let piece_keys = board.piece_keys();
+
         game_result.moves.push(GameMove {
-            san: san_str,
-            uci,
-            fen: board.fen(),
-            hash: board.hash(),
+            uci: uci.clone(),
+            hash,
+            piece_keys: piece_keys.clone(),
         });
+
+        if let Some(branch) = self.move_stack.last_mut() {
+            branch.push(MoveNode {
+                san: san_str,
+                uci,
+                hash,
+                piece_keys,
+                nags: Vec::new(),
+                comment: None,
+                variations: Vec::new(),
+            });
+        }
+
+        ControlFlow::Continue(())
+    }
+
+    fn nag(
+        &mut self,
+        _movetext: &mut Self::Movetext,
+        nag: Nag,
+    ) -> ControlFlow<Self::Output> {
+        self.has_annotations = true;
+        if let Some(branch) = self.move_stack.last_mut() {
+            if let Some(last_move) = branch.last_mut() {
+                last_move.nags.push(nag.0);
+            }
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn partial_comment(
+        &mut self,
+        _movetext: &mut Self::Movetext,
+        comment: RawComment<'_>,
+    ) -> ControlFlow<Self::Output> {
+        self.partial_comment_buffer.extend_from_slice(comment.as_bytes());
+        ControlFlow::Continue(())
+    }
+
+    fn comment(
+        &mut self,
+        _movetext: &mut Self::Movetext,
+        comment: RawComment<'_>,
+    ) -> ControlFlow<Self::Output> {
+        let mut full = std::mem::take(&mut self.partial_comment_buffer);
+        full.extend_from_slice(comment.as_bytes());
+        let text = String::from_utf8_lossy(&full).into_owned();
+        self.attach_comment(text);
+        ControlFlow::Continue(())
+    }
+
+    fn begin_variation(
+        &mut self,
+        _movetext: &mut Self::Movetext,
+    ) -> ControlFlow<Self::Output, Skip> {
+        self.has_annotations = true;
+
+        let current_board = self.board.take().unwrap();
+        self.variation_board_stack.push(current_board);
+
+        if let Some(pre_board) = self.board_before_last_san.clone() {
+            self.board = Some(pre_board);
+        }
+
+        self.move_stack.push(Vec::new());
+        self.board_before_last_san = None;
+
+        ControlFlow::Continue(Skip(false))
+    }
+
+    fn end_variation(
+        &mut self,
+        _movetext: &mut Self::Movetext,
+    ) -> ControlFlow<Self::Output> {
+        if self.move_stack.len() <= 1 {
+            return ControlFlow::Continue(());
+        }
+
+        let variation_moves = self.move_stack.pop().unwrap();
+
+        if let Some(restored) = self.variation_board_stack.pop() {
+            self.board = Some(restored);
+        }
+
+        if let Some(branch) = self.move_stack.last_mut() {
+            if let Some(last_move) = branch.last_mut() {
+                if !variation_moves.is_empty() {
+                    last_move.variations.push(variation_moves);
+                }
+            }
+        }
 
         ControlFlow::Continue(())
     }
@@ -151,11 +301,27 @@ impl Visitor for MoveCollector {
             Err(ChessBrowserError::from(err))
         } else {
             let result = self.game_result.take().unwrap();
+            let annotations = if self.has_annotations {
+                let tree_moves = if let Some(mainline) = self.move_stack.first() {
+                    mainline.iter().map(move_node_to_annotated).collect()
+                } else {
+                    Vec::new()
+                };
+                Some(AnnotatedGame {
+                    initial_comment: self.initial_comment.take(),
+                    moves: tree_moves,
+                })
+            } else {
+                None
+            };
+
             Ok(GameWithMoves {
-                moves:        result.moves,
-                initial_fen:  result.initial_fen,
+                moves: result.moves,
+                initial_fen: result.initial_fen,
                 initial_hash: result.initial_hash,
-                tags:         std::mem::take(&mut self.tags),
+                initial_piece_keys: result.initial_piece_keys,
+                tags: std::mem::take(&mut self.tags),
+                annotations,
             })
         }
     }
@@ -165,7 +331,9 @@ pub(crate) struct GameWithMoves {
     pub moves: Vec<GameMove>,
     pub initial_fen: String,
     pub initial_hash: u64,
+    pub initial_piece_keys: Vec<u64>,
     pub tags: GameTags,
+    pub annotations: Option<AnnotatedGame>,
 }
 
 pub(crate) fn collect_games(path: &Path) -> Result<(Vec<GameWithMoves>, Vec<(usize, String)>)> {
@@ -197,16 +365,27 @@ pub(crate) fn collect_games(path: &Path) -> Result<(Vec<GameWithMoves>, Vec<(usi
 }
 
 pub(crate) fn game_hash(moves: &[GameMove]) -> u64 {
-    let mut buf = String::new();
+    use xxhash_rust::xxh3::Xxh3;
+    let mut hasher = Xxh3::new();
     for m in moves {
-        buf.push_str(&m.uci);
+        hasher.update(m.uci.as_bytes());
     }
-    xxhash_rust::xxh3::xxh3_64(buf.as_bytes())
+    hasher.digest()
+}
+
+pub(crate) fn game_hash_from_strs(moves: &[String]) -> u64 {
+    use xxhash_rust::xxh3::Xxh3;
+    let mut hasher = Xxh3::new();
+    for m in moves {
+        hasher.update(m.as_bytes());
+    }
+    hasher.digest()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::annotation::nag_symbol;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static TEST_COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -296,5 +475,234 @@ mod tests {
         assert_eq!(g.tags.black.as_deref(), Some("NoSpaces"));
         assert_eq!(g.tags.white_elo, Some(2000));
         assert_eq!(g.tags.result, Some(GameResult::WhiteWins));
+    }
+
+    #[test]
+    fn test_no_annotations() {
+        let pgn = r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 e5 1-0
+"#;
+        let path = write_pgn(pgn);
+        let (games, errors) = collect_games(&path).unwrap();
+        assert_eq!(errors.len(), 0);
+        let g = &games[0];
+        assert!(g.annotations.is_none());
+    }
+
+    #[test]
+    fn test_nag_only() {
+        let pgn = r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4! e5? 1-0
+"#;
+        let path = write_pgn(pgn);
+        let (games, errors) = collect_games(&path).unwrap();
+        assert_eq!(errors.len(), 0);
+        let g = &games[0];
+        let ann = g.annotations.as_ref().unwrap();
+        assert_eq!(ann.moves.len(), 2);
+        assert_eq!(ann.moves[0].nags, vec![1]);
+        assert_eq!(ann.moves[1].nags, vec![2]);
+        assert_eq!(nag_symbol(ann.moves[0].nags[0]), Some("!"));
+        assert_eq!(nag_symbol(ann.moves[1].nags[0]), Some("?"));
+    }
+
+    #[test]
+    fn test_multiple_nags() {
+        let pgn = r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4! $42 e5 1-0
+"#;
+        let path = write_pgn(pgn);
+        let (games, errors) = collect_games(&path).unwrap();
+        assert_eq!(errors.len(), 0);
+        let g = &games[0];
+        let ann = g.annotations.as_ref().unwrap();
+        assert_eq!(ann.moves[0].nags, vec![1, 42]);
+    }
+
+    #[test]
+    fn test_block_comment() {
+        let pgn = r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 {good move} e5 1-0
+"#;
+        let path = write_pgn(pgn);
+        let (games, errors) = collect_games(&path).unwrap();
+        assert_eq!(errors.len(), 0);
+        let g = &games[0];
+        let ann = g.annotations.as_ref().unwrap();
+        assert_eq!(ann.moves[0].comment.as_deref(), Some("good move"));
+        assert!(ann.moves[1].comment.is_none());
+    }
+
+    #[test]
+    fn test_pre_game_comment() {
+        let pgn = r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+{An interesting game} 1. e4 e5 1-0
+"#;
+        let path = write_pgn(pgn);
+        let (games, errors) = collect_games(&path).unwrap();
+        assert_eq!(errors.len(), 0);
+        let g = &games[0];
+        let ann = g.annotations.as_ref().unwrap();
+        assert_eq!(ann.initial_comment.as_deref(), Some("An interesting game"));
+    }
+
+    #[test]
+    fn test_simple_variation() {
+        let pgn = r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 (1.d4 d5) e5 1-0
+"#;
+        let path = write_pgn(pgn);
+        let (games, errors) = collect_games(&path).unwrap();
+        assert_eq!(errors.len(), 0);
+        let g = &games[0];
+        let ann = g.annotations.as_ref().unwrap();
+        assert_eq!(ann.moves[0].variations.len(), 1);
+        let var = &ann.moves[0].variations[0];
+        assert_eq!(var.len(), 2);
+        assert_eq!(var[0].san, "d4");
+        assert_eq!(var[1].san, "d5");
+    }
+
+    #[test]
+    fn test_variation_with_annotations() {
+        let pgn = r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 (1.d4! {solid} d5) e5 1-0
+"#;
+        let path = write_pgn(pgn);
+        let (games, errors) = collect_games(&path).unwrap();
+        assert_eq!(errors.len(), 0);
+        let g = &games[0];
+        let ann = g.annotations.as_ref().unwrap();
+        let var = &ann.moves[0].variations[0];
+        assert_eq!(var[0].nags, vec![1]);
+        assert_eq!(var[0].comment.as_deref(), Some("solid"));
+    }
+
+    #[test]
+    fn test_nested_variation() {
+        let pgn = r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 (1.d4 (1.c4!)) e5 1-0
+"#;
+        let path = write_pgn(pgn);
+        let (games, errors) = collect_games(&path).unwrap();
+        assert_eq!(errors.len(), 0);
+        let g = &games[0];
+        let ann = g.annotations.as_ref().unwrap();
+        let var1 = &ann.moves[0].variations[0];
+        assert_eq!(var1[0].san, "d4");
+        assert_eq!(var1[0].variations.len(), 1);
+        let var2 = &var1[0].variations[0];
+        assert_eq!(var2.len(), 1);
+        assert_eq!(var2[0].san, "c4");
+        assert_eq!(var2[0].nags, vec![1]);
+    }
+
+    #[test]
+    fn test_comment_and_nag() {
+        let pgn = r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4! {great move} e5 1-0
+"#;
+        let path = write_pgn(pgn);
+        let (games, errors) = collect_games(&path).unwrap();
+        assert_eq!(errors.len(), 0);
+        let g = &games[0];
+        let ann = g.annotations.as_ref().unwrap();
+        assert_eq!(ann.moves[0].nags, vec![1]);
+        assert_eq!(ann.moves[0].comment.as_deref(), Some("great move"));
+    }
+
+    #[test]
+    fn test_multiple_variations() {
+        let pgn = r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 (1.d4) (1.Nf3) e5 1-0
+"#;
+        let path = write_pgn(pgn);
+        let (games, errors) = collect_games(&path).unwrap();
+        assert_eq!(errors.len(), 0);
+        let g = &games[0];
+        let ann = g.annotations.as_ref().unwrap();
+        assert_eq!(ann.moves[0].variations.len(), 2);
+        assert_eq!(ann.moves[0].variations[0][0].san, "d4");
+        assert_eq!(ann.moves[0].variations[1][0].san, "Nf3");
+    }
+
+    #[test]
+    fn test_annotation_serde_roundtrip() {
+        let game = AnnotatedGame {
+            initial_comment: Some("start".into()),
+            moves: vec![
+                AnnotatedMove {
+                    san: "e4".into(),
+                    uci: "e2e4".into(),
+                    nags: vec![1],
+                    comment: Some("good".into()),
+                    variations: vec![vec![
+                        AnnotatedMove {
+                            san: "d4".into(),
+                            uci: "d2d4".into(),
+                            nags: vec![],
+                            comment: None,
+                            variations: vec![],
+                        },
+                    ]],
+                },
+                AnnotatedMove {
+                    san: "e5".into(),
+                    uci: "e7e5".into(),
+                    nags: vec![2, 42],
+                    comment: None,
+                    variations: vec![],
+                },
+            ],
+        };
+        let json = serde_json::to_string(&game).unwrap();
+        let decoded: AnnotatedGame = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded.initial_comment.as_deref(), Some("start"));
+        assert_eq!(decoded.moves.len(), 2);
+        assert_eq!(decoded.moves[0].nags, vec![1]);
+        assert_eq!(decoded.moves[0].comment.as_deref(), Some("good"));
+        assert_eq!(decoded.moves[0].variations.len(), 1);
+        assert_eq!(decoded.moves[0].variations[0][0].san, "d4");
+        assert_eq!(decoded.moves[1].nags, vec![2, 42]);
     }
 }

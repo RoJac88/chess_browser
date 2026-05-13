@@ -2,6 +2,7 @@ use std::path::Path;
 
 use rusqlite::{params, Connection};
 
+use crate::annotation::AnnotatedGame;
 use crate::types::*;
 use crate::Result;
 
@@ -38,9 +39,24 @@ impl MetadataDb {
             CREATE INDEX IF NOT EXISTS idx_metadata_event ON metadata(event);
             CREATE INDEX IF NOT EXISTS idx_metadata_white_elo ON metadata(white_elo);
             CREATE INDEX IF NOT EXISTS idx_metadata_black_elo ON metadata(black_elo);
-            CREATE INDEX IF NOT EXISTS idx_metadata_date ON metadata(date_year, date_month, date_day);",
+            CREATE INDEX IF NOT EXISTS idx_metadata_date ON metadata(date_year, date_month, date_day);
+            CREATE TABLE IF NOT EXISTS annotations (
+                game_id  INTEGER PRIMARY KEY,
+                tree     TEXT NOT NULL,
+                FOREIGN KEY (game_id) REFERENCES metadata(game_id)
+            );",
         )?;
         Ok(Self { conn })
+    }
+
+    pub fn begin_transaction(&self) -> Result<()> {
+        self.conn.execute_batch("BEGIN")?;
+        Ok(())
+    }
+
+    pub fn commit(&self) -> Result<()> {
+        self.conn.execute_batch("COMMIT")?;
+        Ok(())
     }
 
     pub fn append(&self, game_id: u32, tags: &GameTags, moves: u16) -> Result<()> {
@@ -73,6 +89,70 @@ impl MetadataDb {
             ],
         )?;
         Ok(())
+    }
+
+    pub fn get_by_id(&self, game_id: u32) -> Result<Option<GameTags>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT white, black, white_elo, black_elo, event, site,
+                    date_year, date_month, date_day, round, result
+             FROM metadata WHERE game_id = ?",
+        )?;
+        let mut rows = stmt.query(params![game_id])?;
+        match rows.next()? {
+            Some(row) => {
+                let date_year: Option<i64> = row.get(6)?;
+                let date_month: Option<i64> = row.get(7)?;
+                let date_day: Option<i64> = row.get(8)?;
+                let result_int: Option<i64> = row.get(10)?;
+                Ok(Some(GameTags {
+                    white: row.get(0)?,
+                    black: row.get(1)?,
+                    white_elo: row.get::<_, Option<i64>>(2)?.map(|v| v as u16),
+                    black_elo: row.get::<_, Option<i64>>(3)?.map(|v| v as u16),
+                    event: row.get(4)?,
+                    site: row.get(5)?,
+                    date: match (date_year, date_month, date_day) {
+                        (Some(_), _, _) | (None, _, _) => Some(GameDate {
+                            year: date_year.map(|v| v as u16),
+                            month: date_month.map(|v| v as u8),
+                            day: date_day.map(|v| v as u8),
+                        }),
+                    },
+                    round: row.get(9)?,
+                    result: result_int.and_then(|v| match v {
+                        1 => Some(GameResult::WhiteWins),
+                        2 => Some(GameResult::BlackWins),
+                        3 => Some(GameResult::Draw),
+                        _ => Some(GameResult::Unknown),
+                    }),
+                }))
+            }
+            None => Ok(None),
+        }
+    }
+
+    pub fn write_annotations(&self, game_id: u32, annotations: &AnnotatedGame) -> Result<()> {
+        let tree = serde_json::to_string(annotations)?;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO annotations (game_id, tree) VALUES (?1, ?2)",
+            rusqlite::params![game_id, tree],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_annotations(&self, game_id: u32) -> Result<Option<AnnotatedGame>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT tree FROM annotations WHERE game_id = ?",
+        )?;
+        let mut rows = stmt.query(rusqlite::params![game_id])?;
+        match rows.next()? {
+            Some(row) => {
+                let tree: String = row.get(0)?;
+                let annotated: AnnotatedGame = serde_json::from_str(&tree)?;
+                Ok(Some(annotated))
+            }
+            None => Ok(None),
+        }
     }
 
     pub fn search(

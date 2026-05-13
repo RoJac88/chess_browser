@@ -99,7 +99,6 @@ fn open_database(path: String) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 struct GameRecordDto {
     id: u32,
     white: String,
