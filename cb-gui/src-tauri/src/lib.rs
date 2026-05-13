@@ -1,8 +1,9 @@
 use serde::Serialize;
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use chess_browser_core::{Database, GameDate, GameResult, ListedGame};
+use chess_browser_core::{BoardState, Database, GameDate, GameId, GameResult, ListedGame};
 
 #[derive(Serialize)]
 pub struct FsEntry {
@@ -178,6 +179,48 @@ fn list_games(path: String) -> Result<Vec<GameRecordDto>, String> {
     Ok(games.into_iter().map(to_dto).collect())
 }
 
+// ---------------------------------------------------------------------------
+// Game viewer
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+struct MoveResultDto {
+    fen: String,
+    turn_color: String,
+    is_check: bool,
+    legal_moves: HashMap<String, Vec<String>>,
+}
+
+#[tauri::command]
+fn load_game(path: String, game_id: u32) -> Result<chess_browser_core::GameViewData, String> {
+    let db = Database::open(Path::new(&path).to_path_buf()).map_err(|e| e.to_string())?;
+    chess_browser_core::load_game_view(&db, GameId(game_id)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn validate_move(fen: String, uci: String) -> Result<MoveResultDto, String> {
+    let mut board = BoardState::new(Some(&fen)).map_err(|e| e.to_string())?;
+    let result = board.try_move(&uci).map_err(|e| e.to_string())?;
+    Ok(MoveResultDto {
+        fen: result.fen,
+        turn_color: match result.turn_color {
+            chess_browser_core::Color::White => "white".to_string(),
+            chess_browser_core::Color::Black => "black".to_string(),
+        },
+        is_check: result.is_check,
+        legal_moves: result.legal_moves,
+    })
+}
+
+#[tauri::command]
+fn get_variation_positions(
+    initial_fen: String,
+    moves: Vec<String>,
+) -> Result<chess_browser_core::VariationPositions, String> {
+    chess_browser_core::compute_variation_positions(&initial_fen, &moves)
+        .map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -186,7 +229,10 @@ pub fn run() {
             list_directory,
             get_default_directory,
             open_database,
-            list_games
+            list_games,
+            load_game,
+            validate_move,
+            get_variation_positions
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

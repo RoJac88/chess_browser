@@ -13,6 +13,7 @@
   "license": "MIT",
   "dependencies": {
     "@kobalte/core": "^0.13.11",
+    "@lichess-org/chessground": "^10.1.1",
     "@tanstack/solid-virtual": "^3.13.24",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-opener": "^2",

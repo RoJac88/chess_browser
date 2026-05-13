@@ -42,7 +42,7 @@ pub struct IngestReport {
     pub errors: Vec<(usize, String)>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Color {
     White,
     Black,

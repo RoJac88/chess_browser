@@ -154,7 +154,18 @@ export function DatabasePane(props: DatabasePaneProps) {
   };
 
   const handleActivate = (id: number) => {
-    console.log('Activate game', id);
+    const dbPath = encodeURIComponent(props.database.path);
+    const url = `/index.html?db=${dbPath}&game=${id}`;
+    const title = `Game #${id}`;
+    import('@tauri-apps/api/webviewWindow').then(({ WebviewWindow }) => {
+      new WebviewWindow(`game-${id}`, {
+        url,
+        title,
+        width: 1000,
+        height: 700,
+        center: true,
+      });
+    });
   };
 
   const handleClearSelection = () => {

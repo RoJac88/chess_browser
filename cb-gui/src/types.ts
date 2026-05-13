@@ -53,6 +53,67 @@ export interface OpenDatabase {
   name: string;
 }
 
+export interface AnnotatedGame {
+  initial_comment: string | null;
+  moves: AnnotatedMove[];
+}
+
+export interface AnnotatedMove {
+  san: string;
+  uci: string;
+  nags: number[];
+  comment: string | null;
+  variations: AnnotatedMove[][];
+}
+
+export interface GameViewData {
+  game_id: number;
+  initial_fen: string;
+  fens: string[];
+  turn_colors: ('white' | 'black')[];
+  is_check: boolean[];
+  legal_moves: Record<string, string[]>[];
+  sans: string[];
+  annotations: AnnotatedGame | null;
+  tags: GameTagsView;
+}
+
+export interface GameTagsView {
+  white: string;
+  black: string;
+  event: string;
+  date: string;
+  result: string;
+}
+
+export interface MoveResultDto {
+  fen: string;
+  turn_color: 'white' | 'black';
+  is_check: boolean;
+  legal_moves: Record<string, string[]>;
+}
+
+export interface VariationPositions {
+  fens: string[];
+  turn_colors: ('white' | 'black')[];
+  is_check: boolean[];
+  legal_moves: Record<string, string[]>[];
+}
+
+export interface MoveEntry {
+  ply: number;
+  san: string;
+  uci: string;
+  nags: number[];
+  comment: string | null;
+  is_variation: boolean;
+  variation_depth: number;
+  variation_index: number;
+  variation_path: number[];
+  move_number: number;
+  is_white: boolean;
+}
+
 export const DEFAULT_COLUMNS: ColumnDef[] = [
   { key: 'id',        label: '#',       width: 56,  sortable: true,  visible: true  },
   { key: 'white',     label: 'White',   width: 140, sortable: true,  visible: true  },

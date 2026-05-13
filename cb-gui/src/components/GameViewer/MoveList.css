@@ -1,0 +1,84 @@
+.move-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 12px;
+  font-family: 'Menlo', 'Consolas', 'Monaco', monospace;
+  font-size: 0.85rem;
+  line-height: 1.6;
+  white-space: wrap;
+  word-break: break-word;
+}
+
+.move-entry {
+  display: inline;
+  cursor: pointer;
+  border-radius: 2px;
+  padding: 1px 2px;
+  transition: background 0.1s;
+}
+
+.move-entry:hover {
+  background: var(--color-bg-hover);
+}
+
+.move-entry--current {
+  background: var(--color-accent);
+  color: var(--color-bg-primary);
+  font-weight: 600;
+}
+
+.move-entry--current:hover {
+  background: var(--color-accent);
+}
+
+.move-entry--variation {
+  color: var(--color-text-secondary);
+  font-size: 0.8rem;
+}
+
+.move-entry--depth-1 {
+  padding-left: 4px;
+}
+
+.move-entry--depth-2 {
+  font-size: 0.75rem;
+}
+
+.move-entry--depth-3 {
+  font-size: 0.7rem;
+  opacity: 0.7;
+}
+
+.move-entry__number {
+  color: var(--color-text-secondary);
+  margin-right: 2px;
+}
+
+.move-entry--current .move-entry__number {
+  color: var(--color-bg-primary);
+  opacity: 0.7;
+}
+
+.move-entry__san {
+  font-weight: 500;
+}
+
+.move-entry__nags {
+  font-weight: 700;
+  color: var(--color-text-accent);
+}
+
+.move-entry--current .move-entry__nags {
+  color: var(--color-bg-primary);
+}
+
+.move-entry__comment {
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
+.move-entry__comment-text {
+  color: var(--color-text-secondary);
+  font-style: italic;
+  font-size: 0.8rem;
+}

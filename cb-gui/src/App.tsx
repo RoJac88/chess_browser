@@ -2,9 +2,27 @@ import { createSignal, Show } from 'solid-js';
 import type { OpenDatabase } from './types';
 import { FileExplorer } from './components/FileExplorer';
 import { DatabasePane } from './components/DatabasePane/DatabasePane';
+import { GameViewer } from './components/GameViewer/GameViewer';
 import './App.css';
 
+function getGameViewerParams(): { dbPath: string; gameId: number } | null {
+  const params = new URLSearchParams(window.location.search);
+  const dbPath = params.get('db');
+  const gameId = params.get('game');
+  if (dbPath && gameId) {
+    return { dbPath, gameId: parseInt(gameId, 10) };
+  }
+  return null;
+}
+
 export function App() {
+  const [gameViewerParams] = createSignal(getGameViewerParams());
+
+  if (gameViewerParams()) {
+    const params = gameViewerParams()!;
+    return <GameViewer dbPath={params.dbPath} gameId={params.gameId} />;
+  }
+
   const [openDatabase, setOpenDatabase] = createSignal<OpenDatabase | null>(null);
 
   const handleDatabaseOpen = (db: OpenDatabase) => {
