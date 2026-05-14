@@ -1,4 +1,4 @@
-import { createSignal, onMount, onCleanup } from 'solid-js';
+import { createSignal, createEffect, onMount, onCleanup } from 'solid-js';
 import { Root as TabsRoot, List as TabsList, Trigger as TabsTrigger, Content as TabsContent } from '@kobalte/core/tabs';
 import { TextField } from '@kobalte/core/text-field';
 import { BoardFilter } from './BoardFilter';
@@ -17,6 +17,7 @@ interface FilterFormState {
   minRatingDiff: string;
   maxRatingDiff: string;
   event: string;
+  site: string;
   round: string;
   dateFrom: string;
   dateTo: string;
@@ -39,10 +40,35 @@ function emptyState(): FilterFormState {
     white: '', black: '', ignoreColors: false,
     whiteMinElo: '', whiteMaxElo: '', blackMinElo: '', blackMaxElo: '',
     minRatingDiff: '', maxRatingDiff: '',
-    event: '', round: '',
+    event: '', site: '', round: '',
     dateFrom: '', dateTo: '',
     result10: false, result01: false, resultDraw: false, resultAny: false,
     minMoves: '', maxMoves: '',
+  };
+}
+
+function stateFromFilter(f: GameFilter): FilterFormState {
+  return {
+    white: f.white ?? '',
+    black: f.black ?? '',
+    ignoreColors: f.ignoreColors ?? false,
+    whiteMinElo: f.whiteMinElo?.toString() ?? '',
+    whiteMaxElo: f.whiteMaxElo?.toString() ?? '',
+    blackMinElo: f.blackMinElo?.toString() ?? '',
+    blackMaxElo: f.blackMaxElo?.toString() ?? '',
+    minRatingDiff: f.minRatingDiff?.toString() ?? '',
+    maxRatingDiff: f.maxRatingDiff?.toString() ?? '',
+    event: f.event ?? '',
+    site: f.site ?? '',
+    round: f.round ?? '',
+    dateFrom: f.dateFrom ?? '',
+    dateTo: f.dateTo ?? '',
+    result10: (f.results ?? []).includes('1-0'),
+    result01: (f.results ?? []).includes('0-1'),
+    resultDraw: (f.results ?? []).includes('1/2-1/2'),
+    resultAny: (f.results ?? []).includes('*'),
+    minMoves: f.minMoves?.toString() ?? '',
+    maxMoves: f.maxMoves?.toString() ?? '',
   };
 }
 
@@ -64,6 +90,7 @@ function buildFilter(state: FilterFormState, boardOutput: BoardFilterOutput | nu
   const rdx = parseInt(state.maxRatingDiff);
   if (!isNaN(rdx)) filter.maxRatingDiff = rdx;
   if (state.event) filter.event = state.event;
+  if (state.site) filter.site = state.site;
   if (state.round) filter.round = state.round;
   if (state.dateFrom) filter.dateFrom = state.dateFrom;
   if (state.dateTo) filter.dateTo = state.dateTo;
@@ -93,9 +120,17 @@ function filterNum(v: string) {
 }
 
 export function FilterDialog(props: FilterDialogProps) {
-  const [state, setState] = createSignal<FilterFormState>(emptyState());
+  const [state, setState] = createSignal<FilterFormState>(
+    props.initialFilter ? stateFromFilter(props.initialFilter) : emptyState()
+  );
   const [activeTab, setActiveTab] = createSignal('metadata');
   const [boardOutput, setBoardOutput] = createSignal<BoardFilterOutput | null>(null);
+
+  createEffect(() => {
+    if (props.initialFilter) {
+      setState(stateFromFilter(props.initialFilter));
+    }
+  });
 
   const patch = (partial: Partial<FilterFormState>) => {
     setState((prev) => ({ ...prev, ...partial }));
@@ -203,6 +238,12 @@ export function FilterDialog(props: FilterDialogProps) {
                   <div class="filter-dialog__field">
                     <label class="filter-dialog__label">Event</label>
                     <TextField class="filter-dialog__text-field" value={s().event} onChange={(v) => patch({ event: v })}>
+                      <TextField.Input class="filter-dialog__input" placeholder="Any" />
+                    </TextField>
+                  </div>
+                  <div class="filter-dialog__field">
+                    <label class="filter-dialog__label">Site</label>
+                    <TextField class="filter-dialog__text-field" value={s().site} onChange={(v) => patch({ site: v })}>
                       <TextField.Input class="filter-dialog__input" placeholder="Any" />
                     </TextField>
                   </div>

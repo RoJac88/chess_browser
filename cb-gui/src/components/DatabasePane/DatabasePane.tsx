@@ -1,7 +1,7 @@
-import { createSignal, createMemo, Show, onMount } from 'solid-js';
+import { createSignal, createMemo, createEffect, Show, onMount } from 'solid-js';
 import type { GameRecord, GameFilter, SortState, OpenDatabase } from '../../types';
 import { DEFAULT_COLUMNS } from '../../types';
-import { listGames } from '../../commands';
+import { listGames, filterGames } from '../../commands';
 import { GamesToolbar } from './GamesToolbar';
 import { GamesTable } from './GamesTable';
 import { FilterDialog } from './FilterDialog';
@@ -14,8 +14,12 @@ interface DatabasePaneProps {
   onClose: () => void;
 }
 
-function applyFilter(games: GameRecord[], _filter: GameFilter): GameRecord[] {
-  return games;
+function hasFilter(f: GameFilter): boolean {
+  return Object.entries(f).some(([k, v]) => {
+    if (k === 'ignoreColors') return v === true;
+    if (Array.isArray(v)) return v.length > 0;
+    return v != null && v !== '' && !(typeof v === 'number' && isNaN(v));
+  });
 }
 
 function applySort(games: GameRecord[], sort: SortState): GameRecord[] {
@@ -35,16 +39,37 @@ function applySort(games: GameRecord[], sort: SortState): GameRecord[] {
 
 export function DatabasePane(props: DatabasePaneProps) {
   const [allGames, setAllGames] = createSignal<GameRecord[]>([]);
+  const [filteredGames, setFilteredGames] = createSignal<GameRecord[]>([]);
+  const [filterLoading, setFilterLoading] = createSignal(false);
   const [activeFilter, setActiveFilter] = createSignal<GameFilter>({});
 
   onMount(async () => {
     try {
       const games = await listGames(props.database.path);
       setAllGames(games);
+      setFilteredGames(games);
     } catch (err) {
       console.error('Failed to load games:', err);
     }
   });
+
+  createEffect(() => {
+    const filter = activeFilter();
+    if (!hasFilter(filter)) {
+      setFilteredGames(allGames());
+      setFilterLoading(false);
+      return;
+    }
+    setFilterLoading(true);
+    filterGames(props.database.path, filter)
+      .then(setFilteredGames)
+      .catch((err) => {
+        console.error('Filter failed:', err);
+        setFilteredGames(allGames());
+      })
+      .finally(() => setFilterLoading(false));
+  });
+
   const [sortState, setSortState] = createSignal<SortState>({ column: 'date', direction: 'desc' });
   const [selection, setSelection] = createSignal<Set<number>>(new Set());
   const [lastClickedIndex, setLastClickedIndex] = createSignal<number | null>(null);
@@ -52,17 +77,12 @@ export function DatabasePane(props: DatabasePaneProps) {
   const [editOpen, setEditOpen] = createSignal(false);
 
   const derived = createMemo(() => {
-    const filtered = applyFilter(allGames(), activeFilter());
-    const sorted = applySort(filtered, sortState());
+    const sorted = applySort(filteredGames(), sortState());
     return {
-      filtered,
+      filtered: filteredGames(),
       sorted,
       displayIds: sorted.map((g) => g.id),
-      filterActive: Object.entries(activeFilter()).some(([k, v]) => {
-        if (k === 'ignoreColors') return v === true;
-        if (Array.isArray(v)) return v.length > 0;
-        return v != null && v !== '';
-      }),
+      filterActive: hasFilter(activeFilter()),
     };
   });
 
@@ -212,11 +232,12 @@ export function DatabasePane(props: DatabasePaneProps) {
       />
       <Show when={filterOpen()}>
         <FilterDialog
+          initialFilter={activeFilter()}
           onClose={() => setFilterOpen(false)}
           onApply={(filter) => setActiveFilter(filter)}
         />
       </Show>
-      <div class="database-pane__table-area">
+      <div class="database-pane__table-area" data-filtering={filterLoading() || undefined}>
         <GamesTable
           allGames={allGames()}
           displayIds={sortedFilteredIds()}

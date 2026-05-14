@@ -14,6 +14,158 @@ pub(crate) struct MetadataDb {
     conn: Connection,
 }
 
+fn row_to_listed_game(row: &rusqlite::Row) -> rusqlite::Result<ListedGame> {
+    let id = GameId(row.get::<_, i64>(0)? as u32);
+    let date_year: Option<i64> = row.get(7)?;
+    let date_month: Option<i64> = row.get(8)?;
+    let date_day: Option<i64> = row.get(9)?;
+    let date = Some(GameDate {
+        year: date_year.map(|v| v as u16),
+        month: date_month.map(|v| v as u8),
+        day: date_day.map(|v| v as u8),
+    });
+    let result_int: Option<i64> = row.get(11)?;
+    let result = result_int.and_then(|v| match v {
+        1 => Some(GameResult::WhiteWins),
+        2 => Some(GameResult::BlackWins),
+        3 => Some(GameResult::Draw),
+        _ => Some(GameResult::Unknown),
+    });
+
+    Ok(ListedGame {
+        id,
+        white: row.get(1)?,
+        black: row.get(2)?,
+        white_elo: row.get::<_, Option<i64>>(3)?.map(|v| v as u16),
+        black_elo: row.get::<_, Option<i64>>(4)?.map(|v| v as u16),
+        event: row.get(5)?,
+        site: row.get(6)?,
+        date,
+        round: row.get(10)?,
+        result,
+        moves: row.get::<_, i64>(12)? as u16,
+    })
+}
+
+fn push_like(sql: &mut String, params: &mut Vec<Box<dyn rusqlite::types::ToSql>>, column: &str, value: &str) {
+    sql.push_str(&format!(" AND {} LIKE '%' || ? || '%'", column));
+    params.push(Box::new(value.to_string()));
+}
+
+fn push_eq(sql: &mut String, params: &mut Vec<Box<dyn rusqlite::types::ToSql>>, column: &str, value: &str) {
+    sql.push_str(&format!(" AND {} = ?", column));
+    params.push(Box::new(value.to_string()));
+}
+
+fn build_where_clause(query: &MetadataQuery) -> (String, Vec<Box<dyn rusqlite::types::ToSql>>) {
+    let mut sql = String::from("WHERE 1=1");
+    let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+
+    if let Some(ref player) = query.player {
+        match player.color {
+            Some(Color::White) => push_eq(&mut sql, &mut param_values, "white", &player.name),
+            Some(Color::Black) => push_eq(&mut sql, &mut param_values, "black", &player.name),
+            None => {
+                sql.push_str(" AND (white = ? OR black = ?)");
+                param_values.push(Box::new(player.name.clone()));
+                param_values.push(Box::new(player.name.clone()));
+            }
+        }
+    }
+
+    if let Some(ref white) = query.white {
+        if query.ignore_colors {
+            sql.push_str(" AND (white LIKE '%' || ? || '%' OR black LIKE '%' || ? || '%')");
+            param_values.push(Box::new(white.clone()));
+            param_values.push(Box::new(white.clone()));
+        } else {
+            push_like(&mut sql, &mut param_values, "white", white);
+        }
+    }
+
+    if let Some(ref black) = query.black {
+        if query.ignore_colors {
+            sql.push_str(" AND (white LIKE '%' || ? || '%' OR black LIKE '%' || ? || '%')");
+            param_values.push(Box::new(black.clone()));
+            param_values.push(Box::new(black.clone()));
+        } else {
+            push_like(&mut sql, &mut param_values, "black", black);
+        }
+    }
+
+    if let Some(ref range) = query.white_elo {
+        if let Some(min) = range.min {
+            sql.push_str(" AND white_elo >= ?");
+            param_values.push(Box::new(min as i64));
+        }
+        if let Some(max) = range.max {
+            sql.push_str(" AND white_elo <= ?");
+            param_values.push(Box::new(max as i64));
+        }
+    }
+
+    if let Some(ref range) = query.black_elo {
+        if let Some(min) = range.min {
+            sql.push_str(" AND black_elo >= ?");
+            param_values.push(Box::new(min as i64));
+        }
+        if let Some(max) = range.max {
+            sql.push_str(" AND black_elo <= ?");
+            param_values.push(Box::new(max as i64));
+        }
+    }
+
+    if let Some(ref range) = query.rating_diff {
+        if range.min.is_some() || range.max.is_some() {
+            sql.push_str(" AND white_elo IS NOT NULL AND black_elo IS NOT NULL");
+            if let Some(min) = range.min {
+                sql.push_str(" AND ABS(white_elo - black_elo) >= ?");
+                param_values.push(Box::new(min as i64));
+            }
+            if let Some(max) = range.max {
+                sql.push_str(" AND ABS(white_elo - black_elo) <= ?");
+                param_values.push(Box::new(max as i64));
+            }
+        }
+    }
+
+    if let Some(ref event) = query.event {
+        push_like(&mut sql, &mut param_values, "event", event);
+    }
+
+    if let Some(ref site) = query.site {
+        push_like(&mut sql, &mut param_values, "site", site);
+    }
+
+    if let Some(ref range) = query.date {
+        add_date_min_constraint(&range.min, &mut sql, &mut param_values);
+        add_date_max_constraint(&range.max, &mut sql, &mut param_values);
+    }
+
+    if let Some(ref result) = query.result {
+        let encoded = encode_result(&Some(*result));
+        sql.push_str(" AND result = ?");
+        param_values.push(Box::new(encoded.unwrap()));
+    }
+
+    if let Some(ref round) = query.round {
+        push_like(&mut sql, &mut param_values, "round", round);
+    }
+
+    if let Some(ref range) = query.moves {
+        if let Some(min) = range.min {
+            sql.push_str(" AND moves >= ?");
+            param_values.push(Box::new(min as i64));
+        }
+        if let Some(max) = range.max {
+            sql.push_str(" AND moves <= ?");
+            param_values.push(Box::new(max as i64));
+        }
+    }
+
+    (sql, param_values)
+}
+
 impl MetadataDb {
     pub fn open(db_path: &Path) -> Result<Self> {
         let path = db_path.join("metadata.db");
@@ -167,6 +319,7 @@ impl MetadataDb {
         };
 
         let use_temp_table = !candidates.is_empty();
+        let (where_clause, param_values) = build_where_clause(query);
 
         let tx = self.conn.transaction()?;
 
@@ -187,91 +340,14 @@ impl MetadataDb {
             }
         }
 
-        let mut sql: String = if use_temp_table {
-            "SELECT metadata.game_id FROM metadata \
-             INNER JOIN _candidates c ON metadata.game_id = c.game_id \
-             WHERE 1=1"
-                .into()
+        let sql: String = if use_temp_table {
+            format!(
+                "SELECT metadata.game_id FROM metadata \
+                 INNER JOIN _candidates c ON metadata.game_id = c.game_id {where_clause}"
+            )
         } else {
-            "SELECT game_id FROM metadata WHERE 1=1".into()
+            format!("SELECT game_id FROM metadata {where_clause}")
         };
-        let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-
-        if let Some(ref player) = query.player {
-            match player.color {
-                Some(Color::White) => {
-                    sql.push_str(" AND white = ?");
-                    param_values.push(Box::new(player.name.clone()));
-                }
-                Some(Color::Black) => {
-                    sql.push_str(" AND black = ?");
-                    param_values.push(Box::new(player.name.clone()));
-                }
-                None => {
-                    sql.push_str(" AND (white = ? OR black = ?)");
-                    param_values.push(Box::new(player.name.clone()));
-                    param_values.push(Box::new(player.name.clone()));
-                }
-            }
-        }
-
-        if let Some(ref white) = query.white {
-            sql.push_str(" AND white = ?");
-            param_values.push(Box::new(white.clone()));
-        }
-
-        if let Some(ref black) = query.black {
-            sql.push_str(" AND black = ?");
-            param_values.push(Box::new(black.clone()));
-        }
-
-        if let Some(ref range) = query.white_elo {
-            if let Some(min) = range.min {
-                sql.push_str(" AND white_elo >= ?");
-                param_values.push(Box::new(min as i64));
-            }
-            if let Some(max) = range.max {
-                sql.push_str(" AND white_elo <= ?");
-                param_values.push(Box::new(max as i64));
-            }
-        }
-
-        if let Some(ref range) = query.black_elo {
-            if let Some(min) = range.min {
-                sql.push_str(" AND black_elo >= ?");
-                param_values.push(Box::new(min as i64));
-            }
-            if let Some(max) = range.max {
-                sql.push_str(" AND black_elo <= ?");
-                param_values.push(Box::new(max as i64));
-            }
-        }
-
-        if let Some(ref event) = query.event {
-            sql.push_str(" AND event = ?");
-            param_values.push(Box::new(event.clone()));
-        }
-
-        if let Some(ref site) = query.site {
-            sql.push_str(" AND site = ?");
-            param_values.push(Box::new(site.clone()));
-        }
-
-        if let Some(ref range) = query.date {
-            add_date_min_constraint(&range.min, &mut sql, &mut param_values);
-            add_date_max_constraint(&range.max, &mut sql, &mut param_values);
-        }
-
-        if let Some(ref result) = query.result {
-            let encoded = encode_result(&Some(*result));
-            sql.push_str(" AND result = ?");
-            param_values.push(Box::new(encoded.unwrap()));
-        }
-
-        if let Some(ref round) = query.round {
-            sql.push_str(" AND round = ?");
-            param_values.push(Box::new(round.clone()));
-        }
 
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
             param_values.iter().map(|p| p.as_ref()).collect();
@@ -289,6 +365,59 @@ impl MetadataDb {
         Ok(ids)
     }
 
+    pub fn search_listed(&mut self, query: &MetadataQuery) -> Result<Vec<ListedGame>> {
+        let (where_clause, param_values) = build_where_clause(query);
+        let sql = format!(
+            "SELECT game_id, white, black, white_elo, black_elo, \
+                    event, site, date_year, date_month, date_day, \
+                    round, result, moves \
+             FROM metadata {where_clause} ORDER BY game_id"
+        );
+
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
+            param_values.iter().map(|p| p.as_ref()).collect();
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(param_refs.as_slice(), |row| {
+            row_to_listed_game(row)
+        })?;
+
+        let mut games = Vec::new();
+        for row in rows {
+            games.push(row?);
+        }
+        Ok(games)
+    }
+
+    pub fn list_by_ids(&self, ids: &[GameId]) -> Result<Vec<ListedGame>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let placeholders: Vec<String> = (0..ids.len())
+            .map(|i| format!("?{}", i + 1))
+            .collect();
+        let sql = format!(
+            "SELECT game_id, white, black, white_elo, black_elo, \
+                    event, site, date_year, date_month, date_day, \
+                    round, result, moves \
+             FROM metadata WHERE game_id IN ({}) ORDER BY game_id",
+            placeholders.join(", ")
+        );
+
+        let mut stmt = self.conn.prepare(&sql)?;
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
+            ids.iter().map(|id| &id.0 as &dyn rusqlite::types::ToSql).collect();
+        let rows = stmt.query_map(param_refs.as_slice(), |row| {
+            row_to_listed_game(row)
+        })?;
+
+        let mut games = Vec::new();
+        for row in rows {
+            games.push(row?);
+        }
+        Ok(games)
+    }
+
     pub fn len(&self) -> Result<u32> {
         let count: i64 =
             self.conn
@@ -303,42 +432,7 @@ impl MetadataDb {
                     round, result, moves
              FROM metadata ORDER BY game_id",
         )?;
-        let rows = stmt.query_map([], |row| {
-            let id = GameId(row.get::<_, i64>(0)? as u32);
-            let date_year: Option<i64> = row.get(7)?;
-            let date_month: Option<i64> = row.get(8)?;
-            let date_day: Option<i64> = row.get(9)?;
-            let date = match (date_year, date_month, date_day) {
-                (Some(_), _, _) | (None, _, _) => {
-                    Some(GameDate {
-                        year: date_year.map(|v| v as u16),
-                        month: date_month.map(|v| v as u8),
-                        day: date_day.map(|v| v as u8),
-                    })
-                }
-            };
-            let result_int: Option<i64> = row.get(11)?;
-            let result = result_int.and_then(|v| match v {
-                1 => Some(GameResult::WhiteWins),
-                2 => Some(GameResult::BlackWins),
-                3 => Some(GameResult::Draw),
-                _ => Some(GameResult::Unknown),
-            });
-
-            Ok(ListedGame {
-                id,
-                white: row.get(1)?,
-                black: row.get(2)?,
-                white_elo: row.get::<_, Option<i64>>(3)?.map(|v| v as u16),
-                black_elo: row.get::<_, Option<i64>>(4)?.map(|v| v as u16),
-                event: row.get(5)?,
-                site: row.get(6)?,
-                date,
-                round: row.get(10)?,
-                result,
-                moves: row.get::<_, i64>(12)? as u16,
-            })
-        })?;
+        let rows = stmt.query_map([], |row| row_to_listed_game(row))?;
         let mut games = Vec::new();
         for row in rows {
             games.push(row?);

@@ -47,6 +47,7 @@ export interface GameFilter {
   minRatingDiff?: number;
   maxRatingDiff?: number;
   event?: string;
+  site?: string;
   round?: string;
   results?: string[];
   dateFrom?: string;

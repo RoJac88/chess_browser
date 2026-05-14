@@ -4,7 +4,10 @@ use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
 
-use chess_browser_core::{BoardState, Database, GameDate, GameId, GameResult, ListedGame};
+use chess_browser_core::{
+    BoardFilter, BoardState, Color, Database, GameDate, GameId, GameResult, ListedGame,
+    MaskConstraint, MetadataQuery, PieceType, RangeFilter, parse_square,
+};
 
 struct AppState {
     board_states: Mutex<HashMap<String, BoardStateEntry>>,
@@ -191,6 +194,186 @@ fn list_games(path: String) -> Result<Vec<GameRecordDto>, String> {
 }
 
 // ---------------------------------------------------------------------------
+// Filter games
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FilterDto {
+    white: Option<String>,
+    black: Option<String>,
+    ignore_colors: bool,
+    white_min_elo: Option<i32>,
+    white_max_elo: Option<i32>,
+    black_min_elo: Option<i32>,
+    black_max_elo: Option<i32>,
+    min_rating_diff: Option<i32>,
+    max_rating_diff: Option<i32>,
+    event: Option<String>,
+    site: Option<String>,
+    round: Option<String>,
+    results: Option<Vec<String>>,
+    date_from: Option<String>,
+    date_to: Option<String>,
+    min_moves: Option<i32>,
+    max_moves: Option<i32>,
+    board_mode: Option<String>,
+    board_fen: Option<String>,
+    board_pieces: Option<Vec<BoardPieceDto>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BoardPieceDto {
+    piece: String,
+    color: String,
+    square: String,
+}
+
+fn parse_result(s: &str) -> GameResult {
+    match s.trim() {
+        "1-0" => GameResult::WhiteWins,
+        "0-1" => GameResult::BlackWins,
+        "1/2-1/2" => GameResult::Draw,
+        _ => GameResult::Unknown,
+    }
+}
+
+fn parse_date(s: &str) -> Option<GameDate> {
+    let parts: Vec<&str> = s.splitn(3, '-').collect();
+    let year = parts.first().and_then(|p| p.parse::<u16>().ok());
+    let month = parts.get(1).and_then(|p| p.parse::<u8>().ok());
+    let day = parts.get(2).and_then(|p| p.parse::<u8>().ok());
+    if year.is_some() || month.is_some() || day.is_some() {
+        Some(GameDate { year, month, day })
+    } else {
+        None
+    }
+}
+
+fn filter_to_metadata_query(f: &FilterDto) -> MetadataQuery {
+    let mut q = MetadataQuery::default();
+
+    if let Some(ref w) = f.white {
+        if !w.is_empty() {
+            q.white = Some(w.clone());
+        }
+    }
+    if let Some(ref b) = f.black {
+        if !b.is_empty() {
+            q.black = Some(b.clone());
+        }
+    }
+    q.ignore_colors = f.ignore_colors;
+
+    q.white_elo = match (f.white_min_elo, f.white_max_elo) {
+        (None, None) => None,
+        (min, max) => Some(RangeFilter {
+            min: min.map(|v| v as u16),
+            max: max.map(|v| v as u16),
+        }),
+    };
+
+    q.black_elo = match (f.black_min_elo, f.black_max_elo) {
+        (None, None) => None,
+        (min, max) => Some(RangeFilter {
+            min: min.map(|v| v as u16),
+            max: max.map(|v| v as u16),
+        }),
+    };
+
+    q.rating_diff = match (f.min_rating_diff, f.max_rating_diff) {
+        (None, None) => None,
+        (min, max) => Some(RangeFilter { min, max }),
+    };
+
+    if let Some(ref e) = f.event {
+        if !e.is_empty() {
+            q.event = Some(e.clone());
+        }
+    }
+    if let Some(ref s) = f.site {
+        if !s.is_empty() {
+            q.site = Some(s.clone());
+        }
+    }
+    if let Some(ref r) = f.round {
+        if !r.is_empty() {
+            q.round = Some(r.clone());
+        }
+    }
+
+    q.moves = match (f.min_moves, f.max_moves) {
+        (None, None) => None,
+        (min, max) => Some(RangeFilter {
+            min: min.map(|v| v as u32),
+            max: max.map(|v| v as u32),
+        }),
+    };
+
+    if let Some(ref results) = f.results {
+        if results.len() == 1 {
+            q.result = Some(parse_result(&results[0]));
+        }
+    }
+
+    if let Some(ref from) = f.date_from {
+        q.date = Some(RangeFilter {
+            min: parse_date(from),
+            max: f.date_to.as_ref().and_then(|t| parse_date(t)),
+        });
+    } else if let Some(ref to) = f.date_to {
+        q.date = Some(RangeFilter {
+            min: None,
+            max: parse_date(to),
+        });
+    }
+
+    q
+}
+
+fn filter_to_board_filter(f: &FilterDto) -> Option<BoardFilter> {
+    match f.board_mode.as_deref() {
+        Some("exact") => f.board_fen.as_ref().filter(|fen| !fen.is_empty()).map(|fen| BoardFilter::Exact(fen.clone())),
+        Some("mask") => f.board_pieces.as_ref().map(|pieces| {
+            BoardFilter::Mask(
+                pieces
+                    .iter()
+                    .filter_map(|p| {
+                        let color = match p.color.to_lowercase().as_str() {
+                            "white" => Color::White,
+                            "black" => Color::Black,
+                            _ => return None,
+                        };
+                        let piece = match p.piece.to_lowercase().as_str() {
+                            "king" => PieceType::King,
+                            "queen" => PieceType::Queen,
+                            "rook" => PieceType::Rook,
+                            "bishop" => PieceType::Bishop,
+                            "knight" => PieceType::Knight,
+                            "pawn" | "" => PieceType::Pawn,
+                            _ => return None,
+                        };
+                        let square = parse_square(&p.square)?;
+                        Some(MaskConstraint { piece, color, square })
+                    })
+                    .collect(),
+            )
+        }),
+        _ => None,
+    }
+}
+
+#[tauri::command]
+fn filter_games(path: String, filter: FilterDto) -> Result<Vec<GameRecordDto>, String> {
+    let mut db = Database::open(Path::new(&path).to_path_buf()).map_err(|e| e.to_string())?;
+    let query = filter_to_metadata_query(&filter);
+    let board = filter_to_board_filter(&filter);
+    let games = db.filter_games(&query, board.as_ref()).map_err(|e| e.to_string())?;
+    Ok(games.into_iter().map(to_dto).collect())
+}
+
+// ---------------------------------------------------------------------------
 // Game viewer
 // ---------------------------------------------------------------------------
 
@@ -270,6 +453,7 @@ pub fn run() {
             get_default_directory,
             open_database,
             list_games,
+            filter_games,
             load_game,
             validate_move,
             set_board_state,

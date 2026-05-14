@@ -272,6 +272,83 @@ impl Database {
         self.metadata_db.list_all()
     }
 
+    pub fn filter_games(
+        &mut self,
+        metadata: &MetadataQuery,
+        board: Option<&BoardFilter>,
+    ) -> Result<Vec<ListedGame>> {
+        match board {
+            None => self.filter_metadata_only(metadata),
+            Some(BoardFilter::Exact(fen)) => self.filter_by_position(fen, metadata),
+            Some(BoardFilter::Mask(constraints)) => self.filter_by_mask(constraints, metadata),
+        }
+    }
+
+    fn has_metadata_filter(q: &MetadataQuery) -> bool {
+        q.player.is_some()
+            || q.white.is_some()
+            || q.black.is_some()
+            || q.white_elo.is_some()
+            || q.black_elo.is_some()
+            || q.rating_diff.is_some()
+            || q.event.is_some()
+            || q.site.is_some()
+            || q.date.is_some()
+            || q.result.is_some()
+            || q.round.is_some()
+            || q.moves.is_some()
+    }
+
+    fn filter_metadata_only(&mut self, metadata: &MetadataQuery) -> Result<Vec<ListedGame>> {
+        if Self::has_metadata_filter(metadata) {
+            self.metadata_db.search_listed(metadata)
+        } else {
+            self.metadata_db.list_all()
+        }
+    }
+
+    fn filter_by_position(
+        &mut self,
+        fen: &str,
+        metadata: &MetadataQuery,
+    ) -> Result<Vec<ListedGame>> {
+        let matches = self.search_by_position(fen)?;
+        self.matches_to_listed(matches, metadata)
+    }
+
+    fn filter_by_mask(
+        &mut self,
+        constraints: &[MaskConstraint],
+        metadata: &MetadataQuery,
+    ) -> Result<Vec<ListedGame>> {
+        let matches = self.search_by_mask(constraints)?;
+        self.matches_to_listed(matches, metadata)
+    }
+
+    fn matches_to_listed(
+        &mut self,
+        matches: Vec<PositionMatch>,
+        metadata: &MetadataQuery,
+    ) -> Result<Vec<ListedGame>> {
+        let mut seen = HashSet::new();
+        let matched_ids: Vec<GameId> = matches
+            .into_iter()
+            .map(|pm| pm.game_id)
+            .filter(|id| seen.insert(*id))
+            .collect();
+
+        if matched_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        if Self::has_metadata_filter(metadata) {
+            let ids = self.metadata_db.search(metadata, Some(&matched_ids))?;
+            self.metadata_db.list_by_ids(&ids)
+        } else {
+            self.metadata_db.list_by_ids(&matched_ids)
+        }
+    }
+
     pub fn close(self) -> Result<()> {
         Ok(())
     }

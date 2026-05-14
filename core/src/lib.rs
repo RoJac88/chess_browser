@@ -19,5 +19,5 @@ pub use game_view::{GameViewData, GameTagsDto, GameTreeNode, load_game_view};
 pub use types::{
     Color, GameDate, GameId, GameInfo, GameResult, GameTags, IngestReport, ListedGame,
     MaskConstraint, MetadataQuery, PieceType, PlayerFilter, PositionMatch, RangeFilter, Square,
-    piece_square_key, parse_square, square_name,
+    BoardFilter, piece_square_key, parse_square, square_name,
 };

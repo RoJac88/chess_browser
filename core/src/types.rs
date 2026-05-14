@@ -113,16 +113,25 @@ pub struct PlayerFilter {
 
 #[derive(Debug, Clone, Default)]
 pub struct MetadataQuery {
-    pub player:    Option<PlayerFilter>,
-    pub white:     Option<String>,
-    pub black:     Option<String>,
-    pub white_elo: Option<RangeFilter<u16>>,
-    pub black_elo: Option<RangeFilter<u16>>,
-    pub event:     Option<String>,
-    pub site:      Option<String>,
-    pub date:      Option<RangeFilter<GameDate>>,
-    pub result:    Option<GameResult>,
-    pub round:     Option<String>,
+    pub player:        Option<PlayerFilter>,
+    pub white:         Option<String>,
+    pub black:         Option<String>,
+    pub ignore_colors: bool,
+    pub white_elo:     Option<RangeFilter<u16>>,
+    pub black_elo:     Option<RangeFilter<u16>>,
+    pub rating_diff:   Option<RangeFilter<i32>>,
+    pub event:         Option<String>,
+    pub site:          Option<String>,
+    pub date:          Option<RangeFilter<GameDate>>,
+    pub result:        Option<GameResult>,
+    pub round:         Option<String>,
+    pub moves:         Option<RangeFilter<u32>>,
+}
+
+#[derive(Debug, Clone)]
+pub enum BoardFilter {
+    Exact(String),
+    Mask(Vec<MaskConstraint>),
 }
 
 #[derive(Debug, Clone, Default)]

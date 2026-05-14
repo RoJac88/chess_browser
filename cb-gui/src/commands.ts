@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { FsEntry, GameRecord, GameViewData, MoveResultDto } from './types';
+import type { FsEntry, GameRecord, GameFilter, GameViewData, MoveResultDto } from './types';
 
 export function listDirectory(path: string): Promise<FsEntry[]> {
   return invoke<FsEntry[]>('list_directory', { path });
@@ -15,6 +15,10 @@ export function openDatabase(path: string): Promise<void> {
 
 export function listGames(path: string): Promise<GameRecord[]> {
   return invoke<GameRecord[]>('list_games', { path });
+}
+
+export function filterGames(path: string, filter: GameFilter): Promise<GameRecord[]> {
+  return invoke<GameRecord[]>('filter_games', { path, filter });
 }
 
 export function loadGame(dbPath: string, gameId: number): Promise<GameViewData> {

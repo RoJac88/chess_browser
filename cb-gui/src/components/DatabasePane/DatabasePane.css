@@ -11,3 +11,8 @@
   position: relative;
   display: flex;
 }
+
+.database-pane__table-area[data-filtering] {
+  opacity: 0.5;
+  pointer-events: none;
+}
