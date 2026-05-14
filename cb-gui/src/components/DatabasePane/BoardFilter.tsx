@@ -19,6 +19,7 @@ export interface BoardFilterOutput {
 interface BoardFilterProps {
   activeTab: string;
   onChange: (output: BoardFilterOutput | null) => void;
+  initialBoard?: BoardFilterOutput | null;
 }
 
 function fenCastling(fen: string): { oo: boolean; ooo: boolean; ep: boolean; epSquare: string } {
@@ -184,6 +185,26 @@ export function BoardFilter(props: BoardFilterProps) {
     setSelectedPalette(prev => prev === piece ? null : piece);
   }
 
+  function restoreFromOutput(output: BoardFilterOutput) {
+    if (!api) return;
+    if (output.mode === 'exact' && output.fen) {
+      api.set({ fen: output.fen });
+      const c = fenCastling(output.fen);
+      setOo(c.oo);
+      setOoo(c.ooo);
+      setEp(c.ep);
+      setEpSquare(c.epSquare);
+      setMode('exact');
+    } else if (output.mode === 'mask' && output.pieces && output.pieces.length > 0) {
+      const piecesMap = new Map<Key, any>();
+      for (const p of output.pieces) {
+        piecesMap.set(p.square as Key, { color: p.color, role: p.piece });
+      }
+      api.setPieces(piecesMap);
+      setMode('mask');
+    }
+  }
+
   onMount(() => {
     api = Chessground(boardEl, {
       fen: EMPTY_FEN,
@@ -206,6 +227,11 @@ export function BoardFilter(props: BoardFilterProps) {
 
     refreshBoardWindows();
     const interval = setInterval(refreshBoardWindows, 3000);
+
+    if (props.initialBoard) {
+      restoreFromOutput(props.initialBoard);
+    }
+
     emitChange();
 
     onCleanup(() => {

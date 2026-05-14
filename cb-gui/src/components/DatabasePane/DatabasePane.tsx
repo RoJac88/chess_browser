@@ -172,6 +172,10 @@ export function DatabasePane(props: DatabasePaneProps) {
     setEditOpen((prev) => !prev);
   };
 
+  const handleClearFilter = () => {
+    setActiveFilter({});
+  };
+
   const handleDelete = () => {
     // noop — real deletion in next phase
   };
@@ -226,6 +230,7 @@ export function DatabasePane(props: DatabasePaneProps) {
         selectionCount={selection().size}
         onToggleFilter={handleToggleFilter}
         onToggleEdit={handleToggleEdit}
+        onClearFilter={handleClearFilter}
         onDelete={handleDelete}
         onCreateGame={handleCreate}
         dbName={props.database.name}

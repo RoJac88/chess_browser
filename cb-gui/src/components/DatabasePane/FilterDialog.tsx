@@ -115,6 +115,17 @@ function buildFilter(state: FilterFormState, boardOutput: BoardFilterOutput | nu
   return filter;
 }
 
+function getInitialBoardOutput(f?: GameFilter): BoardFilterOutput | null {
+  if (!f) return null;
+  if (f.boardMode === 'exact' && f.boardFen) {
+    return { mode: 'exact', fen: f.boardFen };
+  }
+  if (f.boardMode === 'mask' && f.boardPieces && f.boardPieces.length > 0) {
+    return { mode: 'mask', pieces: f.boardPieces };
+  }
+  return null;
+}
+
 function filterNum(v: string) {
   return v.replace(/[^0-9]/g, '');
 }
@@ -124,13 +135,18 @@ export function FilterDialog(props: FilterDialogProps) {
     props.initialFilter ? stateFromFilter(props.initialFilter) : emptyState()
   );
   const [activeTab, setActiveTab] = createSignal('metadata');
-  const [boardOutput, setBoardOutput] = createSignal<BoardFilterOutput | null>(null);
+  const [boardOutput, setBoardOutput] = createSignal<BoardFilterOutput | null>(
+    getInitialBoardOutput(props.initialFilter)
+  );
 
   createEffect(() => {
     if (props.initialFilter) {
       setState(stateFromFilter(props.initialFilter));
+      setBoardOutput(getInitialBoardOutput(props.initialFilter));
     }
   });
+
+  const initialBoardOutput = () => getInitialBoardOutput(props.initialFilter);
 
   const patch = (partial: Partial<FilterFormState>) => {
     setState((prev) => ({ ...prev, ...partial }));
@@ -352,6 +368,7 @@ export function FilterDialog(props: FilterDialogProps) {
           <TabsContent value="board" class="filter-dialog__tab-content">
             <BoardFilter
               activeTab={activeTab()}
+              initialBoard={initialBoardOutput()}
               onChange={setBoardOutput}
             />
           </TabsContent>

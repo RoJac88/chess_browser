@@ -9,6 +9,7 @@ interface GamesToolbarProps {
   selectionCount: number;
   onToggleFilter: () => void;
   onToggleEdit: () => void;
+  onClearFilter: () => void;
   onDelete: () => void;
   onCreateGame: () => void;
   dbName: string;
@@ -40,6 +41,14 @@ export function GamesToolbar(props: GamesToolbarProps) {
         >
           Filter{props.filterActive ? ' ●' : ''}
         </Button>
+        <Show when={props.filterActive}>
+          <Button
+            class="games-toolbar__button"
+            onClick={props.onClearFilter}
+          >
+            Clear Filters
+          </Button>
+        </Show>
         <Button
           class="games-toolbar__button"
           disabled={props.selectionCount === 0}
