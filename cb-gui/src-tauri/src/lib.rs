@@ -189,6 +189,7 @@ struct MoveResultDto {
     turn_color: String,
     is_check: bool,
     legal_moves: HashMap<String, Vec<String>>,
+    san: String,
 }
 
 #[tauri::command]
@@ -209,16 +210,8 @@ fn validate_move(fen: String, uci: String) -> Result<MoveResultDto, String> {
         },
         is_check: result.is_check,
         legal_moves: result.legal_moves,
+        san: result.san,
     })
-}
-
-#[tauri::command]
-fn get_variation_positions(
-    initial_fen: String,
-    moves: Vec<String>,
-) -> Result<chess_browser_core::VariationPositions, String> {
-    chess_browser_core::compute_variation_positions(&initial_fen, &moves)
-        .map_err(|e| e.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -232,7 +225,6 @@ pub fn run() {
             list_games,
             load_game,
             validate_move,
-            get_variation_positions
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

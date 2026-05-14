@@ -5,8 +5,6 @@
   font-family: 'Menlo', 'Consolas', 'Monaco', monospace;
   font-size: 0.85rem;
   line-height: 1.6;
-  white-space: wrap;
-  word-break: break-word;
 }
 
 .move-entry {
@@ -37,14 +35,16 @@
 }
 
 .move-entry--depth-1 {
-  padding-left: 4px;
+  padding-left: 24px;
 }
 
 .move-entry--depth-2 {
+  padding-left: 48px;
   font-size: 0.75rem;
 }
 
 .move-entry--depth-3 {
+  padding-left: 72px;
   font-size: 0.7rem;
   opacity: 0.7;
 }
@@ -60,6 +60,7 @@
 }
 
 .move-entry__san {
+  white-space: nowrap;
   font-weight: 500;
 }
 

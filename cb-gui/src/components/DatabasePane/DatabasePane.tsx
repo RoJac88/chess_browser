@@ -4,7 +4,7 @@ import { DEFAULT_COLUMNS } from '../../types';
 import { listGames } from '../../commands';
 import { GamesToolbar } from './GamesToolbar';
 import { GamesTable } from './GamesTable';
-import { FilterPanel } from './FilterPanel';
+import { FilterDialog } from './FilterDialog';
 import { EditPanel } from './EditPanel';
 import { StatusBar } from './StatusBar';
 import './DatabasePane.css';
@@ -177,11 +177,6 @@ export function DatabasePane(props: DatabasePaneProps) {
     setSelection(new Set<number>(sortedFilteredIds()));
   };
 
-  const handleFilterChange = (filter: GameFilter) => {
-    setActiveFilter(filter);
-    setLastClickedIndex(null);
-  };
-
   const handleToggleFilter = () => {
     setFilterOpen((prev) => !prev);
   };
@@ -253,11 +248,8 @@ export function DatabasePane(props: DatabasePaneProps) {
         dbName={props.database.name}
       />
       <Show when={filterOpen()}>
-        <FilterPanel
-          onChange={handleFilterChange}
+        <FilterDialog
           onClose={() => setFilterOpen(false)}
-          resultCount={derived().filtered.length}
-          totalCount={allGames().length}
         />
       </Show>
       <div class="database-pane__table-area">

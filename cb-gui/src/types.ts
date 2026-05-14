@@ -53,28 +53,23 @@ export interface OpenDatabase {
   name: string;
 }
 
-export interface AnnotatedGame {
-  initial_comment: string | null;
-  moves: AnnotatedMove[];
-}
-
-export interface AnnotatedMove {
+export interface GameTreeNode {
+  fen: string;
+  turn_color: 'white' | 'black';
+  is_check: boolean;
+  legal_moves: Record<string, string[]>;
   san: string;
   uci: string;
   nags: number[];
   comment: string | null;
-  variations: AnnotatedMove[][];
+  children: GameTreeNode[];
 }
 
 export interface GameViewData {
   game_id: number;
   initial_fen: string;
-  fens: string[];
-  turn_colors: ('white' | 'black')[];
-  is_check: boolean[];
-  legal_moves: Record<string, string[]>[];
-  sans: string[];
-  annotations: AnnotatedGame | null;
+  initial_comment: string | null;
+  tree: GameTreeNode;
   tags: GameTagsView;
 }
 
@@ -91,16 +86,11 @@ export interface MoveResultDto {
   turn_color: 'white' | 'black';
   is_check: boolean;
   legal_moves: Record<string, string[]>;
-}
-
-export interface VariationPositions {
-  fens: string[];
-  turn_colors: ('white' | 'black')[];
-  is_check: boolean[];
-  legal_moves: Record<string, string[]>[];
+  san: string;
 }
 
 export interface MoveEntry {
+  path: number[];
   ply: number;
   san: string;
   uci: string;
@@ -108,8 +98,6 @@ export interface MoveEntry {
   comment: string | null;
   is_variation: boolean;
   variation_depth: number;
-  variation_index: number;
-  variation_path: number[];
   move_number: number;
   is_white: boolean;
 }

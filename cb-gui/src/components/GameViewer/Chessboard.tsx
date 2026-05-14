@@ -15,6 +15,7 @@ interface ChessboardProps {
   lastMove: [string, string] | null;
   legalMoves: Record<string, string[]>;
   onUserMove: (from: string, to: string) => void;
+  boardResizeKey?: number;
 }
 
 function toDests(legalMoves: Record<string, string[]>): Dests {
@@ -28,6 +29,8 @@ function toDests(legalMoves: Record<string, string[]>): Dests {
 export function Chessboard(props: ChessboardProps) {
   let boardEl!: HTMLDivElement;
   let api: CgApi | null = null;
+  let lastFen = '';
+  let prevResizeKey: number | undefined;
 
   const afterCallback = (orig: Key, dest: Key) => {
     props.onUserMove(orig, dest);
@@ -63,13 +66,13 @@ export function Chessboard(props: ChessboardProps) {
         showGhost: true,
       },
     });
-  });
 
-  onCleanup(() => {
-    if (api) {
-      api.destroy();
-      api = null;
-    }
+    onCleanup(() => {
+      if (api) {
+        api.destroy();
+        api = null;
+      }
+    });
   });
 
   createEffect(() => {
@@ -78,8 +81,17 @@ export function Chessboard(props: ChessboardProps) {
     const isCheck = props.isCheck;
     const lastMove = props.lastMove;
     const legalMoves = props.legalMoves;
+    const resizeKey = props.boardResizeKey;
 
     if (api) {
+      if (resizeKey !== prevResizeKey) {
+        prevResizeKey = resizeKey;
+        api.redrawAll();
+        lastFen = fen;
+        return;
+      }
+
+      if (fen === lastFen) return;
       api.set({
         fen,
         turnColor,
@@ -94,6 +106,7 @@ export function Chessboard(props: ChessboardProps) {
           },
         },
       });
+      lastFen = fen;
     }
   });
 

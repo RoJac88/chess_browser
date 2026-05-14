@@ -2,20 +2,30 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
+use crate::annotation::AnnotatedMove;
 use crate::board::BoardState;
-use crate::annotation::AnnotatedGame;
 use crate::types::{Color, GameId, GameTags};
+use crate::Result;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GameTreeNode {
+    pub fen: String,
+    pub turn_color: Color,
+    pub is_check: bool,
+    pub legal_moves: HashMap<String, Vec<String>>,
+    pub san: String,
+    pub uci: String,
+    pub nags: Vec<u8>,
+    pub comment: Option<String>,
+    pub children: Vec<GameTreeNode>,
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct GameViewData {
     pub game_id: u32,
     pub initial_fen: String,
-    pub fens: Vec<String>,
-    pub turn_colors: Vec<Color>,
-    pub is_check: Vec<bool>,
-    pub legal_moves: Vec<HashMap<String, Vec<String>>>,
-    pub sans: Vec<String>,
-    pub annotations: Option<AnnotatedGame>,
+    pub initial_comment: Option<String>,
+    pub tree: GameTreeNode,
     pub tags: GameTagsDto,
 }
 
@@ -26,14 +36,6 @@ pub struct GameTagsDto {
     pub event: String,
     pub date: String,
     pub result: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct VariationPositions {
-    pub fens: Vec<String>,
-    pub turn_colors: Vec<Color>,
-    pub is_check: Vec<bool>,
-    pub legal_moves: Vec<HashMap<String, Vec<String>>>,
 }
 
 impl GameTagsDto {
@@ -61,77 +63,194 @@ impl GameTagsDto {
 pub fn load_game_view(
     db: &crate::Database,
     id: GameId,
-) -> crate::Result<GameViewData> {
+) -> Result<GameViewData> {
     let game_info = db.get_game(id)?
         .ok_or_else(|| crate::ChessBrowserError::Other(format!("Game {} not found", id.0)))?;
 
     let annotations = db.get_game_annotations(id)?;
-
     let initial_fen = game_info.initial_fen.clone();
-    let mut board = BoardState::new(Some(&initial_fen))?;
 
-    let mut fens = Vec::with_capacity(game_info.moves.len() + 1);
-    let mut turn_colors = Vec::with_capacity(game_info.moves.len() + 1);
-    let mut is_check = Vec::with_capacity(game_info.moves.len() + 1);
-    let mut legal_moves = Vec::with_capacity(game_info.moves.len() + 1);
-    let mut sans = Vec::with_capacity(game_info.moves.len());
+    let initial_comment = annotations.as_ref()
+        .and_then(|a| a.initial_comment.clone());
 
-    fens.push(board.fen());
-    turn_colors.push(board.turn_color());
-    is_check.push(board.is_check());
-    legal_moves.push(board.legal_moves_map());
-
-    for uci in &game_info.moves {
-        let san = board.san_for_uci(uci)?;
-        sans.push(san);
-        board.apply_uci(uci)?;
-        fens.push(board.fen());
-        turn_colors.push(board.turn_color());
-        is_check.push(board.is_check());
-        legal_moves.push(board.legal_moves_map());
-    }
+    let tree = if let Some(ann) = &annotations {
+        build_tree_from_annotations(&initial_fen, &game_info.moves, &ann.moves)?
+    } else {
+        build_linear_tree(&initial_fen, &game_info.moves)?
+    };
 
     Ok(GameViewData {
         game_id: id.0,
         initial_fen,
-        fens,
-        turn_colors,
-        is_check,
-        legal_moves,
-        sans,
-        annotations,
+        initial_comment,
+        tree,
         tags: GameTagsDto::from_tags(&game_info.tags),
     })
 }
 
-pub fn compute_variation_positions(
+fn build_tree_from_annotations(
     initial_fen: &str,
-    moves: &[String],
-) -> crate::Result<VariationPositions> {
+    mainline_ucis: &[String],
+    annotations: &[AnnotatedMove],
+) -> Result<GameTreeNode> {
     let mut board = BoardState::new(Some(initial_fen))?;
 
-    let mut fens = Vec::with_capacity(moves.len() + 1);
-    let mut turn_colors = Vec::with_capacity(moves.len() + 1);
-    let mut is_check = Vec::with_capacity(moves.len() + 1);
-    let mut legal_moves = Vec::with_capacity(moves.len() + 1);
+    let root = GameTreeNode {
+        fen: board.fen(),
+        turn_color: board.turn_color(),
+        is_check: board.is_check(),
+        legal_moves: board.legal_moves_map(),
+        san: String::new(),
+        uci: String::new(),
+        nags: Vec::new(),
+        comment: None,
+        children: build_mainline_children(&mut board, mainline_ucis, 0, annotations, 0)?,
+    };
 
-    fens.push(board.fen());
-    turn_colors.push(board.turn_color());
-    is_check.push(board.is_check());
-    legal_moves.push(board.legal_moves_map());
+    Ok(root)
+}
 
-    for uci in moves {
-        board.apply_uci(uci)?;
-        fens.push(board.fen());
-        turn_colors.push(board.turn_color());
-        is_check.push(board.is_check());
-        legal_moves.push(board.legal_moves_map());
+fn build_linear_tree(
+    initial_fen: &str,
+    ucis: &[String],
+) -> Result<GameTreeNode> {
+    let mut board = BoardState::new(Some(initial_fen))?;
+
+    let root = GameTreeNode {
+        fen: board.fen(),
+        turn_color: board.turn_color(),
+        is_check: board.is_check(),
+        legal_moves: board.legal_moves_map(),
+        san: String::new(),
+        uci: String::new(),
+        nags: Vec::new(),
+        comment: None,
+        children: build_linear_children(&mut board, ucis, 0)?,
+    };
+
+    Ok(root)
+}
+
+fn build_mainline_children(
+    board: &mut BoardState,
+    ucis: &[String],
+    uci_idx: usize,
+    annotations: &[AnnotatedMove],
+    ann_idx: usize,
+) -> Result<Vec<GameTreeNode>> {
+    if uci_idx >= ucis.len() {
+        return Ok(Vec::new());
     }
 
-    Ok(VariationPositions {
-        fens,
-        turn_colors,
-        is_check,
-        legal_moves,
-    })
+    let uci = &ucis[uci_idx];
+    let ann = annotations.get(ann_idx);
+
+    let san = match ann {
+        Some(a) => a.san.clone(),
+        None => board.san_for_uci(uci)?,
+    };
+
+    board.apply_uci(uci)?;
+
+    let mut node = GameTreeNode {
+        fen: board.fen(),
+        turn_color: board.turn_color(),
+        is_check: board.is_check(),
+        legal_moves: board.legal_moves_map(),
+        san,
+        uci: uci.clone(),
+        nags: ann.map(|a| a.nags.clone()).unwrap_or_default(),
+        comment: ann.and_then(|a| a.comment.clone()),
+        children: Vec::new(),
+    };
+
+    node.children = build_mainline_children(board, ucis, uci_idx + 1, annotations, ann_idx + 1)?;
+
+    if let Some(ann) = ann {
+        for var_seq in &ann.variations {
+            let mut var_board = BoardState::new(Some(&node.fen))?;
+            let var_node = build_variation_chain(&mut var_board, var_seq)?;
+            node.children.push(var_node);
+        }
+    }
+
+    Ok(vec![node])
+}
+
+fn build_linear_children(
+    board: &mut BoardState,
+    ucis: &[String],
+    idx: usize,
+) -> Result<Vec<GameTreeNode>> {
+    if idx >= ucis.len() {
+        return Ok(Vec::new());
+    }
+
+    let uci = &ucis[idx];
+    let san = board.san_for_uci(uci)?;
+    board.apply_uci(uci)?;
+
+    let node = GameTreeNode {
+        fen: board.fen(),
+        turn_color: board.turn_color(),
+        is_check: board.is_check(),
+        legal_moves: board.legal_moves_map(),
+        san,
+        uci: uci.clone(),
+        nags: Vec::new(),
+        comment: None,
+        children: build_linear_children(board, ucis, idx + 1)?,
+    };
+
+    Ok(vec![node])
+}
+
+fn build_variation_chain(
+    board: &mut BoardState,
+    var_seq: &[AnnotatedMove],
+) -> Result<GameTreeNode> {
+    if var_seq.is_empty() {
+        return Ok(GameTreeNode {
+            fen: board.fen(),
+            turn_color: board.turn_color(),
+            is_check: board.is_check(),
+            legal_moves: board.legal_moves_map(),
+            san: String::new(),
+            uci: String::new(),
+            nags: Vec::new(),
+            comment: None,
+            children: Vec::new(),
+        });
+    }
+
+    let first = &var_seq[0];
+
+    if !first.uci.is_empty() {
+        board.apply_uci(&first.uci)?;
+    }
+
+    let mut node = GameTreeNode {
+        fen: board.fen(),
+        turn_color: board.turn_color(),
+        is_check: board.is_check(),
+        legal_moves: board.legal_moves_map(),
+        san: first.san.clone(),
+        uci: first.uci.clone(),
+        nags: first.nags.clone(),
+        comment: first.comment.clone(),
+        children: Vec::new(),
+    };
+
+    if var_seq.len() > 1 {
+        let continuation = build_variation_chain(board, &var_seq[1..])?;
+        node.children.push(continuation);
+    }
+
+    for sub_var_seq in &first.variations {
+        let mut sub_board = board.clone();
+        let sub_node = build_variation_chain(&mut sub_board, sub_var_seq)?;
+        node.children.push(sub_node);
+    }
+
+    Ok(node)
 }

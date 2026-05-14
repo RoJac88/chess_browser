@@ -5,8 +5,8 @@ import {
   Show,
   createMemo,
 } from 'solid-js';
-import type { GameViewData, AnnotatedMove, VariationPositions, MoveResultDto } from '../../types';
-import { loadGame, validateMove, getVariationPositions } from '../../commands';
+import type { GameViewData, GameTreeNode, MoveResultDto } from '../../types';
+import { loadGame, validateMove } from '../../commands';
 import { Chessboard } from './Chessboard';
 import { MoveList } from './MoveList';
 import { VariationSelector } from './VariationSelector';
@@ -18,27 +18,28 @@ interface GameViewerProps {
   gameId: number;
 }
 
-interface VariationCache {
-  positions: VariationPositions;
-  parentPly: number;
-  parentPath: number[];
-  variationIndex: number;
-}
-
 export function GameViewer(props: GameViewerProps) {
   const [gameData, setGameData] = createSignal<GameViewData | null>(null);
-  const [currentPly, setCurrentPly] = createSignal(0);
   const [currentPath, setCurrentPath] = createSignal<number[]>([]);
-  const [variationCaches, setVariationCaches] = createSignal<VariationCache[]>([]);
   const [loading, setLoading] = createSignal(true);
   const [error, setError] = createSignal<string | null>(null);
   const [showVariationSelector, setShowVariationSelector] = createSignal(false);
-  const [pendingForwardPly, setPendingForwardPly] = createSignal<number | null>(null);
+  const [pendingForwardPath, setPendingForwardPath] = createSignal<number[] | null>(null);
   const [showInsertDialog, setShowInsertDialog] = createSignal(false);
   const [pendingInsertUci, setPendingInsertUci] = createSignal<string | null>(null);
+  const [pendingInsertResult, setPendingInsertResult] = createSignal<MoveResultDto | null>(null);
   const [contextMenu, setContextMenu] = createSignal<{ x: number; y: number; ply: number } | null>(null);
   const [movesWidth, setMovesWidth] = createSignal(320);
   const [isResizing, setIsResizing] = createSignal(false);
+  const [boardResizeKey, setBoardResizeKey] = createSignal(0);
+
+  function getNodeAt(tree: GameTreeNode, path: number[]): GameTreeNode {
+    let node = tree;
+    for (const i of path) {
+      node = node.children[i];
+    }
+    return node;
+  }
 
   onMount(async () => {
     try {
@@ -51,268 +52,77 @@ export function GameViewer(props: GameViewerProps) {
     }
   });
 
-  function findVariationCache(path: number[]): VariationCache | null {
-    const caches = variationCaches();
-    for (const c of caches) {
-      if (pathsEqual(c.parentPath, path)) {
-        return c;
-      }
-    }
-    return null;
-  }
-
-  function pathsEqual(a: number[], b: number[]): boolean {
-    if (a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) {
-      if (a[i] !== b[i]) return false;
-    }
-    return true;
-  }
-
-  function getVariationMoves(path: number[]): AnnotatedMove[] {
-    const data = gameData()!;
-    if (!data.annotations) return [];
-    let current: AnnotatedMove[] = data.annotations.moves;
-    for (let i = 0; i < path.length; i += 2) {
-      const moveIdx = path[i];
-      const varIdx = path[i + 1];
-      const move = current[moveIdx];
-      if (!move || move.variations.length === 0) return [];
-      current = move.variations[varIdx] ?? [];
-    }
-    return current;
-  }
-
-  function getFenAtPly(ply: number): string {
-    const data = gameData()!;
-    const path = currentPath();
-    if (path.length === 0) {
-      return data.fens[ply] ?? data.initial_fen;
-    }
-    const cache = findVariationCache(path);
-    if (cache) {
-      const offset = cache.parentPly;
-      const localPly = ply - offset;
-      if (localPly >= 0 && localPly < cache.positions.fens.length) {
-        return cache.positions.fens[localPly];
-      }
-    }
-    return data.fens[ply] ?? data.initial_fen;
-  }
-
-  function getTurnColorAtPly(ply: number): 'white' | 'black' {
-    const data = gameData()!;
-    const path = currentPath();
-    if (path.length === 0) {
-      return data.turn_colors[ply] ?? 'white';
-    }
-    const cache = findVariationCache(path);
-    if (cache) {
-      const offset = cache.parentPly;
-      const localPly = ply - offset;
-      if (localPly >= 0 && localPly < cache.positions.turn_colors.length) {
-        return cache.positions.turn_colors[localPly];
-      }
-    }
-    return data.turn_colors[ply] ?? 'white';
-  }
-
-  function getIsCheckAtPly(ply: number): boolean {
-    const data = gameData()!;
-    const path = currentPath();
-    if (path.length === 0) {
-      return data.is_check[ply] ?? false;
-    }
-    const cache = findVariationCache(path);
-    if (cache) {
-      const offset = cache.parentPly;
-      const localPly = ply - offset;
-      if (localPly >= 0 && localPly < cache.positions.is_check.length) {
-        return cache.positions.is_check[localPly];
-      }
-    }
-    return data.is_check[ply] ?? false;
-  }
-
-  function getLegalMovesAtPly(ply: number): Record<string, string[]> {
-    const data = gameData()!;
-    const path = currentPath();
-    if (path.length === 0) {
-      return data.legal_moves[ply] ?? {};
-    }
-    const cache = findVariationCache(path);
-    if (cache) {
-      const offset = cache.parentPly;
-      const localPly = ply - offset;
-      if (localPly >= 0 && localPly < cache.positions.legal_moves.length) {
-        return cache.positions.legal_moves[localPly];
-      }
-    }
-    return data.legal_moves[ply] ?? {};
-  }
-
-  function getUciAtPly(ply: number): string | null {
-    const data = gameData()!;
-    const path = currentPath();
-    if (!data.annotations) return null;
-
-    if (path.length === 0) {
-      const moveIdx = ply - 1;
-      if (moveIdx >= 0 && moveIdx < data.annotations.moves.length) {
-        return data.annotations.moves[moveIdx].uci;
-      }
-      return null;
-    }
-
-    const variationMoves = getVariationMoves(path);
-    const cache = findVariationCache(path);
-    if (cache) {
-      const offset = cache.parentPly;
-      const localIdx = ply - offset - 1;
-      if (localIdx >= 0 && localIdx < variationMoves.length) {
-        return variationMoves[localIdx].uci;
-      }
-    }
-    return null;
-  }
-
-  function getMoveCountInCurrentLine(): number {
-    const data = gameData()!;
-    const path = currentPath();
-    if (path.length === 0) {
-      return data.fens.length - 1;
-    }
-    const cache = findVariationCache(path);
-    if (cache) {
-      return cache.positions.fens.length - 1 + cache.parentPly;
-    }
-    return data.fens.length - 1;
-  }
-
-  const currentFen = createMemo(() => {
-    if (!gameData()) return '';
-    return getFenAtPly(currentPly());
+  const currentNode = createMemo(() => {
+    const data = gameData();
+    if (!data) return null;
+    return getNodeAt(data.tree, currentPath());
   });
 
-  const currentTurnColor = createMemo(() => {
-    if (!gameData()) return 'white' as const;
-    return getTurnColorAtPly(currentPly());
-  });
-
-  const currentIsCheck = createMemo(() => {
-    if (!gameData()) return false;
-    return getIsCheckAtPly(currentPly());
-  });
-
-  const currentLegalMoves = createMemo(() => {
-    if (!gameData()) return {} as Record<string, string[]>;
-    return getLegalMovesAtPly(currentPly());
-  });
+  const currentFen = createMemo(() => currentNode()?.fen ?? '');
+  const currentTurnColor = createMemo(() => (currentNode()?.turn_color ?? 'white') as 'white' | 'black');
+  const currentIsCheck = createMemo(() => currentNode()?.is_check ?? false);
+  const currentLegalMoves = createMemo(() => (currentNode()?.legal_moves ?? {}) as Record<string, string[]>);
 
   const currentLastMove = createMemo((): [string, string] | null => {
-    const ply = currentPly();
-    if (ply === 0) return null;
-    const uci = getUciAtPly(ply);
+    const uci = currentNode()?.uci;
     if (!uci || uci.length < 4) return null;
     return [uci.substring(0, 2), uci.substring(2, 4)];
   });
 
   function goForward(mainlineOnly: boolean = false) {
-    const data = gameData();
-    if (!data) return;
-    const ply = currentPly();
-    const path = currentPath();
+    const node = currentNode();
+    if (!node || node.children.length === 0) return;
 
-    let maxPly: number;
-    let annotations: AnnotatedMove[];
-    if (path.length === 0) {
-      maxPly = data.fens.length - 1;
-      annotations = data.annotations?.moves ?? [];
-    } else {
-      const cache = findVariationCache(path);
-      if (!cache) return;
-      maxPly = cache.parentPly + cache.positions.fens.length - 1;
-      annotations = getVariationMoves(path);
+    if (!mainlineOnly && node.children.length > 1) {
+      setPendingForwardPath(currentPath());
+      setShowVariationSelector(true);
+      return;
     }
 
-    if (ply >= maxPly) return;
-
-    if (!mainlineOnly && path.length === 0) {
-      const moveIdx = ply;
-      if (moveIdx < annotations.length && annotations[moveIdx].variations.length > 0) {
-        setPendingForwardPly(ply);
-        setShowVariationSelector(true);
-        return;
-      }
-    }
-
-    setCurrentPly(ply + 1);
+    setCurrentPath(prev => [...prev, 0]);
   }
 
   function goBackward() {
-    const ply = currentPly();
-    if (ply <= 0) return;
-    setCurrentPly(ply - 1);
+    const path = currentPath();
+    if (path.length === 0) return;
+    setCurrentPath(path.slice(0, -1));
   }
 
   function goToStart() {
-    setCurrentPly(0);
     setCurrentPath([]);
   }
 
   function goToEnd() {
-    const maxPly = getMoveCountInCurrentLine();
-    setCurrentPly(maxPly);
+    const data = gameData();
+    if (!data) return;
+
+    const path: number[] = [];
+    let node = data.tree;
+    while (node.children.length > 0) {
+      path.push(0);
+      node = node.children[0];
+    }
+    setCurrentPath(path);
   }
 
-  function jumpToPly(ply: number, path?: number[]) {
+  function jumpToPly(_ply: number, path?: number[]) {
     if (path !== undefined) {
       setCurrentPath(path);
     }
-    setCurrentPly(ply);
   }
 
-  async function selectVariation(variationIndex: number) {
+  async function selectVariation(childIndex: number) {
     setShowVariationSelector(false);
-    const ply = pendingForwardPly();
-    if (ply === null) return;
+    const branchPath = pendingForwardPath();
+    if (branchPath === null) return;
 
-    const data = gameData();
-    if (!data || !data.annotations) return;
-
-    if (variationIndex === -1) {
-      setCurrentPly(ply + 1);
-      return;
-    }
-
-    const move = data.annotations.moves[ply];
-    if (!move || variationIndex >= move.variations.length) return;
-
-    const variation = move.variations[variationIndex];
-    const variationUcis = variation.map(m => m.uci);
-    const fenBeforeMove = data.fens[ply];
-
-    try {
-      const positions = await getVariationPositions(fenBeforeMove, variationUcis);
-      const newPath = [ply, variationIndex];
-      const cache: VariationCache = {
-        positions,
-        parentPly: ply,
-        parentPath: [],
-        variationIndex,
-      };
-      setVariationCaches(prev => [...prev, cache]);
-      setCurrentPath(newPath);
-      setCurrentPly(ply + 1);
-    } catch (e) {
-      console.error('Failed to load variation positions:', e);
-    }
-    setPendingForwardPly(null);
+    setCurrentPath([...branchPath, childIndex]);
+    setPendingForwardPath(null);
   }
 
   function cancelVariationSelector() {
     setShowVariationSelector(false);
-    setPendingForwardPly(null);
+    setPendingForwardPath(null);
   }
 
   async function handleUserMove(from: string, to: string) {
@@ -320,134 +130,114 @@ export function GameViewer(props: GameViewerProps) {
     if (!data) return;
 
     const uci = from + to;
-    const ply = currentPly();
     const path = currentPath();
+    const node = getNodeAt(data.tree, path);
 
-    let nextMoveUci: string | null = null;
-
-    if (path.length === 0 && data.annotations) {
-      if (ply < data.annotations.moves.length) {
-        nextMoveUci = data.annotations.moves[ply].uci;
-      }
-    } else if (path.length === 0 && !data.annotations) {
-      if (ply < data.fens.length - 1) {
-        nextMoveUci = '__unknown__';
-      }
-    } else if (path.length > 0) {
-      const variationMoves = getVariationMoves(path);
-      const cache = findVariationCache(path);
-      if (cache) {
-        const offset = cache.parentPly + 1;
-        const localIdx = ply - offset;
-        if (localIdx >= 0 && localIdx < variationMoves.length) {
-          nextMoveUci = variationMoves[localIdx].uci;
-        }
+    for (let i = 0; i < node.children.length; i++) {
+      if (node.children[i].uci === uci) {
+        setCurrentPath([...path, i]);
+        return;
       }
     }
 
-    if (nextMoveUci && uci === nextMoveUci) {
-      goForward(false);
-      return;
-    }
+    try {
+      const result = await validateMove(node.fen, uci);
 
-    const maxPly = getMoveCountInCurrentLine();
-    if (ply >= maxPly) {
-      try {
-        const result = await validateMove(currentFen(), uci);
+      if (node.children.length === 0) {
         insertMoveAsMainline(uci, result);
-      } catch {
-        return;
-      }
-      return;
-    }
-
-    if (nextMoveUci && uci !== nextMoveUci) {
-      try {
-        await validateMove(currentFen(), uci);
+      } else {
         setPendingInsertUci(uci);
+        setPendingInsertResult(result);
         setShowInsertDialog(true);
-      } catch {
-        return;
       }
+    } catch {
+      return;
     }
   }
 
   async function confirmInsertAsMainline() {
     const uci = pendingInsertUci();
-    if (!uci) return;
-    try {
-      const result = await validateMove(currentFen(), uci);
-      insertMoveAsMainline(uci, result);
-    } catch {
-      setShowInsertDialog(false);
-      setPendingInsertUci(null);
-    }
+    const result = pendingInsertResult();
+    if (!uci || !result) return;
+    insertMoveAsMainline(uci, result);
   }
 
   async function confirmInsertAsVariation() {
     const uci = pendingInsertUci();
-    if (!uci) return;
-    try {
-      const result = await validateMove(currentFen(), uci);
-      insertMoveAsVariation(uci, result);
-    } catch {
-      setShowInsertDialog(false);
-      setPendingInsertUci(null);
-    }
+    const result = pendingInsertResult();
+    if (!uci || !result) return;
+    insertMoveAsVariation(uci, result);
   }
 
   function insertMoveAsMainline(uci: string, result: MoveResultDto) {
-    const ply = currentPly();
-    setShowInsertDialog(false);
-    setPendingInsertUci(null);
-
-    const san = uci.substring(0, 2) + '-' + uci.substring(2, 4);
-    const newMove: AnnotatedMove = { san, uci, nags: [], comment: null, variations: [] };
-
-    setGameData(prev => {
-      if (!prev) return prev;
-      const newAnnotations = prev.annotations
-        ? { ...prev.annotations, moves: [...prev.annotations.moves, newMove] }
-        : { initial_comment: null, moves: [newMove] };
-      return {
-        ...prev,
-        annotations: newAnnotations,
-        fens: [...prev.fens, result.fen],
-        turn_colors: [...prev.turn_colors, result.turn_color],
-        is_check: [...prev.is_check, result.is_check],
-        legal_moves: [...prev.legal_moves, result.legal_moves],
-      };
-    });
-    setCurrentPly(ply + 1);
-  }
-
-  function insertMoveAsVariation(uci: string, _result: MoveResultDto) {
-    const ply = currentPly();
     const path = currentPath();
     setShowInsertDialog(false);
     setPendingInsertUci(null);
-
-    const san = uci.substring(0, 2) + '-' + uci.substring(2, 4);
-    const newMove: AnnotatedMove = { san, uci, nags: [], comment: null, variations: [] };
+    setPendingInsertResult(null);
 
     setGameData(prev => {
-      if (!prev || !prev.annotations) return prev;
-      const moves = [...prev.annotations.moves];
-      if (path.length === 0 && ply < moves.length) {
-        const updatedMove = { ...moves[ply] };
-        updatedMove.variations = [...updatedMove.variations, [newMove]];
-        moves[ply] = updatedMove;
-      }
-      return {
-        ...prev,
-        annotations: { ...prev.annotations, moves },
+      if (!prev) return prev;
+
+      const newTree = structuredClone(prev.tree);
+      const parent = getNodeAt(newTree, path);
+
+      const newNode: GameTreeNode = {
+        fen: result.fen,
+        turn_color: result.turn_color,
+        is_check: result.is_check,
+        legal_moves: result.legal_moves,
+        san: result.san,
+        uci,
+        nags: [],
+        comment: null,
+        children: [],
       };
+
+      parent.children = [newNode, ...parent.children];
+      return { ...prev, tree: newTree };
     });
+
+    setCurrentPath([...path, 0]);
+  }
+
+  function insertMoveAsVariation(uci: string, result: MoveResultDto) {
+    const path = currentPath();
+    const data = gameData();
+    const prevNode = data ? getNodeAt(data.tree, path) : null;
+    const varIndex = prevNode ? prevNode.children.length : 0;
+
+    setShowInsertDialog(false);
+    setPendingInsertUci(null);
+    setPendingInsertResult(null);
+
+    setGameData(prev => {
+      if (!prev) return prev;
+
+      const newTree = structuredClone(prev.tree);
+      const parent = getNodeAt(newTree, path);
+
+      parent.children.push({
+        fen: result.fen,
+        turn_color: result.turn_color,
+        is_check: result.is_check,
+        legal_moves: result.legal_moves,
+        san: result.san,
+        uci,
+        nags: [],
+        comment: null,
+        children: [],
+      });
+
+      return { ...prev, tree: newTree };
+    });
+
+    setCurrentPath([...path, varIndex]);
   }
 
   function cancelInsertDialog() {
     setShowInsertDialog(false);
     setPendingInsertUci(null);
+    setPendingInsertResult(null);
   }
 
   function handleContextMenu(e: MouseEvent, ply: number) {
@@ -472,22 +262,23 @@ export function GameViewer(props: GameViewerProps) {
 
   function endResize() {
     setIsResizing(false);
+    setBoardResizeKey(k => k + 1);
   }
 
   function handleKeyDown(e: KeyboardEvent) {
     if (showVariationSelector() || showInsertDialog()) return;
 
     switch (e.key) {
-        case 'ArrowRight':
-        case 'j':
-          e.preventDefault();
-          goForward(false);
-          break;
-        case 'ArrowLeft':
-        case 'k':
-          e.preventDefault();
-          goBackward();
-          break;
+      case 'ArrowRight':
+      case 'j':
+        e.preventDefault();
+        goForward(false);
+        break;
+      case 'ArrowLeft':
+      case 'k':
+        e.preventDefault();
+        goBackward();
+        break;
       case 'ArrowUp':
         e.preventDefault();
         goToStart();
@@ -540,6 +331,7 @@ export function GameViewer(props: GameViewerProps) {
               lastMove={currentLastMove()}
               legalMoves={currentLegalMoves()}
               onUserMove={handleUserMove}
+              boardResizeKey={boardResizeKey()}
             />
           </div>
           <div class="game-viewer__divider" onMouseDown={startResize} />
@@ -555,26 +347,22 @@ export function GameViewer(props: GameViewerProps) {
                 {gameData()!.tags.event}{gameData()!.tags.event && gameData()!.tags.date ? ', ' : ''}{gameData()!.tags.date}
               </div>
             </div>
-            <Show when={gameData()!.annotations?.initial_comment}>
+            <Show when={gameData()!.initial_comment}>
               <div class="game-viewer__initial-comment">
-                {gameData()!.annotations!.initial_comment}
+                {gameData()!.initial_comment}
               </div>
             </Show>
             <MoveList
-              annotations={gameData()!.annotations}
-              sans={gameData()!.sans}
-              mainlineMoveCount={gameData()!.fens.length - 1}
-              currentPly={currentPly()}
+              tree={gameData()!.tree}
               currentPath={currentPath()}
               onJumpToPly={jumpToPly}
               onContextMenu={handleContextMenu}
             />
           </div>
         </div>
-        <Show when={showVariationSelector() && gameData()?.annotations}>
+        <Show when={showVariationSelector() && currentNode()}>
           <VariationSelector
-            moves={gameData()!.annotations!.moves}
-            ply={pendingForwardPly()!}
+            children={currentNode()!.children}
             onSelect={selectVariation}
             onCancel={cancelVariationSelector}
           />

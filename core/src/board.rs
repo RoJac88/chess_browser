@@ -37,12 +37,14 @@ impl BoardState {
     pub fn try_move(&mut self, uci: &str) -> Result<MoveResult> {
         let um: UciMove = uci.parse()?;
         let m = um.to_move(&self.0)?;
+        let san = San::from_move(&self.0, m).to_string();
         self.0.play_unchecked(m);
         Ok(MoveResult {
             fen: self.fen(),
             turn_color: self.turn_color(),
             is_check: self.is_check(),
             legal_moves: self.legal_moves_map(),
+            san,
         })
     }
 
@@ -118,4 +120,5 @@ pub struct MoveResult {
     pub turn_color: Color,
     pub is_check: bool,
     pub legal_moves: HashMap<String, Vec<String>>,
+    pub san: String,
 }

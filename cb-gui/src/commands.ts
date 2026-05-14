@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { FsEntry, GameRecord, GameViewData, MoveResultDto, VariationPositions } from './types';
+import type { FsEntry, GameRecord, GameViewData, MoveResultDto } from './types';
 
 export function listDirectory(path: string): Promise<FsEntry[]> {
   return invoke<FsEntry[]>('list_directory', { path });
@@ -25,6 +25,4 @@ export function validateMove(fen: string, uci: string): Promise<MoveResultDto> {
   return invoke<MoveResultDto>('validate_move', { fen, uci });
 }
 
-export function getVariationPositions(initialFen: string, moves: string[]): Promise<VariationPositions> {
-  return invoke<VariationPositions>('get_variation_positions', { initialFen, moves });
-}
+
