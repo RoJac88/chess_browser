@@ -1,12 +1,13 @@
 import {
   createSignal,
+  createEffect,
   onMount,
   onCleanup,
   Show,
   createMemo,
 } from 'solid-js';
 import type { GameViewData, GameTreeNode, MoveResultDto } from '../../types';
-import { loadGame, validateMove } from '../../commands';
+import { loadGame, validateMove, setBoardState, removeBoardState } from '../../commands';
 import { Chessboard } from './Chessboard';
 import { MoveList } from './MoveList';
 import { VariationSelector } from './VariationSelector';
@@ -33,6 +34,8 @@ export function GameViewer(props: GameViewerProps) {
   const [isResizing, setIsResizing] = createSignal(false);
   const [boardResizeKey, setBoardResizeKey] = createSignal(0);
 
+  let windowLabel: string | null = null;
+
   function getNodeAt(tree: GameTreeNode, path: number[]): GameTreeNode {
     let node = tree;
     for (const i of path) {
@@ -43,12 +46,26 @@ export function GameViewer(props: GameViewerProps) {
 
   onMount(async () => {
     try {
+      const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+      windowLabel = getCurrentWebviewWindow().label;
+    } catch {
+      // Not in a Tauri context or main window — no label
+    }
+
+    try {
       const data = await loadGame(props.dbPath, props.gameId);
       setGameData(data);
     } catch (e) {
       setError(String(e));
     } finally {
       setLoading(false);
+    }
+  });
+
+  createEffect(() => {
+    const fen = currentFen();
+    if (windowLabel && fen) {
+      setBoardState(windowLabel, document.title, fen);
     }
   });
 
@@ -310,6 +327,7 @@ export function GameViewer(props: GameViewerProps) {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', endResize);
+      if (windowLabel) removeBoardState(windowLabel);
     });
   });
 

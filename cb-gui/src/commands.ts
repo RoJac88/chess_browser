@@ -25,4 +25,22 @@ export function validateMove(fen: string, uci: string): Promise<MoveResultDto> {
   return invoke<MoveResultDto>('validate_move', { fen, uci });
 }
 
+export interface BoardStateInfo {
+  label: string;
+  title: string;
+  fen: string;
+}
+
+export function setBoardState(label: string, title: string, fen: string): Promise<void> {
+  return invoke<void>('set_board_state', { label, title, fen });
+}
+
+export function removeBoardState(label: string): Promise<void> {
+  return invoke<void>('remove_board_state', { label });
+}
+
+export function listBoardStates(): Promise<BoardStateInfo[]> {
+  return invoke<BoardStateInfo[]>('list_board_states');
+}
+
 

@@ -1,9 +1,20 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
+use std::sync::Mutex;
 
 use chess_browser_core::{BoardState, Database, GameDate, GameId, GameResult, ListedGame};
+
+struct AppState {
+    board_states: Mutex<HashMap<String, BoardStateEntry>>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct BoardStateEntry {
+    title: String,
+    fen: String,
+}
 
 #[derive(Serialize)]
 pub struct FsEntry {
@@ -214,10 +225,46 @@ fn validate_move(fen: String, uci: String) -> Result<MoveResultDto, String> {
     })
 }
 
+// ---------------------------------------------------------------------------
+// Board state sharing (for filter dialog board tab)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+fn set_board_state(label: String, title: String, fen: String, state: tauri::State<'_, AppState>) {
+    state.board_states.lock().unwrap().insert(label, BoardStateEntry { title, fen });
+}
+
+#[tauri::command]
+fn remove_board_state(label: String, state: tauri::State<'_, AppState>) {
+    state.board_states.lock().unwrap().remove(&label);
+}
+
+#[derive(Serialize)]
+struct BoardStateInfo {
+    label: String,
+    title: String,
+    fen: String,
+}
+
+#[tauri::command]
+fn list_board_states(state: tauri::State<'_, AppState>) -> Vec<BoardStateInfo> {
+    state.board_states.lock().unwrap()
+        .iter()
+        .map(|(label, entry)| BoardStateInfo {
+            label: label.clone(),
+            title: entry.title.clone(),
+            fen: entry.fen.clone(),
+        })
+        .collect()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .manage(AppState {
+            board_states: Mutex::new(HashMap::new()),
+        })
         .invoke_handler(tauri::generate_handler![
             list_directory,
             get_default_directory,
@@ -225,6 +272,9 @@ pub fn run() {
             list_games,
             load_game,
             validate_move,
+            set_board_state,
+            remove_board_state,
+            list_board_states,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

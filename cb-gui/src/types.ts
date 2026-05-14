@@ -39,13 +39,23 @@ export interface SortState {
 export interface GameFilter {
   white?: string;
   black?: string;
-  player?: string;
-  minElo?: number;
-  maxElo?: number;
+  ignoreColors?: boolean;
+  whiteMinElo?: number;
+  whiteMaxElo?: number;
+  blackMinElo?: number;
+  blackMaxElo?: number;
+  minRatingDiff?: number;
+  maxRatingDiff?: number;
   event?: string;
-  result?: string;
-  yearFrom?: number;
-  yearTo?: number;
+  round?: string;
+  results?: string[];
+  dateFrom?: string;
+  dateTo?: string;
+  minMoves?: number;
+  maxMoves?: number;
+  boardMode?: 'exact' | 'mask';
+  boardFen?: string;
+  boardPieces?: { piece: string; color: string; square: string }[];
 }
 
 export interface OpenDatabase {

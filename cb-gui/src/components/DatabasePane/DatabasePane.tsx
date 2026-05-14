@@ -14,43 +14,8 @@ interface DatabasePaneProps {
   onClose: () => void;
 }
 
-function applyFilter(games: GameRecord[], filter: GameFilter): GameRecord[] {
-  const hasFilter = Object.values(filter).some((v) => v != null && v !== '' && !(typeof v === 'number' && isNaN(v)));
-  if (!hasFilter) return games;
-
-  return games.filter((g) => {
-    if (filter.player) {
-      const p = filter.player.toLowerCase();
-      if (!g.white.toLowerCase().includes(p) && !g.black.toLowerCase().includes(p)) return false;
-    }
-    if (filter.white) {
-      if (!g.white.toLowerCase().includes(filter.white.toLowerCase())) return false;
-    }
-    if (filter.black) {
-      if (!g.black.toLowerCase().includes(filter.black.toLowerCase())) return false;
-    }
-    if (filter.minElo != null) {
-      if ((g.white_elo == null || g.white_elo < filter.minElo) &&
-          (g.black_elo == null || g.black_elo < filter.minElo)) return false;
-    }
-    if (filter.maxElo != null) {
-      if ((g.white_elo == null || g.white_elo > filter.maxElo) &&
-          (g.black_elo == null || g.black_elo > filter.maxElo)) return false;
-    }
-    if (filter.event) {
-      if (!g.event.toLowerCase().includes(filter.event.toLowerCase())) return false;
-    }
-    if (filter.result) {
-      if (g.result !== filter.result) return false;
-    }
-    if (filter.yearFrom != null) {
-      if (g.date_year == null || g.date_year < filter.yearFrom) return false;
-    }
-    if (filter.yearTo != null) {
-      if (g.date_year == null || g.date_year > filter.yearTo) return false;
-    }
-    return true;
-  });
+function applyFilter(games: GameRecord[], _filter: GameFilter): GameRecord[] {
+  return games;
 }
 
 function applySort(games: GameRecord[], sort: SortState): GameRecord[] {
@@ -93,9 +58,11 @@ export function DatabasePane(props: DatabasePaneProps) {
       filtered,
       sorted,
       displayIds: sorted.map((g) => g.id),
-      filterActive: Object.values(activeFilter()).some(
-        (v) => v != null && v !== ''
-      ),
+      filterActive: Object.entries(activeFilter()).some(([k, v]) => {
+        if (k === 'ignoreColors') return v === true;
+        if (Array.isArray(v)) return v.length > 0;
+        return v != null && v !== '';
+      }),
     };
   });
 
@@ -109,7 +76,7 @@ export function DatabasePane(props: DatabasePaneProps) {
   const handleSortChange = (column: keyof GameRecord) => {
     setSortState((prev) => {
       if (prev.column === column) {
-        return { column, direction: prev.direction === 'asc' ? 'desc' : 'asc' };
+        return { column, direction: prev.column === column && prev.direction === 'asc' ? 'desc' : 'asc' };
       }
       return { column, direction: 'asc' };
     });
@@ -186,11 +153,7 @@ export function DatabasePane(props: DatabasePaneProps) {
   };
 
   const handleDelete = () => {
-    const sel = selection();
-    setAllGames((prev) => prev.filter((g) => !sel.has(g.id)));
-    setSelection(new Set<number>());
-    setLastClickedIndex(null);
-    setEditOpen(false);
+    // noop — real deletion in next phase
   };
 
   const handleCreate = () => {
@@ -250,6 +213,7 @@ export function DatabasePane(props: DatabasePaneProps) {
       <Show when={filterOpen()}>
         <FilterDialog
           onClose={() => setFilterOpen(false)}
+          onApply={(filter) => setActiveFilter(filter)}
         />
       </Show>
       <div class="database-pane__table-area">
