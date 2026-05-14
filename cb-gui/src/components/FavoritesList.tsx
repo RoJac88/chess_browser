@@ -1,0 +1,71 @@
+import { For, Show } from 'solid-js';
+import { Button } from '@kobalte/core/button';
+import type { FsEntry } from '../types';
+import './FavoritesList.css';
+
+interface FavoritesListProps {
+  favorites: FsEntry[];
+  selectedPath?: string | null;
+  dragOverPath?: string | null;
+  onActivate: (entry: FsEntry) => void;
+  onContextMenu: (entry: FsEntry, e: MouseEvent) => void;
+  onDragOver?: (entry: FsEntry, e: DragEvent) => void;
+  onDragEnter?: (entry: FsEntry, e: DragEvent) => void;
+  onDragLeave?: (entry: FsEntry, e: DragEvent) => void;
+  onDrop?: (entry: FsEntry, e: DragEvent) => void;
+}
+
+function iconFor(type: FsEntry['entry_type']): string {
+  switch (type) {
+    case 'database': return '⛃';
+    case 'pgn_file': return '♟';
+    case 'directory': return '📁';
+  }
+}
+
+export function FavoritesList(props: FavoritesListProps) {
+  const handleDragOver = (entry: FsEntry, e: DragEvent) => {
+    if (entry.entry_type === 'database') {
+      e.preventDefault();
+      e.dataTransfer!.dropEffect = 'copy';
+      props.onDragOver?.(entry, e);
+    }
+  };
+
+  const handleDrop = (entry: FsEntry, e: DragEvent) => {
+    if (entry.entry_type === 'database') {
+      e.preventDefault();
+      props.onDrop?.(entry, e);
+    }
+  };
+
+  return (
+    <div class="favorites-list">
+      <div class="favorites-list__header">★ Favorites</div>
+      <For each={props.favorites}>
+        {(entry) => (
+          <Button
+            class="favorites-list__row"
+            classList={{
+              'favorites-list__row--selected': entry.path === props.selectedPath,
+              'favorites-list__row--drag-over': props.dragOverPath === entry.path,
+            }}
+            data-entry-type={entry.entry_type}
+            onClick={() => props.onActivate(entry)}
+            onContextMenu={(e: MouseEvent) => props.onContextMenu(entry, e)}
+            onDragOver={(e: DragEvent) => handleDragOver(entry, e)}
+            onDragEnter={props.onDragEnter ? (e: DragEvent) => { props.onDragEnter!(entry, e); } : undefined}
+            onDragLeave={props.onDragLeave ? (e: DragEvent) => { props.onDragLeave!(entry, e); } : undefined}
+            onDrop={(e: DragEvent) => handleDrop(entry, e)}
+          >
+            <span class="favorites-list__icon">{iconFor(entry.entry_type)}</span>
+            <span class="favorites-list__name">{entry.name}</span>
+          </Button>
+        )}
+      </For>
+      <Show when={props.favorites.length === 0}>
+        <div class="favorites-list__empty">No favorites</div>
+      </Show>
+    </div>
+  );
+}

@@ -1,8 +1,43 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct Config {
+    last_opened_directory: Option<String>,
+    favorites: Vec<String>,
+    sidebar_width: Option<f64>,
+}
+
+fn config_path() -> PathBuf {
+    dirs::config_dir()
+        .expect("Could not determine config directory")
+        .join("chess_browser")
+        .join("config.toml")
+}
+
+fn load_config() -> Config {
+    let path = config_path();
+    fs::read_to_string(&path)
+        .ok()
+        .and_then(|content| toml::from_str(&content).ok())
+        .unwrap_or_default()
+}
+
+fn write_config_file(config: &Config) -> Result<(), String> {
+    let path = config_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create config directory: {}", e))?;
+    }
+    let content =
+        toml::to_string(config).map_err(|e| format!("Failed to serialize config: {}", e))?;
+    fs::write(&path, content).map_err(|e| format!("Failed to write config: {}", e))?;
+    Ok(())
+}
 
 use chess_browser_core::{
     BoardFilter, BoardState, Color, Database, GameDate, GameId, GameResult, ListedGame,
@@ -17,6 +52,15 @@ struct AppState {
 struct BoardStateEntry {
     title: String,
     fen: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IngestReportDto {
+    file: String,
+    games_added: u32,
+    games_skipped: u32,
+    errors: Vec<(usize, String)>,
 }
 
 #[derive(Serialize)]
@@ -441,6 +485,63 @@ fn list_board_states(state: tauri::State<'_, AppState>) -> Vec<BoardStateInfo> {
         .collect()
 }
 
+#[tauri::command]
+fn get_config() -> Config {
+    load_config()
+}
+
+#[tauri::command]
+fn save_config(config: Config) -> Result<(), String> {
+    write_config_file(&config)
+}
+
+#[tauri::command]
+fn import_pgns(db_path: String, pgn_paths: Vec<String>) -> Result<Vec<IngestReportDto>, String> {
+    use chess_browser_core::Database;
+    let path = Path::new(&db_path).to_path_buf();
+    let mut db =
+        Database::open(path).map_err(|e| format!("Failed to open database: {}", e))?;
+    let mut reports = Vec::new();
+    for pgn_path in &pgn_paths {
+        let report = db
+            .ingest_pgn(Path::new(pgn_path))
+            .map_err(|e| format!("Failed to import {}: {}", pgn_path, e))?;
+        reports.push(IngestReportDto {
+            file: report.file.to_string_lossy().to_string(),
+            games_added: report.games_added,
+            games_skipped: report.games_skipped,
+            errors: report.errors,
+        });
+    }
+    Ok(reports)
+}
+
+#[tauri::command]
+fn resolve_favorites(paths: Vec<String>) -> Vec<FsEntry> {
+    let mut entries = Vec::new();
+    for path_str in paths {
+        let path = Path::new(&path_str);
+        let name = match path.file_name() {
+            Some(n) => n.to_string_lossy().to_string(),
+            None => continue,
+        };
+        if path.is_dir() && path.join("games.idx").exists() && path.join("games.dat").exists() {
+            entries.push(FsEntry {
+                name,
+                path: path_str,
+                entry_type: FsEntryType::Database,
+            });
+        } else if path_str.ends_with(".pgn") && path.is_file() {
+            entries.push(FsEntry {
+                name,
+                path: path_str,
+                entry_type: FsEntryType::PgnFile,
+            });
+        }
+    }
+    entries
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -459,6 +560,10 @@ pub fn run() {
             set_board_state,
             remove_board_state,
             list_board_states,
+            get_config,
+            save_config,
+            resolve_favorites,
+            import_pgns,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

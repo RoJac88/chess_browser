@@ -14,10 +14,21 @@ html, body, #root {
 }
 
 .app-layout__sidebar {
-  width: 260px;
-  min-width: 260px;
+  min-width: 180px;
   flex-shrink: 0;
   overflow: hidden;
+}
+
+.app-layout__divider {
+  width: 4px;
+  cursor: col-resize;
+  background: var(--color-separator);
+  flex-shrink: 0;
+  transition: background 0.15s;
+}
+
+.app-layout__divider:hover {
+  background: var(--color-accent);
 }
 
 .app-layout__main {

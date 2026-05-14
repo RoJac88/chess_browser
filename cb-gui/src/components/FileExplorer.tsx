@@ -1,11 +1,15 @@
-import { createSignal, onMount, Show } from 'solid-js';
+import { createSignal, createEffect, onMount, onCleanup, Show } from 'solid-js';
+import { toaster, Root as ToastRoot, Title as ToastTitle, Description as ToastDescription, CloseButton as ToastCloseButton } from '@kobalte/core/toast';
 import { Alert } from '@kobalte/core/alert';
 import { Separator } from '@kobalte/core/separator';
 import { FsEntry, OpenDatabase } from '../types';
-import { listDirectory, getDefaultDirectory, openDatabase } from '../commands';
+import { listDirectory, getDefaultDirectory, openDatabase, getConfig, saveConfig, resolveFavorites, importPgns } from '../commands';
+import type { IngestReport } from '../commands';
 import { parentPath } from '../utils';
 import { AddressBar } from './AddressBar';
 import { EntryList } from './EntryList';
+import { FavoritesList } from './FavoritesList';
+import { ImportDialog } from './ImportDialog';
 
 const FALLBACK_PATH = '/';
 
@@ -18,9 +22,25 @@ export function FileExplorer(props: FileExplorerProps) {
   const [entries, setEntries] = createSignal<FsEntry[]>([]);
   const [selectedIndex, setSelectedIndex] = createSignal<number | null>(null);
   const [error, setError] = createSignal<string | null>(null);
+  const [favorites, setFavorites] = createSignal<FsEntry[]>([]);
+  const [favoritePaths, setFavoritePaths] = createSignal<string[]>([]);
+  const [contextMenu, setContextMenu] = createSignal<{ x: number; y: number; entry: FsEntry } | null>(null);
+  const [selectedDbPath, setSelectedDbPath] = createSignal<string | null>(null);
+  const [selectedIndices, setSelectedIndices] = createSignal<Set<number>>(new Set());
+  const [lastClickedIndex, setLastClickedIndex] = createSignal<number | null>(null);
+  const [dragOverPath, setDragOverPath] = createSignal<string | null>(null);
+  const [importDialog, setImportDialog] = createSignal<{
+    dbPath: string;
+    dbName: string;
+    pgnFiles: { path: string; name: string }[];
+  } | null>(null);
+  const [importDialogState, setImportDialogState] = createSignal<'confirm' | 'importing' | 'result'>('confirm');
+  const [importResult, setImportResult] = createSignal<IngestReport[] | null>(null);
+  const [importError, setImportError] = createSignal<string | null>(null);
 
   const loadDirectory = async (path: string) => {
     setSelectedIndex(null);
+    setSelectedDbPath(null);
     setError(null);
     try {
       const result = await listDirectory(path);
@@ -33,6 +53,29 @@ export function FileExplorer(props: FileExplorerProps) {
 
   onMount(async () => {
     try {
+      const config = await getConfig();
+      const paths = config.favorites || [];
+      setFavoritePaths(paths);
+      if (paths.length > 0) {
+        const resolved = await resolveFavorites(paths);
+        setFavorites(resolved);
+      }
+    } catch {
+      // ignore config errors
+    }
+
+    try {
+      const config = await getConfig();
+      if (config.lastOpenedDirectory) {
+        setCurrentPath(config.lastOpenedDirectory);
+        await loadDirectory(config.lastOpenedDirectory);
+        return;
+      }
+    } catch {
+      // fall through to default
+    }
+
+    try {
       const home = await getDefaultDirectory();
       setCurrentPath(home);
       await loadDirectory(home);
@@ -41,9 +84,35 @@ export function FileExplorer(props: FileExplorerProps) {
     }
   });
 
+  const saveFavorites = async (paths: string[]) => {
+    getConfig().then(cfg => {
+      cfg.favorites = paths;
+      saveConfig(cfg);
+    }).catch(() => {});
+  };
+
+  const loadFavorites = async () => {
+    const paths = favoritePaths();
+    if (paths.length > 0) {
+      try {
+        const resolved = await resolveFavorites(paths);
+        setFavorites(resolved);
+      } catch {
+        setFavorites([]);
+      }
+    } else {
+      setFavorites([]);
+    }
+  };
+
   const navigateTo = async (path: string) => {
     setCurrentPath(path);
     await loadDirectory(path);
+    getConfig().then(cfg => {
+      cfg.lastOpenedDirectory = path;
+      cfg.favorites = favoritePaths();
+      saveConfig(cfg);
+    }).catch(() => {});
   };
 
   const handleNavigate = async (path: string) => {
@@ -63,6 +132,9 @@ export function FileExplorer(props: FileExplorerProps) {
 
   const handleActivate = async (entry: FsEntry) => {
     if (entry.entry_type === 'database') {
+      setSelectedDbPath(entry.path);
+      const idx = entries().findIndex(e => e.path === entry.path);
+      if (idx >= 0) setSelectedIndex(idx);
       try {
         await openDatabase(entry.path);
         props.onDatabaseOpen?.({ path: entry.path, name: entry.name });
@@ -76,7 +148,107 @@ export function FileExplorer(props: FileExplorerProps) {
 
   const handleClearSelection = () => {
     setSelectedIndex(null);
+    setSelectedIndices(new Set<number>());
+    setLastClickedIndex(null);
   };
+
+  const handleMultiSelect = (index: number) => {
+    setSelectedIndices((prev) => {
+      const next = new Set(prev);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
+    setLastClickedIndex(index);
+  };
+
+  const handleRangeSelect = (index: number) => {
+    const from = lastClickedIndex() ?? index;
+    const to = index;
+    const start = Math.min(from, to);
+    const end = Math.max(from, to);
+    const allPgnIndices: number[] = [];
+    for (let i = start; i <= end; i++) {
+      const entry = entries()[i];
+      if (entry && entry.entry_type === 'pgn_file') allPgnIndices.push(i);
+    }
+    setSelectedIndices(new Set(allPgnIndices));
+  };
+
+  const handleDragStart = (entry: FsEntry, e: DragEvent) => {
+    const multi = selectedIndices();
+    const paths: string[] = [];
+    if (multi.size > 0) {
+      for (const idx of multi) {
+        const e = entries()[idx];
+        if (e && e.entry_type === 'pgn_file') paths.push(e.path);
+      }
+    } else {
+      paths.push(entry.path);
+    }
+    e.dataTransfer!.setData('application/json', JSON.stringify(paths));
+    e.dataTransfer!.effectAllowed = 'copy';
+  };
+
+  const handleDragEnter = (entry: FsEntry, _e: DragEvent) => {
+    if (entry.entry_type === 'database') {
+      setDragOverPath(entry.path);
+    }
+  };
+
+  const handleDragLeave = (_entry: FsEntry, _e: DragEvent) => {
+    setDragOverPath(null);
+  };
+
+  const handleDrop = (entry: FsEntry, e: DragEvent) => {
+    setDragOverPath(null);
+    const raw = e.dataTransfer?.getData('application/json');
+    if (!raw) return;
+    let pgnPaths: string[];
+    try { pgnPaths = JSON.parse(raw); } catch { return; }
+    if (!Array.isArray(pgnPaths) || pgnPaths.length === 0) return;
+
+    if (entry.entry_type === 'database') {
+      setImportDialog({
+        dbPath: entry.path,
+        dbName: entry.name,
+        pgnFiles: pgnPaths.map(p => ({ path: p, name: p.split('/').pop() || p })),
+      });
+      setImportDialogState('confirm');
+      setImportResult(null);
+      setImportError(null);
+    } else if (entry.entry_type === 'pgn_file') {
+      toaster.show((tprops) => (
+        <ToastRoot toastId={tprops.toastId}>
+          <ToastTitle>Not supported</ToastTitle>
+          <ToastDescription>
+            Importing a database into a PGN file is not supported.
+          </ToastDescription>
+          <ToastCloseButton>✕</ToastCloseButton>
+        </ToastRoot>
+      ));
+    }
+  };
+
+  const handleImportConfirm = async () => {
+    const dlg = importDialog();
+    if (!dlg) return;
+    setImportDialogState('importing');
+    try {
+      const result = await importPgns(dlg.dbPath, dlg.pgnFiles.map(f => f.path));
+      setImportResult(result);
+      setImportDialogState('result');
+    } catch (e) {
+      setImportError(String(e));
+      setImportDialogState('result');
+    }
+  };
+
+  const handleImportClose = () => {
+    setImportDialog(null);
+  };
+
+  const isMultiSelected = (index: number) => selectedIndices().has(index);
 
   const handleKeyDown = (e: KeyboardEvent) => {
     const current = selectedIndex();
@@ -113,8 +285,66 @@ export function FileExplorer(props: FileExplorerProps) {
 
   const isRoot = () => parentPath(currentPath()) === currentPath();
 
+  const isFavorite = (path: string) => favoritePaths().includes(path);
+
+  const toggleFavorite = async (entry: FsEntry) => {
+    closeContextMenu();
+    const current = favoritePaths();
+    let updated: string[];
+    if (current.includes(entry.path)) {
+      updated = current.filter(p => p !== entry.path);
+    } else {
+      updated = [...current, entry.path];
+    }
+    setFavoritePaths(updated);
+    await saveFavorites(updated);
+    await loadFavorites();
+  };
+
+  const handleContextMenu = (entry: FsEntry, e: MouseEvent) => {
+    e.preventDefault();
+    setContextMenu({ x: e.clientX, y: e.clientY, entry });
+  };
+
+  const closeContextMenu = () => setContextMenu(null);
+
+  createEffect(() => {
+    const menu = contextMenu();
+    if (!menu) return;
+
+    const clickHandler = (e: MouseEvent) => {
+      const el = document.querySelector('.context-menu');
+      if (el && !el.contains(e.target as Node)) {
+        closeContextMenu();
+      }
+    };
+    const keyHandler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeContextMenu();
+    };
+
+    document.addEventListener('click', clickHandler);
+    document.addEventListener('keydown', keyHandler);
+
+    onCleanup(() => {
+      document.removeEventListener('click', clickHandler);
+      document.removeEventListener('keydown', keyHandler);
+    });
+  });
+
   return (
     <div class="file-explorer">
+      <FavoritesList
+        favorites={favorites()}
+        selectedPath={selectedDbPath()}
+        dragOverPath={dragOverPath()}
+        onActivate={handleActivate}
+        onContextMenu={handleContextMenu}
+        onDragOver={handleDragEnter}
+        onDragEnter={handleDragEnter}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+      />
+      <Separator class="file-explorer__separator" />
       <AddressBar
         path={currentPath()}
         error={error()}
@@ -133,7 +363,48 @@ export function FileExplorer(props: FileExplorerProps) {
         onActivate={handleActivate}
         onClearSelection={handleClearSelection}
         onKeyDown={handleKeyDown}
+        onContextMenu={handleContextMenu}
+        onMultiSelect={handleMultiSelect}
+        onRangeSelect={handleRangeSelect}
+        multiSelected={isMultiSelected}
+        onDragStart={handleDragStart}
+        onDragOver={handleDragStart}
+        onDragEnter={handleDragEnter}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        dragOverPath={dragOverPath()}
       />
+      <Show when={contextMenu()}>
+        {(menu) => (
+          <div
+            class="context-menu"
+            style={{
+              left: menu().x + 'px',
+              top: menu().y + 'px',
+            }}
+          >
+            <button
+              class="context-menu__item"
+              onClick={() => toggleFavorite(menu().entry)}
+            >
+              {isFavorite(menu().entry.path) ? 'Remove from favorites' : 'Add to favorites'}
+            </button>
+          </div>
+        )}
+      </Show>
+      <Show when={importDialog()}>
+        {(dlg) => (
+          <ImportDialog
+            dbName={dlg().dbName}
+            pgnFiles={dlg().pgnFiles}
+            state={importDialogState()}
+            result={importResult() ?? undefined}
+            error={importError() ?? undefined}
+            onConfirm={handleImportConfirm}
+            onClose={handleImportClose}
+          />
+        )}
+      </Show>
     </div>
   );
 }

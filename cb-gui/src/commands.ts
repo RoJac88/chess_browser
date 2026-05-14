@@ -47,4 +47,33 @@ export function listBoardStates(): Promise<BoardStateInfo[]> {
   return invoke<BoardStateInfo[]>('list_board_states');
 }
 
+export interface Config {
+  lastOpenedDirectory: string | null;
+  favorites: string[];
+  sidebarWidth: number | null;
+}
+
+export function getConfig(): Promise<Config> {
+  return invoke<Config>('get_config');
+}
+
+export function saveConfig(config: Config): Promise<void> {
+  return invoke<void>('save_config', { config });
+}
+
+export function resolveFavorites(paths: string[]): Promise<FsEntry[]> {
+  return invoke<FsEntry[]>('resolve_favorites', { paths });
+}
+
+export interface IngestReport {
+  file: string;
+  gamesAdded: number;
+  gamesSkipped: number;
+  errors: [number, string][];
+}
+
+export function importPgns(dbPath: string, pgnPaths: string[]): Promise<IngestReport[]> {
+  return invoke<IngestReport[]>('import_pgns', { dbPath, pgnPaths });
+}
+
 
