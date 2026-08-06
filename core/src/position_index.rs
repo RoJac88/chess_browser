@@ -1,5 +1,4 @@
-use std::collections::{BinaryHeap, HashSet};
-use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -8,33 +7,42 @@ use crate::{format, Result};
 
 type SegmentId = u32;
 
-#[repr(C)]
-struct IdxEntry {
-    hash: u64,
-    offset: u64,
-    count: u32,
-    _pad: u32,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IndexKind {
+    Exact,
+    Mask,
 }
 
-const IDX_ENTRY_SIZE: usize = std::mem::size_of::<IdxEntry>();
-const POSTING_SIZE: u64 = 8;
-const CHUNK_SIZE: usize = 500_000;
-const CHUNK_HEADER_SIZE: u8 = 0xCC;
+const DAT_POSTING_SIZE: u64 = 6; // game_id u32 + ply u16
+const EXACT_IDX_ENTRY_SIZE: usize = 16; // hash u64 + offset u32 + count u32
+const MASK_IDX_ENTRY_SIZE: usize = 10; // key u16 + offset u32 + count u32
+
+/// Packs a piece-square mask posting. The key space is only 768 values, so
+/// key, game_id and ply fit in a single u64; sorting by the packed value
+/// orders postings by `(key, game_id, ply)`.
+pub(crate) fn pack_mask_posting(key: u16, game_id: u32, ply: u16) -> u64 {
+    ((key as u64) << 48) | ((game_id as u64) << 16) | (ply as u64)
+}
+
+fn unpack_mask_posting(v: u64) -> (u16, u32, u16) {
+    (((v >> 48) as u16), ((v >> 16) as u32), (v as u16))
+}
 
 pub struct PositionIndex {
     dir: PathBuf,
     segments: Vec<SegmentId>,
+    kind: IndexKind,
 }
 
 impl PositionIndex {
-    pub fn open(db_path: &Path, subdir: &str) -> Result<Self> {
+    pub fn open(db_path: &Path, subdir: &str, kind: IndexKind) -> Result<Self> {
         let dir = db_path.join(subdir);
         fs::create_dir_all(&dir)?;
 
         let segments = Self::read_manifest(&dir)?;
         Self::cleanup_orphaned_segments(&dir, &segments)?;
 
-        Ok(Self { dir, segments })
+        Ok(Self { dir, segments, kind })
     }
 
     fn manifest_path(dir: &Path) -> PathBuf {
@@ -151,217 +159,137 @@ impl PositionIndex {
         Ok(())
     }
 
-    pub fn append_segment(&mut self, postings: &[(u64, u32, u32)]) -> Result<()> {
-        let seg_id = self.segments.iter().max().map(|&id| id + 1).unwrap_or(0);
+    fn next_segment_id(&self) -> SegmentId {
+        self.segments.iter().max().map(|&id| id + 1).unwrap_or(0)
+    }
+
+    fn finish_segment(&mut self, seg_id: SegmentId) -> Result<()> {
+        self.segments.push(seg_id);
+        self.write_manifest(&self.segments)?;
+        Ok(())
+    }
+
+    /// Writes one segment: a `.dat` file produced by `build` plus an `.idx`
+    /// file containing the returned index entries.
+    fn write_segment(
+        &mut self,
+        seg_id: SegmentId,
+        build: impl FnOnce(&mut BufWriter<File>) -> Result<Vec<u8>>,
+    ) -> Result<()> {
         let idx_path = self.segment_idx_path(seg_id);
         let dat_path = self.segment_dat_path(seg_id);
 
-        if postings.is_empty() {
-            File::create(&idx_path)?;
-            File::create(&dat_path)?;
-        } else {
-            let temp_dir = self.dir.join("chunks");
-            fs::create_dir_all(&temp_dir)?;
-
-            let mut chunk_paths = Vec::new();
-            let mut buffer = Vec::with_capacity(CHUNK_SIZE);
-
-            for (i, p) in postings.iter().enumerate() {
-                buffer.push(*p);
-                if buffer.len() >= CHUNK_SIZE || i == postings.len() - 1 {
-                    buffer.sort_by_key(|p| p.0);
-                    let path = self.spill_chunk(&buffer, &temp_dir, chunk_paths.len())?;
-                    chunk_paths.push(path);
-                    buffer.clear();
-                }
-            }
-
-            self.merge_chunks_to(&chunk_paths, &dat_path, &idx_path)?;
-
-            fs::remove_dir_all(&temp_dir)?;
-        }
-
-        self.segments.push(seg_id);
-        self.write_manifest(&self.segments)?;
-
-        Ok(())
-    }
-
-    fn spill_chunk(
-        &self,
-        chunk: &[(u64, u32, u32)],
-        temp_dir: &Path,
-        idx: usize,
-    ) -> Result<PathBuf> {
-        let path = temp_dir.join(format!("chunk_{idx:06}.bin"));
-        let mut f = BufWriter::new(File::create(&path)?);
-
-        f.write_all(&[CHUNK_HEADER_SIZE])?;
-        f.write_all(&(chunk.len() as u32).to_le_bytes())?;
-
-        for &(hash, game_id, ply) in chunk {
-            f.write_all(&hash.to_le_bytes())?;
-            f.write_all(&game_id.to_le_bytes())?;
-            f.write_all(&ply.to_le_bytes())?;
-        }
-
-        f.flush()?;
-        Ok(path)
-    }
-
-    fn merge_chunks_to(
-        &self,
-        chunk_paths: &[PathBuf],
-        dat_path: &Path,
-        idx_path: &Path,
-    ) -> Result<()> {
-        let mut dat_file = File::create(dat_path)?;
+        let mut dat_file = File::create(&dat_path)?;
         Self::write_header(&mut dat_file)?;
         let mut dat = BufWriter::new(dat_file);
-
-        struct ChunkState {
-            reader: BufReader<File>,
-            remaining: u32,
-            current_hash: u64,
-            current_game_id: u32,
-            current_ply: u32,
-        }
-
-        impl PartialEq for ChunkState {
-            fn eq(&self, other: &Self) -> bool {
-                self.current_hash == other.current_hash
-            }
-        }
-        impl Eq for ChunkState {}
-
-        impl PartialOrd for ChunkState {
-            fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-                Some(self.cmp(other))
-            }
-        }
-
-        impl Ord for ChunkState {
-            fn cmp(&self, other: &Self) -> Ordering {
-                other.current_hash.cmp(&self.current_hash)
-            }
-        }
-
-        let mut heap = BinaryHeap::new();
-
-        for path in chunk_paths {
-            let mut file = BufReader::new(File::open(path)?);
-            let mut header = [0u8; 1];
-            file.read_exact(&mut header)?;
-            let mut count_bytes = [0u8; 4];
-            file.read_exact(&mut count_bytes)?;
-            let count = u32::from_le_bytes(count_bytes);
-
-            let mut hash_bytes = [0u8; 8];
-            file.read_exact(&mut hash_bytes)?;
-            let mut gid_bytes = [0u8; 4];
-            file.read_exact(&mut gid_bytes)?;
-            let mut ply_bytes = [0u8; 4];
-            file.read_exact(&mut ply_bytes)?;
-
-            heap.push(ChunkState {
-                reader: file,
-                remaining: count - 1,
-                current_hash: u64::from_le_bytes(hash_bytes),
-                current_game_id: u32::from_le_bytes(gid_bytes),
-                current_ply: u32::from_le_bytes(ply_bytes),
-            });
-        }
-
-        let mut idx_entries: Vec<IdxEntry> = Vec::new();
-        let mut current_group_hash: Option<u64> = None;
-        let mut current_offset: u64 = 0;
-        let mut group_count: u32 = 0;
-
-        let mut posting_buf = [0u8; 8];
-
-        while let Some(mut state) = heap.pop() {
-            let hash = state.current_hash;
-
-            if current_group_hash != Some(hash) {
-                if let Some(h) = current_group_hash {
-                    idx_entries.push(IdxEntry {
-                        hash: h,
-                        offset: current_offset,
-                        count: group_count,
-                        _pad: 0,
-                    });
-                    current_offset += group_count as u64 * POSTING_SIZE;
-                }
-                current_group_hash = Some(hash);
-                group_count = 0;
-            }
-
-            posting_buf[0..4].copy_from_slice(&state.current_game_id.to_le_bytes());
-            posting_buf[4..8].copy_from_slice(&state.current_ply.to_le_bytes());
-            dat.write_all(&posting_buf)?;
-            group_count += 1;
-
-            if state.remaining > 0 {
-                let mut hash_bytes = [0u8; 8];
-                state.reader.read_exact(&mut hash_bytes)?;
-                let mut gid_bytes = [0u8; 4];
-                state.reader.read_exact(&mut gid_bytes)?;
-                let mut ply_bytes = [0u8; 4];
-                state.reader.read_exact(&mut ply_bytes)?;
-
-                state.current_hash = u64::from_le_bytes(hash_bytes);
-                state.current_game_id = u32::from_le_bytes(gid_bytes);
-                state.current_ply = u32::from_le_bytes(ply_bytes);
-                state.remaining -= 1;
-                heap.push(state);
-            }
-        }
-
-        if let Some(h) = current_group_hash {
-            idx_entries.push(IdxEntry {
-                hash: h,
-                offset: current_offset,
-                count: group_count,
-                _pad: 0,
-            });
-        }
-
+        let idx_entries = build(&mut dat)?;
         dat.flush()?;
 
-        let mut idx_file = File::create(idx_path)?;
+        let mut idx_file = File::create(&idx_path)?;
         Self::write_header(&mut idx_file)?;
         let mut idx = BufWriter::new(idx_file);
-        for entry in &idx_entries {
-            let bytes = unsafe {
-                std::slice::from_raw_parts(
-                    entry as *const IdxEntry as *const u8,
-                    IDX_ENTRY_SIZE,
-                )
-            };
-            idx.write_all(bytes)?;
-        }
+        idx.write_all(&idx_entries)?;
         idx.flush()?;
 
-        Ok(())
+        self.finish_segment(seg_id)
     }
 
-    pub fn query(&self, hash: u64) -> Result<Vec<(u32, u32)>> {
+    /// Appends a segment for the exact-position index.
+    /// `postings` is `(zobrist hash, game_id, ply)`; it is sorted in place.
+    pub fn append_exact_segment(&mut self, postings: &mut [(u64, u32, u32)]) -> Result<()> {
+        postings.sort_unstable_by_key(|p| p.0);
+
+        let seg_id = self.next_segment_id();
+        self.write_segment(seg_id, |dat| {
+            let mut idx_entries: Vec<u8> = Vec::new();
+            let mut offset: u64 = format::HEADER_SIZE as u64;
+            let mut i = 0;
+            let n = postings.len();
+            let mut posting_buf = [0u8; DAT_POSTING_SIZE as usize];
+
+            while i < n {
+                let key = postings[i].0;
+                let mut count = 0u32;
+                while i < n && postings[i].0 == key {
+                    posting_buf[0..4].copy_from_slice(&postings[i].1.to_le_bytes());
+                    posting_buf[4..6].copy_from_slice(&(postings[i].2 as u16).to_le_bytes());
+                    dat.write_all(&posting_buf)?;
+                    count += 1;
+                    i += 1;
+                }
+                Self::push_idx_entry(&mut idx_entries, key, offset, count, 8);
+                offset += count as u64 * DAT_POSTING_SIZE;
+            }
+
+            Ok(idx_entries)
+        })
+    }
+
+    /// Appends a segment for the piece-square mask index. `postings` is
+    /// packed via [`pack_mask_posting`]; it is sorted in place, which orders
+    /// the postings by `(key, game_id, ply)`.
+    pub fn append_mask_segment(&mut self, postings: &mut [u64]) -> Result<()> {
+        postings.sort_unstable();
+
+        let seg_id = self.next_segment_id();
+        self.write_segment(seg_id, |dat| {
+            let mut idx_entries: Vec<u8> = Vec::new();
+            let mut offset: u64 = format::HEADER_SIZE as u64;
+            let mut i = 0;
+            let n = postings.len();
+            let mut posting_buf = [0u8; DAT_POSTING_SIZE as usize];
+
+            while i < n {
+                let key = postings[i] >> 48;
+                let mut count = 0u32;
+                while i < n && postings[i] >> 48 == key {
+                    let (_, game_id, ply) = unpack_mask_posting(postings[i]);
+                    posting_buf[0..4].copy_from_slice(&game_id.to_le_bytes());
+                    posting_buf[4..6].copy_from_slice(&ply.to_le_bytes());
+                    dat.write_all(&posting_buf)?;
+                    count += 1;
+                    i += 1;
+                }
+                Self::push_idx_entry(&mut idx_entries, key, offset, count, 2);
+                offset += count as u64 * DAT_POSTING_SIZE;
+            }
+
+            Ok(idx_entries)
+        })
+    }
+
+    fn push_idx_entry(buf: &mut Vec<u8>, key: u64, offset: u64, count: u32, key_size: usize) {
+        if key_size == 8 {
+            buf.extend_from_slice(&key.to_le_bytes());
+        } else {
+            buf.extend_from_slice(&(key as u16).to_le_bytes());
+        }
+        buf.extend_from_slice(&(offset as u32).to_le_bytes());
+        buf.extend_from_slice(&count.to_le_bytes());
+    }
+
+    pub fn query(&self, key: u64) -> Result<Vec<(u32, u32)>> {
         let mut results = Vec::new();
 
         for &seg_id in &self.segments {
-            results.extend(self.query_segment(seg_id, hash)?);
+            results.extend(self.query_segment(seg_id, key)?);
         }
 
         Ok(results)
     }
 
-    fn query_segment(&self, seg_id: SegmentId, hash: u64) -> Result<Vec<(u32, u32)>> {
+    fn query_segment(&self, seg_id: SegmentId, key: u64) -> Result<Vec<(u32, u32)>> {
         let idx_path = self.segment_idx_path(seg_id);
         let dat_path = self.segment_dat_path(seg_id);
 
         if !idx_path.exists() || !dat_path.exists() {
             return Ok(Vec::new());
         }
+
+        let entry_size = match self.kind {
+            IndexKind::Exact => EXACT_IDX_ENTRY_SIZE,
+            IndexKind::Mask => MASK_IDX_ENTRY_SIZE,
+        };
 
         let mut idx_file = File::open(&idx_path)?;
         Self::check_header(&mut idx_file, "segment index")?;
@@ -370,38 +298,56 @@ impl PositionIndex {
         if idx_len == 0 {
             return Ok(Vec::new());
         }
-        let entry_count = (idx_len as usize - format::HEADER_SIZE) / IDX_ENTRY_SIZE;
+        let entry_count = (idx_len as usize - format::HEADER_SIZE) / entry_size;
 
         let mut reader = BufReader::new(idx_file);
         let header_offset = format::HEADER_SIZE as u64;
         let mut lo = 0;
         let mut hi = entry_count;
+        let mut buf = [0u8; EXACT_IDX_ENTRY_SIZE];
 
         while lo < hi {
             let mid = (lo + hi) / 2;
-            let offset = header_offset + (mid * IDX_ENTRY_SIZE) as u64;
+            let offset = header_offset + (mid * entry_size) as u64;
             reader.seek(SeekFrom::Start(offset))?;
-            let mut buf = [0u8; IDX_ENTRY_SIZE];
-            reader.read_exact(&mut buf)?;
-            let mid_hash = u64::from_le_bytes(buf[0..8].try_into().unwrap());
-            if mid_hash < hash {
+            reader.read_exact(&mut buf[..entry_size])?;
+            let mid_key = match self.kind {
+                IndexKind::Exact => u64::from_le_bytes(buf[0..8].try_into().unwrap()),
+                IndexKind::Mask => u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64,
+            };
+            if mid_key < key {
                 lo = mid + 1;
             } else {
                 hi = mid;
             }
         }
 
-        let entry_offset = header_offset + (lo * IDX_ENTRY_SIZE) as u64;
-        reader.seek(SeekFrom::Start(entry_offset))?;
-        let mut buf = [0u8; IDX_ENTRY_SIZE];
-        reader.read_exact(&mut buf)?;
-        let entry_hash = u64::from_le_bytes(buf[0..8].try_into().unwrap());
-        let data_offset = u64::from_le_bytes(buf[8..16].try_into().unwrap());
-        let count = u32::from_le_bytes(buf[16..20].try_into().unwrap());
-
-        if entry_hash != hash {
+        if lo >= entry_count {
             return Ok(Vec::new());
         }
+
+        let entry_offset = header_offset + (lo * entry_size) as u64;
+        reader.seek(SeekFrom::Start(entry_offset))?;
+        reader.read_exact(&mut buf[..entry_size])?;
+
+        let entry_key = match self.kind {
+            IndexKind::Exact => u64::from_le_bytes(buf[0..8].try_into().unwrap()),
+            IndexKind::Mask => u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64,
+        };
+        if entry_key != key {
+            return Ok(Vec::new());
+        }
+
+        let (data_offset, count) = match self.kind {
+            IndexKind::Exact => (
+                u32::from_le_bytes(buf[8..12].try_into().unwrap()) as u64,
+                u32::from_le_bytes(buf[12..16].try_into().unwrap()),
+            ),
+            IndexKind::Mask => (
+                u32::from_le_bytes(buf[2..6].try_into().unwrap()) as u64,
+                u32::from_le_bytes(buf[6..10].try_into().unwrap()),
+            ),
+        };
 
         let mut dat_file = File::open(&dat_path)?;
         Self::check_header(&mut dat_file, "segment data")?;
@@ -409,12 +355,12 @@ impl PositionIndex {
         let mut results = Vec::with_capacity(count as usize);
         dat.seek(SeekFrom::Start(data_offset))?;
 
-        let mut posting_buf = [0u8; 8];
+        let mut posting_buf = [0u8; DAT_POSTING_SIZE as usize];
         for _ in 0..count {
             dat.read_exact(&mut posting_buf)?;
             let game_id = u32::from_le_bytes(posting_buf[0..4].try_into().unwrap());
-            let ply = u32::from_le_bytes(posting_buf[4..8].try_into().unwrap());
-            results.push((game_id, ply));
+            let ply = u16::from_le_bytes(posting_buf[4..6].try_into().unwrap());
+            results.push((game_id, ply as u32));
         }
 
         Ok(results)

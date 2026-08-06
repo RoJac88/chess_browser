@@ -14,6 +14,29 @@ pub(crate) struct MetadataDb {
     conn: Connection,
 }
 
+/// RAII guard for a manual `BEGIN`/`COMMIT` transaction. Rolls the
+/// transaction back if it is dropped without being committed.
+pub(crate) struct MetadataTx<'a> {
+    conn: &'a Connection,
+    committed: bool,
+}
+
+impl MetadataTx<'_> {
+    pub fn commit(mut self) -> Result<()> {
+        self.conn.execute_batch("COMMIT")?;
+        self.committed = true;
+        Ok(())
+    }
+}
+
+impl Drop for MetadataTx<'_> {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+    }
+}
+
 fn row_to_listed_game(row: &rusqlite::Row) -> rusqlite::Result<ListedGame> {
     let id = GameId(row.get::<_, i64>(0)? as u32);
     let date_year: Option<i64> = row.get(7)?;
@@ -201,14 +224,12 @@ impl MetadataDb {
         Ok(Self { conn })
     }
 
-    pub fn begin_transaction(&self) -> Result<()> {
+    pub fn begin_transaction(&self) -> Result<MetadataTx<'_>> {
         self.conn.execute_batch("BEGIN")?;
-        Ok(())
-    }
-
-    pub fn commit(&self) -> Result<()> {
-        self.conn.execute_batch("COMMIT")?;
-        Ok(())
+        Ok(MetadataTx {
+            conn: &self.conn,
+            committed: false,
+        })
     }
 
     pub fn append(&self, game_id: u32, tags: &GameTags, moves: u16) -> Result<()> {
@@ -221,25 +242,25 @@ impl MetadataDb {
             None => (None, None, None),
         };
 
-        self.conn.execute(
+        let mut stmt = self.conn.prepare_cached(
             "INSERT INTO metadata (game_id, white, black, white_elo, black_elo, event, site, date_year, date_month, date_day, round, result, moves)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-            params![
-                game_id,
-                tags.white,
-                tags.black,
-                tags.white_elo,
-                tags.black_elo,
-                tags.event,
-                tags.site,
-                date_year,
-                date_month,
-                date_day,
-                tags.round,
-                encode_result(&tags.result),
-                moves,
-            ],
         )?;
+        stmt.execute(params![
+            game_id,
+            tags.white,
+            tags.black,
+            tags.white_elo,
+            tags.black_elo,
+            tags.event,
+            tags.site,
+            date_year,
+            date_month,
+            date_day,
+            tags.round,
+            encode_result(&tags.result),
+            moves,
+        ])?;
         Ok(())
     }
 
@@ -529,6 +550,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = MetadataDb::open(dir.path()).unwrap();
         (dir, db)
+    }
+
+    #[test]
+    fn test_dropped_transaction_rolls_back() {
+        let (_dir, db) = setup_db();
+
+        {
+            let _tx = db.begin_transaction().unwrap();
+            db.append(1, &GameTags::default(), 0).unwrap();
+        }
+
+        assert!(db.get_by_id(1).unwrap().is_none());
+
+        let tx = db.begin_transaction().unwrap();
+        db.append(1, &GameTags::default(), 0).unwrap();
+        tx.commit().unwrap();
+        assert!(db.get_by_id(1).unwrap().is_some());
     }
 
     fn sample_tags() -> GameTags {

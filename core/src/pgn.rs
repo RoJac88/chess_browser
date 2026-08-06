@@ -26,8 +26,6 @@ struct CollectedGame {
 struct MoveNode {
     san: String,
     uci: String,
-    hash: u64,
-    piece_keys: Vec<u64>,
     nags: Vec<u8>,
     comment: Option<String>,
     variations: Vec<Vec<MoveNode>>,
@@ -194,20 +192,17 @@ impl Visitor for MoveCollector {
         };
 
         let hash = board.hash();
-        let piece_keys = board.piece_keys();
 
         game_result.moves.push(GameMove {
             uci: uci.clone(),
             hash,
-            piece_keys: piece_keys.clone(),
+            piece_keys: board.piece_keys(),
         });
 
         if let Some(branch) = self.move_stack.last_mut() {
             branch.push(MoveNode {
                 san: san_str,
                 uci,
-                hash,
-                piece_keys,
                 nags: Vec::new(),
                 comment: None,
                 variations: Vec::new(),

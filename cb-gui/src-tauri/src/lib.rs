@@ -54,6 +54,18 @@ struct BoardStateEntry {
     fen: String,
 }
 
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct ImportProgressDto {
+    index: usize,
+    total: usize,
+    file: String,
+    games_added: u32,
+    games_skipped: u32,
+    errors: Vec<(usize, String)>,
+    error: Option<String>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct IngestReportDto {
@@ -61,6 +73,7 @@ struct IngestReportDto {
     games_added: u32,
     games_skipped: u32,
     errors: Vec<(usize, String)>,
+    error: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -522,26 +535,67 @@ fn save_config(config: Config) -> Result<(), String> {
     write_config_file(&config)
 }
 
-#[tauri::command]
-async fn import_pgns(db_path: String, pgn_paths: Vec<String>) -> Result<Vec<IngestReportDto>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        use chess_browser_core::Database;
-        let path = Path::new(&db_path).to_path_buf();
-        let mut db =
-            Database::open(path).map_err(|e| format!("Failed to open database: {}", e))?;
-        let mut reports = Vec::new();
-        for pgn_path in &pgn_paths {
-            let report = db
-                .ingest_pgn(Path::new(pgn_path))
-                .map_err(|e| format!("Failed to import {}: {}", pgn_path, e))?;
-            reports.push(IngestReportDto {
+fn run_import(
+    db_path: String,
+    pgn_paths: Vec<String>,
+    mut on_file_done: impl FnMut(usize, usize, &IngestReportDto) -> Result<(), String>,
+) -> Result<Vec<IngestReportDto>, String> {
+    use chess_browser_core::Database;
+    let path = Path::new(&db_path).to_path_buf();
+    let mut db = Database::open(path).map_err(|e| format!("Failed to open database: {}", e))?;
+    let total = pgn_paths.len();
+    let mut reports = Vec::new();
+    for (index, pgn_path) in pgn_paths.iter().enumerate() {
+        let dto = match db.ingest_pgn(Path::new(pgn_path)) {
+            Ok(report) => IngestReportDto {
                 file: report.file.to_string_lossy().to_string(),
                 games_added: report.games_added,
                 games_skipped: report.games_skipped,
                 errors: report.errors,
-            });
-        }
-        Ok::<Vec<IngestReportDto>, String>(reports)
+                error: None,
+            },
+            Err(e) => IngestReportDto {
+                file: pgn_path.clone(),
+                games_added: 0,
+                games_skipped: 0,
+                errors: Vec::new(),
+                error: Some(format!("Failed to import {}: {}", pgn_path, e)),
+            },
+        };
+        on_file_done(index, total, &dto)?;
+        reports.push(dto);
+    }
+    Ok(reports)
+}
+
+#[tauri::command]
+async fn import_pgns(db_path: String, pgn_paths: Vec<String>) -> Result<Vec<IngestReportDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || run_import(db_path, pgn_paths, |_, _, _| Ok(())))
+        .await
+        .map_err(|e| format!("Import task panicked: {}", e))
+        .and_then(|r| r)
+}
+
+#[tauri::command]
+async fn import_pgns_with_progress(
+    db_path: String,
+    pgn_paths: Vec<String>,
+    on_progress: tauri::ipc::Channel<ImportProgressDto>,
+) -> Result<Vec<IngestReportDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_import(db_path, pgn_paths, |index, total, dto| {
+            on_progress
+                .send(ImportProgressDto {
+                    index,
+                    total,
+                    file: dto.file.clone(),
+                    games_added: dto.games_added,
+                    games_skipped: dto.games_skipped,
+                    errors: dto.errors.clone(),
+                    error: dto.error.clone(),
+                })
+                .map_err(|e| format!("Failed to send progress: {}", e))
+        })
     })
     .await
     .map_err(|e| format!("Import task panicked: {}", e))
@@ -704,6 +758,7 @@ pub fn run() {
             save_config,
             resolve_favorites,
             import_pgns,
+            import_pgns_with_progress,
             get_file_properties,
         ])
         .run(tauri::generate_context!())

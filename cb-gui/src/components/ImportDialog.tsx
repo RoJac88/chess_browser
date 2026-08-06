@@ -1,5 +1,5 @@
 import { For, Show } from 'solid-js';
-import type { IngestReport } from '../commands';
+import type { IngestReport, ImportProgressDto } from '../commands';
 import './ImportDialog.css';
 
 interface ImportDialogProps {
@@ -8,6 +8,7 @@ interface ImportDialogProps {
   state: 'confirm' | 'importing' | 'result';
   result?: IngestReport[];
   error?: string;
+  progress?: ImportProgressDto;
   onConfirm: () => void;
   onClose: () => void;
 }
@@ -36,9 +37,29 @@ export function ImportDialog(props: ImportDialogProps) {
         <Show when={props.state === 'importing'}>
           <div class="import-dialog__body">
             <h2 class="import-dialog__title">Importing...</h2>
-            <p class="import-dialog__text">
-              Importing <strong>{props.pgnFiles.length}</strong> PGN file{props.pgnFiles.length !== 1 ? 's' : ''} into <strong>{props.dbName}</strong>...
-            </p>
+            <Show when={props.progress} fallback={
+              <p class="import-dialog__text">
+                Importing <strong>{props.pgnFiles.length}</strong> PGN file{props.pgnFiles.length !== 1 ? 's' : ''} into <strong>{props.dbName}</strong>...
+              </p>
+            }>
+              <p class="import-dialog__text">
+                Importing file <strong>{props.progress!.index + 1}</strong> of <strong>{props.progress!.total}</strong> — {props.progress!.file}
+              </p>
+              <div class="import-dialog__progress-track">
+                <div
+                  class="import-dialog__progress-fill"
+                  style={{ width: `${((props.progress!.index + 1) / props.progress!.total) * 100}%` }}
+                />
+              </div>
+              <Show when={props.progress!.error}>
+                <p class="import-dialog__text import-dialog__text--error">{props.progress!.error}</p>
+              </Show>
+              <Show when={!props.progress!.error && props.progress!.errors.length > 0}>
+                <p class="import-dialog__text import-dialog__text--error">
+                  {props.progress!.errors.length} error(s) so far
+                </p>
+              </Show>
+            </Show>
             <div class="import-dialog__spinner" />
           </div>
         </Show>
@@ -56,22 +77,26 @@ export function ImportDialog(props: ImportDialogProps) {
                 {(r) => (
                   <div class="import-dialog__result-item">
                     <div class="import-dialog__result-file">{r.file}</div>
-                    <div class="import-dialog__result-stats">
-                      <span class="import-dialog__result-stat import-dialog__result-stat--added">
-                        +{r.gamesAdded} added
-                      </span>
-                      <Show when={r.gamesSkipped > 0}>
-                        <span class="import-dialog__result-stat import-dialog__result-stat--skipped">
-                          {r.gamesSkipped} skipped
+                    <Show when={r.error} fallback={
+                      <div class="import-dialog__result-stats">
+                        <span class="import-dialog__result-stat import-dialog__result-stat--added">
+                          +{r.gamesAdded} added
                         </span>
-                      </Show>
-                      <Show when={r.errors.length > 0}>
-                        <span class="import-dialog__result-stat import-dialog__result-stat--errors">
-                          {r.errors.length} error(s)
-                        </span>
-                      </Show>
-                    </div>
-                    <Show when={r.errors.length > 0}>
+                        <Show when={r.gamesSkipped > 0}>
+                          <span class="import-dialog__result-stat import-dialog__result-stat--skipped">
+                            {r.gamesSkipped} skipped
+                          </span>
+                        </Show>
+                        <Show when={r.errors.length > 0}>
+                          <span class="import-dialog__result-stat import-dialog__result-stat--errors">
+                            {r.errors.length} error(s)
+                          </span>
+                        </Show>
+                      </div>
+                    }>
+                      <p class="import-dialog__text import-dialog__text--error">{r.error}</p>
+                    </Show>
+                    <Show when={!r.error && r.errors.length > 0}>
                       <ul class="import-dialog__error-list">
                         <For each={r.errors}>
                           {(err) => (

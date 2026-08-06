@@ -3,8 +3,8 @@ import { toaster, Root as ToastRoot, Title as ToastTitle, Description as ToastDe
 import { Alert } from '@kobalte/core/alert';
 import { Separator } from '@kobalte/core/separator';
 import { FsEntry, OpenDatabase } from '../types';
-import { listDirectory, getDefaultDirectory, openDatabase, getConfig, saveConfig, resolveFavorites, importPgns, createDatabase } from '../commands';
-import type { IngestReport } from '../commands';
+import { listDirectory, getDefaultDirectory, openDatabase, getConfig, saveConfig, resolveFavorites, importPgnsWithProgress, createDatabase } from '../commands';
+import type { IngestReport, ImportProgressDto } from '../commands';
 import { parentPath } from '../utils';
 import { AddressBar } from './AddressBar';
 import { EntryList } from './EntryList';
@@ -42,6 +42,7 @@ export function FileExplorer(props: FileExplorerProps) {
   const [importDialogState, setImportDialogState] = createSignal<'confirm' | 'importing' | 'result'>('confirm');
   const [importResult, setImportResult] = createSignal<IngestReport[] | null>(null);
   const [importError, setImportError] = createSignal<string | null>(null);
+  const [importProgress, setImportProgress] = createSignal<ImportProgressDto | null>(null);
 
   const loadDirectory = async (path: string) => {
     setSelectedIndex(null);
@@ -240,8 +241,13 @@ export function FileExplorer(props: FileExplorerProps) {
     const dlg = importDialog();
     if (!dlg) return;
     setImportDialogState('importing');
+    setImportProgress(null);
     try {
-      const result = await importPgns(dlg.dbPath, dlg.pgnFiles.map(f => f.path));
+      const result = await importPgnsWithProgress(
+        dlg.dbPath,
+        dlg.pgnFiles.map(f => f.path),
+        (p) => setImportProgress(p),
+      );
       setImportResult(result);
       setImportDialogState('result');
     } catch (e) {
@@ -424,6 +430,7 @@ export function FileExplorer(props: FileExplorerProps) {
             state={importDialogState()}
             result={importResult() ?? undefined}
             error={importError() ?? undefined}
+            progress={importProgress() ?? undefined}
             onConfirm={handleImportConfirm}
             onClose={handleImportClose}
           />

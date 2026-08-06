@@ -74,10 +74,29 @@ export interface IngestReport {
   gamesAdded: number;
   gamesSkipped: number;
   errors: [number, string][];
+  error?: string | null;
 }
 
 export function importPgns(dbPath: string, pgnPaths: string[]): Promise<IngestReport[]> {
   return invoke<IngestReport[]>('import_pgns', { dbPath, pgnPaths });
+}
+
+export interface ImportProgressDto {
+  index: number;
+  total: number;
+  file: string;
+  gamesAdded: number;
+  gamesSkipped: number;
+  errors: [number, string][];
+  error?: string | null;
+}
+
+export function importPgnsWithProgress(
+  dbPath: string,
+  pgnPaths: string[],
+  onProgress: (p: ImportProgressDto) => void,
+): Promise<IngestReport[]> {
+  return invoke<IngestReport[]>('import_pgns_with_progress', { dbPath, pgnPaths, onProgress });
 }
 
 export function getFileProperties(path: string): Promise<FileProperties> {

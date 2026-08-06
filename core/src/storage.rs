@@ -100,44 +100,27 @@ impl Storage {
         self.known_hashes.contains(&game_hash)
     }
 
-    pub fn write_game(
-        &mut self,
-        id: u32,
-        initial_fen: &str,
-        moves: &[GameMove],
-        game_hash: u64,
-    ) -> Result<()> {
-        let mut data_file = OpenOptions::new()
+    pub fn begin_append(&mut self) -> Result<StorageAppender<'_>> {
+        let data_file = OpenOptions::new()
             .write(true)
             .append(true)
             .open(&self.data_path)?;
-
-        let offset = data_file.metadata()?.len();
-
-        data_file.write_all(&id.to_le_bytes())?;
-        data_file.write_all(&(initial_fen.len() as u16).to_le_bytes())?;
-        data_file.write_all(initial_fen.as_bytes())?;
-        data_file.write_all(&(moves.len() as u16).to_le_bytes())?;
-        for m in moves {
-            let bytes = m.uci.as_bytes();
-            data_file.write_all(&(bytes.len() as u8).to_le_bytes())?;
-            data_file.write_all(bytes)?;
-        }
-
-        data_file.flush()?;
-
-        let mut idx_file = OpenOptions::new()
+        let idx_file = OpenOptions::new()
             .write(true)
             .append(true)
             .open(&self.idx_path)?;
-
-        idx_file.write_all(&offset.to_le_bytes())?;
-        idx_file.write_all(&game_hash.to_le_bytes())?;
-        idx_file.flush()?;
-
-        self.known_hashes.insert(game_hash);
-
-        Ok(())
+        let start_data_len = data_file.metadata()?.len();
+        let start_idx_len = idx_file.metadata()?.len();
+        Ok(StorageAppender {
+            storage: self,
+            data_file,
+            idx_file,
+            buffer: Vec::new(),
+            start_data_len,
+            start_idx_len,
+            added_hashes: Vec::new(),
+            committed: false,
+        })
     }
 
     pub fn read_game(&self, id: u32) -> Result<Option<StoredGame>> {
@@ -252,5 +235,150 @@ impl Storage {
             initial_fen,
             moves,
         }))
+    }
+}
+
+/// Appends games during an ingest with file handles kept open and each
+/// game record written as a single buffered write.
+///
+/// If the appender is dropped without calling [`StorageAppender::finish`],
+/// the partially written data and index entries are truncated back to the
+/// lengths captured at [`Storage::begin_append`], and the hashes of any
+/// games written by this appender are removed from the dedup set.
+pub struct StorageAppender<'a> {
+    storage: &'a mut Storage,
+    data_file: File,
+    idx_file: File,
+    buffer: Vec<u8>,
+    start_data_len: u64,
+    start_idx_len: u64,
+    added_hashes: Vec<u64>,
+    committed: bool,
+}
+
+impl StorageAppender<'_> {
+    /// Marks the append as successful so the drop guard keeps the data.
+    pub fn finish(&mut self) {
+        self.committed = true;
+    }
+
+    pub fn write_game(
+        &mut self,
+        id: u32,
+        initial_fen: &str,
+        moves: &[GameMove],
+        game_hash: u64,
+    ) -> Result<()> {
+        let buffer = &mut self.buffer;
+        buffer.clear();
+        buffer.extend_from_slice(&id.to_le_bytes());
+        buffer.extend_from_slice(&(initial_fen.len() as u16).to_le_bytes());
+        buffer.extend_from_slice(initial_fen.as_bytes());
+        buffer.extend_from_slice(&(moves.len() as u16).to_le_bytes());
+        for m in moves {
+            let bytes = m.uci.as_bytes();
+            buffer.push(bytes.len() as u8);
+            buffer.extend_from_slice(bytes);
+        }
+
+        let offset = self.data_file.metadata()?.len();
+        self.data_file.write_all(buffer)?;
+
+        let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
+        entry[0..8].copy_from_slice(&offset.to_le_bytes());
+        entry[8..16].copy_from_slice(&game_hash.to_le_bytes());
+        self.idx_file.write_all(&entry)?;
+
+        self.storage.known_hashes.insert(game_hash);
+        self.added_hashes.push(game_hash);
+
+        Ok(())
+    }
+}
+
+impl Drop for StorageAppender<'_> {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        let _ = self.data_file.set_len(self.start_data_len);
+        let _ = self.idx_file.set_len(self.start_idx_len);
+        for hash in &self.added_hashes {
+            self.storage.known_hashes.remove(hash);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static TEST_COUNTER: AtomicU32 = AtomicU32::new(0);
+
+    fn temp_path() -> PathBuf {
+        let dir = std::env::temp_dir().join("chess_browser_storage_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let n = TEST_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let path = dir.join(format!("s_{n}"));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn test_abandoned_append_rolls_back_files() {
+        let path = temp_path();
+        let mut storage = Storage::open(&path).unwrap();
+
+        {
+            let mut appender = storage.begin_append().unwrap();
+            appender
+                .write_game(
+                    0,
+                    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                    &[],
+                    0x1234,
+                )
+                .unwrap();
+            appender
+                .write_game(
+                    1,
+                    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                    &[],
+                    0x5678,
+                )
+                .unwrap();
+        }
+
+        assert_eq!(storage.game_count().unwrap(), 0);
+        assert!(!storage.has_game(0x1234));
+        assert!(!storage.has_game(0x5678));
+
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn test_finished_append_keeps_games() {
+        let path = temp_path();
+        let mut storage = Storage::open(&path).unwrap();
+
+        {
+            let mut appender = storage.begin_append().unwrap();
+            appender
+                .write_game(
+                    0,
+                    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                    &[],
+                    0x1234,
+                )
+                .unwrap();
+            appender.finish();
+        }
+
+        assert_eq!(storage.game_count().unwrap(), 1);
+        assert!(storage.has_game(0x1234));
+
+        let _ = std::fs::remove_dir_all(&path);
     }
 }

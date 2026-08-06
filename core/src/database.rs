@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use crate::{
     annotation::AnnotatedGame, board::BoardState, metadata_db::MetadataDb, pgn,
-    position_index::PositionIndex, storage::Storage, types::*, Result,
+    position_index::{pack_mask_posting, IndexKind, PositionIndex}, storage::Storage, types::*, Result,
 };
 
 pub struct IndexInfo {
@@ -42,8 +42,8 @@ impl Database {
         }
         std::fs::create_dir_all(&path)?;
         let storage = Storage::open(&path)?;
-        let position_index = PositionIndex::open(&path, "positions")?;
-        let mask_index = PositionIndex::open(&path, "mask")?;
+        let position_index = PositionIndex::open(&path, "positions", IndexKind::Exact)?;
+        let mask_index = PositionIndex::open(&path, "mask", IndexKind::Mask)?;
         let metadata_db = MetadataDb::open(&path)?;
         let ingested_files = Self::load_file_registry(&path)?;
         Ok(Self { path, storage, position_index, mask_index, metadata_db, ingested_files })
@@ -153,13 +153,15 @@ impl Database {
         let start_id = self.storage.game_count()?;
         let mut games_added = 0;
         let mut exact_postings = Vec::new();
-        let mut mask_postings = Vec::new();
+        let mut mask_postings: Vec<u64> = Vec::new();
 
-        self.metadata_db.begin_transaction()?;
+        let tx = self.metadata_db.begin_transaction()?;
+
+        let mut appender = self.storage.begin_append()?;
 
         for (i, (game, game_hash)) in new_games.iter().enumerate() {
             let game_id = start_id + i as u32;
-            self.storage.write_game(game_id, &game.initial_fen, &game.moves, *game_hash)?;
+            appender.write_game(game_id, &game.initial_fen, &game.moves, *game_hash)?;
             self.metadata_db.append(game_id, &game.tags, game.moves.len() as u16)?;
             if let Some(ref annotations) = game.annotations {
                 self.metadata_db.write_annotations(game_id, annotations)?;
@@ -168,24 +170,31 @@ impl Database {
 
             exact_postings.push((game.initial_hash, game_id, 0));
             for &key in &game.initial_piece_keys {
-                mask_postings.push((key, game_id, 0));
+                mask_postings.push(pack_mask_posting(key as u16, game_id, 0));
             }
 
             for (ply_idx, mv) in game.moves.iter().enumerate() {
                 exact_postings.push((mv.hash, game_id, (ply_idx + 1) as u32));
                 for &key in &mv.piece_keys {
-                    mask_postings.push((key, game_id, (ply_idx + 1) as u32));
+                    mask_postings.push(pack_mask_posting(
+                        key as u16,
+                        game_id,
+                        (ply_idx + 1) as u16,
+                    ));
                 }
             }
         }
 
-        self.metadata_db.commit()?;
+        appender.finish();
+        drop(appender);
+
+        tx.commit()?;
 
         if !exact_postings.is_empty() {
-            self.position_index.append_segment(&exact_postings)?;
+            self.position_index.append_exact_segment(&mut exact_postings)?;
         }
         if !mask_postings.is_empty() {
-            self.mask_index.append_segment(&mask_postings)?;
+            self.mask_index.append_mask_segment(&mut mask_postings)?;
         }
 
         self.register_file(file_hash, path)?;
@@ -508,6 +517,84 @@ mod tests {
         let node = &view.tree.children[0];
         assert_eq!(node.san, "O-O");
         assert_eq!(node.uci, "b1d1");
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_search_by_position_roundtrip() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("games.pgn");
+        let content = r#"[Event "A"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 Nc6 1-0
+
+[Event "B"]
+[White "C"]
+[Black "D"]
+[Result "1-0"]
+
+1. e4 c5 1-0
+"#;
+        std::fs::write(&pgn_path, content).unwrap();
+        let report = db.ingest_pgn(&pgn_path).unwrap();
+        assert_eq!(report.games_added, 2);
+        assert!(report.errors.is_empty());
+
+        let initial = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        assert_eq!(db.search_by_position(initial).unwrap().len(), 2);
+
+        let after_e4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+        assert_eq!(db.search_by_position(after_e4).unwrap().len(), 2);
+
+        let mask_matches = db
+            .search_by_mask(&[MaskConstraint {
+                piece: PieceType::Pawn,
+                color: Color::White,
+                square: parse_square("e4").unwrap(),
+            }])
+            .unwrap();
+        let mut by_game: HashMap<u32, Vec<u32>> = HashMap::new();
+        for m in &mask_matches {
+            by_game.entry(m.game_id.0).or_default().push(m.ply);
+        }
+        by_game.values_mut().for_each(|v| v.sort_unstable());
+        assert_eq!(by_game[&0], vec![1, 2, 3, 4]);
+        assert_eq!(by_game[&1], vec![1, 2]);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_failed_ingest_does_not_poison_db() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let good_path = db_path.join("good.pgn");
+        write_pgn(&good_path);
+        assert_eq!(db.ingest_pgn(&good_path).unwrap().games_added, 1);
+
+        let missing_path = db_path.join("missing.pgn");
+        assert!(db.ingest_pgn(&missing_path).is_err());
+
+        let good2_path = db_path.join("good2.pgn");
+        let content2 = r#"[Event "Test 2"]
+[White "C"]
+[Black "D"]
+[Result "1/2-1/2"]
+
+1. e4 c5 1/2-1/2
+"#;
+        std::fs::write(&good2_path, content2).unwrap();
+        assert_eq!(db.ingest_pgn(&good2_path).unwrap().games_added, 1);
+        assert_eq!(db.storage.game_count().unwrap(), 2);
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
