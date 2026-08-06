@@ -153,6 +153,33 @@ fn open_database(path: String) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn create_database(parent_path: String, name: String) -> Result<FsEntry, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("Database name cannot be empty".to_string());
+    }
+    if name == "." || name == ".." || name.starts_with('.')
+        || name.contains('/') || name.contains('\\')
+    {
+        return Err(format!("Invalid database name: {}", name));
+    }
+
+    let dir = Path::new(&parent_path).join(&name);
+    if dir.exists() {
+        return Err(format!("{} already exists", name));
+    }
+
+    chess_browser_core::Database::open(dir.clone())
+        .map_err(|e| format!("Failed to create database: {}", e))?;
+
+    Ok(FsEntry {
+        name,
+        path: dir.to_string_lossy().to_string(),
+        entry_type: FsEntryType::Database,
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Game listing
 // ---------------------------------------------------------------------------
@@ -521,6 +548,113 @@ async fn import_pgns(db_path: String, pgn_paths: Vec<String>) -> Result<Vec<Inge
     .and_then(|r| r)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FilePropertiesDto {
+    name: String,
+    path: String,
+    entry_type: String,
+    size_bytes: u64,
+    created_at: Option<u64>,
+    game_count: u64,
+    imported_files: Vec<ImportedFileDto>,
+    indexes: Vec<IndexDto>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportedFileDto {
+    name: String,
+    path: String,
+    exists: bool,
+    size_bytes: Option<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IndexDto {
+    name: String,
+    size_bytes: u64,
+}
+
+#[tauri::command]
+fn get_file_properties(path: String) -> Result<FilePropertiesDto, String> {
+    let path_buf = Path::new(&path).to_path_buf();
+    let name = path_buf
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.clone());
+
+    let meta = std::fs::metadata(&path_buf)
+        .map_err(|e| format!("Failed to read metadata: {}", e))?;
+    let size_bytes = meta.len();
+    let created_at = meta
+        .created()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .or_else(|| {
+            meta.modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+        });
+
+    let is_database = path_buf.is_dir()
+        && path_buf.join("games.idx").exists()
+        && path_buf.join("games.dat").exists();
+
+    if is_database {
+        let props = chess_browser_core::Database::inspect(&path_buf).map_err(|e| e.to_string())?;
+        let imported_files = props
+            .imported_files
+            .into_iter()
+            .map(|f| ImportedFileDto {
+                name: f
+                    .path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default(),
+                path: f.path.to_string_lossy().to_string(),
+                exists: f.exists,
+                size_bytes: f.size_bytes,
+            })
+            .collect();
+        let indexes = props
+            .indexes
+            .into_iter()
+            .map(|i| IndexDto { name: i.name, size_bytes: i.size_bytes })
+            .collect();
+        return Ok(FilePropertiesDto {
+            name,
+            path,
+            entry_type: "database".to_string(),
+            size_bytes,
+            created_at,
+            game_count: props.game_count,
+            imported_files,
+            indexes,
+        });
+    }
+
+    if path_buf.is_file() && name.to_lowercase().ends_with(".pgn") {
+        let game_count =
+            chess_browser_core::count_games(&path_buf).map_err(|e| e.to_string())?;
+        return Ok(FilePropertiesDto {
+            name,
+            path,
+            entry_type: "pgn_file".to_string(),
+            size_bytes,
+            created_at,
+            game_count,
+            imported_files: Vec::new(),
+            indexes: Vec::new(),
+        });
+    }
+
+    Err("Path is not a PGN file or chess browser database".to_string())
+}
+
 #[tauri::command]
 fn resolve_favorites(paths: Vec<String>) -> Vec<FsEntry> {
     let mut entries = Vec::new();
@@ -558,6 +692,7 @@ pub fn run() {
             list_directory,
             get_default_directory,
             open_database,
+            create_database,
             list_games,
             filter_games,
             load_game,
@@ -569,6 +704,7 @@ pub fn run() {
             save_config,
             resolve_favorites,
             import_pgns,
+            get_file_properties,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

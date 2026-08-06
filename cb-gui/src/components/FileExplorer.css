@@ -4,6 +4,7 @@
   height: 100%;
   overflow: hidden;
   background: var(--color-bg-primary);
+  position: relative;
 }
 
 .file-explorer__separator {
@@ -48,4 +49,33 @@
 .context-menu__item:hover {
   background: var(--color-bg-hover);
   color: var(--color-text-primary);
+}
+
+.file-explorer__fab {
+  position: absolute;
+  bottom: var(--spacing-lg);
+  right: var(--spacing-lg);
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: none;
+  background: var(--color-accent);
+  color: white;
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.file-explorer__fab:hover {
+  background: var(--color-accent-hover);
+}
+
+.file-explorer__fab:active {
+  transform: scale(0.95);
 }

@@ -3,13 +3,15 @@ import { toaster, Root as ToastRoot, Title as ToastTitle, Description as ToastDe
 import { Alert } from '@kobalte/core/alert';
 import { Separator } from '@kobalte/core/separator';
 import { FsEntry, OpenDatabase } from '../types';
-import { listDirectory, getDefaultDirectory, openDatabase, getConfig, saveConfig, resolveFavorites, importPgns } from '../commands';
+import { listDirectory, getDefaultDirectory, openDatabase, getConfig, saveConfig, resolveFavorites, importPgns, createDatabase } from '../commands';
 import type { IngestReport } from '../commands';
 import { parentPath } from '../utils';
 import { AddressBar } from './AddressBar';
 import { EntryList } from './EntryList';
 import { FavoritesList } from './FavoritesList';
 import { ImportDialog } from './ImportDialog';
+import { PropertiesDialog } from './PropertiesDialog';
+import { NewDatabaseDialog } from './NewDatabaseDialog';
 import './FileExplorer.css';
 
 const FALLBACK_PATH = '/';
@@ -26,6 +28,8 @@ export function FileExplorer(props: FileExplorerProps) {
   const [favorites, setFavorites] = createSignal<FsEntry[]>([]);
   const [favoritePaths, setFavoritePaths] = createSignal<string[]>([]);
   const [contextMenu, setContextMenu] = createSignal<{ x: number; y: number; entry: FsEntry } | null>(null);
+  const [propertiesEntry, setPropertiesEntry] = createSignal<FsEntry | null>(null);
+  const [newDbOpen, setNewDbOpen] = createSignal(false);
   const [selectedDbPath, setSelectedDbPath] = createSignal<string | null>(null);
   const [selectedIndices, setSelectedIndices] = createSignal<Set<number>>(new Set());
   const [lastClickedIndex, setLastClickedIndex] = createSignal<number | null>(null);
@@ -250,6 +254,14 @@ export function FileExplorer(props: FileExplorerProps) {
     setImportDialog(null);
   };
 
+  const handleCreateDatabase = async (name: string) => {
+    await createDatabase(currentPath(), name);
+    setNewDbOpen(false);
+    await loadDirectory(currentPath());
+    const idx = entries().findIndex(e => e.name === name && e.entry_type === 'database');
+    if (idx >= 0) setSelectedIndex(idx);
+  };
+
   const isMultiSelected = (index: number) => selectedIndices().has(index);
 
   const handleKeyDown = (e: KeyboardEvent) => {
@@ -391,6 +403,16 @@ export function FileExplorer(props: FileExplorerProps) {
             >
               {isFavorite(menu().entry.path) ? 'Remove from favorites' : 'Add to favorites'}
             </button>
+            <button
+              class="context-menu__item"
+              onClick={() => {
+                const entry = menu().entry;
+                closeContextMenu();
+                setPropertiesEntry(entry);
+              }}
+            >
+              Properties
+            </button>
           </div>
         )}
       </Show>
@@ -406,6 +428,28 @@ export function FileExplorer(props: FileExplorerProps) {
             onClose={handleImportClose}
           />
         )}
+      </Show>
+      <Show when={propertiesEntry()}>
+        {(entry) => (
+          <PropertiesDialog
+            path={entry().path}
+            name={entry().name}
+            onClose={() => setPropertiesEntry(null)}
+          />
+        )}
+      </Show>
+      <button
+        class="file-explorer__fab"
+        title="New database"
+        onClick={() => setNewDbOpen(true)}
+      >
+        +
+      </button>
+      <Show when={newDbOpen()}>
+        <NewDatabaseDialog
+          onCreate={handleCreateDatabase}
+          onClose={() => setNewDbOpen(false)}
+        />
       </Show>
     </div>
   );

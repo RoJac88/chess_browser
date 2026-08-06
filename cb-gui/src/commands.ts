@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { FsEntry, GameRecord, GameFilter, GameViewData, MoveResultDto } from './types';
+import type { FsEntry, GameRecord, GameFilter, GameViewData, MoveResultDto, FileProperties } from './types';
 
 export function listDirectory(path: string): Promise<FsEntry[]> {
   return invoke<FsEntry[]>('list_directory', { path });
@@ -11,6 +11,10 @@ export function getDefaultDirectory(): Promise<string> {
 
 export function openDatabase(path: string): Promise<void> {
   return invoke<void>('open_database', { path });
+}
+
+export function createDatabase(parentPath: string, name: string): Promise<FsEntry> {
+  return invoke<FsEntry>('create_database', { parentPath, name });
 }
 
 export function listGames(path: string): Promise<GameRecord[]> {
@@ -74,6 +78,10 @@ export interface IngestReport {
 
 export function importPgns(dbPath: string, pgnPaths: string[]): Promise<IngestReport[]> {
   return invoke<IngestReport[]>('import_pgns', { dbPath, pgnPaths });
+}
+
+export function getFileProperties(path: string): Promise<FileProperties> {
+  return invoke<FileProperties>('get_file_properties', { path });
 }
 
 

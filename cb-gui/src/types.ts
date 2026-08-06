@@ -64,6 +64,29 @@ export interface OpenDatabase {
   name: string;
 }
 
+export interface IndexInfo {
+  name: string;
+  sizeBytes: number;
+}
+
+export interface ImportedFileInfo {
+  name: string;
+  path: string;
+  exists: boolean;
+  sizeBytes: number | null;
+}
+
+export interface FileProperties {
+  name: string;
+  path: string;
+  entryType: 'pgn_file' | 'database';
+  sizeBytes: number;
+  createdAt: number | null;
+  gameCount: number;
+  importedFiles: ImportedFileInfo[];
+  indexes: IndexInfo[];
+}
+
 export interface GameTreeNode {
   fen: string;
   turn_color: 'white' | 'black';
