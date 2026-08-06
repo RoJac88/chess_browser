@@ -7,7 +7,7 @@ import {
   createMemo,
 } from 'solid-js';
 import type { GameViewData, GameTreeNode, MoveResultDto } from '../../types';
-import { loadGame, validateMove, setBoardState, removeBoardState } from '../../commands';
+import { loadGame, validateMove, setBoardState, removeBoardState, extractError } from '../../commands';
 import { Chessboard } from './Chessboard';
 import { MoveList } from './MoveList';
 import { VariationSelector } from './VariationSelector';
@@ -56,7 +56,7 @@ export function GameViewer(props: GameViewerProps) {
       const data = await loadGame(props.dbPath, props.gameId);
       setGameData(data);
     } catch (e) {
-      setError(String(e));
+      setError(extractError(e).message);
     } finally {
       setLoading(false);
     }

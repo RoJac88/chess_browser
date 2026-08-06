@@ -1,9 +1,9 @@
 import { createSignal, createEffect, onMount, onCleanup, Show } from 'solid-js';
-import { toaster, Root as ToastRoot, Title as ToastTitle, Description as ToastDescription, CloseButton as ToastCloseButton } from '@kobalte/core/toast';
 import { Alert } from '@kobalte/core/alert';
 import { Separator } from '@kobalte/core/separator';
 import { FsEntry, OpenDatabase } from '../types';
-import { listDirectory, getDefaultDirectory, openDatabase, getConfig, saveConfig, resolveFavorites, importPgnsWithProgress, createDatabase } from '../commands';
+import { listDirectory, getDefaultDirectory, openDatabase, getConfig, saveConfig, resolveFavorites, importPgnsWithProgress, createDatabase, extractError } from '../commands';
+import { showError } from '../notify';
 import type { IngestReport, ImportProgressDto } from '../commands';
 import { parentPath } from '../utils';
 import { AddressBar } from './AddressBar';
@@ -18,6 +18,7 @@ const FALLBACK_PATH = '/';
 
 interface FileExplorerProps {
   onDatabaseOpen?: (db: OpenDatabase) => void;
+  activeDbPath?: string | null;
 }
 
 export function FileExplorer(props: FileExplorerProps) {
@@ -142,11 +143,16 @@ export function FileExplorer(props: FileExplorerProps) {
       setSelectedDbPath(entry.path);
       const idx = entries().findIndex(e => e.path === entry.path);
       if (idx >= 0) setSelectedIndex(idx);
+      props.onDatabaseOpen?.({ path: entry.path, name: entry.name });
       try {
         await openDatabase(entry.path);
-        props.onDatabaseOpen?.({ path: entry.path, name: entry.name });
       } catch (e) {
-        setError(`Failed to open database: ${e}`);
+        const err = extractError(e);
+        if (err.code === 'incompatible_version') {
+          showError('Incompatible database', err.message);
+        } else {
+          showError('Failed to open database', err.message);
+        }
       }
     } else if (entry.entry_type === 'directory') {
       await navigateTo(entry.path);
@@ -225,15 +231,7 @@ export function FileExplorer(props: FileExplorerProps) {
       setImportResult(null);
       setImportError(null);
     } else if (entry.entry_type === 'pgn_file') {
-      toaster.show((tprops) => (
-        <ToastRoot toastId={tprops.toastId}>
-          <ToastTitle>Not supported</ToastTitle>
-          <ToastDescription>
-            Importing a database into a PGN file is not supported.
-          </ToastDescription>
-          <ToastCloseButton>✕</ToastCloseButton>
-        </ToastRoot>
-      ));
+      showError('Not supported', 'Importing a database into a PGN file is not supported.');
     }
   };
 
@@ -251,7 +249,7 @@ export function FileExplorer(props: FileExplorerProps) {
       setImportResult(result);
       setImportDialogState('result');
     } catch (e) {
-      setImportError(String(e));
+      setImportError(extractError(e).message);
       setImportDialogState('result');
     }
   };
@@ -327,6 +325,14 @@ export function FileExplorer(props: FileExplorerProps) {
   };
 
   const closeContextMenu = () => setContextMenu(null);
+
+  createEffect(() => {
+    if (props.activeDbPath == null) {
+      setSelectedDbPath(null);
+      setSelectedIndex(null);
+      setLastClickedIndex(null);
+    }
+  });
 
   createEffect(() => {
     const menu = contextMenu();

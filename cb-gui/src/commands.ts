@@ -1,36 +1,74 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { showError } from './notify';
 import type { FsEntry, GameRecord, GameFilter, GameViewData, MoveResultDto, FileProperties } from './types';
 
+export interface CommandError {
+  code: string;
+  message: string;
+}
+
+export function extractError(e: unknown): CommandError {
+  if (e != null && typeof e === 'object') {
+    const obj = e as Record<string, unknown>;
+    if (typeof obj.message === 'string') {
+      return {
+        code: typeof obj.code === 'string' ? obj.code : 'error',
+        message: obj.message,
+      };
+    }
+  }
+  return {
+    code: 'error',
+    message: typeof e === 'string' ? e : String(e ?? 'Unknown error'),
+  };
+}
+
+interface RequestOptions {
+  silent?: boolean;
+}
+
+async function request<T>(cmd: string, args: Record<string, unknown>, opts?: RequestOptions): Promise<T> {
+  try {
+    return await invoke<T>(cmd, args);
+  } catch (e) {
+    const err = extractError(e);
+    if (!opts?.silent) {
+      showError('Error', err.message);
+    }
+    throw err;
+  }
+}
+
 export function listDirectory(path: string): Promise<FsEntry[]> {
-  return invoke<FsEntry[]>('list_directory', { path });
+  return request<FsEntry[]>('list_directory', { path }, { silent: true });
 }
 
 export function getDefaultDirectory(): Promise<string> {
-  return invoke<string>('get_default_directory');
+  return request<string>('get_default_directory', {});
 }
 
 export function openDatabase(path: string): Promise<void> {
-  return invoke<void>('open_database', { path });
+  return request<void>('open_database', { path }, { silent: true });
 }
 
 export function createDatabase(parentPath: string, name: string): Promise<FsEntry> {
-  return invoke<FsEntry>('create_database', { parentPath, name });
+  return request<FsEntry>('create_database', { parentPath, name }, { silent: true });
 }
 
 export function listGames(path: string): Promise<GameRecord[]> {
-  return invoke<GameRecord[]>('list_games', { path });
+  return request<GameRecord[]>('list_games', { path }, { silent: true });
 }
 
 export function filterGames(path: string, filter: GameFilter): Promise<GameRecord[]> {
-  return invoke<GameRecord[]>('filter_games', { path, filter });
+  return request<GameRecord[]>('filter_games', { path, filter });
 }
 
 export function loadGame(dbPath: string, gameId: number): Promise<GameViewData> {
-  return invoke<GameViewData>('load_game', { path: dbPath, gameId });
+  return request<GameViewData>('load_game', { path: dbPath, gameId }, { silent: true });
 }
 
 export function validateMove(fen: string, uci: string): Promise<MoveResultDto> {
-  return invoke<MoveResultDto>('validate_move', { fen, uci });
+  return request<MoveResultDto>('validate_move', { fen, uci }, { silent: true });
 }
 
 export interface BoardStateInfo {
@@ -40,15 +78,15 @@ export interface BoardStateInfo {
 }
 
 export function setBoardState(label: string, title: string, fen: string): Promise<void> {
-  return invoke<void>('set_board_state', { label, title, fen });
+  return request<void>('set_board_state', { label, title, fen });
 }
 
 export function removeBoardState(label: string): Promise<void> {
-  return invoke<void>('remove_board_state', { label });
+  return request<void>('remove_board_state', { label });
 }
 
 export function listBoardStates(): Promise<BoardStateInfo[]> {
-  return invoke<BoardStateInfo[]>('list_board_states');
+  return request<BoardStateInfo[]>('list_board_states', {});
 }
 
 export interface Config {
@@ -58,15 +96,15 @@ export interface Config {
 }
 
 export function getConfig(): Promise<Config> {
-  return invoke<Config>('get_config');
+  return request<Config>('get_config', {});
 }
 
 export function saveConfig(config: Config): Promise<void> {
-  return invoke<void>('save_config', { config });
+  return request<void>('save_config', { config });
 }
 
 export function resolveFavorites(paths: string[]): Promise<FsEntry[]> {
-  return invoke<FsEntry[]>('resolve_favorites', { paths });
+  return request<FsEntry[]>('resolve_favorites', { paths });
 }
 
 export interface IngestReport {
@@ -78,7 +116,7 @@ export interface IngestReport {
 }
 
 export function importPgns(dbPath: string, pgnPaths: string[]): Promise<IngestReport[]> {
-  return invoke<IngestReport[]>('import_pgns', { dbPath, pgnPaths });
+  return request<IngestReport[]>('import_pgns', { dbPath, pgnPaths });
 }
 
 export interface ImportProgressDto {
@@ -99,11 +137,13 @@ export function importPgnsWithProgress(
 ): Promise<IngestReport[]> {
   const channel = new Channel<ImportProgressDto>();
   channel.onmessage = (p) => onProgress(p);
-  return invoke<IngestReport[]>('import_pgns_with_progress', { dbPath, pgnPaths, onProgress: channel });
+  return request<IngestReport[]>(
+    'import_pgns_with_progress',
+    { dbPath, pgnPaths, onProgress: channel },
+    { silent: true },
+  );
 }
 
 export function getFileProperties(path: string): Promise<FileProperties> {
-  return invoke<FileProperties>('get_file_properties', { path });
+  return request<FileProperties>('get_file_properties', { path }, { silent: true });
 }
-
-

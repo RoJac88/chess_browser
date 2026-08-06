@@ -1,6 +1,6 @@
 import { createSignal, Show, For, onMount, onCleanup } from 'solid-js';
 import type { FileProperties } from '../types';
-import { getFileProperties } from '../commands';
+import { getFileProperties, extractError } from '../commands';
 import './PropertiesDialog.css';
 
 interface PropertiesDialogProps {
@@ -38,7 +38,7 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 
     getFileProperties(props.path)
       .then(setData)
-      .catch((e) => setError(String(e)));
+      .catch((e) => setError(extractError(e).message));
   });
 
   const typeLabel = () => (data()?.entryType === 'database' ? 'Database' : 'PGN file');

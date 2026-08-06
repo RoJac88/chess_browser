@@ -1,5 +1,6 @@
 import { createSignal, Show, onMount, onCleanup } from 'solid-js';
 import { TextField } from '@kobalte/core/text-field';
+import { extractError } from '../commands';
 import './NewDatabaseDialog.css';
 
 interface NewDatabaseDialogProps {
@@ -28,7 +29,7 @@ export function NewDatabaseDialog(props: NewDatabaseDialogProps) {
     try {
       await props.onCreate(trimmed);
     } catch (e) {
-      setError(String(e));
+      setError(extractError(e).message);
       setCreating(false);
     }
   };

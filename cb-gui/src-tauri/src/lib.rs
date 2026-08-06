@@ -44,6 +44,37 @@ use chess_browser_core::{
     MaskConstraint, MetadataQuery, PieceType, RangeFilter, parse_square,
 };
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CommandError {
+    code: String,
+    message: String,
+}
+
+impl CommandError {
+    fn new(code: &str, message: impl Into<String>) -> Self {
+        Self { code: code.to_string(), message: message.into() }
+    }
+}
+
+fn cmd_error(e: chess_browser_core::ChessBrowserError) -> CommandError {
+    use chess_browser_core::ChessBrowserError;
+    match e {
+        ChessBrowserError::IncompatibleVersion { found, supported } => CommandError::new(
+            "incompatible_version",
+            format!(
+                "This database was created by an older version of Chess Browser (version {found}); \
+                 this app requires version {supported}. It cannot be opened."
+            ),
+        ),
+        ChessBrowserError::InvalidFormat(msg) => {
+            CommandError::new("invalid_database", msg)
+        }
+        ChessBrowserError::Io(e) => CommandError::new("io_error", e.to_string()),
+        other => CommandError::new("error", other.to_string()),
+    }
+}
+
 struct AppState {
     board_states: Mutex<HashMap<String, BoardStateEntry>>,
 }
@@ -162,9 +193,15 @@ fn get_default_directory() -> Result<String, String> {
 }
 
 #[tauri::command]
-fn open_database(path: String) -> Result<(), String> {
-    println!("Opening database: {}", path);
-    Ok(())
+fn open_database(path: String) -> Result<(), CommandError> {
+    let db_path = Path::new(&path).to_path_buf();
+    if !db_path.is_dir() || !db_path.join("games.dat").exists() {
+        return Err(CommandError::new(
+            "not_a_database",
+            format!("{} is not a chess browser database", path),
+        ));
+    }
+    Database::open(db_path).map(|_| ()).map_err(cmd_error)
 }
 
 #[tauri::command]
@@ -272,9 +309,9 @@ fn to_dto(g: ListedGame) -> GameRecordDto {
 }
 
 #[tauri::command]
-fn list_games(path: String) -> Result<Vec<GameRecordDto>, String> {
-    let db = Database::open(Path::new(&path).to_path_buf()).map_err(|e| e.to_string())?;
-    let games = db.list_games().map_err(|e| e.to_string())?;
+fn list_games(path: String) -> Result<Vec<GameRecordDto>, CommandError> {
+    let db = Database::open(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+    let games = db.list_games().map_err(cmd_error)?;
     Ok(games.into_iter().map(to_dto).collect())
 }
 

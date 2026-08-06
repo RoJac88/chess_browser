@@ -1,7 +1,8 @@
 import { createSignal, createMemo, createEffect, Show, onMount } from 'solid-js';
 import type { GameRecord, GameFilter, SortState, OpenDatabase } from '../../types';
 import { DEFAULT_COLUMNS } from '../../types';
-import { listGames, filterGames } from '../../commands';
+import { listGames, filterGames, extractError } from '../../commands';
+import type { CommandError } from '../../commands';
 import { GamesToolbar } from './GamesToolbar';
 import { GamesTable } from './GamesTable';
 import { FilterDialog } from './FilterDialog';
@@ -42,6 +43,7 @@ export function DatabasePane(props: DatabasePaneProps) {
   const [filteredGames, setFilteredGames] = createSignal<GameRecord[]>([]);
   const [filterLoading, setFilterLoading] = createSignal(false);
   const [activeFilter, setActiveFilter] = createSignal<GameFilter>({});
+  const [loadError, setLoadError] = createSignal<CommandError | null>(null);
 
   onMount(async () => {
     try {
@@ -49,7 +51,7 @@ export function DatabasePane(props: DatabasePaneProps) {
       setAllGames(games);
       setFilteredGames(games);
     } catch (err) {
-      console.error('Failed to load games:', err);
+      setLoadError(extractError(err));
     }
   });
 
@@ -63,8 +65,7 @@ export function DatabasePane(props: DatabasePaneProps) {
     setFilterLoading(true);
     filterGames(props.database.path, filter)
       .then(setFilteredGames)
-      .catch((err) => {
-        console.error('Filter failed:', err);
+      .catch(() => {
         setFilteredGames(allGames());
       })
       .finally(() => setFilterLoading(false));
@@ -242,36 +243,51 @@ export function DatabasePane(props: DatabasePaneProps) {
           onApply={(filter) => setActiveFilter(filter)}
         />
       </Show>
-      <div class="database-pane__table-area" data-filtering={filterLoading() || undefined}>
-        <GamesTable
-          allGames={allGames()}
-          displayIds={sortedFilteredIds()}
-          selection={selection()}
-          columns={columns()}
-          sortState={sortState()}
-          lastClickedIndex={lastClickedIndex()}
-          onSortChange={handleSortChange}
-          onSelect={handleSelect}
-          onActivate={handleActivate}
-          onClearSelection={handleClearSelection}
-          onSelectAll={handleSelectAll}
-          onArrowNav={handleArrowNav}
-          selectedGameCount={selection().size}
-        />
-        <Show when={editOpen() && selection().size > 0}>
-          <EditPanel
-            selectedGames={selectedGames()}
-            onSave={handleSave}
-            onClose={() => setEditOpen(false)}
+      <Show when={loadError()}>
+        {(err) => (
+          <div class="database-pane__error" role="alert">
+            <span class="database-pane__error-message">
+              <span class="database-pane__error-title">
+                {err().code === 'incompatible_version' ? 'Incompatible database' : 'Failed to load games'}
+              </span>
+              {err().message}
+            </span>
+            <button class="database-pane__error-close" onClick={props.onClose}>Close</button>
+          </div>
+        )}
+      </Show>
+      <Show when={!loadError()}>
+        <div class="database-pane__table-area" data-filtering={filterLoading() || undefined}>
+          <GamesTable
+            allGames={allGames()}
+            displayIds={sortedFilteredIds()}
+            selection={selection()}
+            columns={columns()}
+            sortState={sortState()}
+            lastClickedIndex={lastClickedIndex()}
+            onSortChange={handleSortChange}
+            onSelect={handleSelect}
+            onActivate={handleActivate}
+            onClearSelection={handleClearSelection}
+            onSelectAll={handleSelectAll}
+            onArrowNav={handleArrowNav}
+            selectedGameCount={selection().size}
           />
-        </Show>
-      </div>
-      <StatusBar
-        totalCount={allGames().length}
-        filteredCount={derived().filtered.length}
-        selectedCount={selection().size}
-        filterActive={filterActive()}
-      />
+          <Show when={editOpen() && selection().size > 0}>
+            <EditPanel
+              selectedGames={selectedGames()}
+              onSave={handleSave}
+              onClose={() => setEditOpen(false)}
+            />
+          </Show>
+        </div>
+        <StatusBar
+          totalCount={allGames().length}
+          filteredCount={derived().filtered.length}
+          selectedCount={selection().size}
+          filterActive={filterActive()}
+        />
+      </Show>
     </div>
   );
 }

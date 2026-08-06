@@ -6,6 +6,7 @@ import { FileExplorer } from './components/FileExplorer';
 import { DatabasePane } from './components/DatabasePane/DatabasePane';
 import { GameViewer } from './components/GameViewer/GameViewer';
 import './App.css';
+import './toasts.css';
 
 const DEFAULT_SIDEBAR_WIDTH = 260;
 const MIN_SIDEBAR_WIDTH = 180;
@@ -77,21 +78,21 @@ export function App() {
   return (
     <div class="app-layout">
       <div class="app-layout__sidebar" style={{ width: sidebarWidth() + 'px' }}>
-        <FileExplorer onDatabaseOpen={handleDatabaseOpen} />
+        <FileExplorer onDatabaseOpen={handleDatabaseOpen} activeDbPath={openDatabase()?.path ?? null} />
       </div>
       <div class="app-layout__divider" onMouseDown={handleDividerMouseDown} />
       <main class="app-layout__main">
-        <Show when={openDatabase()} fallback={
+        <Show when={openDatabase()} keyed fallback={
           <div class="app-layout__welcome">
             <span class="app-layout__welcome-icon">♟</span>
             <p>Open a chess database to browse games</p>
           </div>
         }>
-          {(db) => <DatabasePane database={db()} onClose={handleCloseDatabase} />}
+          {(db) => <DatabasePane database={db} onClose={handleCloseDatabase} />}
         </Show>
       </main>
-      <ToastRegion>
-        <ToastList />
+      <ToastRegion class="toast-region">
+        <ToastList class="toast-list" />
       </ToastRegion>
     </div>
   );
