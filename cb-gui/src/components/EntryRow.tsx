@@ -90,11 +90,19 @@ export function EntryRow(props: EntryRowProps) {
   if (props.entry.entry_type === 'pgn_file') {
     return (
       <div
-        draggable
-        class="entry-row__drag-wrapper"
+        draggable={props.selected || props.multiSelected}
+        class="entry-row"
+        classList={{
+          'entry-row--selected': props.selected,
+          'entry-row--multi-selected': props.multiSelected,
+        }}
+        data-entry-type="pgn_file"
+        onClick={handleClick}
+        onContextMenu={props.onContextMenu}
         onDragStart={(e: DragEvent) => props.onDragStart?.(props.entry, e)}
       >
-        {button}
+        <span class="entry-row__icon">{iconFor(props.entry.entry_type)}</span>
+        <span class="entry-row__name">{props.entry.name}</span>
       </div>
     );
   }

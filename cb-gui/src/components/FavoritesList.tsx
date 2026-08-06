@@ -43,25 +43,39 @@ export function FavoritesList(props: FavoritesListProps) {
     <div class="favorites-list">
       <div class="favorites-list__header">★ Favorites</div>
       <For each={props.favorites}>
-        {(entry) => (
-          <Button
-            class="favorites-list__row"
-            classList={{
-              'favorites-list__row--selected': entry.path === props.selectedPath,
-              'favorites-list__row--drag-over': props.dragOverPath === entry.path,
-            }}
-            data-entry-type={entry.entry_type}
-            onClick={() => props.onActivate(entry)}
-            onContextMenu={(e: MouseEvent) => props.onContextMenu(entry, e)}
-            onDragOver={(e: DragEvent) => handleDragOver(entry, e)}
-            onDragEnter={props.onDragEnter ? (e: DragEvent) => { props.onDragEnter!(entry, e); } : undefined}
-            onDragLeave={props.onDragLeave ? (e: DragEvent) => { props.onDragLeave!(entry, e); } : undefined}
-            onDrop={(e: DragEvent) => handleDrop(entry, e)}
-          >
-            <span class="favorites-list__icon">{iconFor(entry.entry_type)}</span>
-            <span class="favorites-list__name">{entry.name}</span>
-          </Button>
-        )}
+        {(entry) => {
+          const button = (
+            <Button
+              class="favorites-list__row"
+              classList={{
+                'favorites-list__row--selected': entry.path === props.selectedPath,
+                'favorites-list__row--drag-over': props.dragOverPath === entry.path,
+              }}
+              data-entry-type={entry.entry_type}
+              onClick={() => props.onActivate(entry)}
+              onContextMenu={(e: MouseEvent) => props.onContextMenu(entry, e)}
+            >
+              <span class="favorites-list__icon">{iconFor(entry.entry_type)}</span>
+              <span class="favorites-list__name">{entry.name}</span>
+            </Button>
+          );
+
+          if (entry.entry_type === 'database') {
+            return (
+              <div
+                class="favorites-list__drop-wrapper"
+                onDragOver={(e: DragEvent) => handleDragOver(entry, e)}
+                onDragEnter={props.onDragEnter ? (e: DragEvent) => { props.onDragEnter!(entry, e); } : undefined}
+                onDragLeave={props.onDragLeave ? (e: DragEvent) => { props.onDragLeave!(entry, e); } : undefined}
+                onDrop={(e: DragEvent) => handleDrop(entry, e)}
+              >
+                {button}
+              </div>
+            );
+          }
+
+          return button;
+        }}
       </For>
       <Show when={props.favorites.length === 0}>
         <div class="favorites-list__empty">No favorites</div>

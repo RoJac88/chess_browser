@@ -496,24 +496,29 @@ fn save_config(config: Config) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn import_pgns(db_path: String, pgn_paths: Vec<String>) -> Result<Vec<IngestReportDto>, String> {
-    use chess_browser_core::Database;
-    let path = Path::new(&db_path).to_path_buf();
-    let mut db =
-        Database::open(path).map_err(|e| format!("Failed to open database: {}", e))?;
-    let mut reports = Vec::new();
-    for pgn_path in &pgn_paths {
-        let report = db
-            .ingest_pgn(Path::new(pgn_path))
-            .map_err(|e| format!("Failed to import {}: {}", pgn_path, e))?;
-        reports.push(IngestReportDto {
-            file: report.file.to_string_lossy().to_string(),
-            games_added: report.games_added,
-            games_skipped: report.games_skipped,
-            errors: report.errors,
-        });
-    }
-    Ok(reports)
+async fn import_pgns(db_path: String, pgn_paths: Vec<String>) -> Result<Vec<IngestReportDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use chess_browser_core::Database;
+        let path = Path::new(&db_path).to_path_buf();
+        let mut db =
+            Database::open(path).map_err(|e| format!("Failed to open database: {}", e))?;
+        let mut reports = Vec::new();
+        for pgn_path in &pgn_paths {
+            let report = db
+                .ingest_pgn(Path::new(pgn_path))
+                .map_err(|e| format!("Failed to import {}: {}", pgn_path, e))?;
+            reports.push(IngestReportDto {
+                file: report.file.to_string_lossy().to_string(),
+                games_added: report.games_added,
+                games_skipped: report.games_skipped,
+                errors: report.errors,
+            });
+        }
+        Ok::<Vec<IngestReportDto>, String>(reports)
+    })
+    .await
+    .map_err(|e| format!("Import task panicked: {}", e))
+    .and_then(|r| r)
 }
 
 #[tauri::command]

@@ -20,13 +20,8 @@ export function ImportDialog(props: ImportDialogProps) {
           <div class="import-dialog__body">
             <h2 class="import-dialog__title">Import PGN files</h2>
             <p class="import-dialog__text">
-              Import {props.pgnFiles.length} PGN file(s) into <strong>{props.dbName}</strong>?
+              Import <strong>{props.pgnFiles.length}</strong> PGN file{props.pgnFiles.length !== 1 ? 's' : ''} into <strong>{props.dbName}</strong>?
             </p>
-            <div class="import-dialog__file-list">
-              <For each={props.pgnFiles}>
-                {(f) => <div class="import-dialog__file-item">{f.name}</div>}
-              </For>
-            </div>
           </div>
           <div class="import-dialog__footer">
             <button class="import-dialog__button import-dialog__button--cancel" onClick={props.onClose}>
@@ -42,7 +37,7 @@ export function ImportDialog(props: ImportDialogProps) {
           <div class="import-dialog__body">
             <h2 class="import-dialog__title">Importing...</h2>
             <p class="import-dialog__text">
-              Importing {props.pgnFiles.length} PGN file(s) into <strong>{props.dbName}</strong>...
+              Importing <strong>{props.pgnFiles.length}</strong> PGN file{props.pgnFiles.length !== 1 ? 's' : ''} into <strong>{props.dbName}</strong>...
             </p>
             <div class="import-dialog__spinner" />
           </div>

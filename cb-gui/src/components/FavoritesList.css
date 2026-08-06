@@ -48,6 +48,11 @@
   outline-offset: -1px;
 }
 
+.favorites-list__drop-wrapper {
+  display: flex;
+  width: 100%;
+}
+
 .favorites-list__icon {
   flex-shrink: 0;
   width: 24px;
