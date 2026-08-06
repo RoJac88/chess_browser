@@ -10,6 +10,7 @@ import { AddressBar } from './AddressBar';
 import { EntryList } from './EntryList';
 import { FavoritesList } from './FavoritesList';
 import { ImportDialog } from './ImportDialog';
+import './FileExplorer.css';
 
 const FALLBACK_PATH = '/';
 
@@ -128,6 +129,7 @@ export function FileExplorer(props: FileExplorerProps) {
 
   const handleSelect = (index: number) => {
     setSelectedIndex(index);
+    setLastClickedIndex(index);
   };
 
   const handleActivate = async (entry: FsEntry) => {
