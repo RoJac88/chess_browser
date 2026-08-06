@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import type { FsEntry, GameRecord, GameFilter, GameViewData, MoveResultDto, FileProperties } from './types';
 
 export function listDirectory(path: string): Promise<FsEntry[]> {
@@ -89,6 +89,7 @@ export interface ImportProgressDto {
   gamesSkipped: number;
   errors: [number, string][];
   error?: string | null;
+  done: boolean;
 }
 
 export function importPgnsWithProgress(
@@ -96,7 +97,9 @@ export function importPgnsWithProgress(
   pgnPaths: string[],
   onProgress: (p: ImportProgressDto) => void,
 ): Promise<IngestReport[]> {
-  return invoke<IngestReport[]>('import_pgns_with_progress', { dbPath, pgnPaths, onProgress });
+  const channel = new Channel<ImportProgressDto>();
+  channel.onmessage = (p) => onProgress(p);
+  return invoke<IngestReport[]>('import_pgns_with_progress', { dbPath, pgnPaths, onProgress: channel });
 }
 
 export function getFileProperties(path: string): Promise<FileProperties> {

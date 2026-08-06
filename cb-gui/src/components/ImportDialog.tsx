@@ -48,7 +48,7 @@ export function ImportDialog(props: ImportDialogProps) {
               <div class="import-dialog__progress-track">
                 <div
                   class="import-dialog__progress-fill"
-                  style={{ width: `${((props.progress!.index + 1) / props.progress!.total) * 100}%` }}
+                  style={{ width: `${(((props.progress!.done ? props.progress!.index + 1 : props.progress!.index) / props.progress!.total) * 100)}%` }}
                 />
               </div>
               <Show when={props.progress!.error}>

@@ -64,6 +64,7 @@ struct ImportProgressDto {
     games_skipped: u32,
     errors: Vec<(usize, String)>,
     error: Option<String>,
+    done: bool,
 }
 
 #[derive(Serialize)]
@@ -538,7 +539,7 @@ fn save_config(config: Config) -> Result<(), String> {
 fn run_import(
     db_path: String,
     pgn_paths: Vec<String>,
-    mut on_file_done: impl FnMut(usize, usize, &IngestReportDto) -> Result<(), String>,
+    mut on_file_done: impl FnMut(usize, usize, bool, &IngestReportDto) -> Result<(), String>,
 ) -> Result<Vec<IngestReportDto>, String> {
     use chess_browser_core::Database;
     let path = Path::new(&db_path).to_path_buf();
@@ -546,6 +547,18 @@ fn run_import(
     let total = pgn_paths.len();
     let mut reports = Vec::new();
     for (index, pgn_path) in pgn_paths.iter().enumerate() {
+        on_file_done(
+            index,
+            total,
+            false,
+            &IngestReportDto {
+                file: pgn_path.clone(),
+                games_added: 0,
+                games_skipped: 0,
+                errors: Vec::new(),
+                error: None,
+            },
+        )?;
         let dto = match db.ingest_pgn(Path::new(pgn_path)) {
             Ok(report) => IngestReportDto {
                 file: report.file.to_string_lossy().to_string(),
@@ -562,7 +575,7 @@ fn run_import(
                 error: Some(format!("Failed to import {}: {}", pgn_path, e)),
             },
         };
-        on_file_done(index, total, &dto)?;
+        on_file_done(index, total, true, &dto)?;
         reports.push(dto);
     }
     Ok(reports)
@@ -570,7 +583,7 @@ fn run_import(
 
 #[tauri::command]
 async fn import_pgns(db_path: String, pgn_paths: Vec<String>) -> Result<Vec<IngestReportDto>, String> {
-    tauri::async_runtime::spawn_blocking(move || run_import(db_path, pgn_paths, |_, _, _| Ok(())))
+    tauri::async_runtime::spawn_blocking(move || run_import(db_path, pgn_paths, |_, _, _, _| Ok(())))
         .await
         .map_err(|e| format!("Import task panicked: {}", e))
         .and_then(|r| r)
@@ -583,7 +596,7 @@ async fn import_pgns_with_progress(
     on_progress: tauri::ipc::Channel<ImportProgressDto>,
 ) -> Result<Vec<IngestReportDto>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        run_import(db_path, pgn_paths, |index, total, dto| {
+        run_import(db_path, pgn_paths, |index, total, done, dto| {
             on_progress
                 .send(ImportProgressDto {
                     index,
@@ -593,6 +606,7 @@ async fn import_pgns_with_progress(
                     games_skipped: dto.games_skipped,
                     errors: dto.errors.clone(),
                     error: dto.error.clone(),
+                    done,
                 })
                 .map_err(|e| format!("Failed to send progress: {}", e))
         })
