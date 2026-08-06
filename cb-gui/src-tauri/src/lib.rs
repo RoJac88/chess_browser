@@ -193,15 +193,19 @@ fn get_default_directory() -> Result<String, String> {
 }
 
 #[tauri::command]
-fn open_database(path: String) -> Result<(), CommandError> {
-    let db_path = Path::new(&path).to_path_buf();
-    if !db_path.is_dir() || !db_path.join("games.dat").exists() {
-        return Err(CommandError::new(
-            "not_a_database",
-            format!("{} is not a chess browser database", path),
-        ));
-    }
-    Database::open(db_path).map(|_| ()).map_err(cmd_error)
+async fn open_database(path: String) -> Result<(), CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db_path = Path::new(&path).to_path_buf();
+        if !db_path.is_dir() || !db_path.join("games.dat").exists() {
+            return Err(CommandError::new(
+                "not_a_database",
+                format!("{} is not a chess browser database", path),
+            ));
+        }
+        Database::open(db_path).map(|_| ()).map_err(cmd_error)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
 }
 
 #[tauri::command]
@@ -309,10 +313,14 @@ fn to_dto(g: ListedGame) -> GameRecordDto {
 }
 
 #[tauri::command]
-fn list_games(path: String) -> Result<Vec<GameRecordDto>, CommandError> {
-    let db = Database::open(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
-    let games = db.list_games().map_err(cmd_error)?;
-    Ok(games.into_iter().map(to_dto).collect())
+async fn list_games(path: String) -> Result<Vec<GameRecordDto>, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = Database::open(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+        let games = db.list_games().map_err(cmd_error)?;
+        Ok(games.into_iter().map(to_dto).collect())
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
 }
 
 // ---------------------------------------------------------------------------
@@ -487,12 +495,16 @@ fn filter_to_board_filter(f: &FilterDto) -> Option<BoardFilter> {
 }
 
 #[tauri::command]
-fn filter_games(path: String, filter: FilterDto) -> Result<Vec<GameRecordDto>, String> {
-    let mut db = Database::open(Path::new(&path).to_path_buf()).map_err(|e| e.to_string())?;
-    let query = filter_to_metadata_query(&filter);
-    let board = filter_to_board_filter(&filter);
-    let games = db.filter_games(&query, board.as_ref()).map_err(|e| e.to_string())?;
-    Ok(games.into_iter().map(to_dto).collect())
+async fn filter_games(path: String, filter: FilterDto) -> Result<Vec<GameRecordDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut db = Database::open(Path::new(&path).to_path_buf()).map_err(|e| e.to_string())?;
+        let query = filter_to_metadata_query(&filter);
+        let board = filter_to_board_filter(&filter);
+        let games = db.filter_games(&query, board.as_ref()).map_err(|e| e.to_string())?;
+        Ok(games.into_iter().map(to_dto).collect())
+    })
+    .await
+    .map_err(|e| format!("Task panicked: {e}"))?
 }
 
 // ---------------------------------------------------------------------------
@@ -509,9 +521,13 @@ struct MoveResultDto {
 }
 
 #[tauri::command]
-fn load_game(path: String, game_id: u32) -> Result<chess_browser_core::GameViewData, String> {
-    let db = Database::open(Path::new(&path).to_path_buf()).map_err(|e| e.to_string())?;
-    chess_browser_core::load_game_view(&db, GameId(game_id)).map_err(|e| e.to_string())
+async fn load_game(path: String, game_id: u32) -> Result<chess_browser_core::GameViewData, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = Database::open(Path::new(&path).to_path_buf()).map_err(|e| e.to_string())?;
+        chess_browser_core::load_game_view(&db, GameId(game_id)).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Task panicked: {e}"))?
 }
 
 #[tauri::command]
@@ -683,81 +699,85 @@ struct IndexDto {
 }
 
 #[tauri::command]
-fn get_file_properties(path: String) -> Result<FilePropertiesDto, String> {
-    let path_buf = Path::new(&path).to_path_buf();
-    let name = path_buf
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| path.clone());
+async fn get_file_properties(path: String) -> Result<FilePropertiesDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path_buf = Path::new(&path).to_path_buf();
+        let name = path_buf
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.clone());
 
-    let meta = std::fs::metadata(&path_buf)
-        .map_err(|e| format!("Failed to read metadata: {}", e))?;
-    let size_bytes = meta.len();
-    let created_at = meta
-        .created()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-        .or_else(|| {
-            meta.modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs())
-        });
+        let meta = std::fs::metadata(&path_buf)
+            .map_err(|e| format!("Failed to read metadata: {}", e))?;
+        let size_bytes = meta.len();
+        let created_at = meta
+            .created()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .or_else(|| {
+                meta.modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+            });
 
-    let is_database = path_buf.is_dir()
-        && path_buf.join("games.idx").exists()
-        && path_buf.join("games.dat").exists();
+        let is_database = path_buf.is_dir()
+            && path_buf.join("games.idx").exists()
+            && path_buf.join("games.dat").exists();
 
-    if is_database {
-        let props = chess_browser_core::Database::inspect(&path_buf).map_err(|e| e.to_string())?;
-        let imported_files = props
-            .imported_files
-            .into_iter()
-            .map(|f| ImportedFileDto {
-                name: f
-                    .path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default(),
-                path: f.path.to_string_lossy().to_string(),
-                exists: f.exists,
-                size_bytes: f.size_bytes,
-            })
-            .collect();
-        let indexes = props
-            .indexes
-            .into_iter()
-            .map(|i| IndexDto { name: i.name, size_bytes: i.size_bytes })
-            .collect();
-        return Ok(FilePropertiesDto {
-            name,
-            path,
-            entry_type: "database".to_string(),
-            size_bytes,
-            created_at,
-            game_count: props.game_count,
-            imported_files,
-            indexes,
-        });
-    }
+        if is_database {
+            let props = chess_browser_core::Database::inspect(&path_buf).map_err(|e| e.to_string())?;
+            let imported_files = props
+                .imported_files
+                .into_iter()
+                .map(|f| ImportedFileDto {
+                    name: f
+                        .path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                    path: f.path.to_string_lossy().to_string(),
+                    exists: f.exists,
+                    size_bytes: f.size_bytes,
+                })
+                .collect();
+            let indexes = props
+                .indexes
+                .into_iter()
+                .map(|i| IndexDto { name: i.name, size_bytes: i.size_bytes })
+                .collect();
+            return Ok(FilePropertiesDto {
+                name,
+                path,
+                entry_type: "database".to_string(),
+                size_bytes,
+                created_at,
+                game_count: props.game_count,
+                imported_files,
+                indexes,
+            });
+        }
 
-    if path_buf.is_file() && name.to_lowercase().ends_with(".pgn") {
-        let game_count =
-            chess_browser_core::count_games(&path_buf).map_err(|e| e.to_string())?;
-        return Ok(FilePropertiesDto {
-            name,
-            path,
-            entry_type: "pgn_file".to_string(),
-            size_bytes,
-            created_at,
-            game_count,
-            imported_files: Vec::new(),
-            indexes: Vec::new(),
-        });
-    }
+        if path_buf.is_file() && name.to_lowercase().ends_with(".pgn") {
+            let game_count =
+                chess_browser_core::count_games(&path_buf).map_err(|e| e.to_string())?;
+            return Ok(FilePropertiesDto {
+                name,
+                path,
+                entry_type: "pgn_file".to_string(),
+                size_bytes,
+                created_at,
+                game_count,
+                imported_files: Vec::new(),
+                indexes: Vec::new(),
+            });
+        }
 
-    Err("Path is not a PGN file or chess browser database".to_string())
+        Err("Path is not a PGN file or chess browser database".to_string())
+    })
+    .await
+    .map_err(|e| format!("Task panicked: {e}"))?
 }
 
 #[tauri::command]

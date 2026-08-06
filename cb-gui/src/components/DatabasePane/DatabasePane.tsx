@@ -1,4 +1,4 @@
-import { createSignal, createMemo, createEffect, Show, onMount } from 'solid-js';
+import { createSignal, createMemo, createEffect, Show } from 'solid-js';
 import type { GameRecord, GameFilter, SortState, OpenDatabase } from '../../types';
 import { DEFAULT_COLUMNS } from '../../types';
 import { listGames, filterGames, extractError } from '../../commands';
@@ -44,19 +44,45 @@ export function DatabasePane(props: DatabasePaneProps) {
   const [filterLoading, setFilterLoading] = createSignal(false);
   const [activeFilter, setActiveFilter] = createSignal<GameFilter>({});
   const [loadError, setLoadError] = createSignal<CommandError | null>(null);
+  const [loading, setLoading] = createSignal(true);
+  const [sortState, setSortState] = createSignal<SortState>({ column: 'date', direction: 'desc' });
+  const [selection, setSelection] = createSignal<Set<number>>(new Set());
+  const [lastClickedIndex, setLastClickedIndex] = createSignal<number | null>(null);
+  const [filterOpen, setFilterOpen] = createSignal(false);
+  const [editOpen, setEditOpen] = createSignal(false);
 
-  onMount(async () => {
-    try {
-      const games = await listGames(props.database.path);
-      setAllGames(games);
-      setFilteredGames(games);
-    } catch (err) {
-      setLoadError(extractError(err));
-    }
+  let loadGeneration = 0;
+
+  createEffect(() => {
+    const gen = ++loadGeneration;
+    const path = props.database.path;
+
+    setLoading(true);
+    setLoadError(null);
+    setAllGames([]);
+    setFilteredGames([]);
+    setSelection(new Set<number>());
+    setLastClickedIndex(null);
+    setActiveFilter({});
+
+    listGames(path)
+      .then((games) => {
+        if (gen !== loadGeneration) return;
+        setAllGames(games);
+        setFilteredGames(games);
+      })
+      .catch((err) => {
+        if (gen !== loadGeneration) return;
+        setLoadError(extractError(err));
+      })
+      .finally(() => {
+        if (gen === loadGeneration) setLoading(false);
+      });
   });
 
   createEffect(() => {
     const filter = activeFilter();
+    const gen = loadGeneration;
     if (!hasFilter(filter)) {
       setFilteredGames(allGames());
       setFilterLoading(false);
@@ -64,18 +90,16 @@ export function DatabasePane(props: DatabasePaneProps) {
     }
     setFilterLoading(true);
     filterGames(props.database.path, filter)
-      .then(setFilteredGames)
-      .catch(() => {
-        setFilteredGames(allGames());
+      .then((games) => {
+        if (gen === loadGeneration) setFilteredGames(games);
       })
-      .finally(() => setFilterLoading(false));
+      .catch(() => {
+        if (gen === loadGeneration) setFilteredGames(allGames());
+      })
+      .finally(() => {
+        if (gen === loadGeneration) setFilterLoading(false);
+      });
   });
-
-  const [sortState, setSortState] = createSignal<SortState>({ column: 'date', direction: 'desc' });
-  const [selection, setSelection] = createSignal<Set<number>>(new Set());
-  const [lastClickedIndex, setLastClickedIndex] = createSignal<number | null>(null);
-  const [filterOpen, setFilterOpen] = createSignal(false);
-  const [editOpen, setEditOpen] = createSignal(false);
 
   const derived = createMemo(() => {
     const sorted = applySort(filteredGames(), sortState());
@@ -257,8 +281,12 @@ export function DatabasePane(props: DatabasePaneProps) {
         )}
       </Show>
       <Show when={!loadError()}>
-        <div class="database-pane__table-area" data-filtering={filterLoading() || undefined}>
-          <GamesTable
+        <div
+          class="database-pane__table-area"
+          data-loading={loading() || undefined}
+          data-filtering={filterLoading() || undefined}
+        >
+          <Show when={loading()} fallback={<GamesTable
             allGames={allGames()}
             displayIds={sortedFilteredIds()}
             selection={selection()}
@@ -272,7 +300,12 @@ export function DatabasePane(props: DatabasePaneProps) {
             onSelectAll={handleSelectAll}
             onArrowNav={handleArrowNav}
             selectedGameCount={selection().size}
-          />
+          />}>
+            <div class="database-pane__loading">
+              <span class="database-pane__loading-spinner" aria-hidden="true" />
+              Loading games...
+            </div>
+          </Show>
           <Show when={editOpen() && selection().size > 0}>
             <EditPanel
               selectedGames={selectedGames()}
@@ -286,6 +319,7 @@ export function DatabasePane(props: DatabasePaneProps) {
           filteredCount={derived().filtered.length}
           selectedCount={selection().size}
           filterActive={filterActive()}
+          loading={loading()}
         />
       </Show>
     </div>

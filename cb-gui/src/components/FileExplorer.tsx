@@ -2,7 +2,7 @@ import { createSignal, createEffect, onMount, onCleanup, Show } from 'solid-js';
 import { Alert } from '@kobalte/core/alert';
 import { Separator } from '@kobalte/core/separator';
 import { FsEntry, OpenDatabase } from '../types';
-import { listDirectory, getDefaultDirectory, openDatabase, getConfig, saveConfig, resolveFavorites, importPgnsWithProgress, createDatabase, extractError } from '../commands';
+import { listDirectory, getDefaultDirectory, getConfig, saveConfig, resolveFavorites, importPgnsWithProgress, createDatabase, extractError } from '../commands';
 import { showError } from '../notify';
 import type { IngestReport, ImportProgressDto } from '../commands';
 import { parentPath } from '../utils';
@@ -144,16 +144,6 @@ export function FileExplorer(props: FileExplorerProps) {
       const idx = entries().findIndex(e => e.path === entry.path);
       if (idx >= 0) setSelectedIndex(idx);
       props.onDatabaseOpen?.({ path: entry.path, name: entry.name });
-      try {
-        await openDatabase(entry.path);
-      } catch (e) {
-        const err = extractError(e);
-        if (err.code === 'incompatible_version') {
-          showError('Incompatible database', err.message);
-        } else {
-          showError('Failed to open database', err.message);
-        }
-      }
     } else if (entry.entry_type === 'directory') {
       await navigateTo(entry.path);
     }
