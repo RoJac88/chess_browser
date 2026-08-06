@@ -364,6 +364,44 @@ pub(crate) fn collect_games(path: &Path) -> Result<(Vec<GameWithMoves>, Vec<(usi
     Ok((games, errors))
 }
 
+struct GameCounter {
+    count: u64,
+}
+
+impl Visitor for GameCounter {
+    type Tags = ();
+    type Movetext = ();
+    type Output = ();
+
+    fn begin_tags(&mut self) -> ControlFlow<Self::Output, Self::Tags> {
+        ControlFlow::Continue(())
+    }
+
+    fn begin_movetext(&mut self, _tags: Self::Tags) -> ControlFlow<Self::Output, Self::Movetext> {
+        ControlFlow::Continue(())
+    }
+
+    fn end_game(&mut self, _movetext: Self::Movetext) -> Self::Output {
+        self.count += 1;
+    }
+}
+
+pub fn count_games(path: &Path) -> Result<u64> {
+    let file = std::fs::File::open(path)?;
+    let mut reader = Reader::new(file);
+    let mut visitor = GameCounter { count: 0 };
+
+    loop {
+        match reader.read_game(&mut visitor) {
+            Ok(None) => break,
+            Ok(Some(())) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+
+    Ok(visitor.count)
+}
+
 pub(crate) fn game_hash(moves: &[GameMove]) -> u64 {
     use xxhash_rust::xxh3::Xxh3;
     let mut hasher = Xxh3::new();
@@ -397,6 +435,32 @@ mod tests {
         let path = dir.join(format!("test_{n}.pgn"));
         std::fs::write(&path, content).unwrap();
         path
+    }
+
+    #[test]
+    fn test_count_games() {
+        let pgn = r#"[Event "A"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 e5 1-0
+
+[Event "B"]
+[White "C"]
+[Black "D"]
+[Result "0-1"]
+
+1. d4 d5 0-1
+"#;
+        let path = write_pgn(pgn);
+        assert_eq!(count_games(&path).unwrap(), 2);
+    }
+
+    #[test]
+    fn test_count_games_empty() {
+        let path = write_pgn("");
+        assert_eq!(count_games(&path).unwrap(), 0);
     }
 
     #[test]
@@ -664,6 +728,55 @@ mod tests {
         assert_eq!(ann.moves[0].variations.len(), 2);
         assert_eq!(ann.moves[0].variations[0][0].san, "d4");
         assert_eq!(ann.moves[0].variations[1][0].san, "Nf3");
+    }
+
+    #[test]
+    fn test_chess960_twic_fen_imports() {
+        let pgn = r#"[Event "TWIC 960"]
+[White "A"]
+[Black "B"]
+[Result "*"]
+[FEN "rkbrnnqb/pppppppp/8/8/8/8/PPPPPPPP/RKBRNNQB w KQkq - 0 1"]
+
+1. c4 c5 2. Nf3 *
+"#;
+        let path = write_pgn(pgn);
+        let (games, errors) = collect_games(&path).unwrap();
+        assert_eq!(errors.len(), 0);
+        assert_eq!(games.len(), 1);
+
+        let g = &games[0];
+        assert_eq!(g.initial_fen, "rkbrnnqb/pppppppp/8/8/8/8/PPPPPPPP/RKBRNNQB w KQkq - 0 1");
+        assert_eq!(g.moves.len(), 3);
+        assert_eq!(g.moves[0].uci, "c2c4");
+        assert_eq!(g.moves[1].uci, "c7c5");
+        assert_eq!(g.moves[2].uci, "e1f3");
+    }
+
+    #[test]
+    fn test_chess960_castle_imports_and_replays() {
+        let pgn = r#"[Event "TWIC 960 castle"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+[FEN "rk1r3b/pppppppp/8/8/8/8/PPPPPPPP/RK1R3B w KQkq - 0 1"]
+
+1. O-O 1-0
+"#;
+        let path = write_pgn(pgn);
+        let (games, errors) = collect_games(&path).unwrap();
+        assert_eq!(errors.len(), 0);
+        assert_eq!(games.len(), 1);
+
+        let g = &games[0];
+        assert_eq!(g.moves.len(), 1);
+        assert_eq!(g.moves[0].uci, "b1d1");
+
+        let mut board = super::super::board::BoardState::new(Some(&g.initial_fen)).unwrap();
+        for m in &g.moves {
+            assert_eq!(board.san_for_uci(&m.uci).unwrap(), "O-O");
+            board.apply_uci(&m.uci).unwrap();
+        }
     }
 
     #[test]

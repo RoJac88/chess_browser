@@ -1,44 +1,49 @@
 use std::collections::HashMap;
 
-use shakmaty::{fen::Fen, san::San, uci::UciMove, Chess, Position as _};
+use shakmaty::{fen::Fen, san::San, uci::UciMove, CastlingMode, Chess, Position as _};
 
 use crate::types::{Color, PieceType, Square};
 use crate::Result;
 
 #[derive(Clone)]
-pub struct BoardState(Chess);
+pub struct BoardState {
+    chess: Chess,
+    castling_mode: CastlingMode,
+}
 
 impl BoardState {
     pub fn new(fen: Option<&str>) -> Result<Self> {
-        let chess = match fen {
+        let (chess, castling_mode) = match fen {
             Some(fen_str) => {
                 let fen: Fen = fen_str.parse()?;
-                fen.into_position(shakmaty::CastlingMode::Standard)?
+                let setup = fen.clone().into_setup();
+                let mode = CastlingMode::detect(&setup);
+                (fen.into_position(mode)?, mode)
             }
-            None => Chess::default(),
+            None => (Chess::default(), CastlingMode::Standard),
         };
-        Ok(Self(chess))
+        Ok(Self { chess, castling_mode })
     }
 
     pub fn apply_san_with_uci(&mut self, san: &str) -> Result<String> {
-        let m = san.parse::<San>()?.to_move(&self.0)?;
-        self.0.play_unchecked(m);
-        let uci = UciMove::from_standard(m);
+        let m = san.parse::<San>()?.to_move(&self.chess)?;
+        self.chess.play_unchecked(m);
+        let uci = UciMove::from_move(m, self.castling_mode);
         Ok(format!("{uci}"))
     }
 
     pub fn apply_uci(&mut self, uci: &str) -> Result<()> {
         let um: UciMove = uci.parse()?;
-        let m = um.to_move(&self.0)?;
-        self.0.play_unchecked(m);
+        let m = um.to_move(&self.chess)?;
+        self.chess.play_unchecked(m);
         Ok(())
     }
 
     pub fn try_move(&mut self, uci: &str) -> Result<MoveResult> {
         let um: UciMove = uci.parse()?;
-        let m = um.to_move(&self.0)?;
-        let san = San::from_move(&self.0, m).to_string();
-        self.0.play_unchecked(m);
+        let m = um.to_move(&self.chess)?;
+        let san = San::from_move(&self.chess, m).to_string();
+        self.chess.play_unchecked(m);
         Ok(MoveResult {
             fen: self.fen(),
             turn_color: self.turn_color(),
@@ -49,27 +54,27 @@ impl BoardState {
     }
 
     pub fn hash(&self) -> u64 {
-        self.0.zobrist_hash::<shakmaty::zobrist::Zobrist64>(shakmaty::EnPassantMode::Legal).0
+        self.chess.zobrist_hash::<shakmaty::zobrist::Zobrist64>(shakmaty::EnPassantMode::Legal).0
     }
 
     pub fn fen(&self) -> String {
-        Fen::from_position(&self.0, shakmaty::EnPassantMode::Legal).to_string()
+        Fen::from_position(&self.chess, shakmaty::EnPassantMode::Legal).to_string()
     }
 
     pub fn turn_color(&self) -> Color {
-        match self.0.turn() {
+        match self.chess.turn() {
             shakmaty::Color::White => Color::White,
             shakmaty::Color::Black => Color::Black,
         }
     }
 
     pub fn is_check(&self) -> bool {
-        self.0.is_check()
+        self.chess.is_check()
     }
 
     pub fn legal_moves_map(&self) -> HashMap<String, Vec<String>> {
         let mut map: HashMap<String, Vec<String>> = HashMap::new();
-        for m in self.0.legal_moves() {
+        for m in self.chess.legal_moves() {
             if let Some(from_sq) = m.from() {
                 let to_sq = m.to();
                 map.entry(crate::types::square_name(Square(from_sq as u8)))
@@ -82,8 +87,8 @@ impl BoardState {
 
     pub fn san_for_uci(&self, uci: &str) -> Result<String> {
         let um: UciMove = uci.parse()?;
-        let m = um.to_move(&self.0)?;
-        let san = San::from_move(&self.0, m);
+        let m = um.to_move(&self.chess)?;
+        let san = San::from_move(&self.chess, m);
         Ok(san.to_string())
     }
 
@@ -94,7 +99,7 @@ impl BoardState {
     }
 
     pub fn pieces(&self) -> impl Iterator<Item = (PieceType, Color, Square)> + '_ {
-        let board = self.0.board();
+        let board = self.chess.board();
         shakmaty::Square::ALL.iter().filter_map(move |sq| {
             board.piece_at(*sq).map(|p| {
                 let piece = match p.role {
@@ -121,4 +126,41 @@ pub struct MoveResult {
     pub is_check: bool,
     pub legal_moves: HashMap<String, Vec<String>>,
     pub san: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_twic_chess960_fen_parses() {
+        let fen = "rkbrnnqb/pppppppp/8/8/8/8/PPPPPPPP/RKBRNNQB w KQkq - 0 1";
+        let board = BoardState::new(Some(fen)).unwrap();
+        assert_eq!(board.fen(), fen);
+    }
+
+    #[test]
+    fn test_chess960_castle_uci_roundtrip() {
+        let fen = "rk1r3b/pppppppp/8/8/8/8/PPPPPPPP/RK1R3B w KQkq - 0 1";
+        let mut board = BoardState::new(Some(fen)).unwrap();
+        assert_eq!(board.fen().split_whitespace().nth(2), Some("KQkq"));
+
+        let uci = board.apply_san_with_uci("O-O").unwrap();
+        assert_eq!(uci, "b1d1");
+
+        let mut replay = BoardState::new(Some(fen)).unwrap();
+        assert_eq!(replay.san_for_uci(&uci).unwrap(), "O-O");
+        replay.apply_uci(&uci).unwrap();
+        assert_eq!(replay.fen(), board.fen());
+    }
+
+    #[test]
+    fn test_standard_castle_uci_unchanged() {
+        let mut board = BoardState::new(None).unwrap();
+        let ucis: Vec<String> = ["e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4", "Nf6", "O-O"]
+            .iter()
+            .map(|m| board.apply_san_with_uci(m).unwrap())
+            .collect();
+        assert_eq!(ucis.last().unwrap(), "e1g1");
+    }
 }

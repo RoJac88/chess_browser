@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{format, pgn::GameMove, Result};
 
-const IDX_ENTRY_SIZE: u64 = 16;
+pub(crate) const IDX_ENTRY_SIZE: u64 = 16;
 
 pub struct Storage {
     data_path: PathBuf,
