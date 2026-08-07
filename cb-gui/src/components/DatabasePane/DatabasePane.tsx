@@ -281,30 +281,35 @@ export function DatabasePane(props: DatabasePaneProps) {
         )}
       </Show>
       <Show when={!loadError()}>
-        <div
-          class="database-pane__table-area"
-          data-loading={loading() || undefined}
-          data-filtering={filterLoading() || undefined}
-        >
-          <Show when={loading()} fallback={<GamesTable
-            allGames={allGames()}
-            displayIds={sortedFilteredIds()}
-            selection={selection()}
-            columns={columns()}
-            sortState={sortState()}
-            lastClickedIndex={lastClickedIndex()}
-            onSortChange={handleSortChange}
-            onSelect={handleSelect}
-            onActivate={handleActivate}
-            onClearSelection={handleClearSelection}
-            onSelectAll={handleSelectAll}
-            onArrowNav={handleArrowNav}
-            selectedGameCount={selection().size}
-          />}>
+        <div class="database-pane__table-area">
+          <Show when={loading()}>
             <div class="database-pane__loading">
               <span class="database-pane__loading-spinner" aria-hidden="true" />
               Loading games...
             </div>
+          </Show>
+          <Show when={!loading() && filterLoading()}>
+            <div class="database-pane__loading">
+              <span class="database-pane__loading-spinner" aria-hidden="true" />
+              Filtering games...
+            </div>
+          </Show>
+          <Show when={!loading() && !filterLoading()}>
+            <GamesTable
+              allGames={allGames()}
+              displayIds={sortedFilteredIds()}
+              selection={selection()}
+              columns={columns()}
+              sortState={sortState()}
+              lastClickedIndex={lastClickedIndex()}
+              onSortChange={handleSortChange}
+              onSelect={handleSelect}
+              onActivate={handleActivate}
+              onClearSelection={handleClearSelection}
+              onSelectAll={handleSelectAll}
+              onArrowNav={handleArrowNav}
+              selectedGameCount={selection().size}
+            />
           </Show>
           <Show when={editOpen() && selection().size > 0}>
             <EditPanel
@@ -320,6 +325,7 @@ export function DatabasePane(props: DatabasePaneProps) {
           selectedCount={selection().size}
           filterActive={filterActive()}
           loading={loading()}
+          filterLoading={filterLoading()}
         />
       </Show>
     </div>

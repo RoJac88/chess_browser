@@ -12,7 +12,7 @@
   background: var(--color-bg-secondary);
   border: 1px solid var(--color-border);
   border-radius: var(--border-radius-lg);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-lg);
   min-width: 400px;
   max-width: 500px;
   max-height: 80vh;
@@ -90,7 +90,7 @@
 
 .import-dialog__button--confirm {
   background: var(--color-accent);
-  color: white;
+  color: var(--color-text-on-accent);
   border-color: var(--color-accent);
 }
 
@@ -149,7 +149,7 @@
 }
 
 .import-dialog__result-stat--added {
-  color: #4caf50;
+  color: var(--color-success);
 }
 
 .import-dialog__result-stat--skipped {

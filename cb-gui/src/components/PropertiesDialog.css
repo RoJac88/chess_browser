@@ -12,7 +12,7 @@
   background: var(--color-bg-secondary);
   border: 1px solid var(--color-border);
   border-radius: var(--border-radius-lg);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-lg);
   min-width: 360px;
   max-width: 460px;
   max-height: 80vh;
@@ -132,7 +132,7 @@
   font-size: var(--font-size-base);
   cursor: pointer;
   background: var(--color-accent);
-  color: white;
+  color: var(--color-text-on-accent);
   border-color: var(--color-accent);
 }
 

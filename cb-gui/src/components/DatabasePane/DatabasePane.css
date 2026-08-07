@@ -12,16 +12,6 @@
   display: flex;
 }
 
-.database-pane__table-area[data-filtering] {
-  opacity: 0.5;
-  pointer-events: none;
-}
-
-.database-pane__table-area[data-loading] {
-  opacity: 0.5;
-  pointer-events: none;
-}
-
 .database-pane__loading {
   flex: 1;
   display: flex;

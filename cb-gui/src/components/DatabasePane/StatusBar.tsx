@@ -7,13 +7,14 @@ interface StatusBarProps {
   selectedCount: number;
   filterActive: boolean;
   loading?: boolean;
+  filterLoading?: boolean;
 }
 
 export function StatusBar(props: StatusBarProps) {
   return (
     <div class="status-bar">
-      <Show when={!props.loading} fallback={
-        <span>Loading...</span>
+      <Show when={!props.loading && !props.filterLoading} fallback={
+        <span>{props.filterLoading ? 'Filtering...' : 'Loading...'}</span>
       }>
         <Show when={props.filterActive} fallback={
           <span>{props.totalCount.toLocaleString()} games</span>

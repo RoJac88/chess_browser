@@ -12,6 +12,8 @@
 
   --color-accent: #e94560;
   --color-accent-hover: #ff6b81;
+  --color-success: #4caf50;
+  --color-text-on-accent: #ffffff;
 
   --color-icon-database: #ffd700;
   --color-icon-directory: #64b5f6;
@@ -29,6 +31,10 @@
   --color-result-draw: #888888;
   --color-overlay: rgba(0, 0, 0, 0.5);
   --color-danger-bg: #6b1a1a;
+
+  --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.5);
 
   --font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-size-sm: 0.8rem;
