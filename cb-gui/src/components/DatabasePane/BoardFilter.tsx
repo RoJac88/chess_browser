@@ -22,7 +22,7 @@ interface BoardFilterProps {
   initialBoard?: BoardFilterOutput | null;
 }
 
-function fenCastling(fen: string): { oo: boolean; ooo: boolean; ep: boolean; epSquare: string } {
+function fenCastling(fen: string): { oo: boolean; ooo: boolean; ep: boolean } {
   const parts = fen.split(' ');
   const castling = parts[2] || '-';
   const ep = parts[3] || '-';
@@ -30,7 +30,6 @@ function fenCastling(fen: string): { oo: boolean; ooo: boolean; ep: boolean; epS
     oo: castling.includes('K') || castling.includes('k'),
     ooo: castling.includes('Q') || castling.includes('q'),
     ep: ep !== '-',
-    epSquare: ep,
   };
 }
 
@@ -66,9 +65,9 @@ export function BoardFilter(props: BoardFilterProps) {
   const [oo, setOo] = createSignal(false);
   const [ooo, setOoo] = createSignal(false);
   const [ep, setEp] = createSignal(false);
-  const [epSquare, setEpSquare] = createSignal('');
   const [boardWindows, setBoardWindows] = createSignal<{ label: string; title: string; fen: string }[]>([]);
   const [selectedWindow, setSelectedWindow] = createSignal('');
+  const [sourceFen, setSourceFen] = createSignal<string | null>(null);
 
   function emitChange() {
     if (!api) return;
@@ -76,12 +75,8 @@ export function BoardFilter(props: BoardFilterProps) {
     const hasPieces = pieces.length > 0;
 
     if (mode() === 'exact' && hasPieces) {
-      const parts = api.getFen().split(' ');
-      const placement = parts[0];
-      let castling = '';
-      if (oo()) castling += 'Kk';
-      if (ooo()) castling += 'Qq';
-      const fen = `${placement} w ${castling || '-'} ${ep() && epSquare() ? epSquare() : '-'} 0 1`;
+      const src = sourceFen();
+      const fen = src ?? api.getFen();
       props.onChange({ mode: 'exact', fen, pieces });
     } else if (hasPieces) {
       props.onChange({ mode: 'mask', pieces });
@@ -94,6 +89,7 @@ export function BoardFilter(props: BoardFilterProps) {
     if (!api) return;
     api.setPieces(new Map([[key as Key, { color, role } as any]]));
     if (mode() === 'exact') setMode('mask');
+    setSourceFen(null);
     emitChange();
   }
 
@@ -101,6 +97,7 @@ export function BoardFilter(props: BoardFilterProps) {
     if (!api) return;
     api.setPieces(new Map([[key as Key, undefined]]));
     if (mode() === 'exact') setMode('mask');
+    setSourceFen(null);
     emitChange();
   }
 
@@ -138,8 +135,9 @@ export function BoardFilter(props: BoardFilterProps) {
     setOo(c.oo);
     setOoo(c.ooo);
     setEp(c.ep);
-    setEpSquare(c.epSquare);
     setMode('exact');
+    setSourceFen(fen);
+    emitChange();
   }
 
   function clearBoard() {
@@ -148,9 +146,10 @@ export function BoardFilter(props: BoardFilterProps) {
     setOo(false);
     setOoo(false);
     setEp(false);
-    setEpSquare('');
     setMode('mask');
     setSelectedPalette(null);
+    setSourceFen(null);
+    emitChange();
   }
 
   function initialPosition() {
@@ -159,9 +158,10 @@ export function BoardFilter(props: BoardFilterProps) {
     setOo(true);
     setOoo(true);
     setEp(false);
-    setEpSquare('');
     setMode('exact');
     setSelectedPalette(null);
+    setSourceFen(INITIAL_FEN);
+    emitChange();
   }
 
   async function refreshBoardWindows() {
@@ -193,8 +193,8 @@ export function BoardFilter(props: BoardFilterProps) {
       setOo(c.oo);
       setOoo(c.ooo);
       setEp(c.ep);
-      setEpSquare(c.epSquare);
       setMode('exact');
+      setSourceFen(output.fen);
     } else if (output.mode === 'mask' && output.pieces && output.pieces.length > 0) {
       const piecesMap = new Map<Key, any>();
       for (const p of output.pieces) {
@@ -202,6 +202,7 @@ export function BoardFilter(props: BoardFilterProps) {
       }
       api.setPieces(piecesMap);
       setMode('mask');
+      setSourceFen(null);
     }
   }
 
