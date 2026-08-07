@@ -4,6 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use tauri::{Emitter, Manager};
+
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 struct Config {
@@ -551,13 +553,21 @@ fn validate_move(fen: String, uci: String) -> Result<MoveResultDto, String> {
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-fn set_board_state(label: String, title: String, fen: String, state: tauri::State<'_, AppState>) {
+fn set_board_state(
+    label: String,
+    title: String,
+    fen: String,
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+) {
     state.board_states.lock().unwrap().insert(label, BoardStateEntry { title, fen });
+    let _ = app.emit("board-states-changed", ());
 }
 
 #[tauri::command]
-fn remove_board_state(label: String, state: tauri::State<'_, AppState>) {
+fn remove_board_state(label: String, state: tauri::State<'_, AppState>, app: tauri::AppHandle) {
     state.board_states.lock().unwrap().remove(&label);
+    let _ = app.emit("board-states-changed", ());
 }
 
 #[derive(Serialize)]
@@ -810,6 +820,16 @@ fn resolve_favorites(paths: Vec<String>) -> Vec<FsEntry> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                let label = window.label();
+                if label.starts_with("game-") {
+                    let app = window.app_handle();
+                    app.state::<AppState>().board_states.lock().unwrap().remove(label);
+                    let _ = app.emit("board-states-changed", ());
+                }
+            }
+        })
         .manage(AppState {
             board_states: Mutex::new(HashMap::new()),
         })

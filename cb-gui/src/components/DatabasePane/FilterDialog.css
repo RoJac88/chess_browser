@@ -338,21 +338,9 @@
   flex-shrink: 0;
 }
 
-.board-filter__select {
+.board-filter__copy > .select-field {
   flex: 1;
-  padding: 4px var(--spacing-xs);
-  border: 1px solid var(--color-border);
-  border-radius: var(--border-radius);
-  background: var(--color-bg-primary);
-  color: var(--color-text-primary);
-  font-size: var(--font-size-sm);
-  outline: none;
-  height: 26px;
-  box-sizing: border-box;
-}
-
-.board-filter__select:focus {
-  border-color: var(--color-accent);
+  min-width: 0;
 }
 
 .board-filter__actions {

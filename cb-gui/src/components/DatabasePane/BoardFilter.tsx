@@ -1,4 +1,6 @@
-import { createSignal, createEffect, onMount, onCleanup } from 'solid-js';
+import { createSignal, createEffect, createMemo, onMount, onCleanup } from 'solid-js';
+import { listen } from '@tauri-apps/api/event';
+import { SelectField } from '../ui/SelectField';
 import { Chessground } from '@lichess-org/chessground';
 import type { Key } from '@lichess-org/chessground/types';
 import { listBoardStates } from '../../commands';
@@ -14,6 +16,12 @@ export interface BoardFilterOutput {
   mode: 'exact' | 'mask';
   fen?: string;
   pieces?: { piece: string; color: string; square: string }[];
+}
+
+interface BoardWindow {
+  label: string;
+  title: string;
+  fen: string;
 }
 
 interface BoardFilterProps {
@@ -65,9 +73,18 @@ export function BoardFilter(props: BoardFilterProps) {
   const [oo, setOo] = createSignal(false);
   const [ooo, setOoo] = createSignal(false);
   const [ep, setEp] = createSignal(false);
-  const [boardWindows, setBoardWindows] = createSignal<{ label: string; title: string; fen: string }[]>([]);
+  const [boardWindows, setBoardWindows] = createSignal<BoardWindow[]>([]);
   const [selectedWindow, setSelectedWindow] = createSignal('');
   const [sourceFen, setSourceFen] = createSignal<string | null>(null);
+
+  const selectedBoard = createMemo(
+    () => boardWindows().find(w => w.label === selectedWindow()) ?? null,
+  );
+
+  createEffect(() => {
+    const sw = selectedWindow();
+    if (sw && !boardWindows().some(w => w.label === sw)) setSelectedWindow('');
+  });
 
   function emitChange() {
     if (!api) return;
@@ -165,12 +182,17 @@ export function BoardFilter(props: BoardFilterProps) {
   }
 
   async function refreshBoardWindows() {
+    let states: BoardWindow[] = [];
     try {
-      const states = await listBoardStates();
-      setBoardWindows(states);
+      states = await listBoardStates();
     } catch {
-      setBoardWindows([]);
+      states = [];
     }
+    const prev = boardWindows();
+    const same =
+      states.length === prev.length &&
+      states.every(s => prev.some(p => p.label === s.label && p.title === s.title && p.fen === s.fen));
+    if (!same) setBoardWindows(states);
   }
 
   async function handleCopyBoard() {
@@ -227,7 +249,7 @@ export function BoardFilter(props: BoardFilterProps) {
     window.addEventListener('keydown', handleKey);
 
     refreshBoardWindows();
-    const interval = setInterval(refreshBoardWindows, 3000);
+    const unlistenBoardStates = listen('board-states-changed', () => refreshBoardWindows());
 
     if (props.initialBoard) {
       restoreFromOutput(props.initialBoard);
@@ -239,7 +261,7 @@ export function BoardFilter(props: BoardFilterProps) {
       boardEl.removeEventListener('contextmenu', handleRightClick);
       boardEl.removeEventListener('click', handleBoardClick);
       window.removeEventListener('keydown', handleKey);
-      clearInterval(interval);
+      unlistenBoardStates.then(fn => fn());
       if (api) { api.destroy(); api = null; }
     });
   });
@@ -331,16 +353,16 @@ export function BoardFilter(props: BoardFilterProps) {
       </div>
 
       <div class="board-filter__copy">
-        <select
-          class="board-filter__select"
-          value={selectedWindow()}
-          onChange={e => setSelectedWindow(e.currentTarget.value)}
-        >
-          <option value="">-- Select board --</option>
-          {boardWindows().filter(w => w.label.startsWith('game-')).map(w => (
-            <option value={w.label}>{w.title}</option>
-          ))}
-        </select>
+        <SelectField<BoardWindow>
+          options={boardWindows().filter(w => w.label.startsWith('game-'))}
+          optionValue={w => w.label}
+          optionTextValue={w => w.title}
+          optionLabel={w => w.title}
+          placeholder="-- Select board --"
+          value={selectedBoard()}
+          onChange={b => setSelectedWindow(b ? b.label : '')}
+          ariaLabel="Select board"
+        />
         <button
           class="filter-dialog__button"
           disabled={!selectedWindow()}

@@ -6,7 +6,7 @@ import {
   Show,
   createMemo,
 } from 'solid-js';
-import type { GameViewData, GameTreeNode, MoveResultDto } from '../../types';
+import type { GameViewData, GameTreeNode, MoveResultDto, GameTagsView } from '../../types';
 import { loadGame, validateMove, setBoardState, removeBoardState, extractError } from '../../commands';
 import { Chessboard } from './Chessboard';
 import { MoveList } from './MoveList';
@@ -17,6 +17,17 @@ import './GameViewer.css';
 interface GameViewerProps {
   dbPath: string;
   gameId: number;
+}
+
+function buildGameWindowTitle(tags: GameTagsView, gameId: number): string {
+  const white = tags.white.trim();
+  const black = tags.black.trim();
+  const event = tags.event.trim();
+  const year = tags.date.match(/^(\d{4})\./)?.[1] ?? '';
+
+  const players = white && black ? `${white} - ${black}` : white || black;
+  const title = [players, event].filter(Boolean).join(', ') + (year ? ` (${year})` : '');
+  return title || `Game #${gameId}`;
 }
 
 export function GameViewer(props: GameViewerProps) {
@@ -45,15 +56,24 @@ export function GameViewer(props: GameViewerProps) {
   }
 
   onMount(async () => {
+    let currentWindow: { setTitle(title: string): Promise<void>; readonly label: string } | null = null;
     try {
       const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-      windowLabel = getCurrentWebviewWindow().label;
+      currentWindow = getCurrentWebviewWindow();
+      windowLabel = currentWindow.label;
     } catch {
       // Not in a Tauri context or main window — no label
     }
 
     try {
       const data = await loadGame(props.dbPath, props.gameId);
+      const title = buildGameWindowTitle(data.tags, props.gameId);
+      document.title = title;
+      try {
+        await currentWindow?.setTitle(title);
+      } catch {
+        // Window title updates are best-effort
+      }
       setGameData(data);
     } catch (e) {
       setError(extractError(e).message);
