@@ -13,6 +13,26 @@ pub struct AnnotatedMove {
     pub variations: Vec<Vec<AnnotatedMove>>,
 }
 
+/// Maximum allowed depth of variation-within-variation nesting.
+///
+/// The mainline is deliberately unbounded: it is stored as a flat
+/// `Vec<AnnotatedMove>` whose length has no effect on JSON nesting depth, so
+/// games of any length (200+ moves) round-trip safely. Only *nested* variations
+/// add nesting depth (roughly two JSON levels per level of nesting), and the
+/// frontend-to-backend transport (Tauri IPC, `serde_json::Value`) is hard-capped
+/// at [`TRANSPORT_DEPTH_LIMIT`], so variation nesting is bounded here to keep any
+/// payload well below that. A variation chain's own length is still unbounded.
+pub const MAX_VARIATION_DEPTH: usize = 4;
+
+/// Hard nesting-depth cap of the Tauri IPC transport.
+///
+/// Tauri deserializes every command payload into a `serde_json::Value`, whose
+/// decoder rejects input deeper than this many levels (see `serde_json`'s
+/// `de.rs` and Tauri's `ipc/protocol.rs`). Payloads built from
+/// [`AnnotatedGame`] stay far below it as long as variation nesting respects
+/// [`MAX_VARIATION_DEPTH`], because mainline length adds no depth.
+pub const TRANSPORT_DEPTH_LIMIT: usize = 128;
+
 impl AnnotatedGame {
     pub fn is_empty(&self) -> bool {
         self.initial_comment.is_none() && self.moves.iter().all(AnnotatedMove::is_empty)

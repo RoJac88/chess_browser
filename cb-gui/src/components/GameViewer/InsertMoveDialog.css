@@ -46,6 +46,15 @@
   background: var(--color-bg-hover);
 }
 
+.insert-move__button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.insert-move__button:disabled:hover {
+  background: var(--color-bg-primary);
+}
+
 .insert-move__button--primary {
   border-color: var(--color-accent);
   color: var(--color-accent);

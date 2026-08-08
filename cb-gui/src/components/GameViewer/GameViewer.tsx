@@ -6,7 +6,7 @@ import {
   Show,
   createMemo,
 } from 'solid-js';
-import type { GameViewData, GameTreeNode, MoveResultDto, GameTagsView } from '../../types';
+import type { GameViewData, GameTreeNode, MoveResultDto, GameTagsView, AnnotatedMoveDto } from '../../types';
 import { loadGame, validateMove, setBoardState, removeBoardState, extractError, saveGame } from '../../commands';
 import { showSuccess } from '../../notify';
 import { Chessboard } from './Chessboard';
@@ -45,6 +45,9 @@ async function refreshWindowTitle(tags: GameTagsView, gameId: number) {
 }
 
 export function GameViewer(props: GameViewerProps) {
+  // Mirrors `MAX_VARIATION_DEPTH` in chess_browser_core::annotation; the
+  // backend enforces the actual limit, this only disables the UI choice.
+  const MAX_VARIATION_DEPTH = 4;
   const [gameData, setGameData] = createSignal<GameViewData | null>(null);
   const [currentPath, setCurrentPath] = createSignal<number[]>([]);
   const [loading, setLoading] = createSignal(true);
@@ -62,13 +65,32 @@ export function GameViewer(props: GameViewerProps) {
 
   let windowLabel: string | null = null;
 
-  function getNodeAt(tree: GameTreeNode, path: number[]): GameTreeNode {
-    let node = tree;
-    for (const i of path) {
-      node = node.children[i];
-    }
-    return node;
+function getNodeAt(tree: GameTreeNode, path: number[]): GameTreeNode {
+  let node = tree;
+  for (const i of path) {
+    node = node.children[i];
   }
+  return node;
+}
+
+function chainToAnnotated(node: GameTreeNode, extras: GameTreeNode[]): AnnotatedMoveDto[] {
+  const moves: AnnotatedMoveDto[] = [{
+    san: node.san,
+    uci: node.uci,
+    nags: node.nags,
+    comment: node.comment,
+    variations: extras.map(v => chainToAnnotated(v, [])),
+  }];
+  if (node.children.length > 0) {
+    moves.push(...chainToAnnotated(node.children[0], node.children.slice(1)));
+  }
+  return moves;
+}
+
+function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
+  if (tree.children.length === 0) return [];
+  return chainToAnnotated(tree.children[0], tree.children.slice(1));
+}
 
   onMount(async () => {
     let currentWindow: { setTitle(title: string): Promise<void>; readonly label: string } | null = null;
@@ -120,6 +142,12 @@ export function GameViewer(props: GameViewerProps) {
     if (!uci || uci.length < 4) return null;
     return [uci.substring(0, 2), uci.substring(2, 4)];
   });
+
+  // Number of non-mainline child steps in the current path: how deep a new
+  // variation inserted here would sit inside the variation tree.
+  const currentVariationDepth = createMemo(
+    () => currentPath().filter((i) => i > 0).length
+  );
 
   function goForward(mainlineOnly: boolean = false) {
     const node = currentNode();
@@ -304,7 +332,7 @@ export function GameViewer(props: GameViewerProps) {
   async function handleSave(tags: GameTagsView): Promise<void> {
     const data = gameData();
     if (!data) return;
-    await saveGame(props.dbPath, props.gameId, data.initial_comment, data.tree, tags);
+    await saveGame(props.dbPath, props.gameId, data.initial_comment, annotationsFromTree(data.tree), tags);
   }
 
   function handleSaved(tags: GameTagsView) {
@@ -436,6 +464,7 @@ export function GameViewer(props: GameViewerProps) {
         <Show when={showInsertDialog() && pendingInsertUci()}>
           <InsertMoveDialog
             uci={pendingInsertUci()!}
+            canInsertVariation={currentVariationDepth() < MAX_VARIATION_DEPTH}
             onInsertAsMainline={confirmInsertAsMainline}
             onInsertAsVariation={confirmInsertAsVariation}
             onCancel={cancelInsertDialog}

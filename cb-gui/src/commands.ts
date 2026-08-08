@@ -1,6 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { showError } from './notify';
-import type { FsEntry, GameRecord, GameFilter, GameViewData, GameTreeNode, GameTagsView, MoveResultDto, FileProperties } from './types';
+import type { FsEntry, GameRecord, GameFilter, GameViewData, GameTagsView, AnnotatedMoveDto, MoveResultDto, FileProperties } from './types';
 
 export interface CommandError {
   code: string;
@@ -71,12 +71,12 @@ export function saveGame(
   dbPath: string,
   gameId: number,
   initialComment: string | null,
-  tree: GameTreeNode,
+  annotations: AnnotatedMoveDto[],
   tags: GameTagsView,
 ): Promise<void> {
   return request<void>(
     'save_game',
-    { path: dbPath, gameId, initialComment, tree, tags },
+    { path: dbPath, gameId, initialComment, annotations, tags },
     { silent: true },
   );
 }

@@ -34,10 +34,10 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
   const [event, setEvent] = createSignal(props.tags.event);
   const [site, setSite] = createSignal(props.tags.site);
   const [round, setRound] = createSignal(props.tags.round);
-  const [date] = parseDate(props.tags.date);
-  const [year, setYear] = createSignal(date[0]);
-  const [month, setMonth] = createSignal(date[1]);
-  const [day, setDay] = createSignal(date[2]);
+  const [initYear, initMonth, initDay] = parseDate(props.tags.date);
+  const [year, setYear] = createSignal(initYear);
+  const [month, setMonth] = createSignal(initMonth);
+  const [day, setDay] = createSignal(initDay);
   const [result, setResult] = createSignal(props.tags.result);
   const [saving, setSaving] = createSignal(false);
   const [saveError, setSaveError] = createSignal<string | null>(null);

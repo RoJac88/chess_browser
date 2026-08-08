@@ -571,7 +571,7 @@ impl SaveGameTagsDto {
 struct SaveGameRequest {
     game_id: u32,
     initial_comment: Option<String>,
-    tree: chess_browser_core::GameTreeNode,
+    annotations: Vec<chess_browser_core::AnnotatedMove>,
     tags: SaveGameTagsDto,
 }
 
@@ -579,10 +579,10 @@ struct SaveGameRequest {
 async fn save_game(path: String, req: SaveGameRequest) -> Result<(), CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut db = Database::open(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
-        let annotations = chess_browser_core::annotated_game_from_tree(
-            req.initial_comment,
-            &req.tree,
-        );
+        let annotations = chess_browser_core::AnnotatedGame {
+            initial_comment: req.initial_comment,
+            moves: req.annotations,
+        };
         db.save_game(GameId(req.game_id), &req.tags.into_tags(), &annotations)
             .map_err(cmd_error)
     })

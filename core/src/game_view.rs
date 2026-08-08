@@ -7,7 +7,7 @@ use crate::board::BoardState;
 use crate::types::{Color, GameId, GameTags};
 use crate::Result;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct GameTreeNode {
     pub fen: String,
     pub turn_color: Color,

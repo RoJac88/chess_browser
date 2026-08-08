@@ -317,7 +317,7 @@ impl Database {
         let mut board = BoardState::new(Some(&stored.initial_fen))?;
         let mut replayed = Vec::with_capacity(annotations.moves.len());
         for mv in &annotations.moves {
-            Self::validate_annotated_move(&mut board, mv)?;
+            Self::validate_annotated_move(&mut board, mv, 0)?;
             replayed.push(mv.uci.clone());
         }
 
@@ -336,11 +336,12 @@ impl Database {
     /// Persists a fully edited game: metadata tags and the annotation tree
     /// (mainline, variations, NAGs, comments).
     ///
-    /// The tree's mainline is derived as the `children[0]` chain (via
-    /// `annotated_game_from_tree`) before reaching this function; here every
-    /// mainline move and every variation is replayed from the stored initial
-    /// position to validate legality, and the new mainline is derived from the
-    /// annotation moves.
+    /// The mainline has **no length limit**: it is stored and transported as a
+    /// flat `Vec<AnnotatedMove>`, so game length never affects nesting depth.
+    /// Variation *nesting* is bounded by [`crate::MAX_VARIATION_DEPTH`]; a
+    /// variation chain's own length is unbounded. Every mainline move and every
+    /// variation is replayed from the stored initial position to validate
+    /// legality, and the new mainline is derived from the annotation moves.
     ///
     /// The cost depends on what changed:
     /// - Edits that leave the mainline untouched are cheap and scale with the
@@ -356,6 +357,15 @@ impl Database {
     ///   (which only index mainline positions) are rebuilt from scratch by
     ///   replaying every game via [`Database::rebuild_indexes`]: overall cost
     ///   is O(total games × average moves).
+    ///
+    /// Transport note: Tauri parses every incoming IPC payload into a
+    /// `serde_json::Value` with a hard-capped nesting depth of 128 (see
+    /// `tauri`'s `ipc/protocol.rs`), so **`GameTreeNode` must never be sent
+    /// from the frontend to the backend** — its depth grows with game length.
+    /// This command receives the shallow [`AnnotatedGame`] instead (callers
+    /// convert the tree with `annotated_game_from_tree`), whose depth is
+    /// bounded by [`crate::MAX_VARIATION_DEPTH`] and independent of mainline
+    /// length.
     pub fn save_game(
         &mut self,
         id: GameId,
@@ -372,7 +382,7 @@ impl Database {
         let mut board = BoardState::new(Some(&stored.initial_fen))?;
         let mut new_mainline = Vec::with_capacity(annotations.moves.len());
         for mv in &annotations.moves {
-            Self::validate_annotated_move(&mut board, mv)?;
+            Self::validate_annotated_move(&mut board, mv, 0)?;
             new_mainline.push(mv.uci.clone());
         }
 
@@ -464,10 +474,17 @@ impl Database {
     fn validate_annotated_move(
         board: &mut BoardState,
         mv: &AnnotatedMove,
+        variation_depth: usize,
     ) -> Result<()> {
         for var_seq in &mv.variations {
+            if variation_depth + 1 > crate::MAX_VARIATION_DEPTH {
+                return Err(crate::ChessBrowserError::Other(format!(
+                    "Variation nesting exceeds the maximum depth of {}",
+                    crate::MAX_VARIATION_DEPTH
+                )));
+            }
             let mut var_board = board.clone();
-            Self::validate_annotated_sequence(&mut var_board, var_seq)?;
+            Self::validate_annotated_sequence(&mut var_board, var_seq, variation_depth + 1)?;
         }
         if !mv.uci.is_empty() {
             board.apply_uci(&mv.uci).map_err(|e| {
@@ -483,9 +500,10 @@ impl Database {
     fn validate_annotated_sequence(
         board: &mut BoardState,
         seq: &[AnnotatedMove],
+        variation_depth: usize,
     ) -> Result<()> {
         for mv in seq {
-            Self::validate_annotated_move(board, mv)?;
+            Self::validate_annotated_move(board, mv, variation_depth)?;
         }
         Ok(())
     }
@@ -1349,7 +1367,7 @@ mod tests {
 
     #[test]
     fn test_nested_variation_roundtrip() {
-        use crate::{GameTreeNode, annotated_game_from_tree};
+        use crate::annotated_game_from_tree;
 
         let db_path = temp_db();
         let mut db = Database::open(db_path.clone()).unwrap();
@@ -1680,6 +1698,160 @@ mod tests {
         let db = Database::open(db_path.clone()).unwrap();
         let saved = db.get_game_annotations(GameId(0)).unwrap().unwrap();
         assert_eq!(saved.moves[0].nags, vec![1]);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    fn knight_shuffle_mainline(plies: usize) -> Vec<AnnotatedMove> {
+        // Alternating knight retreats, always legal: white g1-f3 / f3-g1,
+        // black g8-f6 / f6-g8.
+        let mut moves = Vec::with_capacity(plies);
+        for p in 0..plies {
+            let (uci, san) = if p % 2 == 0 {
+                let j = p / 2;
+                if j % 2 == 0 {
+                    ("g1f3", "Nf3")
+                } else {
+                    ("f3g1", "Ng1")
+                }
+            } else {
+                let j = p / 2;
+                if j % 2 == 0 {
+                    ("g8f6", "Nf6")
+                } else {
+                    ("f6g8", "Ng8")
+                }
+            };
+            moves.push(AnnotatedMove {
+                san: san.into(),
+                uci: uci.into(),
+                nags: vec![],
+                comment: None,
+                variations: vec![],
+            });
+        }
+        moves
+    }
+
+    fn json_depth(v: &serde_json::Value) -> usize {
+        match v {
+            serde_json::Value::Object(map) => 1 + map.values().map(json_depth).max().unwrap_or(0),
+            serde_json::Value::Array(arr) => 1 + arr.iter().map(json_depth).max().unwrap_or(0),
+            _ => 1,
+        }
+    }
+
+    #[test]
+    fn test_save_game_very_long_mainline() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("plain.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let tags = db.get_game(GameId(0)).unwrap().unwrap().tags;
+        let mut moves = knight_shuffle_mainline(400);
+        // A shallow variation on the very first move keeps the test honest.
+        moves[0].variations = vec![vec![AnnotatedMove {
+            san: "Nf3".into(),
+            uci: "g1f3".into(),
+            nags: vec![],
+            comment: None,
+            variations: vec![],
+        }]];
+
+        db.save_game(GameId(0), &tags, &AnnotatedGame { initial_comment: None, moves })
+            .unwrap();
+
+        let info = db.get_game(GameId(0)).unwrap().unwrap();
+        assert_eq!(info.moves.len(), 400);
+
+        let view = crate::load_game_view(&db, GameId(0)).unwrap();
+        let mut node = &view.tree;
+        let mut depth = 0usize;
+        while let Some(c) = node.children.first() {
+            node = c;
+            depth += 1;
+        }
+        assert_eq!(depth, 400);
+
+        // Roundtrip: convert the 400-deep tree back and re-save (no-op).
+        let roundtrip = crate::annotated_game_from_tree(view.initial_comment.clone(), &view.tree);
+        assert_eq!(roundtrip.moves.len(), 400);
+        db.save_game(GameId(0), &tags, &roundtrip).unwrap();
+
+        // The late mainline position is indexed for position search.
+        let start = BoardState::new(Some(&info.initial_fen)).unwrap();
+        let mut b = start.clone();
+        for mv in &roundtrip.moves {
+            b.apply_uci(&mv.uci).unwrap();
+        }
+        let matches = db.search_by_position(&b.fen()).unwrap();
+        assert!(matches.iter().any(|m| m.game_id == GameId(0) && m.ply == 400));
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_annotation_payload_depth_bounded() {
+        // The save payload is depth-bounded regardless of mainline length, so
+        // it can never trip the transport's hard 128-nesting cap.
+        let moves = knight_shuffle_mainline(400);
+        let ann = AnnotatedGame { initial_comment: None, moves };
+        let value = serde_json::to_value(&ann).unwrap();
+        let depth = json_depth(&value);
+        assert!(depth < 20, "payload depth {} unexpectedly deep", depth);
+        assert!(depth < crate::TRANSPORT_DEPTH_LIMIT);
+    }
+
+    #[test]
+    fn test_variation_nesting_limit() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("plain.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let tags = db.get_game(GameId(0)).unwrap().unwrap().tags;
+
+        // Legal one-move variation chains, each nested one level deeper. The
+        // position used by each chain is legal from the previous chain's move.
+        fn nested_chain(depth: usize, max_depth: usize) -> Vec<AnnotatedMove> {
+            vec![AnnotatedMove {
+                san: "Nf3".into(),
+                uci: "g1f3".into(),
+                nags: vec![],
+                comment: None,
+                variations: if depth < max_depth {
+                    vec![nested_chain(depth + 1, max_depth)]
+                } else {
+                    vec![]
+                },
+            }]
+        }
+
+        // Nesting at exactly MAX_VARIATION_DEPTH is accepted.
+        let mut ok = bare_mainline();
+        ok.moves[0].variations = vec![nested_chain(1, crate::MAX_VARIATION_DEPTH)];
+        db.save_game(GameId(0), &tags, &ok).unwrap();
+        let saved = db.get_game_annotations(GameId(0)).unwrap().unwrap();
+        assert_eq!(saved.moves[0].variations.len(), 1);
+
+        // One level deeper is rejected and writes nothing.
+        let mut too_deep = bare_mainline();
+        too_deep.moves[0].variations = vec![nested_chain(1, crate::MAX_VARIATION_DEPTH + 1)];
+        let err = db.save_game(GameId(0), &tags, &too_deep).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains(&format!("exceeds the maximum depth of {}", crate::MAX_VARIATION_DEPTH)),
+            "unexpected error: {err}"
+        );
+        let info = db.get_game(GameId(0)).unwrap().unwrap();
+        assert_eq!(info.moves, vec!["e2e4", "e7e5"]);
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);

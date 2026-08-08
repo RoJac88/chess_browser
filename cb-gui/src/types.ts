@@ -127,6 +127,14 @@ export interface MoveResultDto {
   san: string;
 }
 
+export interface AnnotatedMoveDto {
+  san: string;
+  uci: string;
+  nags: number[];
+  comment: string | null;
+  variations: AnnotatedMoveDto[][];
+}
+
 export interface MoveEntry {
   path: number[];
   ply: number;

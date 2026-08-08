@@ -11,7 +11,9 @@ pub(crate) mod pgn;
 pub(crate) mod position_index;
 pub(crate) mod storage;
 
-pub use annotation::{AnnotatedGame, AnnotatedMove, nag_symbol};
+pub use annotation::{
+    AnnotatedGame, AnnotatedMove, MAX_VARIATION_DEPTH, TRANSPORT_DEPTH_LIMIT, nag_symbol,
+};
 pub use board::{BoardState, MoveResult};
 pub use database::{Database, DatabaseProperties, ImportedFileInfo, IndexInfo};
 pub use error::{ChessBrowserError, Result};
