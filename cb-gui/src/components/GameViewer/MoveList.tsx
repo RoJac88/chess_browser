@@ -7,7 +7,7 @@ interface MoveListProps {
   tree: GameTreeNode;
   currentPath: number[];
   onJumpToPly: (ply: number, path?: number[]) => void;
-  onContextMenu: (e: MouseEvent, ply: number) => void;
+  onContextMenu: (e: MouseEvent, entry: MoveEntry) => void;
 }
 
 function flattenTree(
@@ -121,7 +121,7 @@ export function MoveList(props: MoveListProps) {
                 }}
                 data-ply={entry.ply}
                 onClick={() => props.onJumpToPly(entry.ply, entry.path)}
-                onContextMenu={(e) => props.onContextMenu(e, entry.ply)}
+                onContextMenu={(e) => props.onContextMenu(e, entry)}
               >
                 <Show when={showMoveNumber}>
                   <span class="move-entry__number">

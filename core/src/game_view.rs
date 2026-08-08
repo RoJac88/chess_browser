@@ -224,30 +224,25 @@ fn build_linear_children(
 /// variations are returned as additional siblings alongside the head, since
 /// a move's variations are alternatives to it played from the position
 /// before it (same ply, e.g. root-level alternatives to the first move).
+///
+/// A variation chain ends with empty children, exactly like the mainline —
+/// there is no blank "terminal" node. Moves with an empty UCI are skipped
+/// (they cannot be applied to a board); this self-heals blank nodes that
+/// earlier builds could leave in persisted data.
 fn build_variation_chain(
     board: &mut BoardState,
     var_seq: &[AnnotatedMove],
 ) -> Result<Vec<GameTreeNode>> {
-    if var_seq.is_empty() {
-        return Ok(vec![GameTreeNode {
-            fen: board.fen(),
-            turn_color: board.turn_color(),
-            is_check: board.is_check(),
-            legal_moves: board.legal_moves_map(),
-            san: String::new(),
-            uci: String::new(),
-            nags: Vec::new(),
-            comment: None,
-            children: Vec::new(),
-        }]);
+    let Some(first) = var_seq.first() else {
+        return Ok(Vec::new());
+    };
+
+    if first.uci.is_empty() {
+        return build_variation_chain(board, &var_seq[1..]);
     }
 
-    let first = &var_seq[0];
     let pre_move_board = board.clone();
-
-    if !first.uci.is_empty() {
-        board.apply_uci(&first.uci)?;
-    }
+    board.apply_uci(&first.uci)?;
 
     let node = GameTreeNode {
         fen: board.fen(),

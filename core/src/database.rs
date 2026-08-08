@@ -1398,6 +1398,9 @@ mod tests {
         assert_eq!(c4.nags, vec![1]);
         assert_eq!(c4.comment.as_deref(), Some("sharp"));
         assert_eq!(c4.children[0].san, "d5");
+        // Variation chains end without a blank continuation node.
+        assert!(view.tree.children[1].children[0].children.is_empty());
+        assert!(c4.children[0].children.is_empty());
 
         // Roundtrip the tree through annotations and save.
         let ann = annotated_game_from_tree(view.initial_comment.clone(), &view.tree);
@@ -1412,6 +1415,8 @@ mod tests {
         assert_eq!(rc4.nags, vec![1]);
         assert_eq!(rc4.comment.as_deref(), Some("sharp"));
         assert_eq!(rc4.children[0].san, "d5");
+        assert!(reloaded.tree.children[1].children[0].children.is_empty());
+        assert!(rc4.children[0].children.is_empty());
 
         let saved = db.get_game_annotations(GameId(0)).unwrap().unwrap();
         assert_eq!(saved.moves[0].variations.len(), 2);
@@ -1852,6 +1857,91 @@ mod tests {
         );
         let info = db.get_game(GameId(0)).unwrap().unwrap();
         assert_eq!(info.moves, vec!["e2e4", "e7e5"]);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_variation_leaf_has_no_blank_continuation() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("plain.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        // Mirrors the reported scenario: mainline 1.d4 Nf6 with a one-move
+        // variation 1...d5 attached to 1...Nf6 (an alternative played from
+        // the position before Nf6, i.e. after 1.d4).
+        let ann = AnnotatedGame {
+            initial_comment: None,
+            moves: vec![
+                AnnotatedMove {
+                    san: "d4".into(),
+                    uci: "d2d4".into(),
+                    nags: vec![],
+                    comment: None,
+                    variations: vec![],
+                },
+                AnnotatedMove {
+                    san: "Nf6".into(),
+                    uci: "g8f6".into(),
+                    nags: vec![],
+                    comment: None,
+                    variations: vec![vec![AnnotatedMove {
+                        san: "d5".into(),
+                        uci: "d7d5".into(),
+                        nags: vec![],
+                        comment: None,
+                        variations: vec![],
+                    }]],
+                },
+            ],
+        };
+        let tags = db.get_game(GameId(0)).unwrap().unwrap().tags;
+        db.save_game(GameId(0), &tags, &ann).unwrap();
+
+        let view = crate::load_game_view(&db, GameId(0)).unwrap();
+        let d4 = &view.tree.children[0];
+        assert_eq!(d4.children.len(), 2);
+        assert_eq!(d4.children[0].san, "Nf6");
+        let d5 = &d4.children[1];
+        assert_eq!(d5.san, "d5");
+        assert_eq!(d5.uci, "d7d5");
+        assert!(
+            d5.children.is_empty(),
+            "variation leaf must not have a blank continuation"
+        );
+
+        // No move node anywhere in the tree may carry an empty UCI (the root
+        // is the starting position and intentionally has none).
+        fn collect_ucis(node: &crate::GameTreeNode, out: &mut Vec<String>) {
+            for c in &node.children {
+                out.push(c.uci.clone());
+                collect_ucis(c, out);
+            }
+        }
+        let mut ucis = Vec::new();
+        collect_ucis(&view.tree, &mut ucis);
+        assert!(
+            ucis.iter().all(|u| !u.is_empty()),
+            "blank node leaked into the tree: {ucis:?}"
+        );
+
+        // Re-saving the loaded tree yields the exact same annotations: the
+        // roundtrip must not introduce a blank.
+        let roundtrip = crate::annotated_game_from_tree(view.initial_comment.clone(), &view.tree);
+        assert_eq!(roundtrip.moves.len(), 2);
+        assert_eq!(roundtrip.moves[1].variations.len(), 1);
+        assert_eq!(roundtrip.moves[1].variations[0].len(), 1);
+        assert_eq!(roundtrip.moves[1].variations[0][0].san, "d5");
+        db.save_game(GameId(0), &tags, &roundtrip).unwrap();
+
+        let reloaded = crate::load_game_view(&db, GameId(0)).unwrap();
+        let rd5 = &reloaded.tree.children[0].children[1];
+        assert_eq!(rd5.san, "d5");
+        assert!(rd5.children.is_empty());
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);

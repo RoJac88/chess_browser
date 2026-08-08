@@ -132,3 +132,9 @@
 	background: var(--color-bg-hover);
 	color: var(--color-text-primary);
 }
+
+.game-viewer__context-menu-item--disabled {
+	opacity: 0.45;
+	cursor: default;
+	pointer-events: none;
+}

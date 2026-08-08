@@ -76,7 +76,7 @@ export function saveGame(
 ): Promise<void> {
   return request<void>(
     'save_game',
-    { path: dbPath, gameId, initialComment, annotations, tags },
+    { path: dbPath, req: { gameId, initialComment, annotations, tags } },
     { silent: true },
   );
 }

@@ -6,7 +6,7 @@ import {
   Show,
   createMemo,
 } from 'solid-js';
-import type { GameViewData, GameTreeNode, MoveResultDto, GameTagsView, AnnotatedMoveDto } from '../../types';
+import type { GameViewData, GameTreeNode, MoveResultDto, GameTagsView, AnnotatedMoveDto, MoveEntry } from '../../types';
 import { loadGame, validateMove, setBoardState, removeBoardState, extractError, saveGame } from '../../commands';
 import { showSuccess } from '../../notify';
 import { Chessboard } from './Chessboard';
@@ -57,7 +57,7 @@ export function GameViewer(props: GameViewerProps) {
   const [showInsertDialog, setShowInsertDialog] = createSignal(false);
   const [pendingInsertUci, setPendingInsertUci] = createSignal<string | null>(null);
   const [pendingInsertResult, setPendingInsertResult] = createSignal<MoveResultDto | null>(null);
-  const [contextMenu, setContextMenu] = createSignal<{ x: number; y: number; ply: number } | null>(null);
+  const [contextMenu, setContextMenu] = createSignal<{ x: number; y: number; entry: MoveEntry } | null>(null);
   const [showSaveDialog, setShowSaveDialog] = createSignal(false);
   const [movesWidth, setMovesWidth] = createSignal(320);
   const [isResizing, setIsResizing] = createSignal(false);
@@ -74,13 +74,18 @@ function getNodeAt(tree: GameTreeNode, path: number[]): GameTreeNode {
 }
 
 function chainToAnnotated(node: GameTreeNode, extras: GameTreeNode[]): AnnotatedMoveDto[] {
-  const moves: AnnotatedMoveDto[] = [{
-    san: node.san,
-    uci: node.uci,
-    nags: node.nags,
-    comment: node.comment,
-    variations: extras.map(v => chainToAnnotated(v, [])),
-  }];
+  const moves: AnnotatedMoveDto[] = [];
+  // Blank nodes (empty UCI) carry no move and must never be persisted; skip
+  // them so an in-memory blank can't leak into the saved annotations.
+  if (node.uci !== '') {
+    moves.push({
+      san: node.san,
+      uci: node.uci,
+      nags: node.nags,
+      comment: node.comment,
+      variations: extras.map(v => chainToAnnotated(v, [])),
+    });
+  }
   if (node.children.length > 0) {
     moves.push(...chainToAnnotated(node.children[0], node.children.slice(1)));
   }
@@ -320,13 +325,82 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
     setPendingInsertResult(null);
   }
 
-  function handleContextMenu(e: MouseEvent, ply: number) {
+  function handleContextMenu(e: MouseEvent, entry: MoveEntry) {
     e.preventDefault();
-    setContextMenu({ x: e.clientX, y: e.clientY, ply });
+    setContextMenu({ x: e.clientX, y: e.clientY, entry });
   }
 
   function closeContextMenu() {
     setContextMenu(null);
+  }
+
+  // For the clicked move, locates the top-level variation branch it belongs
+  // to: the sibling node at the first path index > 0, plus its parent path.
+  function variationBranch(path: number[]): { parentPath: number[]; branchIndex: number } | null {
+    for (let i = 0; i < path.length; i++) {
+      if (path[i] > 0) {
+        return { parentPath: path.slice(0, i), branchIndex: i };
+      }
+    }
+    return null;
+  }
+
+  function deleteVariation() {
+    const menu = contextMenu();
+    if (!menu) return;
+    const branch = variationBranch(menu.entry.path);
+    if (!branch) return;
+
+    const parentPath = branch.parentPath;
+    setGameData(prev => {
+      if (!prev) return prev;
+      const newTree = structuredClone(prev.tree);
+      const parent = getNodeAt(newTree, parentPath);
+      parent.children.splice(branch.branchIndex, 1);
+      return { ...prev, tree: newTree };
+    });
+
+    setCurrentPath(parentPath);
+    closeContextMenu();
+  }
+
+  function promoteVariation() {
+    const menu = contextMenu();
+    if (!menu) return;
+    const branch = variationBranch(menu.entry.path);
+    if (!branch) return;
+
+    const parentPath = branch.parentPath;
+    setGameData(prev => {
+      if (!prev) return prev;
+      const newTree = structuredClone(prev.tree);
+      const parent = getNodeAt(newTree, parentPath);
+      const [promoted] = parent.children.splice(branch.branchIndex, 1);
+      parent.children.unshift(promoted);
+      return { ...prev, tree: newTree };
+    });
+
+    setCurrentPath([...parentPath, 0]);
+    closeContextMenu();
+  }
+
+  function deleteFromHere() {
+    const menu = contextMenu();
+    if (!menu) return;
+
+    const path = menu.entry.path;
+    const parentPath = path.slice(0, -1);
+    const index = path[path.length - 1];
+    setGameData(prev => {
+      if (!prev) return prev;
+      const newTree = structuredClone(prev.tree);
+      const parent = getNodeAt(newTree, parentPath);
+      parent.children.splice(index, 1);
+      return { ...prev, tree: newTree };
+    });
+
+    setCurrentPath(parentPath);
+    closeContextMenu();
   }
 
   async function handleSave(tags: GameTagsView): Promise<void> {
@@ -488,8 +562,39 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
           >
             <div class="game-viewer__context-menu-item">Edit comment</div>
             <div class="game-viewer__context-menu-item">Add annotation</div>
-            <div class="game-viewer__context-menu-item">Delete variation</div>
-            <div class="game-viewer__context-menu-item">Promote to mainline</div>
+            <div
+              class="game-viewer__context-menu-item"
+              classList={{ 'game-viewer__context-menu-item--disabled': !contextMenu()!.entry.is_variation }}
+              title={contextMenu()!.entry.is_variation ? undefined : 'Not available on the main line'}
+              onClick={(e) => {
+                if (!contextMenu()!.entry.is_variation) return;
+                e.stopPropagation();
+                deleteVariation();
+              }}
+            >
+              Delete variation
+            </div>
+            <div
+              class="game-viewer__context-menu-item"
+              classList={{ 'game-viewer__context-menu-item--disabled': !contextMenu()!.entry.is_variation }}
+              title={contextMenu()!.entry.is_variation ? undefined : 'Not available on the main line'}
+              onClick={(e) => {
+                if (!contextMenu()!.entry.is_variation) return;
+                e.stopPropagation();
+                promoteVariation();
+              }}
+            >
+              Promote variation
+            </div>
+            <div
+              class="game-viewer__context-menu-item"
+              onClick={(e) => {
+                e.stopPropagation();
+                deleteFromHere();
+              }}
+            >
+              Delete from here
+            </div>
           </div>
         </Show>
       </Show>
