@@ -191,13 +191,18 @@ impl Visitor for MoveCollector {
             }
         };
 
-        let hash = board.hash();
-
-        game_result.moves.push(GameMove {
-            uci: uci.clone(),
-            hash,
-            piece_keys: board.piece_keys(),
-        });
+        // Only mainline moves belong to the stored game line. Moves inside
+        // variations are still collected into the annotation tree via
+        // `move_stack`, but they must not pollute the mainline UCI list
+        // (games.dat), the game hash, or the position indexes.
+        if self.move_stack.len() == 1 {
+            let hash = board.hash();
+            game_result.moves.push(GameMove {
+                uci: uci.clone(),
+                hash,
+                piece_keys: board.piece_keys(),
+            });
+        }
 
         if let Some(branch) = self.move_stack.last_mut() {
             branch.push(MoveNode {
@@ -397,22 +402,35 @@ pub fn count_games(path: &Path) -> Result<u64> {
     Ok(visitor.count)
 }
 
-pub(crate) fn game_hash(moves: &[GameMove]) -> u64 {
+/// Game identity used for dedup: the starting position, the players, the
+/// year, and the mainline moves. Two games are considered the same only when
+/// all of these match, so identical games played by different people (or in
+/// different years) are kept as separate games.
+pub(crate) fn game_identity(
+    initial_fen: &str,
+    white: &str,
+    black: &str,
+    year: Option<u16>,
+    moves: &[GameMove],
+) -> u64 {
     use xxhash_rust::xxh3::Xxh3;
     let mut hasher = Xxh3::new();
+    feed_field(&mut hasher, initial_fen.as_bytes());
+    feed_field(&mut hasher, white.as_bytes());
+    feed_field(&mut hasher, black.as_bytes());
+    feed_field(
+        &mut hasher,
+        year.map(|y| format!("{y:04}")).unwrap_or_default().as_bytes(),
+    );
     for m in moves {
-        hasher.update(m.uci.as_bytes());
+        feed_field(&mut hasher, m.uci.as_bytes());
     }
     hasher.digest()
 }
 
-pub(crate) fn game_hash_from_strs(moves: &[String]) -> u64 {
-    use xxhash_rust::xxh3::Xxh3;
-    let mut hasher = Xxh3::new();
-    for m in moves {
-        hasher.update(m.as_bytes());
-    }
-    hasher.digest()
+fn feed_field(hasher: &mut xxhash_rust::xxh3::Xxh3, bytes: &[u8]) {
+    hasher.update(&(bytes.len() as u32).to_le_bytes());
+    hasher.update(bytes);
 }
 
 #[cfg(test)]
@@ -644,6 +662,26 @@ mod tests {
         assert_eq!(var.len(), 2);
         assert_eq!(var[0].san, "d4");
         assert_eq!(var[1].san, "d5");
+    }
+
+    #[test]
+    fn test_variation_moves_not_in_mainline() {
+        let pgn = r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 (1.d4 d5) e5 1-0
+"#;
+        let path = write_pgn(pgn);
+        let (games, errors) = collect_games(&path).unwrap();
+        assert_eq!(errors.len(), 0);
+        let g = &games[0];
+        assert_eq!(g.moves.len(), 2);
+        assert_eq!(g.moves[0].uci, "e2e4");
+        assert_eq!(g.moves[1].uci, "e7e5");
+        let ann = g.annotations.as_ref().unwrap();
+        assert_eq!(ann.moves[0].variations.len(), 1);
     }
 
     #[test]

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
-use crate::annotation::AnnotatedMove;
+use crate::annotation::{AnnotatedGame, AnnotatedMove};
 use crate::board::BoardState;
 use crate::types::{Color, GameId, GameTags};
 use crate::Result;
@@ -150,6 +150,12 @@ fn build_mainline_children(
         None => board.san_for_uci(uci)?,
     };
 
+    // Variations attached to a move are alternatives to it, played from the
+    // position BEFORE the move (PGN semantics), so they become sibling nodes
+    // of the move itself, not children of it. Children[1..] on a node are the
+    // alternatives to children[0], played from the node's own fen.
+    let pre_move_board = board.clone();
+
     board.apply_uci(uci)?;
 
     let mut node = GameTreeNode {
@@ -166,15 +172,16 @@ fn build_mainline_children(
 
     node.children = build_mainline_children(board, ucis, uci_idx + 1, annotations, ann_idx + 1)?;
 
+    let mut nodes = vec![node];
     if let Some(ann) = ann {
         for var_seq in &ann.variations {
-            let mut var_board = BoardState::new(Some(&node.fen))?;
+            let mut var_board = pre_move_board.clone();
             let var_node = build_variation_chain(&mut var_board, var_seq)?;
-            node.children.push(var_node);
+            nodes.push(var_node);
         }
     }
 
-    Ok(vec![node])
+    Ok(nodes)
 }
 
 fn build_linear_children(
@@ -253,4 +260,51 @@ fn build_variation_chain(
     }
 
     Ok(node)
+}
+
+/// Converts a rendered game tree back into an [`AnnotatedGame`], the inverse
+/// of [`build_tree_from_annotations`].
+///
+/// The tree uses a uniform convention produced by the builders above:
+/// `children[0]` is the mainline continuation (or the continuation of a
+/// variation chain), and `children[1..]` are sibling variations. A node's
+/// `children[1..]` replace its `children[0]` and are played from the node's
+/// own fen, so they become the variations of the following move in the
+/// PGN-style output (an [`AnnotatedMove`]'s variations are alternatives to
+/// it, played from the position before it). The tree root carries no SAN/UCI;
+/// its first child is the mainline and the initial comment is supplied
+/// separately. Root-level sibling variations (added at the starting position)
+/// attach to the first mainline move.
+pub fn annotated_game_from_tree(
+    initial_comment: Option<String>,
+    tree: &GameTreeNode,
+) -> AnnotatedGame {
+    let moves = tree
+        .children
+        .first()
+        .map(|main| chain_to_annotated(main, &tree.children[1..]))
+        .unwrap_or_default();
+    AnnotatedGame { initial_comment, moves }
+}
+
+/// Walks a mainline chain starting at `node`, emitting one [`AnnotatedMove`]
+/// per node. `extras` are sibling variation nodes that apply to `node` itself
+/// (they replace it and are played from the position before it).
+fn chain_to_annotated(node: &GameTreeNode, extras: &[GameTreeNode]) -> Vec<AnnotatedMove> {
+    let mut moves = vec![AnnotatedMove {
+        san: node.san.clone(),
+        uci: node.uci.clone(),
+        nags: node.nags.clone(),
+        comment: node.comment.clone(),
+        variations: extras
+            .iter()
+            .map(|v| chain_to_annotated(v, &[]))
+            .collect(),
+    }];
+
+    if let Some(next) = node.children.first() {
+        moves.extend(chain_to_annotated(next, &node.children[1..]));
+    }
+
+    moves
 }

@@ -144,6 +144,7 @@ impl Storage {
 
     pub fn read_all_games(&self) -> Result<Vec<StoredGame>> {
         let mut data_file = File::open(&self.data_path)?;
+        let mut idx_file = File::open(&self.idx_path)?;
 
         data_file.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
 
@@ -180,8 +181,11 @@ impl Storage {
                 moves.push(String::from_utf8(buf)?);
             }
 
+            let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
+            idx_file.read_exact(&mut entry)?;
+            let game_hash = u64::from_le_bytes(entry[8..16].try_into().unwrap());
+
             let stored_id = u32::from_le_bytes(id_bytes);
-            let game_hash = crate::pgn::game_hash_from_strs(&moves);
 
             games.push(StoredGame {
                 id: stored_id,

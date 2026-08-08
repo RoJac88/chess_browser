@@ -313,6 +313,14 @@ impl MetadataDb {
         Ok(())
     }
 
+    pub fn delete_annotations(&self, game_id: u32) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM annotations WHERE game_id = ?",
+            rusqlite::params![game_id],
+        )?;
+        Ok(())
+    }
+
     pub fn get_annotations(&self, game_id: u32) -> Result<Option<AnnotatedGame>> {
         let mut stmt = self.conn.prepare(
             "SELECT tree FROM annotations WHERE game_id = ?",

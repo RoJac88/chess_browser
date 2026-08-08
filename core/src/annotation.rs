@@ -13,6 +13,21 @@ pub struct AnnotatedMove {
     pub variations: Vec<Vec<AnnotatedMove>>,
 }
 
+impl AnnotatedGame {
+    pub fn is_empty(&self) -> bool {
+        self.initial_comment.is_none() && self.moves.iter().all(AnnotatedMove::is_empty)
+    }
+}
+
+impl AnnotatedMove {
+    /// A move carries no content when it has no NAGs, no comment, and no
+    /// variations. Any variation is content, even if its moves are bare: the
+    /// variation structure itself diverges from the mainline.
+    fn is_empty(&self) -> bool {
+        self.nags.is_empty() && self.comment.is_none() && self.variations.is_empty()
+    }
+}
+
 pub fn nag_symbol(nag: u8) -> Option<&'static str> {
     match nag {
         1 => Some("!"),
