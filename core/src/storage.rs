@@ -30,8 +30,8 @@ impl Storage {
             let mut f = File::open(&data_path)?;
             Self::check_header(&mut f)?;
         } else {
-            let f = File::create(&data_path)?;
-            Self::write_header(f)?;
+            let mut f = File::create(&data_path)?;
+            Self::write_header(&mut f)?;
         }
 
         if !idx_path.exists() {
@@ -65,7 +65,7 @@ impl Storage {
         Ok(())
     }
 
-    fn write_header(mut f: File) -> Result<()> {
+    fn write_header(f: &mut File) -> Result<()> {
         use std::io::Write;
         f.write_all(&format::MAGIC)?;
         f.write_all(&format::CURRENT_VERSION.to_le_bytes())?;
@@ -121,6 +121,115 @@ impl Storage {
             added_hashes: Vec::new(),
             committed: false,
         })
+    }
+
+    /// Replaces a game's record in `games.dat` and `games.idx`, keeping every
+    /// other game's id and byte layout intact.
+    ///
+    /// Game records are variable-length (each move is length-prefixed), so the
+    /// edited record cannot generally be rewritten in place: the whole data
+    /// file and index file are rewritten through temp files and renamed over
+    /// the originals. The old game hash is removed from the dedup set and the
+    /// new one inserted.
+    pub fn rewrite_game(
+        &mut self,
+        id: u32,
+        initial_fen: &str,
+        moves: &[String],
+        game_hash: u64,
+    ) -> Result<()> {
+        let games = self.read_all_games()?;
+        if !games.iter().any(|g| g.id == id) {
+            return Err(crate::ChessBrowserError::Other(format!(
+                "Game {} not found",
+                id
+            )));
+        }
+
+        let data_tmp = self.data_path.with_extension("dat.tmp");
+        let idx_tmp = self.idx_path.with_extension("idx.tmp");
+
+        let mut old_hash = None;
+        {
+            let mut data_file = File::create(&data_tmp)?;
+            Self::write_header(&mut data_file)?;
+            let mut idx_file = File::create(&idx_tmp)?;
+
+            let mut record = Vec::new();
+            let mut offset: u64 = format::HEADER_SIZE as u64;
+            for g in &games {
+                let (fen, moves_ref, hash) = if g.id == id {
+                    (initial_fen, moves, game_hash)
+                } else {
+                    (g.initial_fen.as_str(), g.moves.as_slice(), g.game_hash)
+                };
+                if g.id == id {
+                    old_hash = Some(g.game_hash);
+                }
+
+                Self::serialize_record(&mut record, g.id, fen, moves_ref);
+                data_file.write_all(&record)?;
+
+                let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
+                entry[0..8].copy_from_slice(&offset.to_le_bytes());
+                entry[8..16].copy_from_slice(&hash.to_le_bytes());
+                idx_file.write_all(&entry)?;
+
+                offset += record.len() as u64;
+            }
+        }
+
+        std::fs::rename(&data_tmp, &self.data_path)?;
+        std::fs::rename(&idx_tmp, &self.idx_path)?;
+
+        if let Some(old) = old_hash {
+            self.known_hashes.remove(&old);
+        }
+        self.known_hashes.insert(game_hash);
+
+        Ok(())
+    }
+
+    /// Patches a single `games.idx` entry's hash in place. Used when metadata
+    /// that is part of the game identity (White, Black or Year) changes while
+    /// the mainline stays the same: the record itself is untouched, only the
+    /// fixed-size hash slot and the dedup set are updated.
+    pub fn update_game_hash(&mut self, id: u32, old_hash: u64, new_hash: u64) -> Result<()> {
+        let count = self.game_count()?;
+        if id >= count {
+            return Err(crate::ChessBrowserError::Other(format!(
+                "Game {} not found",
+                id
+            )));
+        }
+
+        let offset = id as u64 * IDX_ENTRY_SIZE + 8;
+        let mut idx_file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&self.idx_path)?;
+        idx_file.seek(SeekFrom::Start(offset))?;
+        idx_file.write_all(&new_hash.to_le_bytes())?;
+        idx_file.flush()?;
+
+        self.known_hashes.remove(&old_hash);
+        self.known_hashes.insert(new_hash);
+        Ok(())
+    }
+
+    /// Appends the wire bytes of one game record to `buf`. Mirrors the layout
+    /// produced by [`StorageAppender::write_game`].
+    fn serialize_record(buf: &mut Vec<u8>, id: u32, initial_fen: &str, moves: &[String]) {
+        buf.clear();
+        buf.extend_from_slice(&id.to_le_bytes());
+        buf.extend_from_slice(&(initial_fen.len() as u16).to_le_bytes());
+        buf.extend_from_slice(initial_fen.as_bytes());
+        buf.extend_from_slice(&(moves.len() as u16).to_le_bytes());
+        for m in moves {
+            let bytes = m.as_bytes();
+            buf.push(bytes.len() as u8);
+            buf.extend_from_slice(bytes);
+        }
     }
 
     pub fn read_game(&self, id: u32) -> Result<Option<StoredGame>> {

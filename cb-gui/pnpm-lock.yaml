@@ -23,6 +23,9 @@ importers:
       '@tauri-apps/plugin-opener':
         specifier: ^2
         version: 2.5.4
+      solid-icons:
+        specifier: ^1.2.0
+        version: 1.2.0(solid-js@1.9.12)
       solid-js:
         specifier: ^1.9.3
         version: 1.9.12
@@ -776,6 +779,11 @@ packages:
     resolution: {integrity: sha512-46uFvgrXTVxZcUorgSSRZ4y+ieqLLQRMlG4bnCZKW3qI6BZm7Rg4ntMW4p1mILEEBZWrFlcpp0AyIIlM6jD9iw==}
     engines: {node: '>=10'}
 
+  solid-icons@1.2.0:
+    resolution: {integrity: sha512-yjQxWQMi9l19P5Af9vjsvalTMDFPDL4XD6etrUdNxNVhFp1bMYF0SFwUa5VYDfJ7u0SF3Qkz/F7BZxqcLUwklw==}
+    peerDependencies:
+      solid-js: '*'
+
   solid-js@1.9.12:
     resolution: {integrity: sha512-QzKaSJq2/iDrWR1As6MHZQ8fQkdOBf8GReYb7L5iKwMGceg7HxDcaOHk0at66tNgn9U2U7dXo8ZZpLIAmGMzgw==}
 
@@ -1513,6 +1521,10 @@ snapshots:
       seroval: 1.5.4
 
   seroval@1.5.4: {}
+
+  solid-icons@1.2.0(solid-js@1.9.12):
+    dependencies:
+      solid-js: 1.9.12
 
   solid-js@1.9.12:
     dependencies:

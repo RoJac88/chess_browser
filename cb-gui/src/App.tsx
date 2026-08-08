@@ -27,7 +27,14 @@ export function App() {
 
   if (gameViewerParams()) {
     const params = gameViewerParams()!;
-    return <GameViewer dbPath={params.dbPath} gameId={params.gameId} />;
+    return (
+      <>
+        <GameViewer dbPath={params.dbPath} gameId={params.gameId} />
+        <ToastRegion class="toast-region">
+          <ToastList class="toast-list" />
+        </ToastRegion>
+      </>
+    );
   }
 
   const [openDatabase, setOpenDatabase] = createSignal<OpenDatabase | null>(null);

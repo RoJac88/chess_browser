@@ -258,12 +258,14 @@ impl Visitor for MoveCollector {
     ) -> ControlFlow<Self::Output, Skip> {
         self.has_annotations = true;
 
-        let current_board = self.board.take().unwrap();
-        self.variation_board_stack.push(current_board);
+        let current_board = self.board.as_ref().unwrap().clone();
+        self.variation_board_stack.push(current_board.clone());
 
-        if let Some(pre_board) = self.board_before_last_san.clone() {
-            self.board = Some(pre_board);
-        }
+        // A variation is played from the position before the previous move.
+        // Before the first move there is no previous move, so the variation
+        // starts from the current (starting) position. Keeping a board in
+        // place is required: the next `san` call relies on it.
+        self.board = Some(self.board_before_last_san.clone().unwrap_or(current_board));
 
         self.move_stack.push(Vec::new());
         self.board_before_last_san = None;
@@ -413,6 +415,19 @@ pub(crate) fn game_identity(
     year: Option<u16>,
     moves: &[GameMove],
 ) -> u64 {
+    let ucis: Vec<String> = moves.iter().map(|m| m.uci.clone()).collect();
+    game_identity_from_ucis(initial_fen, white, black, year, &ucis)
+}
+
+/// Same identity as [`game_identity`] but taking a plain list of UCI moves,
+/// which is what a saved (re-edited) game provides.
+pub(crate) fn game_identity_from_ucis(
+    initial_fen: &str,
+    white: &str,
+    black: &str,
+    year: Option<u16>,
+    moves: &[impl AsRef<str>],
+) -> u64 {
     use xxhash_rust::xxh3::Xxh3;
     let mut hasher = Xxh3::new();
     feed_field(&mut hasher, initial_fen.as_bytes());
@@ -423,7 +438,7 @@ pub(crate) fn game_identity(
         year.map(|y| format!("{y:04}")).unwrap_or_default().as_bytes(),
     );
     for m in moves {
-        feed_field(&mut hasher, m.uci.as_bytes());
+        feed_field(&mut hasher, m.as_ref().as_bytes());
     }
     hasher.digest()
 }
@@ -742,6 +757,25 @@ mod tests {
         let ann = g.annotations.as_ref().unwrap();
         assert_eq!(ann.moves[0].nags, vec![1]);
         assert_eq!(ann.moves[0].comment.as_deref(), Some("great move"));
+    }
+
+    #[test]
+    fn test_variation_before_first_move_does_not_crash() {
+        let pgn = r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+(1.d4) 1. e4 e5 1-0
+"#;
+        let path = write_pgn(pgn);
+        let (games, errors) = collect_games(&path).unwrap();
+        assert_eq!(errors.len(), 0);
+        assert_eq!(games.len(), 1);
+        let g = &games[0];
+        assert_eq!(g.moves.len(), 2);
+        assert_eq!(g.moves[0].uci, "e2e4");
+        assert_eq!(g.moves[1].uci, "e7e5");
     }
 
     #[test]

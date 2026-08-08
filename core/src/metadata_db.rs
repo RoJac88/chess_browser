@@ -263,6 +263,41 @@ impl MetadataDb {
         ])?;
         Ok(())
     }
+    /// Replaces an existing game's metadata row (tags plus move count).
+    pub fn update_tags(&self, game_id: u32, tags: &GameTags, moves: u16) -> Result<()> {
+        let (date_year, date_month, date_day) = match &tags.date {
+            Some(gd) => (
+                gd.year.map(|v| v as i64),
+                gd.month.map(|v| v as i64),
+                gd.day.map(|v| v as i64),
+            ),
+            None => (None, None, None),
+        };
+
+        let mut stmt = self.conn.prepare_cached(
+            "UPDATE metadata
+             SET white = ?1, black = ?2, white_elo = ?3, black_elo = ?4,
+                 event = ?5, site = ?6, date_year = ?7, date_month = ?8,
+                 date_day = ?9, round = ?10, result = ?11, moves = ?12
+             WHERE game_id = ?13",
+        )?;
+        stmt.execute(params![
+            tags.white,
+            tags.black,
+            tags.white_elo,
+            tags.black_elo,
+            tags.event,
+            tags.site,
+            date_year,
+            date_month,
+            date_day,
+            tags.round,
+            encode_result(&tags.result),
+            moves,
+            game_id,
+        ])?;
+        Ok(())
+    }
 
     pub fn get_by_id(&self, game_id: u32) -> Result<Option<GameTags>> {
         let mut stmt = self.conn.prepare(

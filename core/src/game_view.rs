@@ -7,7 +7,7 @@ use crate::board::BoardState;
 use crate::types::{Color, GameId, GameTags};
 use crate::Result;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GameTreeNode {
     pub fen: String,
     pub turn_color: Color,
@@ -33,8 +33,12 @@ pub struct GameViewData {
 pub struct GameTagsDto {
     pub white: String,
     pub black: String,
+    pub white_elo: Option<u16>,
+    pub black_elo: Option<u16>,
     pub event: String,
+    pub site: String,
     pub date: String,
+    pub round: String,
     pub result: String,
 }
 
@@ -43,13 +47,17 @@ impl GameTagsDto {
         Self {
             white: tags.white.clone().unwrap_or_default(),
             black: tags.black.clone().unwrap_or_default(),
+            white_elo: tags.white_elo,
+            black_elo: tags.black_elo,
             event: tags.event.clone().unwrap_or_default(),
+            site: tags.site.clone().unwrap_or_default(),
             date: tags.date.map(|d| {
                 let y = d.year.map(|v| format!("{v:04}")).unwrap_or_else(|| "????".into());
                 let m = d.month.map(|v| format!("{v:02}")).unwrap_or_else(|| "??".into());
                 let day = d.day.map(|v| format!("{v:02}")).unwrap_or_else(|| "??".into());
                 format!("{y}.{m}.{day}")
             }).unwrap_or_else(|| "????.??.??".into()),
+            round: tags.round.clone().unwrap_or_default(),
             result: tags.result.map(|r| match r {
                 crate::types::GameResult::WhiteWins => "1-0".to_string(),
                 crate::types::GameResult::BlackWins => "0-1".to_string(),
@@ -176,8 +184,7 @@ fn build_mainline_children(
     if let Some(ann) = ann {
         for var_seq in &ann.variations {
             let mut var_board = pre_move_board.clone();
-            let var_node = build_variation_chain(&mut var_board, var_seq)?;
-            nodes.push(var_node);
+            nodes.extend(build_variation_chain(&mut var_board, var_seq)?);
         }
     }
 
@@ -212,12 +219,17 @@ fn build_linear_children(
     Ok(vec![node])
 }
 
+/// Builds the sibling chain for a variation sequence. `children[0]` of the
+/// returned head is the next move in the sequence; the first move's own
+/// variations are returned as additional siblings alongside the head, since
+/// a move's variations are alternatives to it played from the position
+/// before it (same ply, e.g. root-level alternatives to the first move).
 fn build_variation_chain(
     board: &mut BoardState,
     var_seq: &[AnnotatedMove],
-) -> Result<GameTreeNode> {
+) -> Result<Vec<GameTreeNode>> {
     if var_seq.is_empty() {
-        return Ok(GameTreeNode {
+        return Ok(vec![GameTreeNode {
             fen: board.fen(),
             turn_color: board.turn_color(),
             is_check: board.is_check(),
@@ -227,16 +239,17 @@ fn build_variation_chain(
             nags: Vec::new(),
             comment: None,
             children: Vec::new(),
-        });
+        }]);
     }
 
     let first = &var_seq[0];
+    let pre_move_board = board.clone();
 
     if !first.uci.is_empty() {
         board.apply_uci(&first.uci)?;
     }
 
-    let mut node = GameTreeNode {
+    let node = GameTreeNode {
         fen: board.fen(),
         turn_color: board.turn_color(),
         is_check: board.is_check(),
@@ -245,21 +258,16 @@ fn build_variation_chain(
         uci: first.uci.clone(),
         nags: first.nags.clone(),
         comment: first.comment.clone(),
-        children: Vec::new(),
+        children: build_variation_chain(board, &var_seq[1..])?,
     };
 
-    if var_seq.len() > 1 {
-        let continuation = build_variation_chain(board, &var_seq[1..])?;
-        node.children.push(continuation);
-    }
-
+    let mut nodes = vec![node];
     for sub_var_seq in &first.variations {
-        let mut sub_board = board.clone();
-        let sub_node = build_variation_chain(&mut sub_board, sub_var_seq)?;
-        node.children.push(sub_node);
+        let mut sub_board = pre_move_board.clone();
+        nodes.extend(build_variation_chain(&mut sub_board, sub_var_seq)?);
     }
 
-    Ok(node)
+    Ok(nodes)
 }
 
 /// Converts a rendered game tree back into an [`AnnotatedGame`], the inverse

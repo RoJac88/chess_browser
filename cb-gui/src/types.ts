@@ -110,8 +110,12 @@ export interface GameViewData {
 export interface GameTagsView {
   white: string;
   black: string;
+  white_elo: number | null;
+  black_elo: number | null;
   event: string;
+  site: string;
   date: string;
+  round: string;
   result: string;
 }
 

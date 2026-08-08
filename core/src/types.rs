@@ -134,7 +134,7 @@ pub enum BoardFilter {
     Mask(Vec<MaskConstraint>),
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GameTags {
     pub white:     Option<String>,
     pub black:     Option<String>,

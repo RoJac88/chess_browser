@@ -532,6 +532,64 @@ async fn load_game(path: String, game_id: u32) -> Result<chess_browser_core::Gam
     .map_err(|e| format!("Task panicked: {e}"))?
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveGameTagsDto {
+    white: Option<String>,
+    black: Option<String>,
+    white_elo: Option<u16>,
+    black_elo: Option<u16>,
+    event: Option<String>,
+    site: Option<String>,
+    date: Option<String>,
+    round: Option<String>,
+    result: Option<String>,
+}
+
+impl SaveGameTagsDto {
+    fn into_tags(self) -> chess_browser_core::GameTags {
+        let opt = |s: Option<String>| {
+            s.map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        chess_browser_core::GameTags {
+            white: opt(self.white),
+            black: opt(self.black),
+            white_elo: self.white_elo,
+            black_elo: self.black_elo,
+            event: opt(self.event),
+            site: opt(self.site),
+            date: self.date.and_then(|d| d.trim().parse::<GameDate>().ok()),
+            round: opt(self.round),
+            result: self.result.and_then(|r| r.trim().parse::<GameResult>().ok()),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveGameRequest {
+    game_id: u32,
+    initial_comment: Option<String>,
+    tree: chess_browser_core::GameTreeNode,
+    tags: SaveGameTagsDto,
+}
+
+#[tauri::command]
+async fn save_game(path: String, req: SaveGameRequest) -> Result<(), CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut db = Database::open(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+        let annotations = chess_browser_core::annotated_game_from_tree(
+            req.initial_comment,
+            &req.tree,
+        );
+        db.save_game(GameId(req.game_id), &req.tags.into_tags(), &annotations)
+            .map_err(cmd_error)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+}
+
 #[tauri::command]
 fn validate_move(fen: String, uci: String) -> Result<MoveResultDto, String> {
     let mut board = BoardState::new(Some(&fen)).map_err(|e| e.to_string())?;
@@ -841,6 +899,7 @@ pub fn run() {
             list_games,
             filter_games,
             load_game,
+            save_game,
             validate_move,
             set_board_state,
             remove_board_state,

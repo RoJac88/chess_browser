@@ -159,6 +159,19 @@ impl PositionIndex {
         Ok(())
     }
 
+    /// Removes every segment so the index can be rebuilt from scratch as a
+    /// single fresh segment. Used when a game's mainline changes: the
+    /// append-only segment design cannot remove a game's old postings in
+    /// place, so the whole index is rebuilt.
+    pub fn reset(&mut self) -> Result<()> {
+        for &id in &self.segments {
+            let _ = fs::remove_file(self.segment_idx_path(id));
+            let _ = fs::remove_file(self.segment_dat_path(id));
+        }
+        self.segments.clear();
+        self.write_manifest(&self.segments)
+    }
+
     fn next_segment_id(&self) -> SegmentId {
         self.segments.iter().max().map(|&id| id + 1).unwrap_or(0)
     }

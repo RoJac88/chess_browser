@@ -7,11 +7,14 @@ import {
   createMemo,
 } from 'solid-js';
 import type { GameViewData, GameTreeNode, MoveResultDto, GameTagsView } from '../../types';
-import { loadGame, validateMove, setBoardState, removeBoardState, extractError } from '../../commands';
+import { loadGame, validateMove, setBoardState, removeBoardState, extractError, saveGame } from '../../commands';
+import { showSuccess } from '../../notify';
 import { Chessboard } from './Chessboard';
 import { MoveList } from './MoveList';
 import { VariationSelector } from './VariationSelector';
 import { InsertMoveDialog } from './InsertMoveDialog';
+import { GameToolbar } from './GameToolbar';
+import { SaveGameDialog } from './SaveGameDialog';
 import './GameViewer.css';
 
 interface GameViewerProps {
@@ -30,6 +33,17 @@ function buildGameWindowTitle(tags: GameTagsView, gameId: number): string {
   return title || `Game #${gameId}`;
 }
 
+async function refreshWindowTitle(tags: GameTagsView, gameId: number) {
+  const title = buildGameWindowTitle(tags, gameId);
+  document.title = title;
+  try {
+    const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+    await getCurrentWebviewWindow().setTitle(title);
+  } catch {
+    // Window title updates are best-effort
+  }
+}
+
 export function GameViewer(props: GameViewerProps) {
   const [gameData, setGameData] = createSignal<GameViewData | null>(null);
   const [currentPath, setCurrentPath] = createSignal<number[]>([]);
@@ -41,6 +55,7 @@ export function GameViewer(props: GameViewerProps) {
   const [pendingInsertUci, setPendingInsertUci] = createSignal<string | null>(null);
   const [pendingInsertResult, setPendingInsertResult] = createSignal<MoveResultDto | null>(null);
   const [contextMenu, setContextMenu] = createSignal<{ x: number; y: number; ply: number } | null>(null);
+  const [showSaveDialog, setShowSaveDialog] = createSignal(false);
   const [movesWidth, setMovesWidth] = createSignal(320);
   const [isResizing, setIsResizing] = createSignal(false);
   const [boardResizeKey, setBoardResizeKey] = createSignal(0);
@@ -286,6 +301,18 @@ export function GameViewer(props: GameViewerProps) {
     setContextMenu(null);
   }
 
+  async function handleSave(tags: GameTagsView): Promise<void> {
+    const data = gameData();
+    if (!data) return;
+    await saveGame(props.dbPath, props.gameId, data.initial_comment, data.tree, tags);
+  }
+
+  function handleSaved(tags: GameTagsView) {
+    setGameData(prev => (prev ? { ...prev, tags } : prev));
+    void refreshWindowTitle(tags, props.gameId);
+    showSuccess('Game saved', `Game #${props.gameId} saved successfully.`);
+  }
+
   function startResize(e: MouseEvent) {
     e.preventDefault();
     setIsResizing(true);
@@ -303,7 +330,7 @@ export function GameViewer(props: GameViewerProps) {
   }
 
   function handleKeyDown(e: KeyboardEvent) {
-    if (showVariationSelector() || showInsertDialog()) return;
+    if (showVariationSelector() || showInsertDialog() || showSaveDialog()) return;
 
     switch (e.key) {
       case 'ArrowRight':
@@ -353,6 +380,7 @@ export function GameViewer(props: GameViewerProps) {
 
   return (
     <div class="game-viewer" classList={{ 'game-viewer--resizing': isResizing() }}>
+      <GameToolbar onSave={() => setShowSaveDialog(true)} />
       <Show when={loading()}>
         <div class="game-viewer__loading">Loading game...</div>
       </Show>
@@ -411,6 +439,16 @@ export function GameViewer(props: GameViewerProps) {
             onInsertAsMainline={confirmInsertAsMainline}
             onInsertAsVariation={confirmInsertAsVariation}
             onCancel={cancelInsertDialog}
+          />
+        </Show>
+        <Show when={showSaveDialog()}>
+          <SaveGameDialog
+            dbPath={props.dbPath}
+            gameId={props.gameId}
+            tags={gameData()!.tags}
+            onSave={handleSave}
+            onSaved={handleSaved}
+            onCancel={() => setShowSaveDialog(false)}
           />
         </Show>
         <Show when={contextMenu()}>
