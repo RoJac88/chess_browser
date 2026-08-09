@@ -432,6 +432,18 @@ export function FileExplorer(props: FileExplorerProps) {
               top: menu().y + 'px',
             }}
           >
+            <Show when={menu().entry.entry_type === 'database'}>
+              <button
+                class="context-menu__item"
+                onClick={() => {
+                  const entry = menu().entry;
+                  closeContextMenu();
+                  handleOpenInWindow(entry);
+                }}
+              >
+                Open in new window
+              </button>
+            </Show>
             <button
               class="context-menu__item"
               onClick={() => toggleFavorite(menu().entry)}
