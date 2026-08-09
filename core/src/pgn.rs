@@ -82,7 +82,7 @@ fn move_node_to_annotated(node: &MoveNode) -> AnnotatedMove {
     AnnotatedMove {
         san: node.san.clone(),
         uci: node.uci.clone(),
-        nags: node.nags.clone(),
+        nags: crate::annotation::normalize_nags(node.nags.clone()),
         comment: node.comment.clone(),
         variations: node
             .variations
@@ -621,6 +621,79 @@ mod tests {
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
         assert_eq!(ann.moves[0].nags, vec![1, 42]);
+    }
+
+    #[test]
+    fn test_nag_conflict_roundtrip() {
+        // Conflicting NAGs on one move are imported with the exact same set —
+        // never dropped, merged, or "picked one" — then survive a serde
+        // round-trip byte for byte (dedup + ascending sort only).
+        let pgn = r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 $2 $3 e5 $2 1-0
+"#;
+        let path = write_pgn(pgn);
+        let (games, errors) = collect_games(&path).unwrap();
+        assert_eq!(errors.len(), 0);
+        let g = &games[0];
+        let ann = g.annotations.as_ref().unwrap();
+
+        assert_eq!(ann.moves[0].nags, vec![2, 3]);
+        assert_eq!(ann.moves[1].nags, vec![2]);
+        let set: std::collections::HashSet<u8> = ann.moves[0].nags.iter().copied().collect();
+        assert_eq!(set, std::collections::HashSet::from([2, 3]));
+
+        let json = serde_json::to_string(ann).unwrap();
+        let decoded: AnnotatedGame = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded.moves[0].nags, vec![2, 3]);
+
+        assert_eq!(ann.normalized().moves[0].nags, vec![2, 3]);
+
+        // A suffix symbol plus a conflicting $n token both survive (no
+        // collapsing into the combined glyph `!?`).
+        let pgn2 = r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4! $2 e5 1-0
+"#;
+        let path2 = write_pgn(pgn2);
+        let (games2, errors2) = collect_games(&path2).unwrap();
+        assert_eq!(errors2.len(), 0);
+        let ann2 = games2[0].annotations.as_ref().unwrap();
+        assert_eq!(ann2.moves[0].nags, vec![1, 2]);
+
+        // Duplicates collapse to one.
+        let pgn3 = r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 $2 $2 e5 1-0
+"#;
+        let path3 = write_pgn(pgn3);
+        let (games3, errors3) = collect_games(&path3).unwrap();
+        assert_eq!(errors3.len(), 0);
+        let ann3 = games3[0].annotations.as_ref().unwrap();
+        assert_eq!(ann3.moves[0].nags, vec![2]);
+
+        // Unsorted input is stored sorted ascending.
+        let pgn4 = r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 $3 $1 e5 1-0
+"#;
+        let path4 = write_pgn(pgn4);
+        let (games4, errors4) = collect_games(&path4).unwrap();
+        assert_eq!(errors4.len(), 0);
+        let ann4 = games4[0].annotations.as_ref().unwrap();
+        assert_eq!(ann4.moves[0].nags, vec![1, 3]);
     }
 
     #[test]

@@ -13,6 +13,7 @@ pub(crate) mod storage;
 
 pub use annotation::{
     AnnotatedGame, AnnotatedMove, MAX_VARIATION_DEPTH, TRANSPORT_DEPTH_LIMIT, nag_symbol,
+    normalize_nags,
 };
 pub use board::{BoardState, MoveResult};
 pub use database::{Database, DatabaseProperties, ImportedFileInfo, IndexInfo};

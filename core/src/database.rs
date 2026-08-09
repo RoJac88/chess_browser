@@ -302,6 +302,7 @@ impl Database {
         id: GameId,
         annotations: &AnnotatedGame,
     ) -> Result<()> {
+        let annotations = annotations.normalized();
         let stored = self
             .storage
             .read_game(id.0)?
@@ -329,7 +330,7 @@ impl Database {
             ));
         }
 
-        self.metadata_db.write_annotations(id.0, annotations)?;
+        self.metadata_db.write_annotations(id.0, &annotations)?;
         Ok(())
     }
 
@@ -372,6 +373,7 @@ impl Database {
         tags: &GameTags,
         annotations: &AnnotatedGame,
     ) -> Result<()> {
+        let annotations = annotations.normalized();
         let stored = self
             .storage
             .read_game(id.0)?
@@ -401,7 +403,7 @@ impl Database {
         let annotations_changed = {
             let stored = self.metadata_db.get_annotations(id.0)?;
             match stored {
-                Some(prev) => serde_json::to_string(&prev)? != serde_json::to_string(annotations)?,
+                Some(prev) => serde_json::to_string(&prev)? != serde_json::to_string(&annotations)?,
                 None => !annotations.is_empty(),
             }
         };
@@ -415,7 +417,7 @@ impl Database {
         if annotations.is_empty() {
             self.metadata_db.delete_annotations(id.0)?;
         } else {
-            self.metadata_db.write_annotations(id.0, annotations)?;
+            self.metadata_db.write_annotations(id.0, &annotations)?;
         }
 
         if mainline_changed {
@@ -1185,6 +1187,45 @@ mod tests {
         let view = crate::load_game_view(&db, GameId(0)).unwrap();
         assert_eq!(view.tree.children.len(), 1);
         assert_eq!(view.tree.children[0].nags, vec![3]);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_nag_conflict_save_roundtrip() {
+        // Full store round-trip: import a PGN carrying conflicting NAGs on one
+        // move, reload through the tree, save, reload again — the exact set
+        // survives everywhere (dedup + ascending sort only, never a merge).
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("conflict.pgn");
+        std::fs::write(
+            &pgn_path,
+            r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 $2 $3 e5 1-0
+"#,
+        )
+        .unwrap();
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let imported = db.get_game_annotations(GameId(0)).unwrap().unwrap();
+        assert_eq!(imported.moves[0].nags, vec![2, 3]);
+
+        let view = crate::load_game_view(&db, GameId(0)).unwrap();
+        assert_eq!(view.tree.children[0].nags, vec![2, 3]);
+        let from_tree = crate::annotated_game_from_tree(view.initial_comment.clone(), &view.tree);
+        assert_eq!(from_tree.moves[0].nags, vec![2, 3]);
+
+        let tags = db.get_game(GameId(0)).unwrap().unwrap().tags;
+        db.save_game(GameId(0), &tags, &from_tree).unwrap();
+        let saved = db.get_game_annotations(GameId(0)).unwrap().unwrap();
+        assert_eq!(saved.moves[0].nags, vec![2, 3]);
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);

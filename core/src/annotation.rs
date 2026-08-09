@@ -37,6 +37,14 @@ impl AnnotatedGame {
     pub fn is_empty(&self) -> bool {
         self.initial_comment.is_none() && self.moves.iter().all(AnnotatedMove::is_empty)
     }
+
+    /// Deep copy with every NAG array normalized to canonical storage form.
+    pub fn normalized(&self) -> AnnotatedGame {
+        AnnotatedGame {
+            initial_comment: self.initial_comment.clone(),
+            moves: self.moves.iter().map(AnnotatedMove::normalized).collect(),
+        }
+    }
 }
 
 impl AnnotatedMove {
@@ -46,6 +54,34 @@ impl AnnotatedMove {
     fn is_empty(&self) -> bool {
         self.nags.is_empty() && self.comment.is_none() && self.variations.is_empty()
     }
+
+    /// Deep copy with the NAG array normalized to canonical storage form.
+    pub fn normalized(&self) -> AnnotatedMove {
+        AnnotatedMove {
+            san: self.san.clone(),
+            uci: self.uci.clone(),
+            nags: normalize_nags(self.nags.clone()),
+            comment: self.comment.clone(),
+            variations: self
+                .variations
+                .iter()
+                .map(|v| v.iter().map(AnnotatedMove::normalized).collect())
+                .collect(),
+        }
+    }
+}
+
+/// Normalizes a NAG array to the canonical storage form: duplicate NAGs
+/// removed and remaining values sorted ascending.
+///
+/// This is purely a storage normalization — it never drops distinct NAGs or
+/// merges/validates them. Import, save, and edit paths all funnel through it so
+/// that stored data, whatever its origin (arbitrary combinations included), is
+/// always in a single canonical order.
+pub fn normalize_nags(mut nags: Vec<u8>) -> Vec<u8> {
+    nags.sort_unstable();
+    nags.dedup();
+    nags
 }
 
 pub fn nag_symbol(nag: u8) -> Option<&'static str> {
