@@ -79,6 +79,7 @@ fn cmd_error(e: chess_browser_core::ChessBrowserError) -> CommandError {
 
 struct AppState {
     board_states: Mutex<HashMap<String, BoardStateEntry>>,
+    games_cache: Mutex<HashMap<String, String>>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -315,14 +316,27 @@ fn to_dto(g: ListedGame) -> GameRecordDto {
 }
 
 #[tauri::command]
-async fn list_games(path: String) -> Result<Vec<GameRecordDto>, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let db = Database::open(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+async fn list_games(
+    path: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<tauri::ipc::Response, CommandError> {
+    if let Some(cached) = state.games_cache.lock().unwrap().get(&path) {
+        return Ok(tauri::ipc::Response::new(cached.clone()));
+    }
+
+    let open_path = Path::new(&path).to_path_buf();
+    let games: Vec<GameRecordDto> = tauri::async_runtime::spawn_blocking(move || {
+        let db = Database::open(open_path).map_err(cmd_error)?;
         let games = db.list_games().map_err(cmd_error)?;
         Ok(games.into_iter().map(to_dto).collect())
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+
+    let json = serde_json::to_string(&games)
+        .map_err(|e| CommandError::new("serialization_error", format!("Failed to serialize games: {e}")))?;
+    state.games_cache.lock().unwrap().insert(path, json.clone());
+    Ok(tauri::ipc::Response::new(json))
 }
 
 // ---------------------------------------------------------------------------
@@ -576,9 +590,14 @@ struct SaveGameRequest {
 }
 
 #[tauri::command]
-async fn save_game(path: String, req: SaveGameRequest) -> Result<(), CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut db = Database::open(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+async fn save_game(
+    path: String,
+    req: SaveGameRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), CommandError> {
+    let save_path = path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let mut db = Database::open(Path::new(&save_path).to_path_buf()).map_err(cmd_error)?;
         let annotations = chess_browser_core::AnnotatedGame {
             initial_comment: req.initial_comment,
             moves: req.annotations,
@@ -588,6 +607,10 @@ async fn save_game(path: String, req: SaveGameRequest) -> Result<(), CommandErro
     })
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+    .map(|()| {
+        state.games_cache.lock().unwrap().remove(&path);
+    });
+    result
 }
 
 #[tauri::command]
@@ -703,11 +726,20 @@ fn run_import(
 }
 
 #[tauri::command]
-async fn import_pgns(db_path: String, pgn_paths: Vec<String>) -> Result<Vec<IngestReportDto>, String> {
-    tauri::async_runtime::spawn_blocking(move || run_import(db_path, pgn_paths, |_, _, _, _| Ok(())))
-        .await
-        .map_err(|e| format!("Import task panicked: {}", e))
-        .and_then(|r| r)
+async fn import_pgns(
+    db_path: String,
+    pgn_paths: Vec<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<IngestReportDto>, String> {
+    let import_path = db_path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        run_import(import_path, pgn_paths, |_, _, _, _| Ok(()))
+    })
+    .await
+    .map_err(|e| format!("Import task panicked: {}", e))
+    .and_then(|r| r);
+    state.games_cache.lock().unwrap().remove(&db_path);
+    result
 }
 
 #[tauri::command]
@@ -715,9 +747,11 @@ async fn import_pgns_with_progress(
     db_path: String,
     pgn_paths: Vec<String>,
     on_progress: tauri::ipc::Channel<ImportProgressDto>,
+    state: tauri::State<'_, AppState>,
 ) -> Result<Vec<IngestReportDto>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        run_import(db_path, pgn_paths, |index, total, done, dto| {
+    let import_path = db_path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        run_import(import_path, pgn_paths, |index, total, done, dto| {
             on_progress
                 .send(ImportProgressDto {
                     index,
@@ -734,7 +768,9 @@ async fn import_pgns_with_progress(
     })
     .await
     .map_err(|e| format!("Import task panicked: {}", e))
-    .and_then(|r| r)
+    .and_then(|r| r);
+    state.games_cache.lock().unwrap().remove(&db_path);
+    result
 }
 
 #[derive(Serialize)]
@@ -890,6 +926,7 @@ pub fn run() {
         })
         .manage(AppState {
             board_states: Mutex::new(HashMap::new()),
+            games_cache: Mutex::new(HashMap::new()),
         })
         .invoke_handler(tauri::generate_handler![
             list_directory,

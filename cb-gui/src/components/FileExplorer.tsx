@@ -5,7 +5,7 @@ import { FsEntry, OpenDatabase } from '../types';
 import { listDirectory, getDefaultDirectory, getConfig, saveConfig, resolveFavorites, importPgnsWithProgress, createDatabase, extractError } from '../commands';
 import { showError } from '../notify';
 import type { IngestReport, ImportProgressDto } from '../commands';
-import { parentPath } from '../utils';
+import { parentPath, hashString } from '../utils';
 import { AddressBar } from './AddressBar';
 import { EntryList } from './EntryList';
 import { FavoritesList } from './FavoritesList';
@@ -147,6 +147,37 @@ export function FileExplorer(props: FileExplorerProps) {
     } else if (entry.entry_type === 'directory') {
       await navigateTo(entry.path);
     }
+  };
+
+  const handleOpenInWindow = (entry: FsEntry) => {
+    if (entry.entry_type !== 'database') return;
+    setSelectedDbPath(entry.path);
+    const idx = entries().findIndex(e => e.path === entry.path);
+    if (idx >= 0) setSelectedIndex(idx);
+
+    const label = `db-${hashString(entry.path)}`;
+    const url = `/index.html?db=${encodeURIComponent(entry.path)}`;
+    import('@tauri-apps/api/webviewWindow').then(async ({ WebviewWindow }) => {
+      const existing = await WebviewWindow.getByLabel(label);
+      if (existing) {
+        await existing.setFocus();
+        return;
+      }
+      const win = new WebviewWindow(label, {
+        url,
+        title: entry.name,
+        width: 900,
+        height: 600,
+        center: true,
+      });
+      win.once('tauri://error', (e) => {
+        console.error('Failed to open database window:', e);
+        showError('Failed to open window', 'The database window could not be opened.');
+      });
+    }).catch((e) => {
+      console.error('Failed to open database window:', e);
+      showError('Failed to open window', String(e));
+    });
   };
 
   const handleClearSelection = () => {
@@ -354,6 +385,7 @@ export function FileExplorer(props: FileExplorerProps) {
         selectedPath={selectedDbPath()}
         dragOverPath={dragOverPath()}
         onActivate={handleActivate}
+        onOpenInWindow={handleOpenInWindow}
         onContextMenu={handleContextMenu}
         onDragOver={handleDragEnter}
         onDragEnter={handleDragEnter}
@@ -377,6 +409,7 @@ export function FileExplorer(props: FileExplorerProps) {
         selectedIndex={selectedIndex()}
         onSelect={handleSelect}
         onActivate={handleActivate}
+        onOpenInWindow={handleOpenInWindow}
         onClearSelection={handleClearSelection}
         onKeyDown={handleKeyDown}
         onContextMenu={handleContextMenu}

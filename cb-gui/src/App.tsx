@@ -22,14 +22,55 @@ function getGameViewerParams(): { dbPath: string; gameId: number } | null {
   return null;
 }
 
+function getDatabaseWindowParams(): { dbPath: string; dbName: string } | null {
+  const params = new URLSearchParams(window.location.search);
+  const dbPath = params.get('db');
+  if (dbPath && !params.get('game')) {
+    const dbName = dbPath.split(/[\\/]/).pop() ?? dbPath;
+    return { dbPath, dbName };
+  }
+  return null;
+}
+
+function closeCurrentWindow() {
+  import('@tauri-apps/api/webviewWindow').then(({ getCurrentWebviewWindow }) => {
+    getCurrentWebviewWindow().close();
+  }).catch(() => {});
+}
+
 export function App() {
   const [gameViewerParams] = createSignal(getGameViewerParams());
+  const [dbWindowParams] = createSignal(getDatabaseWindowParams());
 
   if (gameViewerParams()) {
     const params = gameViewerParams()!;
     return (
       <>
         <GameViewer dbPath={params.dbPath} gameId={params.gameId} />
+        <ToastRegion class="toast-region">
+          <ToastList class="toast-list" />
+        </ToastRegion>
+      </>
+    );
+  }
+
+  if (dbWindowParams()) {
+    const params = dbWindowParams()!;
+    onMount(async () => {
+      document.title = params.dbName;
+      try {
+        const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+        await getCurrentWebviewWindow().setTitle(params.dbName);
+      } catch {
+        // Window title updates are best-effort
+      }
+    });
+    return (
+      <>
+        <DatabasePane
+          database={{ path: params.dbPath, name: params.dbName }}
+          onClose={closeCurrentWindow}
+        />
         <ToastRegion class="toast-region">
           <ToastList class="toast-list" />
         </ToastRegion>
@@ -52,7 +93,7 @@ export function App() {
   });
 
   const handleDatabaseOpen = (db: OpenDatabase) => {
-    setOpenDatabase(db);
+    setOpenDatabase((prev) => (prev && prev.path === db.path ? prev : db));
   };
 
   const handleCloseDatabase = () => {

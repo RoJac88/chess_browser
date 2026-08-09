@@ -9,6 +9,7 @@ interface EntryRowProps {
   dragOver?: boolean;
   onSelect: () => void;
   onActivate: () => void;
+  onOpenInWindow?: () => void;
   onContextMenu?: (e: MouseEvent) => void;
   onMultiSelect?: () => void;
   onRangeSelect?: () => void;
@@ -75,7 +76,7 @@ export function EntryRow(props: EntryRowProps) {
       }}
       data-entry-type={props.entry.entry_type}
       onClick={handleClick}
-      onDblClick={props.entry.entry_type !== 'database' ? props.onActivate : undefined}
+      onDblClick={props.entry.entry_type === 'database' ? props.onOpenInWindow : props.onActivate}
       onContextMenu={props.onContextMenu}
       onDragOver={handleDragOver}
       onDragEnter={props.onDragEnter ? (e: DragEvent) => props.onDragEnter!(props.entry, e) : undefined}

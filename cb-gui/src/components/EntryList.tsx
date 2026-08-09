@@ -8,6 +8,7 @@ interface EntryListProps {
   selectedIndex: number | null;
   onSelect: (index: number) => void;
   onActivate: (entry: FsEntry) => void;
+  onOpenInWindow?: (entry: FsEntry) => void;
   onClearSelection: () => void;
   onKeyDown: (e: KeyboardEvent) => void;
   onContextMenu?: (entry: FsEntry, e: MouseEvent) => void;
@@ -45,6 +46,7 @@ export function EntryList(props: EntryListProps) {
             dragOver={props.dragOverPath === entry.path}
             onSelect={() => props.onSelect(index())}
             onActivate={() => props.onActivate(entry)}
+            onOpenInWindow={props.onOpenInWindow ? () => props.onOpenInWindow!(entry) : undefined}
             onContextMenu={entry.entry_type !== 'directory' ? (e: MouseEvent) => props.onContextMenu?.(entry, e) : undefined}
             onMultiSelect={() => props.onMultiSelect?.(index())}
             onRangeSelect={() => props.onRangeSelect?.(index())}

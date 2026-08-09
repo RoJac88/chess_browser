@@ -8,6 +8,7 @@ interface FavoritesListProps {
   selectedPath?: string | null;
   dragOverPath?: string | null;
   onActivate: (entry: FsEntry) => void;
+  onOpenInWindow?: (entry: FsEntry) => void;
   onContextMenu: (entry: FsEntry, e: MouseEvent) => void;
   onDragOver?: (entry: FsEntry, e: DragEvent) => void;
   onDragEnter?: (entry: FsEntry, e: DragEvent) => void;
@@ -53,6 +54,7 @@ export function FavoritesList(props: FavoritesListProps) {
               }}
               data-entry-type={entry.entry_type}
               onClick={() => props.onActivate(entry)}
+              onDblClick={entry.entry_type === 'database' ? () => props.onOpenInWindow?.(entry) : undefined}
               onContextMenu={(e: MouseEvent) => props.onContextMenu(entry, e)}
             >
               <span class="favorites-list__icon">{iconFor(entry.entry_type)}</span>
