@@ -1,0 +1,80 @@
+.comment-dialog__overlay {
+  position: fixed;
+  inset: 0;
+  background: var(--color-overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 900;
+}
+
+.comment-dialog {
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 16px 20px;
+  min-width: 340px;
+  box-shadow: var(--shadow-md);
+}
+
+.comment-dialog__title {
+  font-size: 0.95rem;
+  margin-bottom: 12px;
+  font-family: monospace;
+}
+
+.comment-dialog__input {
+  width: 100%;
+  min-height: 96px;
+  padding: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  font-size: 0.85rem;
+  font-family: inherit;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.comment-dialog__input:focus {
+  outline: none;
+  border-color: var(--color-accent);
+}
+
+.comment-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.comment-dialog__button {
+  padding: 6px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+
+.comment-dialog__button:hover {
+  background: var(--color-bg-hover);
+}
+
+.comment-dialog__button--primary {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.comment-dialog__button--primary:hover {
+  background: var(--color-accent);
+  color: var(--color-bg-primary);
+}
+
+.comment-dialog__hint {
+  margin-top: 8px;
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+}

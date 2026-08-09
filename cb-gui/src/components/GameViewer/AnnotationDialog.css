@@ -1,0 +1,85 @@
+.annotation-dialog__overlay {
+  position: fixed;
+  inset: 0;
+  background: var(--color-overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 900;
+}
+
+.annotation-dialog {
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 16px 20px;
+  width: 560px;
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 96px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: var(--shadow-md);
+}
+
+.annotation-dialog__title {
+  font-size: 0.95rem;
+  font-family: monospace;
+}
+
+.annotation-dialog__body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+}
+
+.annotation-dialog__hint {
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+}
+
+.annotation-dialog__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.annotation-dialog__spacer {
+  flex: 1;
+}
+
+.annotation-dialog__button {
+  padding: 6px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-family: inherit;
+}
+
+.annotation-dialog__button:hover {
+  background: var(--color-bg-hover);
+}
+
+.annotation-dialog__button--primary {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.annotation-dialog__button--primary:hover {
+  background: var(--color-accent);
+  color: var(--color-bg-primary);
+}
+
+.annotation-dialog__button--danger {
+  color: var(--color-text-error);
+  border-color: var(--color-danger-bg);
+}
+
+.annotation-dialog__button--danger:hover {
+  background: var(--color-danger-bg);
+  color: var(--color-text-primary);
+}

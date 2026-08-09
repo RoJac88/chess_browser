@@ -15,6 +15,8 @@ import { VariationSelector } from './VariationSelector';
 import { InsertMoveDialog } from './InsertMoveDialog';
 import { GameToolbar } from './GameToolbar';
 import { SaveGameDialog } from './SaveGameDialog';
+import { CommentDialog } from './CommentDialog';
+import { AnnotationDialog } from './AnnotationDialog';
 import './GameViewer.css';
 
 interface GameViewerProps {
@@ -58,6 +60,8 @@ export function GameViewer(props: GameViewerProps) {
   const [pendingInsertUci, setPendingInsertUci] = createSignal<string | null>(null);
   const [pendingInsertResult, setPendingInsertResult] = createSignal<MoveResultDto | null>(null);
   const [contextMenu, setContextMenu] = createSignal<{ x: number; y: number; entry: MoveEntry } | null>(null);
+  const [commentTarget, setCommentTarget] = createSignal<{ path: number[]; initialComment: string } | null>(null);
+  const [annotationTarget, setAnnotationTarget] = createSignal<{ path: number[]; nags: number[] } | null>(null);
   const [showSaveDialog, setShowSaveDialog] = createSignal(false);
   const [movesWidth, setMovesWidth] = createSignal(320);
   const [isResizing, setIsResizing] = createSignal(false);
@@ -403,6 +407,81 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
     closeContextMenu();
   }
 
+  function openCommentEditor() {
+    const menu = contextMenu();
+    if (!menu) return;
+    const data = gameData();
+    if (!data) return;
+    const node = getNodeAt(data.tree, menu.entry.path);
+    setCommentTarget({ path: menu.entry.path, initialComment: node.comment ?? '' });
+    closeContextMenu();
+  }
+
+  function removeComment() {
+    const menu = contextMenu();
+    if (!menu || menu.entry.comment == null) return;
+
+    const path = menu.entry.path;
+    setGameData(prev => {
+      if (!prev) return prev;
+      const newTree = structuredClone(prev.tree);
+      getNodeAt(newTree, path).comment = null;
+      return { ...prev, tree: newTree };
+    });
+
+    closeContextMenu();
+  }
+
+  function saveComment(text: string) {
+    const target = commentTarget();
+    if (!target) return;
+
+    const trimmed = text.trim();
+    const comment = trimmed === '' ? null : trimmed;
+    setGameData(prev => {
+      if (!prev) return prev;
+      const newTree = structuredClone(prev.tree);
+      getNodeAt(newTree, target.path).comment = comment;
+      return { ...prev, tree: newTree };
+    });
+
+    setCurrentPath(target.path);
+    setCommentTarget(null);
+  }
+
+  function cancelCommentEditor() {
+    setCommentTarget(null);
+  }
+
+  function openAnnotationEditor() {
+    const menu = contextMenu();
+    if (!menu) return;
+    const data = gameData();
+    if (!data) return;
+    const node = getNodeAt(data.tree, menu.entry.path);
+    setAnnotationTarget({ path: menu.entry.path, nags: node.nags });
+    closeContextMenu();
+  }
+
+  function saveAnnotations(nags: number[]) {
+    const target = annotationTarget();
+    if (!target) return;
+
+    setGameData(prev => {
+      if (!prev) return prev;
+      const newTree = structuredClone(prev.tree);
+      getNodeAt(newTree, target.path).nags = nags;
+      return { ...prev, tree: newTree };
+    });
+
+    setCurrentPath(target.path);
+    setAnnotationTarget(null);
+  }
+
+  function cancelAnnotationEditor() {
+    setAnnotationTarget(null);
+  }
+
   async function handleSave(tags: GameTagsView): Promise<void> {
     const data = gameData();
     if (!data) return;
@@ -432,7 +511,7 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
   }
 
   function handleKeyDown(e: KeyboardEvent) {
-    if (showVariationSelector() || showInsertDialog() || showSaveDialog()) return;
+    if (showVariationSelector() || showInsertDialog() || showSaveDialog() || commentTarget() || annotationTarget()) return;
 
     switch (e.key) {
       case 'ArrowRight':
@@ -560,8 +639,36 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
             style={{ left: `${contextMenu()!.x}px`, top: `${contextMenu()!.y}px` }}
             onClick={closeContextMenu}
           >
-            <div class="game-viewer__context-menu-item">Edit comment</div>
-            <div class="game-viewer__context-menu-item">Add annotation</div>
+            <div
+              class="game-viewer__context-menu-item"
+              onClick={(e) => {
+                e.stopPropagation();
+                openCommentEditor();
+              }}
+            >
+              Edit comment...
+            </div>
+            <div
+              class="game-viewer__context-menu-item"
+              classList={{ 'game-viewer__context-menu-item--disabled': contextMenu()!.entry.comment == null }}
+              title={contextMenu()!.entry.comment == null ? 'No comment on this move' : undefined}
+              onClick={(e) => {
+                if (contextMenu()!.entry.comment == null) return;
+                e.stopPropagation();
+                removeComment();
+              }}
+            >
+              Remove comment
+            </div>
+            <div
+              class="game-viewer__context-menu-item"
+              onClick={(e) => {
+                e.stopPropagation();
+                openAnnotationEditor();
+              }}
+            >
+              Add annotation...
+            </div>
             <div
               class="game-viewer__context-menu-item"
               classList={{ 'game-viewer__context-menu-item--disabled': !contextMenu()!.entry.is_variation }}
@@ -596,6 +703,22 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
               Delete from here
             </div>
           </div>
+        </Show>
+        <Show when={commentTarget()}>
+          <CommentDialog
+            moveLabel={getNodeAt(gameData()!.tree, commentTarget()!.path).san}
+            initialComment={commentTarget()!.initialComment}
+            onSave={saveComment}
+            onCancel={cancelCommentEditor}
+          />
+        </Show>
+        <Show when={annotationTarget()}>
+          <AnnotationDialog
+            moveLabel={getNodeAt(gameData()!.tree, annotationTarget()!.path).san}
+            initialNags={annotationTarget()!.nags}
+            onSave={saveAnnotations}
+            onCancel={cancelAnnotationEditor}
+          />
         </Show>
       </Show>
     </div>
