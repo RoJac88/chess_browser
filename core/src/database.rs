@@ -478,36 +478,7 @@ impl Database {
         mv: &AnnotatedMove,
         variation_depth: usize,
     ) -> Result<()> {
-        for var_seq in &mv.variations {
-            if variation_depth + 1 > crate::MAX_VARIATION_DEPTH {
-                return Err(crate::ChessBrowserError::Other(format!(
-                    "Variation nesting exceeds the maximum depth of {}",
-                    crate::MAX_VARIATION_DEPTH
-                )));
-            }
-            let mut var_board = board.clone();
-            Self::validate_annotated_sequence(&mut var_board, var_seq, variation_depth + 1)?;
-        }
-        if !mv.uci.is_empty() {
-            board.apply_uci(&mv.uci).map_err(|e| {
-                crate::ChessBrowserError::Other(format!(
-                    "Invalid move '{}' in annotations: {e}",
-                    mv.uci
-                ))
-            })?;
-        }
-        Ok(())
-    }
-
-    fn validate_annotated_sequence(
-        board: &mut BoardState,
-        seq: &[AnnotatedMove],
-        variation_depth: usize,
-    ) -> Result<()> {
-        for mv in seq {
-            Self::validate_annotated_move(board, mv, variation_depth)?;
-        }
-        Ok(())
+        crate::game_view::validate_annotated_move(board, mv, variation_depth)
     }
 
     pub fn search_by_metadata(&mut self, query: &MetadataQuery) -> Result<Vec<GameId>> {

@@ -1,12 +1,10 @@
 use std::{ops::ControlFlow, path::Path};
 
-use pgn_reader::{Nag, RawComment, Reader, SanPlus, Skip, Visitor};
+use pgn_reader::{KnownOutcome, Nag, Outcome, RawComment, Reader, SanPlus, Skip, Visitor};
 
 use super::board::BoardState;
 use crate::annotation::{AnnotatedGame, AnnotatedMove};
-use crate::types::GameTags;
-#[allow(unused_imports)]
-use crate::types::{GameDate, GameResult};
+use crate::types::{GameResult, GameTags};
 use crate::{ChessBrowserError, Result};
 
 pub(crate) struct GameMove {
@@ -23,6 +21,19 @@ struct CollectedGame {
     pub annotations: Option<AnnotatedGame>,
 }
 
+fn map_outcome(outcome: Outcome) -> GameResult {
+    match outcome {
+        Outcome::Unknown => GameResult::Unknown,
+        Outcome::Known(KnownOutcome::Draw) => GameResult::Draw,
+        Outcome::Known(KnownOutcome::Decisive { winner: shakmaty::Color::White }) => {
+            GameResult::WhiteWins
+        }
+        Outcome::Known(KnownOutcome::Decisive { winner: shakmaty::Color::Black }) => {
+            GameResult::BlackWins
+        }
+    }
+}
+
 struct MoveNode {
     san: String,
     uci: String,
@@ -37,6 +48,8 @@ struct MoveCollector {
     variation_board_stack: Vec<BoardState>,
     game_result: Option<CollectedGame>,
     tags: GameTags,
+    raw_tags: Vec<(String, String)>,
+    outcome: Option<GameResult>,
     error: Option<String>,
     move_stack: Vec<Vec<MoveNode>>,
     initial_comment: Option<String>,
@@ -58,6 +71,8 @@ impl MoveCollector {
             variation_board_stack: Vec::new(),
             game_result: None,
             tags: GameTags::default(),
+            raw_tags: Vec::new(),
+            outcome: None,
             error: None,
             move_stack: Vec::new(),
             initial_comment: None,
@@ -98,6 +113,8 @@ impl Visitor for MoveCollector {
     type Output = Result<GameWithMoves>;
 
     fn begin_tags(&mut self) -> ControlFlow<Self::Output, Self::Tags> {
+        self.raw_tags = Vec::new();
+        self.outcome = None;
         ControlFlow::Continue(VisitorTags::default())
     }
 
@@ -108,6 +125,11 @@ impl Visitor for MoveCollector {
         value: pgn_reader::RawTag<'_>,
     ) -> ControlFlow<Self::Output> {
         let value_str = String::from_utf8_lossy(value.as_bytes());
+
+        self.raw_tags.push((
+            String::from_utf8_lossy(name).into_owned(),
+            String::from_utf8_lossy(value.as_bytes()).into_owned(),
+        ));
 
         match name {
             b"FEN" => {
@@ -298,6 +320,15 @@ impl Visitor for MoveCollector {
         ControlFlow::Continue(())
     }
 
+    fn outcome(
+        &mut self,
+        _movetext: &mut Self::Movetext,
+        outcome: Outcome,
+    ) -> ControlFlow<Self::Output> {
+        self.outcome = Some(map_outcome(outcome));
+        ControlFlow::Continue(())
+    }
+
     fn end_game(&mut self, _movetext: Self::Movetext) -> Self::Output {
         if let Some(err) = self.error.take() {
             Err(ChessBrowserError::from(err))
@@ -323,6 +354,8 @@ impl Visitor for MoveCollector {
                 initial_hash: result.initial_hash,
                 initial_piece_keys: result.initial_piece_keys,
                 tags: std::mem::take(&mut self.tags),
+                raw_tags: std::mem::take(&mut self.raw_tags),
+                outcome: self.outcome.take(),
                 annotations,
             })
         }
@@ -335,27 +368,35 @@ pub(crate) struct GameWithMoves {
     pub initial_hash: u64,
     pub initial_piece_keys: Vec<u64>,
     pub tags: GameTags,
+    pub raw_tags: Vec<(String, String)>,
+    pub outcome: Option<GameResult>,
     pub annotations: Option<AnnotatedGame>,
 }
 
 pub(crate) fn collect_games(path: &Path) -> Result<(Vec<GameWithMoves>, Vec<(usize, String)>)> {
-    let file = std::fs::File::open(path)?;
-    let mut reader = Reader::new(file);
+    collect_games_bytes(&std::fs::read(path)?)
+}
+
+pub(crate) fn collect_games_bytes(
+    bytes: &[u8],
+) -> Result<(Vec<GameWithMoves>, Vec<(usize, String)>)> {
+    let mut reader = Reader::new(bytes);
     let mut visitor = MoveCollector::new();
     let mut games = Vec::new();
     let mut errors = Vec::new();
+    let mut section = 0usize;
 
     loop {
         let outcome = reader.read_game(&mut visitor);
+        section += 1;
         match outcome {
             Ok(None) => break,
             Ok(Some(Ok(game_with_moves))) => {
                 games.push(game_with_moves);
             }
             Ok(Some(Err(_))) => {
-                let game_number = games.len() + 1;
                 let err_msg = visitor.error.take().unwrap_or_else(|| "unknown error".to_string());
-                errors.push((game_number, err_msg));
+                errors.push((section, err_msg));
             }
             Err(e) => {
                 return Err(e.into());
@@ -402,6 +443,113 @@ pub fn count_games(path: &Path) -> Result<u64> {
     }
 
     Ok(visitor.count)
+}
+
+/// Finds the byte offset of the first tag of every game in a PGN file.
+///
+/// The scan mirrors the `pgn-reader` game detection: a game begins at a `[`
+/// which is not inside a `{...}` comment, a `%` line comment, or a quoted
+/// tag value. Each tag section (`[Key "value"]` pairs separated by
+/// whitespace) yields exactly one start offset, at its first `[`.
+pub(crate) fn game_starts(bytes: &[u8]) -> Vec<usize> {
+    #[derive(Clone, Copy)]
+    enum State {
+        Free,
+        Comment,
+        PctComment,
+        TagValue,
+    }
+
+    let mut starts = Vec::new();
+    let mut state = State::Free;
+    let mut is_new_line = true;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match state {
+            State::Comment => {
+                if b == b'}' {
+                    state = State::Free;
+                }
+            }
+            State::PctComment => {
+                if b == b'\n' {
+                    state = State::Free;
+                }
+            }
+            State::TagValue => {
+                if b == b'"' {
+                    state = State::Free;
+                }
+            }
+            State::Free => match b {
+                b'{' => state = State::Comment,
+                b'%' if is_new_line => state = State::PctComment,
+                b'"' => state = State::TagValue,
+                b'[' => {
+                    starts.push(i);
+                    let (next, nl) = skip_tag_section(bytes, i);
+                    i = next;
+                    is_new_line = nl;
+                    continue;
+                }
+                _ => {}
+            },
+        }
+        is_new_line = b == b'\n';
+        i += 1;
+    }
+    starts
+}
+
+/// Skips a full tag section starting at `i` (pointing at `[`), returning the
+/// offset of the first byte after the section and whether that byte starts a
+/// new line. Mirrors the reader's `skip_ket`/`skip_whitespace` semantics.
+fn skip_tag_section(bytes: &[u8], i: usize) -> (usize, bool) {
+    let mut i = i;
+    loop {
+        debug_assert!(bytes[i] == b'[');
+        i += 1;
+        let mut in_value = false;
+        let mut escaped = false;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_value = !in_value;
+            } else if b == b']' && !in_value {
+                break;
+            }
+            i += 1;
+        }
+        if i >= bytes.len() {
+            return (i, false);
+        }
+        i += 1;
+        let mut is_new_line = false;
+        while i < bytes.len() {
+            match bytes[i] {
+                b' ' | b'\t' | b'\r' => i += 1,
+                b'\n' => {
+                    is_new_line = true;
+                    i += 1;
+                }
+                b'%' if is_new_line => {
+                    while i < bytes.len() && bytes[i] != b'\n' {
+                        i += 1;
+                    }
+                }
+                _ => break,
+            }
+        }
+        if i < bytes.len() && bytes[i] == b'[' {
+            continue;
+        }
+        return (i, is_new_line);
+    }
 }
 
 /// Game identity used for dedup: the starting position, the players, the
@@ -452,6 +600,7 @@ fn feed_field(hasher: &mut xxhash_rust::xxh3::Xxh3, bytes: &[u8]) {
 mod tests {
     use super::*;
     use crate::annotation::nag_symbol;
+    use crate::types::GameDate;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static TEST_COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -957,5 +1106,118 @@ mod tests {
         assert_eq!(decoded.moves[0].variations.len(), 1);
         assert_eq!(decoded.moves[0].variations[0][0].san, "d4");
         assert_eq!(decoded.moves[1].nags, vec![2, 42]);
+    }
+
+    #[test]
+    fn test_game_starts_basic() {
+        let pgn = r#"[Event "A"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 e5 1-0
+
+[Event "B"]
+[White "C"]
+[Black "D"]
+[Result "0-1"]
+
+1. d4 d5 0-1
+"#;
+        let starts = game_starts(pgn.as_bytes());
+        assert_eq!(starts.len(), 2);
+        assert_eq!(starts[0], pgn.find("[Event \"A\"]").unwrap());
+        assert_eq!(starts[1], pgn.find("[Event \"B\"]").unwrap());
+    }
+
+    #[test]
+    fn test_game_starts_empty() {
+        assert!(game_starts(b"").is_empty());
+    }
+
+    #[test]
+    fn test_game_starts_ignores_comments_and_quotes() {
+        let pgn = r#"[Event "A { not a tag [section"]
+[White "A"]
+[Black "B"]
+[Result "*"]
+
+{ a comment with [Event "fake"] inside }
+1. e4 { line [White "x"] } e5 *
+% line comment [Event "also fake"]
+[Event "B"]
+[White "C"]
+[Black "D"]
+[Result "*"]
+
+1. d4 d5 *
+"#;
+        let starts = game_starts(pgn.as_bytes());
+        assert_eq!(starts.len(), 2);
+        assert_eq!(starts[0], pgn.find("[Event \"A { not a tag").unwrap());
+        assert_eq!(starts[1], pgn.find("[Event \"B\"]").unwrap());
+    }
+
+    #[test]
+    fn test_game_starts_same_line_tags() {
+        let pgn = r#"[Event "A"] [White "A"] [Black "B"] [Result "*"]
+1. e4 e5 *
+[Event "B"]
+[White "C"]
+[Black "D"]
+[Result "*"]
+1. d4 d5 *
+"#;
+        let starts = game_starts(pgn.as_bytes());
+        assert_eq!(starts.len(), 2);
+        assert_eq!(starts[0], pgn.find("[Event \"A\"]").unwrap());
+        assert_eq!(starts[1], pgn.find("[Event \"B\"]").unwrap());
+    }
+
+    #[test]
+    fn test_game_starts_tag_after_pct_comment() {
+        let pgn = "% leading comment\n[Event \"A\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"*\"]\n1. e4 e5 *\n";
+        let starts = game_starts(pgn.as_bytes());
+        assert_eq!(starts.len(), 1);
+        assert_eq!(starts[0], pgn.find("[Event \"A\"]").unwrap());
+    }
+
+    #[test]
+    fn test_raw_tags_and_outcome_captured() {
+        let pgn = r#"[Event "A"]
+[Round " 3 "]
+[White "Player"]
+[Black "Player 2"]
+[Result "1-0"]
+[CustomTag "x"]
+
+1. e4 e5 2. Nf3 Nc6 1-0
+"#;
+        let path = write_pgn(pgn);
+        let (games, errors) = collect_games(&path).unwrap();
+        assert!(errors.is_empty());
+        assert_eq!(games.len(), 1);
+        let g = &games[0];
+        assert_eq!(g.outcome, Some(GameResult::WhiteWins));
+        assert_eq!(
+            g.raw_tags,
+            vec![
+                ("Event".to_string(), "A".to_string()),
+                ("Round".to_string(), " 3 ".to_string()),
+                ("White".to_string(), "Player".to_string()),
+                ("Black".to_string(), "Player 2".to_string()),
+                ("Result".to_string(), "1-0".to_string()),
+                ("CustomTag".to_string(), "x".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_outcome_unknown_maps_to_unknown_result() {
+        let pgn = "[Event \"A\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"*\"]\n1. e4 e5 *\n";
+        let path = write_pgn(pgn);
+        let (games, errors) = collect_games(&path).unwrap();
+        assert!(errors.is_empty());
+        assert_eq!(games[0].outcome, Some(GameResult::Unknown));
     }
 }

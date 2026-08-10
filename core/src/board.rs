@@ -68,6 +68,12 @@ impl BoardState {
         }
     }
 
+    /// 1-based fullmove number (see PGN: a fullmove is a white move and the
+    /// following black move).
+    pub fn fullmoves(&self) -> u32 {
+        self.chess.fullmoves().get()
+    }
+
     pub fn is_check(&self) -> bool {
         self.chess.is_check()
     }

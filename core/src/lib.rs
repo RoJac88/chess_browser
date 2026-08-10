@@ -2,12 +2,14 @@ pub mod annotation;
 pub mod database;
 pub mod error;
 pub mod game_view;
+pub mod pgn_db;
 pub mod types;
 
 pub(crate) mod board;
 pub(crate) mod format;
 pub(crate) mod metadata_db;
 pub(crate) mod pgn;
+pub(crate) mod pgn_writer;
 pub(crate) mod position_index;
 pub(crate) mod storage;
 
@@ -18,8 +20,12 @@ pub use annotation::{
 pub use board::{BoardState, MoveResult};
 pub use database::{Database, DatabaseProperties, ImportedFileInfo, IndexInfo};
 pub use error::{ChessBrowserError, Result};
-pub use game_view::{GameViewData, GameTagsDto, GameTreeNode, annotated_game_from_tree, load_game_view};
+pub use game_view::{
+    GameViewData, GameTagsDto, GameTreeNode, annotated_game_from_tree, build_game_view,
+    load_game_view, validate_annotated_move, validate_annotated_sequence,
+};
 pub use pgn::count_games;
+pub use pgn_db::{PgnDatabase, PgnGame};
 pub use types::{
     Color, EventEntry, GameDate, GameId, GameInfo, GameResult, GameTags, IngestReport, ListedGame,
     MaskConstraint, MetadataQuery, PieceType, PlayerEntry, PlayerFilter, PositionMatch, RangeFilter,

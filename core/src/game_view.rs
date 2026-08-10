@@ -76,24 +76,78 @@ pub fn load_game_view(
         .ok_or_else(|| crate::ChessBrowserError::Other(format!("Game {} not found", id.0)))?;
 
     let annotations = db.get_game_annotations(id)?;
-    let initial_fen = game_info.initial_fen.clone();
 
-    let initial_comment = annotations.as_ref()
-        .and_then(|a| a.initial_comment.clone());
+    build_game_view(id.0, game_info.initial_fen.clone(), &game_info.moves, annotations.as_ref(), &game_info.tags)
+}
 
-    let tree = if let Some(ann) = &annotations {
-        build_tree_from_annotations(&initial_fen, &game_info.moves, &ann.moves)?
+/// Renders a game view (tree, tags, initial comment) from a game's stored
+/// mainline UCI list and optional annotations. Shared by the sqlite-backed
+/// [`Database`](crate::Database) and the PGN-backed [`crate::PgnDatabase`].
+pub fn build_game_view(
+    game_id: u32,
+    initial_fen: String,
+    moves: &[String],
+    annotations: Option<&AnnotatedGame>,
+    tags: &GameTags,
+) -> Result<GameViewData> {
+    let initial_comment = annotations.and_then(|a| a.initial_comment.clone());
+
+    let tree = if let Some(ann) = annotations {
+        build_tree_from_annotations(&initial_fen, moves, &ann.moves)?
     } else {
-        build_linear_tree(&initial_fen, &game_info.moves)?
+        build_linear_tree(&initial_fen, moves)?
     };
 
     Ok(GameViewData {
-        game_id: id.0,
+        game_id,
         initial_fen,
         initial_comment,
         tree,
-        tags: GameTagsDto::from_tags(&game_info.tags),
+        tags: GameTagsDto::from_tags(tags),
     })
+}
+
+/// Replays the annotation moves from `board`, validating that every move
+/// (mainline and variations) is legal and that variation nesting does not
+/// exceed [`crate::MAX_VARIATION_DEPTH`]. Leaves `board` advanced past the
+/// mainline move.
+pub fn validate_annotated_move(
+    board: &mut BoardState,
+    mv: &AnnotatedMove,
+    variation_depth: usize,
+) -> Result<()> {
+    for var_seq in &mv.variations {
+        if variation_depth + 1 > crate::MAX_VARIATION_DEPTH {
+            return Err(crate::ChessBrowserError::Other(format!(
+                "Variation nesting exceeds the maximum depth of {}",
+                crate::MAX_VARIATION_DEPTH
+            )));
+        }
+        let mut var_board = board.clone();
+        validate_annotated_sequence(&mut var_board, var_seq, variation_depth + 1)?;
+    }
+    if !mv.uci.is_empty() {
+        board.apply_uci(&mv.uci).map_err(|e| {
+            crate::ChessBrowserError::Other(format!(
+                "Invalid move '{}' in annotations: {e}",
+                mv.uci
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+/// Replays a sequence of annotation moves, validating legality and variation
+/// nesting. Leaves `board` advanced past the sequence.
+pub fn validate_annotated_sequence(
+    board: &mut BoardState,
+    seq: &[AnnotatedMove],
+    variation_depth: usize,
+) -> Result<()> {
+    for mv in seq {
+        validate_annotated_move(board, mv, variation_depth)?;
+    }
+    Ok(())
 }
 
 fn build_tree_from_annotations(
