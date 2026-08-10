@@ -617,6 +617,14 @@ impl Database {
         self.metadata_db.list_all()
     }
 
+    pub fn list_players(&self) -> Result<Vec<PlayerEntry>> {
+        self.metadata_db.list_players()
+    }
+
+    pub fn list_events(&self) -> Result<Vec<EventEntry>> {
+        self.metadata_db.list_events()
+    }
+
     pub fn filter_games(
         &mut self,
         metadata: &MetadataQuery,
@@ -1025,6 +1033,55 @@ mod tests {
         assert_eq!(report.games_added, 1);
         assert_eq!(report.games_skipped, 0);
         assert_eq!(db.game_count().unwrap(), 2);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_list_players_and_events() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("games.pgn");
+        std::fs::write(
+            &pgn_path,
+            r#"[Event "Alpha"]
+[White "Alice"]
+[Black "Bob"]
+[Result "1-0"]
+[Date "2023.05.14"]
+
+1. e4 e5 1-0
+
+[Event "Alpha"]
+[White "Bob"]
+[Black "Carol"]
+[Result "1/2-1/2"]
+[Date "2019.10.01"]
+
+1. d4 d5 1/2-1/2
+"#,
+        )
+        .unwrap();
+        let report = db.ingest_pgn(&pgn_path).unwrap();
+        assert_eq!(report.games_added, 2);
+
+        let players = db.list_players().unwrap();
+        assert_eq!(players.len(), 3);
+        assert_eq!(players[0].name, "Alice");
+        assert_eq!(players[0].games, 1);
+        assert_eq!(players[1].name, "Bob");
+        assert_eq!(players[1].games, 2);
+        assert_eq!(players[2].name, "Carol");
+        assert_eq!(players[2].games, 1);
+
+        let events = db.list_events().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].name, "Alpha");
+        assert_eq!(events[0].games, 2);
+        assert_eq!(events[0].year_from, Some(2019));
+        assert_eq!(events[0].year_to, Some(2023));
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);

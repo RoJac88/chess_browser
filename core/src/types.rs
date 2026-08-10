@@ -34,6 +34,21 @@ pub struct GameInfo {
     pub tags: GameTags,
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PlayerEntry {
+    pub name: String,
+    pub games: u32,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventEntry {
+    pub name: String,
+    pub games: u32,
+    pub year_from: Option<u16>,
+    pub year_to: Option<u16>,
+}
+
 #[derive(Debug, Clone)]
 pub struct IngestReport {
     pub file: PathBuf,

@@ -489,6 +489,51 @@ impl MetadataDb {
         Ok(count as u32)
     }
 
+    pub fn list_players(&self) -> Result<Vec<PlayerEntry>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT name, COUNT(*) AS games FROM (
+                SELECT white AS name, game_id FROM metadata
+                WHERE white IS NOT NULL AND white <> ''
+                UNION
+                SELECT black AS name, game_id FROM metadata
+                WHERE black IS NOT NULL AND black <> ''
+             )
+             GROUP BY name ORDER BY name COLLATE NOCASE",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(PlayerEntry {
+                name: row.get(0)?,
+                games: row.get::<_, i64>(1)? as u32,
+            })
+        })?;
+        let mut players = Vec::new();
+        for row in rows {
+            players.push(row?);
+        }
+        Ok(players)
+    }
+
+    pub fn list_events(&self) -> Result<Vec<EventEntry>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT event, COUNT(*) AS games, MIN(date_year), MAX(date_year) FROM metadata
+             WHERE event IS NOT NULL AND event <> ''
+             GROUP BY event ORDER BY event COLLATE NOCASE",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(EventEntry {
+                name: row.get(0)?,
+                games: row.get::<_, i64>(1)? as u32,
+                year_from: row.get::<_, Option<i64>>(2)?.map(|v| v as u16),
+                year_to: row.get::<_, Option<i64>>(3)?.map(|v| v as u16),
+            })
+        })?;
+        let mut events = Vec::new();
+        for row in rows {
+            events.push(row?);
+        }
+        Ok(events)
+    }
+
     pub fn list_all(&self) -> Result<Vec<ListedGame>> {
         let mut stmt = self.conn.prepare(
             "SELECT game_id, white, black, white_elo, black_elo,
@@ -1055,5 +1100,104 @@ mod tests {
             .search(&MetadataQuery::default(), Some(&candidates))
             .unwrap();
         assert_eq!(results.len(), 1001);
+    }
+
+    #[test]
+    fn test_list_players() {
+        let (_dir, db) = setup_db();
+        db.append(
+            0,
+            &GameTags {
+                white: Some("Carlsen, Magnus".into()),
+                black: Some("Nakamura, Hikaru".into()),
+                event: Some("Tata Steel".into()),
+                ..Default::default()
+            },
+            0,
+        )
+        .unwrap();
+        db.append(
+            1,
+            &GameTags {
+                white: Some("Nakamura, Hikaru".into()),
+                black: Some("Carlsen, Magnus".into()),
+                event: Some("Tata Steel".into()),
+                ..Default::default()
+            },
+            0,
+        )
+        .unwrap();
+        db.append(
+            2,
+            &GameTags {
+                white: Some("".into()),
+                black: Some("Nakamura, Hikaru".into()),
+                ..Default::default()
+            },
+            0,
+        )
+        .unwrap();
+        db.append(3, &GameTags::default(), 0).unwrap();
+
+        let players = db.list_players().unwrap();
+        assert_eq!(players.len(), 2);
+        assert_eq!(players[0].name, "Carlsen, Magnus");
+        assert_eq!(players[0].games, 2);
+        assert_eq!(players[1].name, "Nakamura, Hikaru");
+        assert_eq!(players[1].games, 3);
+    }
+
+    #[test]
+    fn test_list_events() {
+        let (_dir, db) = setup_db();
+        db.append(
+            0,
+            &GameTags {
+                event: Some("Tata Steel".into()),
+                date: Some(GameDate {
+                    year: Some(2023),
+                    month: None,
+                    day: None,
+                }),
+                ..Default::default()
+            },
+            0,
+        )
+        .unwrap();
+        db.append(
+            1,
+            &GameTags {
+                event: Some("Tata Steel".into()),
+                date: Some(GameDate {
+                    year: Some(2019),
+                    month: None,
+                    day: None,
+                }),
+                ..Default::default()
+            },
+            0,
+        )
+        .unwrap();
+        db.append(
+            2,
+            &GameTags {
+                event: Some("Norway Chess".into()),
+                ..Default::default()
+            },
+            0,
+        )
+        .unwrap();
+        db.append(3, &GameTags::default(), 0).unwrap();
+
+        let events = db.list_events().unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].name, "Norway Chess");
+        assert_eq!(events[0].games, 1);
+        assert_eq!(events[0].year_from, None);
+        assert_eq!(events[0].year_to, None);
+        assert_eq!(events[1].name, "Tata Steel");
+        assert_eq!(events[1].games, 2);
+        assert_eq!(events[1].year_from, Some(2019));
+        assert_eq!(events[1].year_to, Some(2023));
     }
 }

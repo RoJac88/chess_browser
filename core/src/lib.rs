@@ -21,7 +21,7 @@ pub use error::{ChessBrowserError, Result};
 pub use game_view::{GameViewData, GameTagsDto, GameTreeNode, annotated_game_from_tree, load_game_view};
 pub use pgn::count_games;
 pub use types::{
-    Color, GameDate, GameId, GameInfo, GameResult, GameTags, IngestReport, ListedGame,
-    MaskConstraint, MetadataQuery, PieceType, PlayerFilter, PositionMatch, RangeFilter, Square,
-    BoardFilter, piece_square_key, parse_square, square_name,
+    Color, EventEntry, GameDate, GameId, GameInfo, GameResult, GameTags, IngestReport, ListedGame,
+    MaskConstraint, MetadataQuery, PieceType, PlayerEntry, PlayerFilter, PositionMatch, RangeFilter,
+    Square, BoardFilter, piece_square_key, parse_square, square_name,
 };
