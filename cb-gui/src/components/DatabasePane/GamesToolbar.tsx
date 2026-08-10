@@ -1,4 +1,4 @@
-import { createSignal, Show } from 'solid-js';
+import { Show } from 'solid-js';
 import { Button } from '@kobalte/core/button';
 import './GamesToolbar.css';
 
@@ -7,6 +7,9 @@ interface GamesToolbarProps {
   editOpen: boolean;
   filterActive: boolean;
   selectionCount: number;
+  restoreMode: boolean;
+  deleting: boolean;
+  editDisabled?: boolean;
   onToggleFilter: () => void;
   onToggleEdit: () => void;
   onClearFilter: () => void;
@@ -19,20 +22,6 @@ interface GamesToolbarProps {
 }
 
 export function GamesToolbar(props: GamesToolbarProps) {
-  const [isArmed, setIsArmed] = createSignal(false);
-  let armTimer: ReturnType<typeof setTimeout> | undefined;
-
-  const handleDeleteClick = () => {
-    if (isArmed()) {
-      clearTimeout(armTimer);
-      setIsArmed(false);
-      props.onDelete();
-    } else {
-      setIsArmed(true);
-      armTimer = setTimeout(() => setIsArmed(false), 2000);
-    }
-  };
-
   return (
     <div class="games-toolbar">
       <span class="games-toolbar__title">{props.dbName}</span>
@@ -56,7 +45,7 @@ export function GamesToolbar(props: GamesToolbarProps) {
         </Show>
         <Button
           class="games-toolbar__button"
-          disabled={props.selectionCount === 0}
+          disabled={props.selectionCount === 0 || props.deleting || props.editDisabled}
           onClick={props.onToggleEdit}
         >
           Edit
@@ -72,13 +61,16 @@ export function GamesToolbar(props: GamesToolbarProps) {
         <Show when={props.showDelete !== false}>
           <Button
             class="games-toolbar__button"
-            classList={{ 'games-toolbar__button--armed': isArmed() }}
-            disabled={props.selectionCount === 0}
-            onClick={handleDeleteClick}
+            disabled={props.selectionCount === 0 || props.deleting}
+            onClick={props.onDelete}
           >
-            <Show when={isArmed()} fallback="Delete">
-              Delete {props.selectionCount} game{props.selectionCount !== 1 ? 's' : ''}?
-            </Show>
+            {props.restoreMode
+              ? `Restore ${props.selectionCount} game${props.selectionCount !== 1 ? 's' : ''}`
+              : props.deleting
+                ? 'Deleting...'
+                : props.selectionCount > 0
+                  ? `Delete ${props.selectionCount} game${props.selectionCount !== 1 ? 's' : ''}`
+                  : 'Delete'}
           </Button>
         </Show>
       </div>

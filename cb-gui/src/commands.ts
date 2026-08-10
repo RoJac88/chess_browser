@@ -89,6 +89,22 @@ export function saveGame(
   );
 }
 
+export function deleteGames(dbPath: string, ids: number[]): Promise<number> {
+  return request<number>('delete_games', { path: dbPath, ids }, { silent: true });
+}
+
+export function restoreGames(dbPath: string, ids: number[]): Promise<number> {
+  return request<number>('restore_games', { path: dbPath, ids }, { silent: true });
+}
+
+export function purgeDeletedGames(dbPath: string): Promise<number> {
+  return request<number>('purge_deleted_games', { path: dbPath }, { silent: true });
+}
+
+export function pgnDeleteGames(dbPath: string, indices: number[]): Promise<number> {
+  return request<number>('pgn_delete_games', { path: dbPath, indices }, { silent: true });
+}
+
 export function pgnListGames(path: string): Promise<PgnListResult> {
   return request<PgnListResult>('pgn_list_games', { path }, { silent: true });
 }

@@ -1,15 +1,17 @@
 import { createSignal, createEffect, onMount, onCleanup, Show } from 'solid-js';
+import { emit } from '@tauri-apps/api/event';
 import { Alert } from '@kobalte/core/alert';
 import { Separator } from '@kobalte/core/separator';
 import { FsEntry, OpenDatabase } from '../types';
-import { listDirectory, getDefaultDirectory, getConfig, saveConfig, resolveFavorites, importPgnsWithProgress, createDatabase, extractError } from '../commands';
-import { showError } from '../notify';
+import { listDirectory, getDefaultDirectory, getConfig, saveConfig, resolveFavorites, importPgnsWithProgress, createDatabase, purgeDeletedGames, extractError } from '../commands';
+import { showError, showSuccess } from '../notify';
 import type { IngestReport, ImportProgressDto } from '../commands';
 import { parentPath, hashString } from '../utils';
 import { AddressBar } from './AddressBar';
 import { EntryList } from './EntryList';
 import { FavoritesList } from './FavoritesList';
 import { ImportDialog } from './ImportDialog';
+import { PurgeDialog } from './PurgeDialog';
 import { PropertiesDialog } from './PropertiesDialog';
 import { NewDatabaseDialog } from './NewDatabaseDialog';
 import './FileExplorer.css';
@@ -44,6 +46,11 @@ export function FileExplorer(props: FileExplorerProps) {
   const [importResult, setImportResult] = createSignal<IngestReport[] | null>(null);
   const [importError, setImportError] = createSignal<string | null>(null);
   const [importProgress, setImportProgress] = createSignal<ImportProgressDto | null>(null);
+  const [purgeTarget, setPurgeTarget] = createSignal<{
+    entry: FsEntry;
+    state: 'confirm' | 'purging';
+    error: string | null;
+  } | null>(null);
 
   const loadDirectory = async (path: string) => {
     setSelectedIndex(null);
@@ -285,6 +292,29 @@ export function FileExplorer(props: FileExplorerProps) {
     setImportDialog(null);
   };
 
+  const handlePurge = async () => {
+    const target = purgeTarget();
+    if (!target) return;
+    setPurgeTarget({ ...target, state: 'purging', error: null });
+    try {
+      const count = await purgeDeletedGames(target.entry.path);
+      emit('db-purged', { path: target.entry.path }).catch(() => {});
+      setPurgeTarget(null);
+      if (count === 0) {
+        showSuccess('Nothing to remove', `${target.entry.name} has no deleted games.`);
+      } else {
+        showSuccess(
+          'Purge complete',
+          `Removed ${count} deleted game${count !== 1 ? 's' : ''} from ${target.entry.name}.`,
+        );
+      }
+    } catch (e) {
+      const message = extractError(e).message;
+      setPurgeTarget({ ...target, state: 'confirm', error: message });
+      showError('Purge failed', message);
+    }
+  };
+
   const handleCreateDatabase = async (name: string) => {
     await createDatabase(currentPath(), name);
     setNewDbOpen(false);
@@ -450,6 +480,18 @@ export function FileExplorer(props: FileExplorerProps) {
                 Open in new window
               </button>
             </Show>
+            <Show when={menu().entry.entry_type === 'database'}>
+              <button
+                class="context-menu__item"
+                onClick={() => {
+                  const entry = menu().entry;
+                  closeContextMenu();
+                  setPurgeTarget({ entry, state: 'confirm', error: null });
+                }}
+              >
+                Remove deleted games
+              </button>
+            </Show>
             <button
               class="context-menu__item"
               onClick={() => toggleFavorite(menu().entry)}
@@ -489,6 +531,17 @@ export function FileExplorer(props: FileExplorerProps) {
             path={entry().path}
             name={entry().name}
             onClose={() => setPropertiesEntry(null)}
+          />
+        )}
+      </Show>
+      <Show when={purgeTarget()}>
+        {(target) => (
+          <PurgeDialog
+            dbName={target().entry.name}
+            state={target().state}
+            error={target().error}
+            onConfirm={handlePurge}
+            onClose={() => setPurgeTarget(null)}
           />
         )}
       </Show>

@@ -21,6 +21,7 @@ export interface GameRecord {
   round: string;
   result: '1-0' | '0-1' | '1/2-1/2' | '*';
   moves: number;
+  deleted: boolean;
 }
 
 export interface ColumnDef {

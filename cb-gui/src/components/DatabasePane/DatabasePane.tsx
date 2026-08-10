@@ -1,13 +1,16 @@
-import { createSignal, createMemo, createEffect, Show } from 'solid-js';
+import { createSignal, createMemo, createEffect, Show, onCleanup } from 'solid-js';
+import { listen } from '@tauri-apps/api/event';
 import type { GameRecord, GameFilter, SortState, OpenDatabase, EntityEntry, PgnParseError } from '../../types';
 import { DEFAULT_COLUMNS } from '../../types';
-import { listGames, filterGames, listPlayers, listEvents, pgnListGames, extractError } from '../../commands';
+import { listGames, filterGames, listPlayers, listEvents, pgnListGames, deleteGames, restoreGames, pgnDeleteGames, extractError } from '../../commands';
 import type { CommandError } from '../../commands';
+import { showError, showSuccess } from '../../notify';
 import { DatabaseTabs } from './DatabaseTabs';
 import type { DatabaseTab } from './DatabaseTabs';
 import { EntityList } from './EntityList';
 import { GamesToolbar } from './GamesToolbar';
 import { GamesTable } from './GamesTable';
+import { ConfirmDeleteDialog } from './ConfirmDeleteDialog';
 import { FilterDialog } from './FilterDialog';
 import { EditPanel } from './EditPanel';
 import { StatusBar } from './StatusBar';
@@ -61,6 +64,8 @@ export function DatabasePane(props: DatabasePaneProps) {
   const [eventsLoading, setEventsLoading] = createSignal(false);
   const [columnWidths, setColumnWidths] = createSignal<Record<string, number>>(loadColumnWidths());
   const [pgnErrors, setPgnErrors] = createSignal<PgnParseError[]>([]);
+  const [deleteTarget, setDeleteTarget] = createSignal<number[] | null>(null);
+  const [deleting, setDeleting] = createSignal(false);
 
   const isPgn = () => props.database.kind === 'pgn';
 
@@ -133,6 +138,38 @@ export function DatabasePane(props: DatabasePaneProps) {
       });
   });
 
+  const refreshGames = async () => {
+    const gen = loadGeneration;
+    try {
+      const result = isPgn() ? await pgnListGames(props.database.path) : await listGames(props.database.path);
+      if (gen !== loadGeneration) return;
+      if (isPgn() && 'errors' in result) {
+        setAllGames(result.games);
+        setPgnErrors(result.errors);
+      } else {
+        setAllGames(result as GameRecord[]);
+      }
+      setLoadError(null);
+    } catch (err) {
+      if (gen === loadGeneration) setLoadError(extractError(err));
+    }
+  };
+
+  createEffect(() => {
+    let unlisten: (() => void) | undefined;
+    listen('db-purged', (event) => {
+      const payload = event.payload as { path?: string };
+      if (payload.path === props.database.path) {
+        setSelection(new Set<number>());
+        setDeleteTarget(null);
+        refreshGames();
+      }
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    onCleanup(() => unlisten?.());
+  });
+
   createEffect(() => {
     const filter = activeFilter();
     const gen = loadGeneration;
@@ -171,6 +208,16 @@ export function DatabasePane(props: DatabasePaneProps) {
     allGames().filter((g) => selection().has(g.id))
   );
 
+  const selectedAllDeleted = createMemo(() => {
+    if (isPgn()) return false;
+    const sel = selectedGames();
+    return sel.length > 0 && sel.every((g) => g.deleted);
+  });
+
+  const editDisabled = createMemo(() =>
+    !isPgn() && selectedGames().some((g) => g.deleted)
+  );
+
   const handleSortChange = (column: keyof GameRecord) => {
     setSortState((prev) => {
       if (prev.column === column) {
@@ -186,6 +233,8 @@ export function DatabasePane(props: DatabasePaneProps) {
   };
 
   const handleActivate = (id: number) => {
+    const game = allGames().find((g) => g.id === id);
+    if (game?.deleted) return;
     const dbPath = encodeURIComponent(props.database.path);
     const format = isPgn() ? '&format=pgn' : '';
     const url = `/index.html?db=${dbPath}&game=${id}${format}`;
@@ -227,7 +276,70 @@ export function DatabasePane(props: DatabasePaneProps) {
   };
 
   const handleDelete = () => {
-    // noop — real deletion in next phase
+    const selected = selectedGames();
+    if (selected.length === 0) return;
+
+    if (isPgn()) {
+      setDeleteTarget(selected.map((g) => g.id));
+      return;
+    }
+
+    const toDelete = selected.filter((g) => !g.deleted).map((g) => g.id);
+    const toRestore = selectedAllDeleted() ? selected.map((g) => g.id) : [];
+
+    setAllGames((prev) =>
+      prev.map((g) => {
+        if (toDelete.includes(g.id)) return { ...g, deleted: true };
+        if (toRestore.includes(g.id)) return { ...g, deleted: false };
+        return g;
+      })
+    );
+
+    const ops: { kind: 'delete' | 'restore'; promise: Promise<number> }[] = [];
+    if (toDelete.length > 0) {
+      ops.push({ kind: 'delete', promise: deleteGames(props.database.path, toDelete) });
+    }
+    if (toRestore.length > 0) {
+      ops.push({ kind: 'restore', promise: restoreGames(props.database.path, toRestore) });
+    }
+
+    Promise.allSettled(ops.map((op) => op.promise)).then((results) => {
+      const failed = results.some((r) => r.status === 'rejected');
+      if (failed) {
+        showError('Operation failed', 'Some changes could not be saved.');
+        refreshGames();
+        return;
+      }
+      for (let i = 0; i < results.length; i++) {
+        const result = results[i];
+        if (result.status !== 'fulfilled') continue;
+        const count = result.value;
+        if (ops[i].kind === 'delete' && count > 0) {
+          showSuccess('Deleted', `${count} game${count !== 1 ? 's' : ''} deleted.`);
+        } else if (ops[i].kind === 'restore' && count > 0) {
+          showSuccess('Restored', `${count} game${count !== 1 ? 's' : ''} restored.`);
+        }
+      }
+    });
+  };
+
+  const handleConfirmDelete = async () => {
+    const ids = deleteTarget();
+    if (!ids || ids.length === 0) return;
+    setDeleting(true);
+    try {
+      const count = await pgnDeleteGames(props.database.path, ids);
+      setDeleteTarget(null);
+      setSelection(new Set<number>());
+      await refreshGames();
+      showSuccess('Deleted', `${count} game${count !== 1 ? 's' : ''} deleted from the PGN file.`);
+    } catch (e) {
+      showError('Delete failed', extractError(e).message);
+      setDeleteTarget(null);
+      await refreshGames();
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const handleCreate = () => {
@@ -253,6 +365,7 @@ export function DatabasePane(props: DatabasePaneProps) {
       round: '',
       result: '*',
       moves: 0,
+      deleted: false,
     };
 
     setAllGames((prev) => [...prev, newGame]);
@@ -322,6 +435,9 @@ export function DatabasePane(props: DatabasePaneProps) {
             editOpen={editOpen()}
             filterActive={filterActive()}
             selectionCount={selection().size}
+            restoreMode={selectedAllDeleted()}
+            deleting={deleting()}
+            editDisabled={editDisabled()}
             onToggleFilter={handleToggleFilter}
             onToggleEdit={handleToggleEdit}
             onClearFilter={handleClearFilter}
@@ -330,7 +446,7 @@ export function DatabasePane(props: DatabasePaneProps) {
             dbName={props.database.name}
             showFilter={!isPgn()}
             showCreateGame={!isPgn()}
-            showDelete={!isPgn()}
+            showDelete={true}
           />
           <Show when={filterOpen()}>
             <FilterDialog
@@ -364,6 +480,7 @@ export function DatabasePane(props: DatabasePaneProps) {
                 onSelectionChange={handleSelectionChange}
                 onColumnResize={handleColumnResize}
                 onActivate={handleActivate}
+                onDeleteKey={handleDelete}
               />
             </Show>
             <Show when={editOpen() && selection().size > 0}>
@@ -371,6 +488,15 @@ export function DatabasePane(props: DatabasePaneProps) {
                 selectedGames={selectedGames()}
                 onSave={handleSave}
                 onClose={() => setEditOpen(false)}
+              />
+            </Show>
+            <Show when={deleteTarget()}>
+              <ConfirmDeleteDialog
+                count={deleteTarget()!.length}
+                dbName={props.database.name}
+                deleting={deleting()}
+                onConfirm={handleConfirmDelete}
+                onClose={() => setDeleteTarget(null)}
               />
             </Show>
           </div>

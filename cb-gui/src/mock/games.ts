@@ -86,5 +86,6 @@ export const MOCK_GAMES: GameRecord[] = Array.from({ length: TOTAL }, (_, i) => 
     round: String(randInt(rng, 1, 12)),
     result,
     moves: randInt(rng, 20, 120),
+    deleted: false,
   };
 });

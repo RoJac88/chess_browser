@@ -639,6 +639,11 @@ impl Database {
         self.metadata_db.soft_delete(id.0)
     }
 
+    /// Clears the soft-delete flag so a deleted game is live again.
+    pub fn restore_game(&self, id: GameId) -> Result<()> {
+        self.metadata_db.restore(id.0)
+    }
+
     /// Physically removes all soft-deleted games: the `games.dat` /
     /// `games.idx` pair is compacted with survivors renumbered contiguously,
     /// the metadata database drops their rows and renumbers, and the position

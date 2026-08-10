@@ -38,6 +38,8 @@ interface DataTableProps<T, K extends string | number> {
   emptyMessage?: string;
   footerText?: string;
   getCellClass?: (row: T, column: DataTableColumn<T>) => string;
+  getRowClass?: (row: T) => string;
+  onDeleteKey?: () => void;
 }
 
 function columnStyle<T>(col: DataTableColumn<T>): Record<string, string> {
@@ -147,6 +149,12 @@ export function DataTable<T, K extends string | number>(props: DataTableProps<T,
           props.onSelectionChange(keys, null);
         }
         break;
+      case 'Delete':
+        if (props.selectedKeys.size > 0) {
+          e.preventDefault();
+          props.onDeleteKey?.();
+        }
+        break;
     }
   };
 
@@ -222,37 +230,43 @@ export function DataTable<T, K extends string | number>(props: DataTableProps<T,
             style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }}
           >
             <For each={visibleRows()}>
-              {(row) => (
-                <div
-                  class="data-table__row"
-                  classList={{ 'data-table__row--selected': props.selectedKeys.has(row.key) }}
-                  style={`position: absolute; top: ${row.item.start}px; width: 100%;`}
-                  onClick={(e) => handleRowClick(row.key, row.item.index, e)}
-                  onDblClick={() => props.onActivate(row.key)}
-                >
-                  <For each={props.columns}>
-                    {(col) => {
-                      const data = props.rows[row.item.index];
-                      const display = col.render
-                        ? col.render(data)
-                        : String((data as Record<string, unknown>)[col.key] ?? '');
-                      const extra = props.getCellClass?.(data, col) ?? '';
-                      return (
-                        <div
-                          class="data-table__cell"
-                          classList={{
-                            'data-table__cell--right': col.align === 'right',
-                            [extra]: extra !== '',
-                          }}
-                          style={columnStyle(col)}
-                        >
-                          {display}
-                        </div>
-                      );
+              {(row) => {
+                const data = props.rows[row.item.index];
+                const rowClass = props.getRowClass?.(data) ?? '';
+                return (
+                  <div
+                    class="data-table__row"
+                    classList={{
+                      'data-table__row--selected': props.selectedKeys.has(row.key),
+                      [rowClass]: rowClass !== '',
                     }}
-                  </For>
-                </div>
-              )}
+                    style={`position: absolute; top: ${row.item.start}px; width: 100%;`}
+                    onClick={(e) => handleRowClick(row.key, row.item.index, e)}
+                    onDblClick={() => props.onActivate(row.key)}
+                  >
+                    <For each={props.columns}>
+                      {(col) => {
+                        const display = col.render
+                          ? col.render(data)
+                          : String((data as Record<string, unknown>)[col.key] ?? '');
+                        const extra = props.getCellClass?.(data, col) ?? '';
+                        return (
+                          <div
+                            class="data-table__cell"
+                            classList={{
+                              'data-table__cell--right': col.align === 'right',
+                              [extra]: extra !== '',
+                            }}
+                            style={columnStyle(col)}
+                          >
+                            {display}
+                          </div>
+                        );
+                      }}
+                    </For>
+                  </div>
+                );
+              }}
             </For>
           </div>
         )}

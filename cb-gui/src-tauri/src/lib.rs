@@ -760,10 +760,73 @@ async fn purge_deleted_games(
 }
 
 #[tauri::command]
+async fn delete_games(
+    path: String,
+    ids: Vec<u32>,
+    state: tauri::State<'_, AppState>,
+) -> Result<u32, CommandError> {
+    let delete_path = path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let db = Database::open(Path::new(&delete_path).to_path_buf()).map_err(cmd_error)?;
+        for id in &ids {
+            db.delete_game(GameId(*id)).map_err(cmd_error)?;
+        }
+        Ok(ids.len() as u32)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+    .map(|count| {
+        state.games_cache.lock().unwrap().remove(&path);
+        count
+    });
+    result
+}
+
+#[tauri::command]
+async fn restore_games(
+    path: String,
+    ids: Vec<u32>,
+    state: tauri::State<'_, AppState>,
+) -> Result<u32, CommandError> {
+    let restore_path = path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let db = Database::open(Path::new(&restore_path).to_path_buf()).map_err(cmd_error)?;
+        for id in &ids {
+            db.restore_game(GameId(*id)).map_err(cmd_error)?;
+        }
+        Ok(ids.len() as u32)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+    .map(|count| {
+        state.games_cache.lock().unwrap().remove(&path);
+        count
+    });
+    result
+}
+
+#[tauri::command]
 async fn pgn_delete_game(path: String, game_id: u32) -> Result<(), CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut db = PgnDatabase::open(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
         db.delete_game(game_id).map_err(cmd_error)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+}
+
+#[tauri::command]
+async fn pgn_delete_games(path: String, indices: Vec<u32>) -> Result<u32, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut db = PgnDatabase::open(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+        let mut indices = indices;
+        indices.sort_unstable_by(|a, b| b.cmp(a));
+        indices.dedup();
+        let total = indices.len();
+        for index in &indices {
+            db.delete_game(*index).map_err(cmd_error)?;
+        }
+        Ok(total as u32)
     })
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
@@ -1100,11 +1163,14 @@ pub fn run() {
             load_game,
             save_game,
             delete_game,
+            delete_games,
+            restore_games,
             purge_deleted_games,
             pgn_list_games,
             pgn_load_game,
             pgn_save_game,
             pgn_delete_game,
+            pgn_delete_games,
             validate_move,
             set_board_state,
             remove_board_state,
