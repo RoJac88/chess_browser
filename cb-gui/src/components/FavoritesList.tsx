@@ -54,7 +54,9 @@ export function FavoritesList(props: FavoritesListProps) {
               }}
               data-entry-type={entry.entry_type}
               onClick={() => props.onActivate(entry)}
-              onDblClick={entry.entry_type === 'database' ? () => props.onOpenInWindow?.(entry) : undefined}
+              onDblClick={entry.entry_type === 'database' || entry.entry_type === 'pgn_file'
+                ? () => props.onOpenInWindow?.(entry)
+                : undefined}
               onContextMenu={(e: MouseEvent) => props.onContextMenu(entry, e)}
             >
               <span class="favorites-list__icon">{iconFor(entry.entry_type)}</span>

@@ -43,7 +43,8 @@ fn write_config_file(config: &Config) -> Result<(), String> {
 
 use chess_browser_core::{
     BoardFilter, BoardState, Color, Database, EventEntry, GameDate, GameId, GameResult, ListedGame,
-    MaskConstraint, MetadataQuery, PieceType, PlayerEntry, PlayerFilter, RangeFilter, parse_square,
+    MaskConstraint, MetadataQuery, PgnDatabase, PieceType, PlayerEntry, PlayerFilter, RangeFilter,
+    parse_square,
 };
 
 #[derive(Serialize)]
@@ -648,6 +649,74 @@ async fn save_game(
     result
 }
 
+// ---------------------------------------------------------------------------
+// PGN database (browse, open and edit a PGN file in place)
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+struct PgnErrorDto {
+    section: usize,
+    message: String,
+}
+
+#[derive(Serialize)]
+struct PgnListGamesDto {
+    games: Vec<GameRecordDto>,
+    errors: Vec<PgnErrorDto>,
+}
+
+#[tauri::command]
+async fn pgn_list_games(path: String) -> Result<tauri::ipc::Response, CommandError> {
+    let open_path = Path::new(&path).to_path_buf();
+    let dto: PgnListGamesDto = tauri::async_runtime::spawn_blocking(move || {
+        let db = PgnDatabase::open(open_path).map_err(cmd_error)?;
+        let games = db.list_games().into_iter().map(to_dto).collect();
+        let errors = db
+            .errors()
+            .iter()
+            .map(|(section, message)| PgnErrorDto {
+                section: *section,
+                message: message.clone(),
+            })
+            .collect();
+        Ok(PgnListGamesDto { games, errors })
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+
+    let json = serde_json::to_string(&dto)
+        .map_err(|e| CommandError::new("serialization_error", format!("Failed to serialize games: {e}")))?;
+    Ok(tauri::ipc::Response::new(json))
+}
+
+#[tauri::command]
+async fn pgn_load_game(path: String, game_id: u32) -> Result<chess_browser_core::GameViewData, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = PgnDatabase::open(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+        db.load_game_view(game_id).map_err(cmd_error)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+}
+
+#[tauri::command]
+async fn pgn_save_game(path: String, req: SaveGameRequest) -> Result<(), CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut db = PgnDatabase::open(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+        let mut edit = db
+            .get_game_edit(req.game_id)
+            .ok_or_else(|| CommandError::new("game_not_found", format!("Game {} not found", req.game_id)))?;
+        edit.tags = req.tags.into_tags();
+        edit.annotations = chess_browser_core::AnnotatedGame {
+            initial_comment: req.initial_comment,
+            moves: req.annotations,
+        };
+        db.save_game(req.game_id, &edit).map_err(cmd_error)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+}
+
 #[tauri::command]
 fn validate_move(fen: String, uci: String) -> Result<MoveResultDto, String> {
     let mut board = BoardState::new(Some(&fen)).map_err(|e| e.to_string())?;
@@ -974,6 +1043,9 @@ pub fn run() {
             list_events,
             load_game,
             save_game,
+            pgn_list_games,
+            pgn_load_game,
+            pgn_save_game,
             validate_move,
             set_board_state,
             remove_board_state,

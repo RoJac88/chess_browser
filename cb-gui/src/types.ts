@@ -60,9 +60,22 @@ export interface GameFilter {
   boardPieces?: { piece: string; color: string; square: string }[];
 }
 
+export type DbKind = 'chess_browser' | 'pgn';
+
 export interface OpenDatabase {
   path: string;
   name: string;
+  kind: DbKind;
+}
+
+export interface PgnParseError {
+  section: number;
+  message: string;
+}
+
+export interface PgnListResult {
+  games: GameRecord[];
+  errors: PgnParseError[];
 }
 
 export interface IndexInfo {

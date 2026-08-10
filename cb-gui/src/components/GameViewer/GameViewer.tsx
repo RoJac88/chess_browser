@@ -6,8 +6,8 @@ import {
   Show,
   createMemo,
 } from 'solid-js';
-import type { GameViewData, GameTreeNode, MoveResultDto, GameTagsView, AnnotatedMoveDto, MoveEntry } from '../../types';
-import { loadGame, validateMove, setBoardState, removeBoardState, extractError, saveGame } from '../../commands';
+import type { DbKind, GameViewData, GameTreeNode, MoveResultDto, GameTagsView, AnnotatedMoveDto, MoveEntry } from '../../types';
+import { loadGame, pgnLoadGame, validateMove, setBoardState, removeBoardState, extractError, saveGame, pgnSaveGame } from '../../commands';
 import { showSuccess } from '../../notify';
 import { Chessboard } from './Chessboard';
 import { MoveList } from './MoveList';
@@ -22,6 +22,7 @@ import './GameViewer.css';
 interface GameViewerProps {
   dbPath: string;
   gameId: number;
+  format?: DbKind;
 }
 
 function buildGameWindowTitle(tags: GameTagsView, gameId: number): string {
@@ -112,7 +113,10 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
     }
 
     try {
-      const data = await loadGame(props.dbPath, props.gameId);
+      const isPgn = props.format === 'pgn';
+      const data = isPgn
+        ? await pgnLoadGame(props.dbPath, props.gameId)
+        : await loadGame(props.dbPath, props.gameId);
       const title = buildGameWindowTitle(data.tags, props.gameId);
       document.title = title;
       try {
@@ -485,7 +489,9 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
   async function handleSave(tags: GameTagsView): Promise<void> {
     const data = gameData();
     if (!data) return;
-    await saveGame(props.dbPath, props.gameId, data.initial_comment, annotationsFromTree(data.tree), tags);
+    const isPgn = props.format === 'pgn';
+    const save = isPgn ? pgnSaveGame : saveGame;
+    await save(props.dbPath, props.gameId, data.initial_comment, annotationsFromTree(data.tree), tags);
   }
 
   function handleSaved(tags: GameTagsView) {

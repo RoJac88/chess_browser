@@ -143,20 +143,26 @@ export function FileExplorer(props: FileExplorerProps) {
       setSelectedDbPath(entry.path);
       const idx = entries().findIndex(e => e.path === entry.path);
       if (idx >= 0) setSelectedIndex(idx);
-      props.onDatabaseOpen?.({ path: entry.path, name: entry.name });
+      props.onDatabaseOpen?.({ path: entry.path, name: entry.name, kind: 'chess_browser' });
+    } else if (entry.entry_type === 'pgn_file') {
+      setSelectedDbPath(entry.path);
+      const idx = entries().findIndex(e => e.path === entry.path);
+      if (idx >= 0) setSelectedIndex(idx);
+      props.onDatabaseOpen?.({ path: entry.path, name: entry.name, kind: 'pgn' });
     } else if (entry.entry_type === 'directory') {
       await navigateTo(entry.path);
     }
   };
 
   const handleOpenInWindow = (entry: FsEntry) => {
-    if (entry.entry_type !== 'database') return;
+    if (entry.entry_type !== 'database' && entry.entry_type !== 'pgn_file') return;
     setSelectedDbPath(entry.path);
     const idx = entries().findIndex(e => e.path === entry.path);
     if (idx >= 0) setSelectedIndex(idx);
 
     const label = `db-${hashString(entry.path)}`;
-    const url = `/index.html?db=${encodeURIComponent(entry.path)}`;
+    const format = entry.entry_type === 'pgn_file' ? '&format=pgn' : '';
+    const url = `/index.html?db=${encodeURIComponent(entry.path)}${format}`;
     import('@tauri-apps/api/webviewWindow').then(async ({ WebviewWindow }) => {
       const existing = await WebviewWindow.getByLabel(label);
       if (existing) {
@@ -432,7 +438,7 @@ export function FileExplorer(props: FileExplorerProps) {
               top: menu().y + 'px',
             }}
           >
-            <Show when={menu().entry.entry_type === 'database'}>
+            <Show when={menu().entry.entry_type === 'database' || menu().entry.entry_type === 'pgn_file'}>
               <button
                 class="context-menu__item"
                 onClick={() => {

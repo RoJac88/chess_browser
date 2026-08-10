@@ -1,7 +1,7 @@
 import { createSignal, createMemo, createEffect, Show } from 'solid-js';
-import type { GameRecord, GameFilter, SortState, OpenDatabase, EntityEntry } from '../../types';
+import type { GameRecord, GameFilter, SortState, OpenDatabase, EntityEntry, PgnParseError } from '../../types';
 import { DEFAULT_COLUMNS } from '../../types';
-import { listGames, filterGames, listPlayers, listEvents, extractError } from '../../commands';
+import { listGames, filterGames, listPlayers, listEvents, pgnListGames, extractError } from '../../commands';
 import type { CommandError } from '../../commands';
 import { DatabaseTabs } from './DatabaseTabs';
 import type { DatabaseTab } from './DatabaseTabs';
@@ -11,7 +11,7 @@ import { GamesTable } from './GamesTable';
 import { FilterDialog } from './FilterDialog';
 import { EditPanel } from './EditPanel';
 import { StatusBar } from './StatusBar';
-import { loadColumnWidths, saveColumnWidths } from '../../utils';
+import { loadColumnWidths, saveColumnWidths, hashString } from '../../utils';
 import './DatabasePane.css';
 
 interface DatabasePaneProps {
@@ -60,6 +60,12 @@ export function DatabasePane(props: DatabasePaneProps) {
   const [playersLoading, setPlayersLoading] = createSignal(false);
   const [eventsLoading, setEventsLoading] = createSignal(false);
   const [columnWidths, setColumnWidths] = createSignal<Record<string, number>>(loadColumnWidths());
+  const [pgnErrors, setPgnErrors] = createSignal<PgnParseError[]>([]);
+
+  const isPgn = () => props.database.kind === 'pgn';
+
+  const availableTabs = (): DatabaseTab[] =>
+    isPgn() ? ['games'] : ['games', 'players', 'events'];
 
   let loadGeneration = 0;
 
@@ -77,14 +83,22 @@ export function DatabasePane(props: DatabasePaneProps) {
     setActiveTab('games');
     setPlayers([]);
     setEvents([]);
+    setPgnErrors([]);
     setPlayersLoading(true);
     setEventsLoading(true);
 
-    listGames(path)
-      .then((games) => {
+    const loadGames = isPgn() ? pgnListGames(path) : listGames(path);
+    loadGames
+      .then((result) => {
         if (gen !== loadGeneration) return;
-        setAllGames(games);
-        setFilteredGames(games);
+        if (isPgn() && 'errors' in result) {
+          setAllGames(result.games);
+          setFilteredGames(result.games);
+          setPgnErrors(result.errors);
+        } else {
+          setAllGames(result as GameRecord[]);
+          setFilteredGames(result as GameRecord[]);
+        }
       })
       .catch((err) => {
         if (gen !== loadGeneration) return;
@@ -93,6 +107,12 @@ export function DatabasePane(props: DatabasePaneProps) {
       .finally(() => {
         if (gen === loadGeneration) setLoading(false);
       });
+
+    if (isPgn()) {
+      setPlayersLoading(false);
+      setEventsLoading(false);
+      return;
+    }
 
     listPlayers(path)
       .then((entries) => {
@@ -167,10 +187,14 @@ export function DatabasePane(props: DatabasePaneProps) {
 
   const handleActivate = (id: number) => {
     const dbPath = encodeURIComponent(props.database.path);
-    const url = `/index.html?db=${dbPath}&game=${id}`;
+    const format = isPgn() ? '&format=pgn' : '';
+    const url = `/index.html?db=${dbPath}&game=${id}${format}`;
     const title = `Game #${id}`;
+    const label = isPgn()
+      ? `game-pgn-${hashString(props.database.path)}-${id}`
+      : `game-${id}`;
     import('@tauri-apps/api/webviewWindow').then(({ WebviewWindow }) => {
-      new WebviewWindow(`game-${id}`, {
+      new WebviewWindow(label, {
         url,
         title,
         width: 1000,
@@ -261,7 +285,20 @@ export function DatabasePane(props: DatabasePaneProps) {
 
   return (
     <div class="database-pane">
-      <DatabaseTabs value={activeTab()} onChange={setActiveTab} />
+      <DatabaseTabs value={activeTab()} onChange={setActiveTab} availableTabs={availableTabs()} />
+      <Show when={pgnErrors().length > 0}>
+        <div class="database-pane__pgn-warning" role="alert">
+          <span class="database-pane__pgn-warning-text">
+            {pgnErrors().length} game{pgnErrors().length !== 1 ? 's' : ''} could not be parsed and {pgnErrors().length !== 1 ? 'are' : 'is'} not shown.
+          </span>
+          <button
+            class="database-pane__pgn-warning-close"
+            onClick={() => setPgnErrors([])}
+          >
+            Dismiss
+          </button>
+        </div>
+      </Show>
       <Show when={loadError()}>
         {(err) => (
           <div class="database-pane__error" role="alert">
@@ -291,6 +328,9 @@ export function DatabasePane(props: DatabasePaneProps) {
             onDelete={handleDelete}
             onCreateGame={handleCreate}
             dbName={props.database.name}
+            showFilter={!isPgn()}
+            showCreateGame={!isPgn()}
+            showDelete={!isPgn()}
           />
           <Show when={filterOpen()}>
             <FilterDialog
@@ -343,32 +383,36 @@ export function DatabasePane(props: DatabasePaneProps) {
             filterLoading={filterLoading()}
           />
         </div>
-        <div
-          class="database-pane__tab-content"
-          classList={{ 'database-pane__tab-content--active': activeTab() === 'players' }}
-        >
-          <Show when={playersLoading()} fallback={
-            <EntityList entries={players()} onActivate={handleOpenPlayer} emptyMessage="No players found" countLabel="players" />
-          }>
-            <div class="database-pane__loading">
-              <span class="database-pane__loading-spinner" aria-hidden="true" />
-              Loading players...
-            </div>
-          </Show>
-        </div>
-        <div
-          class="database-pane__tab-content"
-          classList={{ 'database-pane__tab-content--active': activeTab() === 'events' }}
-        >
-          <Show when={eventsLoading()} fallback={
-            <EntityList entries={events()} onActivate={handleOpenEvent} emptyMessage="No events found" showYears countLabel="events" />
-          }>
-            <div class="database-pane__loading">
-              <span class="database-pane__loading-spinner" aria-hidden="true" />
-              Loading events...
-            </div>
-          </Show>
-        </div>
+        <Show when={availableTabs().includes('players')}>
+          <div
+            class="database-pane__tab-content"
+            classList={{ 'database-pane__tab-content--active': activeTab() === 'players' }}
+          >
+            <Show when={playersLoading()} fallback={
+              <EntityList entries={players()} onActivate={handleOpenPlayer} emptyMessage="No players found" countLabel="players" />
+            }>
+              <div class="database-pane__loading">
+                <span class="database-pane__loading-spinner" aria-hidden="true" />
+                Loading players...
+              </div>
+            </Show>
+          </div>
+        </Show>
+        <Show when={availableTabs().includes('events')}>
+          <div
+            class="database-pane__tab-content"
+            classList={{ 'database-pane__tab-content--active': activeTab() === 'events' }}
+          >
+            <Show when={eventsLoading()} fallback={
+              <EntityList entries={events()} onActivate={handleOpenEvent} emptyMessage="No events found" showYears countLabel="events" />
+            }>
+              <div class="database-pane__loading">
+                <span class="database-pane__loading-spinner" aria-hidden="true" />
+                Loading events...
+              </div>
+            </Show>
+          </div>
+        </Show>
       </Show>
     </div>
   );

@@ -46,7 +46,7 @@ export function EntryRow(props: EntryRowProps) {
       return;
     }
     props.onSelect();
-    if (props.entry.entry_type === 'database') {
+    if (props.entry.entry_type === 'database' || props.entry.entry_type === 'pgn_file') {
       props.onActivate();
     }
   };
@@ -99,6 +99,7 @@ export function EntryRow(props: EntryRowProps) {
         }}
         data-entry-type="pgn_file"
         onClick={handleClick}
+        onDblClick={props.onOpenInWindow}
         onContextMenu={props.onContextMenu}
         onDragStart={(e: DragEvent) => props.onDragStart?.(props.entry, e)}
       >

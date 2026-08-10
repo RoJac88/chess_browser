@@ -1,6 +1,6 @@
 import { createSignal, onMount, Show } from 'solid-js';
 import { Region as ToastRegion, List as ToastList } from '@kobalte/core/toast';
-import type { OpenDatabase } from './types';
+import type { DbKind, OpenDatabase } from './types';
 import { getConfig, saveConfig } from './commands';
 import { FileExplorer } from './components/FileExplorer';
 import { DatabasePane } from './components/DatabasePane/DatabasePane';
@@ -12,22 +12,27 @@ const DEFAULT_SIDEBAR_WIDTH = 260;
 const MIN_SIDEBAR_WIDTH = 180;
 const MAX_SIDEBAR_WIDTH = 500;
 
-function getGameViewerParams(): { dbPath: string; gameId: number } | null {
+function getFormat(): DbKind {
+  const format = new URLSearchParams(window.location.search).get('format');
+  return format === 'pgn' ? 'pgn' : 'chess_browser';
+}
+
+function getGameViewerParams(): { dbPath: string; gameId: number; format: DbKind } | null {
   const params = new URLSearchParams(window.location.search);
   const dbPath = params.get('db');
   const gameId = params.get('game');
   if (dbPath && gameId) {
-    return { dbPath, gameId: parseInt(gameId, 10) };
+    return { dbPath, gameId: parseInt(gameId, 10), format: getFormat() };
   }
   return null;
 }
 
-function getDatabaseWindowParams(): { dbPath: string; dbName: string } | null {
+function getDatabaseWindowParams(): { dbPath: string; dbName: string; kind: DbKind } | null {
   const params = new URLSearchParams(window.location.search);
   const dbPath = params.get('db');
   if (dbPath && !params.get('game')) {
     const dbName = dbPath.split(/[\\/]/).pop() ?? dbPath;
-    return { dbPath, dbName };
+    return { dbPath, dbName, kind: getFormat() };
   }
   return null;
 }
@@ -46,7 +51,7 @@ export function App() {
     const params = gameViewerParams()!;
     return (
       <>
-        <GameViewer dbPath={params.dbPath} gameId={params.gameId} />
+        <GameViewer dbPath={params.dbPath} gameId={params.gameId} format={params.format} />
         <ToastRegion class="toast-region">
           <ToastList class="toast-list" />
         </ToastRegion>
@@ -68,7 +73,7 @@ export function App() {
     return (
       <>
         <DatabasePane
-          database={{ path: params.dbPath, name: params.dbName }}
+          database={{ path: params.dbPath, name: params.dbName, kind: params.kind }}
           onClose={closeCurrentWindow}
         />
         <ToastRegion class="toast-region">
