@@ -160,7 +160,7 @@ fn parse_constraint(s: &str) -> Result<MaskConstraint> {
 }
 
 fn run_query_mask(db_path: &Path, constraints: Vec<String>) -> Result<()> {
-    let db = Database::open(db_path.to_path_buf())?;
+    let mut db = Database::open(db_path.to_path_buf())?;
     let parsed: Vec<MaskConstraint> = constraints
         .iter()
         .map(|s| parse_constraint(s))
@@ -171,7 +171,7 @@ fn run_query_mask(db_path: &Path, constraints: Vec<String>) -> Result<()> {
 }
 
 fn run_query_position(db_path: &Path, fen: String) -> Result<()> {
-    let db = Database::open(db_path.to_path_buf())?;
+    let mut db = Database::open(db_path.to_path_buf())?;
     let matches = db.search_by_position(&fen)?;
     println!("Position: {fen}");
     display_matches(&matches)

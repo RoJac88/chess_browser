@@ -1,11 +1,12 @@
 use std::collections::{HashMap, HashSet};
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use crate::{
     annotation::{AnnotatedGame, AnnotatedMove}, board::BoardState, metadata_db::MetadataDb, pgn,
     position_index::{pack_mask_posting, IndexKind, PositionIndex}, storage::Storage, types::*, Result,
 };
+use fs2::FileExt;
 
 pub struct IndexInfo {
     pub name: String,
@@ -214,18 +215,20 @@ impl Database {
         })
     }
 
-    pub fn search_by_position(&self, fen: &str) -> Result<Vec<PositionMatch>> {
+    pub fn search_by_position(&mut self, fen: &str) -> Result<Vec<PositionMatch>> {
+        self.ensure_indexes_current()?;
         let board = BoardState::new(Some(fen))?;
         let hash = board.hash();
         let postings = self.position_index.query(hash)?;
         self.postings_to_matches(postings)
     }
 
-    pub fn search_by_mask(&self, constraints: &[MaskConstraint]) -> Result<Vec<PositionMatch>> {
+    pub fn search_by_mask(&mut self, constraints: &[MaskConstraint]) -> Result<Vec<PositionMatch>> {
         if constraints.is_empty() {
             return Ok(Vec::new());
         }
 
+        self.ensure_indexes_current()?;
         let keys: Vec<u64> = constraints
             .iter()
             .map(|c| piece_square_key(c.piece, c.color, c.square))
@@ -351,13 +354,16 @@ impl Database {
     ///   `annotations` row. Changing White, Black or Year additionally patches
     ///   the game's single fixed-size `games.idx` hash entry in place, because
     ///   those fields are part of the dedup identity.
-    /// - Editing the mainline itself is **expensive on large databases**.
-    ///   The `games.dat` record is variable-length and cannot be rewritten in
-    ///   place, so [`Storage::rewrite_game`] rewrites the whole `games.dat` /
-    ///   `games.idx` pair, and the append-only position and mask indexes
-    ///   (which only index mainline positions) are rebuilt from scratch by
-    ///   replaying every game via [`Database::rebuild_indexes`]: overall cost
-    ///   is O(total games × average moves).
+/// - Editing the mainline itself is **expensive on large databases**, but
+///   the cost is deferred. The `games.dat` record is variable-length and
+///   cannot be rewritten in place, so [`Storage::rewrite_game`] rewrites
+///   the whole `games.dat` / `games.idx` pair immediately (O(total games)
+///   in file size). The append-only position and mask indexes (which only
+///   index mainline positions) are instead flagged dirty and rebuilt from
+///   scratch by replaying every game via [`Database::rebuild_indexes`] on
+///   demand, the first time a board search needs them. Saving therefore
+///   stays proportional to the database file size, and repeated mainline
+///   edits trigger a single deferred rebuild instead of one per save.
     ///
     /// Transport note: Tauri parses every incoming IPC payload into a
     /// `serde_json::Value` with a hard-capped nesting depth of 128 (see
@@ -423,7 +429,7 @@ impl Database {
         if mainline_changed {
             self.storage
                 .rewrite_game(id.0, &stored.initial_fen, &new_mainline, new_hash)?;
-            self.rebuild_indexes()?;
+            self.mark_indexes_dirty()?;
         } else if hash_changed {
             self.storage
                 .update_game_hash(id.0, stored.game_hash, new_hash)?;
@@ -433,9 +439,10 @@ impl Database {
     }
 
     /// Rebuilds the exact-position and piece-square mask indexes from scratch
-    /// by replaying every stored game. Called only when a game's mainline
-    /// changed: the indexes are append-only segments with no in-place
-    /// deletion, so the whole index is rebuilt as a single fresh segment.
+    /// by replaying every stored game. Called lazily on the first board
+    /// search after a mainline change (see [`Database::ensure_indexes_current`]):
+    /// the indexes are append-only segments with no in-place deletion, so the
+    /// whole index is rebuilt as a single fresh segment.
     fn rebuild_indexes(&mut self) -> Result<()> {
         let games = self.storage.read_all_games()?;
 
@@ -470,6 +477,65 @@ impl Database {
         if !mask_postings.is_empty() {
             self.mask_index.append_mask_segment(&mut mask_postings)?;
         }
+        Ok(())
+    }
+
+    /// Path of the marker that records the position/mask indexes as stale.
+    /// Present when at least one game's mainline was edited but the indexes
+    /// have not been rebuilt yet. Checked on the filesystem at query time
+    /// (never cached in memory) because each command opens its own
+    /// `Database`, and a save may happen in another command after this one
+    /// was opened.
+    fn dirty_marker_path(&self) -> PathBuf {
+        self.path.join("indexes.dirty")
+    }
+
+    /// Flags the position/mask indexes as stale. Cheap (atomic tmp + rename);
+    /// the expensive rebuild is deferred until a search actually needs the
+    /// indexes.
+    fn mark_indexes_dirty(&mut self) -> Result<()> {
+        let marker = self.dirty_marker_path();
+        let tmp = marker.with_extension("dirty.tmp");
+        std::fs::write(&tmp, b"")?;
+        std::fs::rename(&tmp, &marker)?;
+        Ok(())
+    }
+
+    /// Serializes rebuilds across concurrent commands (each command opens its
+    /// own `Database`, so several `filter_games` calls can run at once). Held
+    /// for the duration of a rebuild; the advisory lock is released when the
+    /// returned file is dropped.
+    fn lock_for_rebuild(&self) -> Result<File> {
+        let lock = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(self.path.join("indexes.lock"))?;
+        lock.lock_exclusive()?;
+        Ok(lock)
+    }
+
+    /// Rebuilds the position/mask indexes if they are flagged dirty. Called
+    /// before every operation that queries them, so a stale index is never
+    /// served: after a mainline edit the rebuild is paid here, lazily, instead
+    /// of in [`Database::save_game`].
+    fn ensure_indexes_current(&mut self) -> Result<()> {
+        if !self.dirty_marker_path().exists() {
+            return Ok(());
+        }
+
+        let _lock = self.lock_for_rebuild()?;
+
+        // Another command may have rebuilt (and cleared the marker) while we
+        // waited for the lock.
+        if !self.dirty_marker_path().exists() {
+            return Ok(());
+        }
+
+        self.rebuild_indexes()?;
+        // Only cleared after a fully successful rebuild, so a crash mid-rebuild
+        // leaves the database dirty and it self-heals on the next search.
+        std::fs::remove_file(self.dirty_marker_path())?;
         Ok(())
     }
 
@@ -1641,6 +1707,9 @@ mod tests {
         };
         db.save_game(GameId(0), &tags, &edited).unwrap();
 
+        // The indexes are flagged dirty but not rebuilt yet.
+        assert!(db_path.join("indexes.dirty").exists());
+
         let info = db.get_game(GameId(0)).unwrap().unwrap();
         assert_eq!(info.moves, vec!["g1f3", "e7e5"]);
         let ann = db.get_game_annotations(GameId(0)).unwrap().unwrap();
@@ -1651,12 +1720,14 @@ mod tests {
         assert_eq!(view.tree.children[0].uci, "g1f3");
         assert_eq!(view.tree.children[0].children[0].uci, "e7e5");
 
-        // Exact index rebuilt: the old mainline position is gone, the new one
-        // is found at the right ply.
+        // The first board search pays for the deferred rebuild: the old
+        // mainline position is gone, the new one is found at the right ply.
         let start = BoardState::new(Some(&info.initial_fen)).unwrap();
         let mut old_pos = start.clone();
         old_pos.apply_uci("e2e4").unwrap();
         assert!(db.search_by_position(&old_pos.fen()).unwrap().is_empty());
+        // Rebuild happened on demand; the marker is cleared.
+        assert!(!db_path.join("indexes.dirty").exists());
         let mut new_pos = start.clone();
         new_pos.apply_uci("g1f3").unwrap();
         let matches = db.search_by_position(&new_pos.fen()).unwrap();
@@ -1687,6 +1758,85 @@ mod tests {
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_lazy_index_rebuild_persists_across_reopen() {
+        let db_path = temp_db();
+
+        {
+            let mut db = Database::open(db_path.clone()).unwrap();
+            let pgn_path = db_path.join("plain.pgn");
+            write_pgn(&pgn_path);
+            db.ingest_pgn(&pgn_path).unwrap();
+            let tags = db.get_game(GameId(0)).unwrap().unwrap().tags;
+            db.save_game(GameId(0), &tags, &nf3_mainline()).unwrap();
+            assert!(db_path.join("indexes.dirty").exists());
+            db.close().unwrap();
+        }
+
+        // The dirty marker survives the reopen; the first board search
+        // rebuilds the indexes on demand.
+        let mut db = Database::open(db_path.clone()).unwrap();
+        assert!(db_path.join("indexes.dirty").exists());
+        let mut pos = BoardState::new(None).unwrap();
+        pos.apply_uci("g1f3").unwrap();
+        let matches = db.search_by_position(&pos.fen()).unwrap();
+        assert!(matches.iter().any(|m| m.game_id == GameId(0) && m.ply == 1));
+        assert!(!db_path.join("indexes.dirty").exists());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_lazy_index_rebuild_on_first_mask_search() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("plain.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let tags = db.get_game(GameId(0)).unwrap().unwrap().tags;
+        db.save_game(GameId(0), &tags, &nf3_mainline()).unwrap();
+        assert!(db_path.join("indexes.dirty").exists());
+
+        // A mask search is the first index consumer and pays for the rebuild.
+        let mask = db
+            .search_by_mask(&[MaskConstraint {
+                piece: PieceType::Knight,
+                color: Color::White,
+                square: parse_square("f3").unwrap(),
+            }])
+            .unwrap();
+        assert!(mask.iter().any(|m| m.game_id == GameId(0)));
+        assert!(!db_path.join("indexes.dirty").exists());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    fn nf3_mainline() -> AnnotatedGame {
+        AnnotatedGame {
+            initial_comment: None,
+            moves: vec![
+                AnnotatedMove {
+                    san: "Nf3".into(),
+                    uci: "g1f3".into(),
+                    nags: vec![],
+                    comment: None,
+                    variations: vec![],
+                },
+                AnnotatedMove {
+                    san: "e5".into(),
+                    uci: "e7e5".into(),
+                    nags: vec![],
+                    comment: None,
+                    variations: vec![],
+                },
+            ],
+        }
     }
 
     #[test]
