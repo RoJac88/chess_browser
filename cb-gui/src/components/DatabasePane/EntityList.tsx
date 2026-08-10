@@ -1,8 +1,11 @@
-import { createSignal, createMemo, createEffect } from 'solid-js';
+import { createSignal, createMemo, createEffect, Show } from 'solid-js';
 import type { EntityEntry } from '../../types';
 import { DataTable } from './DataTable';
 import type { DataTableColumn, DataTableSortState } from './DataTable';
 import { loadColumnWidths, saveColumnWidths } from '../../utils';
+import './EntityList.css';
+
+const MIN_QUERY_LENGTH = 2;
 
 interface EntityListProps {
   entries: EntityEntry[];
@@ -47,16 +50,27 @@ export function EntityList(props: EntityListProps) {
     direction: 'asc',
   });
   const [columnWidths, setColumnWidths] = createSignal<Record<string, number>>(loadColumnWidths());
+  const [query, setQuery] = createSignal('');
 
   createEffect(() => {
     props.entries;
+    query();
     setSelection(new Set<string>());
     setLastClickedIndex(null);
   });
 
+  const normalizedQuery = createMemo(() => query().trim().toLowerCase());
+  const querying = createMemo(() => normalizedQuery().length >= MIN_QUERY_LENGTH);
+
+  const filteredEntries = createMemo(() => {
+    const q = normalizedQuery();
+    if (!querying()) return props.entries;
+    return props.entries.filter((e) => e.name.toLowerCase().includes(q));
+  });
+
   const sortedEntries = createMemo(() => {
     const sort = sortState();
-    const entries = props.entries.slice();
+    const entries = filteredEntries().slice();
     entries.sort((a, b) => {
       const cmp = compareEntries(a, b, sort.column);
       return sort.direction === 'asc' ? cmp : -cmp;
@@ -112,28 +126,56 @@ export function EntityList(props: EntityListProps) {
     });
   };
 
-  const footerText = () => `${props.entries.length.toLocaleString()} ${props.countLabel}`;
+  const footerText = () =>
+    querying()
+      ? `${filteredEntries().length.toLocaleString()} of ${props.entries.length.toLocaleString()} ${props.countLabel}`
+      : `${props.entries.length.toLocaleString()} ${props.countLabel}`;
+
+  const emptyText = () =>
+    querying() ? `No ${props.countLabel} match` : (props.emptyMessage ?? 'No entries');
 
   return (
-    <DataTable<EntityEntry, string>
-      rows={sortedEntries()}
-      getKey={(e) => e.name}
-      columns={columns()}
-      selectedKeys={selection()}
-      lastClickedIndex={lastClickedIndex()}
-      onSelectionChange={(keys, last) => {
-        setSelection(new Set(keys));
-        setLastClickedIndex(last);
-      }}
-      onActivate={(name) => {
-        const entry = props.entries.find((e) => e.name === name);
-        if (entry) props.onActivate(entry);
-      }}
-      sortState={sortState()}
-      onSortChange={handleSortChange}
-      onColumnResize={handleColumnResize}
-      emptyMessage={props.emptyMessage ?? 'No entries'}
-      footerText={footerText()}
-    />
+    <div class="entity-list">
+      <div class="entity-list__search">
+        <input
+          class="entity-list__search-input"
+          type="text"
+          placeholder={`Search ${props.countLabel}…`}
+          aria-label={`Search ${props.countLabel}`}
+          value={query()}
+          onInput={(e) => setQuery(e.currentTarget.value)}
+        />
+        <Show when={query() !== ''}>
+          <button
+            class="entity-list__search-clear"
+            type="button"
+            aria-label="Clear search"
+            onClick={() => setQuery('')}
+          >
+            ×
+          </button>
+        </Show>
+      </div>
+      <DataTable<EntityEntry, string>
+        rows={sortedEntries()}
+        getKey={(e) => e.name}
+        columns={columns()}
+        selectedKeys={selection()}
+        lastClickedIndex={lastClickedIndex()}
+        onSelectionChange={(keys, last) => {
+          setSelection(new Set(keys));
+          setLastClickedIndex(last);
+        }}
+        onActivate={(name) => {
+          const entry = props.entries.find((e) => e.name === name);
+          if (entry) props.onActivate(entry);
+        }}
+        sortState={sortState()}
+        onSortChange={handleSortChange}
+        onColumnResize={handleColumnResize}
+        emptyMessage={emptyText()}
+        footerText={footerText()}
+      />
+    </div>
   );
 }
