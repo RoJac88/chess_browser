@@ -124,6 +124,8 @@ impl Visitor for MoveCollector {
         name: &[u8],
         value: pgn_reader::RawTag<'_>,
     ) -> ControlFlow<Self::Output> {
+        // Non-UTF-8 bytes are replaced with U+FFFD here, so a non-UTF-8 tag
+        // value is written back lossily on save.
         let value_str = String::from_utf8_lossy(value.as_bytes());
 
         self.raw_tags.push((
@@ -269,6 +271,8 @@ impl Visitor for MoveCollector {
     ) -> ControlFlow<Self::Output> {
         let mut full = std::mem::take(&mut self.partial_comment_buffer);
         full.extend_from_slice(comment.as_bytes());
+        // Non-UTF-8 bytes are replaced with U+FFFD here, so a non-UTF-8
+        // comment is written back lossily on save.
         let text = String::from_utf8_lossy(&full).into_owned();
         self.attach_comment(text);
         ControlFlow::Continue(())

@@ -17,13 +17,34 @@ pub struct PgnGame {
     pub annotations: Option<AnnotatedGame>,
 }
 
+/// The fully editable payload of one game, as passed to [`PgnDatabase::save_game`].
+///
+/// The standard tag roster is taken from [`tags`](Self::tags); `raw_tags` only
+/// supplies custom (non-standard) tags, and any `FEN` entry in it is ignored
+/// because a game's starting position is immutable — it always comes from the
+/// position the game was opened with. [`PgnDatabase::get_game_edit`] assembles
+/// this from a stored game so callers can modify and save in place.
+#[derive(Debug, Clone)]
+pub struct GameEdit {
+    /// Custom (non-standard) tags to write; `FEN` and standard tag names are
+    /// skipped by the serializer.
+    pub raw_tags: Vec<(String, String)>,
+    /// Standard tags (event, site, date, round, white, black, result).
+    pub tags: GameTags,
+    /// Mainline, variations, NAGs and comments.
+    pub annotations: AnnotatedGame,
+}
+
 /// An in-memory, PGN-backed game collection.
 ///
 /// The whole file is parsed into memory on open (games are small; simplicity
 /// wins). Game identity is the 0-based ordinal index in the file. Saving an
 /// edited game re-serializes just that game and rewrites the file atomically,
 /// leaving every other game's bytes untouched so their indexes stay stable.
-/// The database is re-parsed from the rewritten file afterwards.
+/// The database is re-parsed from the rewritten file afterwards. Inserting a
+/// brand-new game (e.g. from an arbitrary FEN) is a roadmap item; it will reuse
+/// the same serialize/validate/splice machinery as [`Self::save_game`], and
+/// nothing in the current API blocks it.
 pub struct PgnDatabase {
     path: PathBuf,
     file_bytes: Vec<u8>,
@@ -49,8 +70,7 @@ impl PgnDatabase {
         // The parser consumes one `[`-section per outcome, so the error
         // `game_number` values (1-based section ordinals) tell us which
         // sections produced no game.
-        let errored: std::collections::HashSet<usize> =
-            errors.iter().map(|(n, _)| *n).collect();
+        let errored: std::collections::HashSet<usize> = errors.iter().map(|(n, _)| *n).collect();
         let mut collected = collected.into_iter();
         let mut games = Vec::new();
         for (i, &start) in starts.iter().enumerate() {
@@ -84,8 +104,10 @@ impl PgnDatabase {
         &self.path
     }
 
-    /// Parse errors reported while reading the file, as `(1-based game
-    /// ordinal, message)` pairs. Errored games are not part of the listing.
+    /// Parse errors reported while reading the file, as `(1-based game-section
+    /// ordinal, message)` pairs. The ordinal counts every `[`-tag section in
+    /// the file, so it can skip numbers when sections failed to parse. Errored
+    /// games are not part of the listing.
     pub fn errors(&self) -> &[(usize, String)] {
         &self.errors
     }
@@ -143,21 +165,65 @@ impl PgnDatabase {
         )
     }
 
-    /// Persists a fully edited game: tags and the annotation tree (mainline,
-    /// variations, NAGs, comments).
+    /// The stored custom tags of a game, preserving file order.
+    pub fn get_game_raw_tags(&self, index: u32) -> Option<&[(String, String)]> {
+        self.games
+            .get(index as usize)
+            .map(|g| g.raw_tags.as_slice())
+    }
+
+    /// The full editable payload of a stored game: custom tags, standard
+    /// tags, and its annotations (or a plain mainline derived from the stored
+    /// moves when the game had no NAGs/comments/variations).
+    pub fn get_game_edit(&self, index: u32) -> Option<GameEdit> {
+        let g = self.games.get(index as usize)?;
+        let annotations = match g.annotations.clone() {
+            Some(a) => a,
+            None => {
+                let mut board = crate::board::BoardState::new(Some(&g.initial_fen)).ok()?;
+                crate::annotation::AnnotatedGame {
+                    initial_comment: None,
+                    moves: g
+                        .mainline_ucis
+                        .iter()
+                        .filter_map(|uci| {
+                            let san = board.san_for_uci(uci).ok()?;
+                            board.apply_uci(uci).ok()?;
+                            Some(crate::annotation::AnnotatedMove {
+                                san,
+                                uci: uci.clone(),
+                                nags: vec![],
+                                comment: None,
+                                variations: vec![],
+                            })
+                        })
+                        .collect(),
+                }
+            }
+        };
+        Some(GameEdit {
+            raw_tags: g.raw_tags.clone(),
+            tags: g.tags.clone(),
+            annotations,
+        })
+    }
+
+    /// Persists a fully edited game: custom tags, standard tags and the
+    /// annotation tree (mainline, variations, NAGs, comments).
     ///
     /// The edited mainline is replayed from the game's initial position to
     /// validate legality, then the game is re-serialized and spliced into the
     /// file. Every other game's original bytes are preserved verbatim, and the
     /// whole file is rewritten atomically (temp file + rename). Afterwards the
     /// database is re-parsed from the rewritten file.
-    pub fn save_game(
-        &mut self,
-        index: u32,
-        tags: &GameTags,
-        annotations: &AnnotatedGame,
-    ) -> Result<()> {
-        let annotations = annotations.normalized();
+    ///
+    /// A game's starting position is immutable: the `FEN` value written (if
+    /// any) always comes from the stored position, never from `edit.raw_tags`.
+    ///
+    /// If the file changed on disk since this database was opened (e.g. edited
+    /// by another process), saving is refused and nothing is written.
+    pub fn save_game(&mut self, index: u32, edit: &GameEdit) -> Result<()> {
+        let annotations = edit.annotations.normalized();
         let game = self
             .games
             .get(index as usize)
@@ -170,21 +236,52 @@ impl PgnDatabase {
         }
 
         let new_text = crate::pgn_writer::serialize_game(
-            &game.raw_tags,
-            tags,
+            &edit.raw_tags,
+            &edit.tags,
             game.outcome,
             &game.initial_fen,
             annotations.initial_comment.as_deref(),
             &annotations.moves,
         )?;
 
-        // The serialized game must re-parse cleanly before anything is written.
+        // The serialized game must re-parse to exactly the intended game:
+        // same starting position, same mainline, and no errors. This catches
+        // writer bugs and stored SANs that re-parse to a different legal move.
         let (reparsed, re_errors) = crate::pgn::collect_games_bytes(new_text.as_bytes())?;
-        if !re_errors.is_empty() || reparsed.is_empty() {
+        let intended_ucis: Vec<String> = annotations
+            .moves
+            .iter()
+            .filter(|m| !m.uci.is_empty())
+            .map(|m| m.uci.clone())
+            .collect();
+        let re_ok = match reparsed.first() {
+            Some(g) if reparsed.len() == 1 => {
+                let ucis: Vec<String> = g.moves.iter().map(|m| m.uci.clone()).collect();
+                ucis == intended_ucis && g.initial_fen == game.initial_fen
+            }
+            _ => false,
+        };
+        if !re_errors.is_empty() || !re_ok {
             return Err(ChessBrowserError::Other(format!(
                 "Refusing to save: the edited game does not re-parse cleanly ({})",
-                re_errors.first().map(|(_, e)| e.as_str()).unwrap_or("no game produced")
+                re_errors
+                    .first()
+                    .map(|(_, e)| e.as_str())
+                    .unwrap_or("no game produced")
             )));
+        }
+
+        // Refuse to write if the file changed on disk since we opened it:
+        // the splice offsets below come from our snapshot, so writing over a
+        // newer file would silently discard another process's changes. The
+        // whole-bytes comparison (not just game starts) also catches edits
+        // that keep the start offsets identical, e.g. comment changes.
+        let current = std::fs::read(&self.path)?;
+        if current != self.file_bytes {
+            return Err(ChessBrowserError::Other(
+                "Refusing to save: the file changed on disk since it was opened; reopen and retry"
+                    .into(),
+            ));
         }
 
         let start = game.start;
@@ -228,7 +325,7 @@ mod tests {
     use super::*;
     use crate::annotation::AnnotatedMove;
     use crate::types::GameDate;
-    use crate::{GameResult, annotated_game_from_tree};
+    use crate::{annotated_game_from_tree, GameResult};
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static TEST_COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -362,7 +459,16 @@ mod tests {
         };
 
         let tags = db.games[0].tags.clone();
-        db.save_game(0, &tags, &annotations).unwrap();
+        let raw_tags = db.games[0].raw_tags.clone();
+        db.save_game(
+            0,
+            &GameEdit {
+                raw_tags,
+                tags,
+                annotations,
+            },
+        )
+        .unwrap();
 
         let after = std::fs::read(&path).unwrap();
         // Games 1 and 2 keep their original bytes: everything from the new
@@ -371,7 +477,10 @@ mod tests {
         let new_game1_start = db.starts[1];
         assert_eq!(&after[new_game1_start..], &original[game1_start..]);
         // Game 0's span changed.
-        assert_ne!(&after[..new_game1_start], &original[game0_start..game1_start]);
+        assert_ne!(
+            &after[..new_game1_start],
+            &original[game0_start..game1_start]
+        );
     }
 
     #[test]
@@ -393,7 +502,16 @@ mod tests {
         };
 
         let tags = db.games[0].tags.clone();
-        db.save_game(0, &tags, &annotations).unwrap();
+        let raw_tags = db.games[0].raw_tags.clone();
+        db.save_game(
+            0,
+            &GameEdit {
+                raw_tags,
+                tags,
+                annotations,
+            },
+        )
+        .unwrap();
         assert_eq!(db.game_count(), 3);
 
         let view = db.load_game_view(0).unwrap();
@@ -421,7 +539,16 @@ mod tests {
             moves: vec![mv("d4", "d2d4"), mv("d5", "d7d5")],
         };
         let tags = db.games[1].tags.clone();
-        db.save_game(1, &tags, &annotations).unwrap();
+        let raw_tags = db.games[1].raw_tags.clone();
+        db.save_game(
+            1,
+            &GameEdit {
+                raw_tags,
+                tags,
+                annotations,
+            },
+        )
+        .unwrap();
 
         let reopened = PgnDatabase::open(&path).unwrap();
         let g = reopened.get_game(1).unwrap();
@@ -442,13 +569,26 @@ mod tests {
         let mut board = crate::BoardState::new(None).unwrap();
         let annotations = crate::AnnotatedGame {
             initial_comment: None,
-            moves: db.games[2].mainline_ucis.iter().map(|uci| {
-                let san = board.san_for_uci(uci).unwrap();
-                board.apply_uci(uci).unwrap();
-                mv(&san, uci)
-            }).collect(),
+            moves: db.games[2]
+                .mainline_ucis
+                .iter()
+                .map(|uci| {
+                    let san = board.san_for_uci(uci).unwrap();
+                    board.apply_uci(uci).unwrap();
+                    mv(&san, uci)
+                })
+                .collect(),
         };
-        db.save_game(2, &tags, &annotations).unwrap();
+        let raw_tags = db.games[2].raw_tags.clone();
+        db.save_game(
+            2,
+            &GameEdit {
+                raw_tags,
+                tags,
+                annotations,
+            },
+        )
+        .unwrap();
 
         let reopened = PgnDatabase::open(&path).unwrap();
         let g = reopened.get_game(2).unwrap();
@@ -465,7 +605,16 @@ mod tests {
             moves: vec![],
         };
         let tags = db.games[0].tags.clone();
-        assert!(db.save_game(99, &tags, &annotations).is_err());
+        assert!(db
+            .save_game(
+                99,
+                &GameEdit {
+                    raw_tags: vec![],
+                    tags,
+                    annotations
+                }
+            )
+            .is_err());
     }
 
     #[test]
@@ -477,7 +626,46 @@ mod tests {
             moves: vec![mv("Qh3", "d1h3")],
         };
         let tags = db.games[0].tags.clone();
-        assert!(db.save_game(0, &tags, &annotations).is_err());
+        assert!(db
+            .save_game(
+                0,
+                &GameEdit {
+                    raw_tags: vec![],
+                    tags,
+                    annotations
+                }
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn test_save_game_rejects_san_uci_mismatch() {
+        // The SAN "e4" re-parses to e2e4, which disagrees with the annotated
+        // UCI d2d4, so the re-parse safety net must refuse to write the file.
+        let path = write_pgn(THREE_GAMES);
+        let before = std::fs::read(&path).unwrap();
+        let mut db = PgnDatabase::open(&path).unwrap();
+        let annotations = crate::AnnotatedGame {
+            initial_comment: None,
+            moves: vec![mv("e4", "d2d4")],
+        };
+        let tags = db.games[0].tags.clone();
+        let err = db
+            .save_game(
+                0,
+                &GameEdit {
+                    raw_tags: vec![],
+                    tags,
+                    annotations,
+                },
+            )
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("does not re-parse cleanly"),
+            "{err}"
+        );
+        // Nothing was written.
+        assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
     #[test]
@@ -529,8 +717,17 @@ mod tests {
                 })
                 .collect(),
         };
-        db.save_game(0, &db.games[0].tags.clone(), &annotations)
-            .unwrap();
+        let tags = db.games[0].tags.clone();
+        let raw_tags = db.games[0].raw_tags.clone();
+        db.save_game(
+            0,
+            &GameEdit {
+                raw_tags,
+                tags,
+                annotations,
+            },
+        )
+        .unwrap();
         assert!(db.errors().is_empty());
         assert_eq!(db.game_count(), 2);
         assert_eq!(db.get_game(1).unwrap().moves, vec!["d2d4", "d7d5"]);
@@ -540,7 +737,10 @@ mod tests {
     fn test_starts_match_game_count_plus_errors() {
         let path = write_pgn(THREE_GAMES);
         let db = PgnDatabase::open(&path).unwrap();
-        assert_eq!(db.starts.len(), db.game_count() as usize + db.errors().len());
+        assert_eq!(
+            db.starts.len(),
+            db.game_count() as usize + db.errors().len()
+        );
         // Starts point at the first tag of each game.
         let bytes = std::fs::read(&path).unwrap();
         for &s in &db.starts {
@@ -552,7 +752,414 @@ mod tests {
     fn test_open_missing_file_errors() {
         let path = std::env::temp_dir()
             .join("chess_browser_pgn_db_test")
-            .join(format!("missing_{}.pgn", TEST_COUNTER.fetch_add(1, Ordering::SeqCst)));
+            .join(format!(
+                "missing_{}.pgn",
+                TEST_COUNTER.fetch_add(1, Ordering::SeqCst)
+            ));
         assert!(PgnDatabase::open(&path).is_err());
+    }
+
+    #[test]
+    fn test_save_game_roundtrip_fen() {
+        let pgn = r#"[Event "FEN Game"]
+[FEN "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/8/PPPP1PPP/RNBQK1NR b KQkq - 1 3"]
+[White "A"]
+[Black "B"]
+[Result "*"]
+
+1... Nf6 2. d3 *
+"#;
+        let path = write_pgn(pgn);
+        let mut db = PgnDatabase::open(&path).unwrap();
+        assert!(db.errors().is_empty(), "{:?}", db.errors());
+        assert_eq!(db.game_count(), 1);
+        let g0 = db.get_game(0).unwrap();
+        assert_eq!(g0.moves, vec!["g8f6", "d2d3"]);
+        assert_eq!(
+            g0.initial_fen,
+            "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/8/PPPP1PPP/RNBQK1NR b KQkq - 1 3"
+        );
+
+        let mut board = crate::BoardState::new(Some(&g0.initial_fen)).unwrap();
+        let annotations = crate::AnnotatedGame {
+            initial_comment: None,
+            moves: g0
+                .moves
+                .iter()
+                .map(|uci| {
+                    let san = board.san_for_uci(uci).unwrap();
+                    board.apply_uci(uci).unwrap();
+                    mv(&san, uci)
+                })
+                .collect(),
+        };
+        let raw_tags = db.games[0].raw_tags.clone();
+        db.save_game(
+            0,
+            &GameEdit {
+                raw_tags,
+                tags: g0.tags,
+                annotations,
+            },
+        )
+        .unwrap();
+
+        // The FEN tag appears exactly once, and castling rights survive.
+        let text = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(text.matches("[FEN").count(), 1, "{text}");
+
+        let reopened = PgnDatabase::open(&path).unwrap();
+        assert!(reopened.errors().is_empty(), "{:?}", reopened.errors());
+        let rg = reopened.get_game(0).unwrap();
+        assert_eq!(rg.moves, vec!["g8f6", "d2d3"]);
+        assert_eq!(rg.initial_fen, g0.initial_fen);
+    }
+
+    #[test]
+    fn test_save_game_roundtrip_exotic_moves() {
+        // En passant, promotion, and long castling all round-trip through
+        // save + reopen.
+        let pgn = r#"[Event "EP"]
+[White "A"]
+[Black "B"]
+[Result "*"]
+
+1. e4 e6 2. Nf3 d5 3. e5 f5 4. exf6 *
+
+[Event "Promo"]
+[White "A"]
+[Black "B"]
+[Result "*"]
+
+1. h4 a6 2. h5 a5 3. h6 a4 4. hxg7 a3 5. gxh8=Q *
+
+[Event "Castle"]
+[White "A"]
+[Black "B"]
+[Result "*"]
+
+1. d4 d5 2. Nc3 Nf6 3. Bf4 Bf5 4. Qd2 Qd7 5. O-O-O *
+"#;
+        let expected = [
+            vec!["e2e4", "e7e6", "g1f3", "d7d5", "e4e5", "f7f5", "e5f6"],
+            vec![
+                "h2h4", "a7a6", "h4h5", "a6a5", "h5h6", "a5a4", "h6g7", "a4a3", "g7h8q",
+            ],
+            vec![
+                "d2d4", "d7d5", "b1c3", "g8f6", "c1f4", "c8f5", "d1d2", "d8d7", "e1c1",
+            ],
+        ];
+        let path = write_pgn(pgn);
+        let mut db = PgnDatabase::open(&path).unwrap();
+        assert!(db.errors().is_empty(), "{:?}", db.errors());
+        assert_eq!(db.game_count(), 3);
+        for (i, exp) in expected.iter().enumerate() {
+            assert_eq!(db.get_game(i as u32).unwrap().moves, *exp);
+        }
+
+        for i in 0..3 {
+            let g = db.get_game(i).unwrap();
+            let mut board = crate::BoardState::new(Some(&g.initial_fen)).unwrap();
+            let annotations = crate::AnnotatedGame {
+                initial_comment: None,
+                moves: g
+                    .moves
+                    .iter()
+                    .map(|uci| {
+                        let san = board.san_for_uci(uci).unwrap();
+                        board.apply_uci(uci).unwrap();
+                        mv(&san, uci)
+                    })
+                    .collect(),
+            };
+            let raw_tags = db.games[i as usize].raw_tags.clone();
+            db.save_game(
+                i,
+                &GameEdit {
+                    raw_tags,
+                    tags: g.tags,
+                    annotations,
+                },
+            )
+            .unwrap();
+        }
+
+        let reopened = PgnDatabase::open(&path).unwrap();
+        assert!(reopened.errors().is_empty(), "{:?}", reopened.errors());
+        for (i, exp) in expected.iter().enumerate() {
+            assert_eq!(reopened.get_game(i as u32).unwrap().moves, *exp);
+        }
+    }
+
+    #[test]
+    fn test_save_game_roundtrip_encoding() {
+        // CRLF line endings, a `%` line comment, comments containing `[`,
+        // and tag values containing `[`/`]` all survive save + reopen.
+        let pgn = "% leading comment\r\n\
+[Event \"CRLF Test\"]\r\n\
+[Site \"a [b] c\"]\r\n\
+[White \"X\"]\r\n\
+[Black \"Y\"]\r\n\
+[Result \"*\"]\r\n\
+\r\n\
+{ pre-game [ comment }\r\n\
+1. e4 { in-game [ comment } e5 *\r\n\
+\r\n\
+[Event \"Second\"]\r\n\
+[White \"A\"]\r\n\
+[Black \"B\"]\r\n\
+[Result \"1-0\"]\r\n\
+\r\n\
+1. d4 d5 2. c4 e6 1-0\r\n";
+        let path = write_pgn(pgn);
+        let original = std::fs::read(&path).unwrap();
+        assert!(original.windows(2).any(|w| w == b"\r\n"));
+
+        let mut db = PgnDatabase::open(&path).unwrap();
+        assert!(db.errors().is_empty(), "{:?}", db.errors());
+        assert_eq!(db.game_count(), 2);
+        let g0 = db.get_game(0).unwrap();
+        assert_eq!(g0.tags.site.as_deref(), Some("a [b] c"));
+        assert_eq!(g0.moves, vec!["e2e4", "e7e5"]);
+
+        let mut board = crate::BoardState::new(Some(&g0.initial_fen)).unwrap();
+        let annotations = crate::AnnotatedGame {
+            initial_comment: None,
+            moves: g0
+                .moves
+                .iter()
+                .map(|uci| {
+                    let san = board.san_for_uci(uci).unwrap();
+                    board.apply_uci(uci).unwrap();
+                    mv(&san, uci)
+                })
+                .collect(),
+        };
+        let raw_tags = db.games[0].raw_tags.clone();
+        db.save_game(
+            0,
+            &GameEdit {
+                raw_tags,
+                tags: g0.tags,
+                annotations,
+            },
+        )
+        .unwrap();
+
+        let after = std::fs::read(&path).unwrap();
+        // Game 1's original CRLF bytes are preserved verbatim.
+        assert!(after.windows(2).any(|w| w == b"\r\n"));
+        let reopened = PgnDatabase::open(&path).unwrap();
+        assert!(reopened.errors().is_empty(), "{:?}", reopened.errors());
+        assert_eq!(reopened.game_count(), 2);
+        assert_eq!(
+            reopened.get_game(0).unwrap().tags.site.as_deref(),
+            Some("a [b] c")
+        );
+        assert_eq!(reopened.get_game(0).unwrap().moves, vec!["e2e4", "e7e5"]);
+        assert_eq!(
+            reopened.get_game(1).unwrap().moves,
+            vec!["d2d4", "d7d5", "c2c4", "e7e6"]
+        );
+    }
+
+    #[test]
+    fn test_open_and_save_with_bom() {
+        let pgn = "\u{feff}[Event \"BOM\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"*\"]\n\n1. e4 e5 *\n\n[Event \"Two\"]\n[White \"C\"]\n[Black \"D\"]\n[Result \"*\"]\n\n1. d4 d5 *\n";
+        let path = write_pgn(pgn);
+        let mut db = PgnDatabase::open(&path).unwrap();
+        assert!(db.errors().is_empty(), "{:?}", db.errors());
+        assert_eq!(db.game_count(), 2);
+
+        let g0 = db.get_game(0).unwrap();
+        let mut board = crate::BoardState::new(Some(&g0.initial_fen)).unwrap();
+        let annotations = crate::AnnotatedGame {
+            initial_comment: None,
+            moves: g0
+                .moves
+                .iter()
+                .map(|uci| {
+                    let san = board.san_for_uci(uci).unwrap();
+                    board.apply_uci(uci).unwrap();
+                    mv(&san, uci)
+                })
+                .collect(),
+        };
+        let raw_tags = db.games[0].raw_tags.clone();
+        db.save_game(
+            0,
+            &GameEdit {
+                raw_tags,
+                tags: g0.tags,
+                annotations,
+            },
+        )
+        .unwrap();
+
+        let after = std::fs::read(&path).unwrap();
+        assert_eq!(&after[..3], b"\xef\xbb\xbf");
+        let reopened = PgnDatabase::open(&path).unwrap();
+        assert!(reopened.errors().is_empty(), "{:?}", reopened.errors());
+        assert_eq!(reopened.game_count(), 2);
+    }
+
+    #[test]
+    fn test_save_game_empty_mainline() {
+        let path = write_pgn(THREE_GAMES);
+        let mut db = PgnDatabase::open(&path).unwrap();
+        let tags = db.games[1].tags.clone();
+        let raw_tags = db.games[1].raw_tags.clone();
+        let annotations = crate::AnnotatedGame {
+            initial_comment: None,
+            moves: vec![],
+        };
+        db.save_game(
+            1,
+            &GameEdit {
+                raw_tags,
+                tags,
+                annotations,
+            },
+        )
+        .unwrap();
+
+        let reopened = PgnDatabase::open(&path).unwrap();
+        assert!(reopened.errors().is_empty(), "{:?}", reopened.errors());
+
+        let reopened = PgnDatabase::open(&path).unwrap();
+        assert!(reopened.errors().is_empty(), "{:?}", reopened.errors());
+        assert_eq!(reopened.game_count(), 3);
+        assert!(reopened.get_game(1).unwrap().moves.is_empty());
+        // Siblings untouched.
+        assert_eq!(reopened.get_game(0).unwrap().moves.len(), 4);
+        assert_eq!(reopened.get_game(2).unwrap().moves.len(), 7);
+    }
+
+    #[test]
+    fn test_unterminated_comment_aborts_open() {
+        // Inherited pgn-reader limitation: an unterminated `{` comment is
+        // reported as a hard error, so the whole file read aborts and the
+        // database refuses to open (games after the comment would be lost).
+        let pgn = r#"[Event "A"]
+[White "A"]
+[Black "B"]
+[Result "*"]
+
+1. e4 { unterminated comment
+[Event "B"]
+[White "C"]
+[Black "D"]
+[Result "*"]
+
+1. d4 d5 *
+"#;
+        let path = write_pgn(pgn);
+        assert!(PgnDatabase::open(&path).is_err());
+    }
+
+    #[test]
+    fn test_edit_roundtrip_drops_checkmate_suffix() {
+        // SANs rebuilt from the board (the GUI edit path) omit `+`/`#`, so the
+        // movetext of an edited game no longer shows the checkmate marker. The
+        // game itself is unchanged; suffixes are intentionally not re-derived.
+        let path = write_pgn(THREE_GAMES);
+        let mut db = PgnDatabase::open(&path).unwrap();
+        let view = db.load_game_view(2).unwrap();
+        let annotations = annotated_game_from_tree(view.initial_comment.clone(), &view.tree);
+        let tags = db.games[2].tags.clone();
+        let raw_tags = db.games[2].raw_tags.clone();
+        db.save_game(
+            2,
+            &GameEdit {
+                raw_tags,
+                tags,
+                annotations,
+            },
+        )
+        .unwrap();
+
+        let text = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+        assert!(!text.contains("Qxf7#"), "{text}");
+        let reopened = PgnDatabase::open(&path).unwrap();
+        assert_eq!(reopened.get_game(2).unwrap().moves.len(), 7);
+    }
+
+    #[test]
+    fn test_save_game_roundtrip_custom_tags() {
+        let path = write_pgn(THREE_GAMES);
+        let mut db = PgnDatabase::open(&path).unwrap();
+
+        let mut edit = db.get_game_edit(0).unwrap();
+        edit.raw_tags.push(("Annotator".into(), "Me".into()));
+        edit.tags.event = Some("Renamed".into());
+        db.save_game(0, &edit).unwrap();
+
+        let reopened = PgnDatabase::open(&path).unwrap();
+        assert_eq!(
+            reopened.get_game(0).unwrap().tags.event.as_deref(),
+            Some("Renamed")
+        );
+        let raw = reopened.get_game_raw_tags(0).unwrap();
+        assert!(
+            raw.iter().any(|(k, v)| k == "Annotator" && v == "Me"),
+            "{raw:?}"
+        );
+        assert!(reopened.get_game_raw_tags(99).is_none());
+        // Siblings untouched.
+        assert_eq!(reopened.get_game(2).unwrap().moves.len(), 7);
+    }
+
+    #[test]
+    fn test_save_game_fen_position_immutable() {
+        // A starting position is never editable: even a caller-supplied FEN
+        // tag in raw_tags must not move the position on disk.
+        let pgn = r#"[Event "FEN Game"]
+[FEN "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/8/PPPP1PPP/RNBQK1NR b KQkq - 1 3"]
+[White "A"]
+[Black "B"]
+[Result "*"]
+
+1... Nf6 2. d3 *
+"#;
+        let path = write_pgn(pgn);
+        let mut db = PgnDatabase::open(&path).unwrap();
+        let original_fen = db.get_game(0).unwrap().initial_fen;
+
+        let mut edit = db.get_game_edit(0).unwrap();
+        edit.raw_tags.push((
+            "FEN".into(),
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".into(),
+        ));
+        db.save_game(0, &edit).unwrap();
+
+        let text = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(text.matches("[FEN").count(), 1, "{text}");
+        let reopened = PgnDatabase::open(&path).unwrap();
+        assert_eq!(reopened.get_game(0).unwrap().initial_fen, original_fen);
+        assert_eq!(reopened.get_game(0).unwrap().moves, vec!["g8f6", "d2d3"]);
+    }
+
+    #[test]
+    fn test_save_game_refuses_when_file_changed_on_disk() {
+        let path = write_pgn(THREE_GAMES);
+        let mut db = PgnDatabase::open(&path).unwrap();
+
+        let external = r#"[Event "External"]
+[White "X"]
+[Black "Y"]
+[Result "*"]
+
+1. e4 e5 *
+"#;
+        std::fs::write(&path, external).unwrap();
+
+        let err = db.save_game(0, &db.get_game_edit(0).unwrap()).unwrap_err();
+        assert!(err.to_string().contains("changed on disk"), "{err}");
+        // Nothing was written; the external content is intact.
+        assert_eq!(std::fs::read(&path).unwrap(), external.as_bytes());
+
+        // After a reload the snapshot matches again and saving works.
+        let mut db = PgnDatabase::open(&path).unwrap();
+        db.save_game(0, &db.get_game_edit(0).unwrap()).unwrap();
     }
 }

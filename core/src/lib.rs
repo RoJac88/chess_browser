@@ -25,7 +25,7 @@ pub use game_view::{
     load_game_view, validate_annotated_move, validate_annotated_sequence,
 };
 pub use pgn::count_games;
-pub use pgn_db::{PgnDatabase, PgnGame};
+pub use pgn_db::{GameEdit, PgnDatabase, PgnGame};
 pub use types::{
     Color, EventEntry, GameDate, GameId, GameInfo, GameResult, GameTags, IngestReport, ListedGame,
     MaskConstraint, MetadataQuery, PieceType, PlayerEntry, PlayerFilter, PositionMatch, RangeFilter,

@@ -25,6 +25,14 @@ const STANDARD_TAGS: [&str; 9] = [
 /// (`raw_tags`) are preserved. The movetext is written with move numbers,
 /// NAGs, comments, and variations (`( ... )` written right after the move they
 /// branch from).
+///
+/// Lossy-by-design behaviors, documented so callers can warn users:
+/// - SANs are written as stored, so `+`/`#` suffixes are not re-derived from
+///   the position (an edited game may lose a check/mate marker).
+/// - `{` and `}` inside comments are stripped (PGN forbids them in comments).
+/// - The result token comes from `tags.result`, falling back to the parsed
+///   `outcome`; clearing the Result tag therefore re-writes the parsed result
+///   unless the caller sends `Some(GameResult::Unknown)`.
 pub fn serialize_game(
     raw_tags: &[(String, String)],
     tags: &GameTags,
@@ -98,7 +106,8 @@ fn build_tags(raw_tags: &[(String, String)], tags: &GameTags) -> Vec<(String, St
 
     let standard_names: HashSet<&str> = STANDARD_TAGS.into_iter().collect();
     for (name, value) in raw_tags {
-        if !standard_names.contains(name.as_str()) && !result.iter().any(|(n, _)| n == name) {
+        // `FEN` is emitted by `serialize_game` itself, never duplicated here.
+        if name != "FEN" && !standard_names.contains(name.as_str()) && !result.iter().any(|(n, _)| n == name) {
             result.push((name.clone(), value.clone()));
         }
     }
@@ -313,6 +322,23 @@ mod tests {
         let moves2 = vec![mv("O-O", "b1d1")];
         let out2 = serialize_game(&[], &tags, None, fen960, None, &moves2).unwrap();
         assert!(out2.contains("[FEN \"rk1r3b/pppppppp/8/8/8/8/PPPPPPPP/RK1R3B w KQkq - 0 1\"]\n"), "{out2}");
+    }
+
+    #[test]
+    fn test_serialize_fen_tag_never_duplicated() {
+        // A game opened from a file with a FEN tag carries it in `raw_tags`;
+        // the serializer must not write it a second time.
+        let fen960 = "rk1r3b/pppppppp/8/8/8/8/PPPPPPPP/RK1R3B w KQkq - 0 1";
+        let raw_tags = vec![
+            ("FEN".to_string(), fen960.to_string()),
+            ("Custom".to_string(), "keep me".to_string()),
+        ];
+        let tags = standard();
+        let moves = vec![mv("O-O", "b1d1")];
+        let out = serialize_game(&raw_tags, &tags, None, fen960, None, &moves).unwrap();
+        let fen_lines = out.matches("[FEN").count();
+        assert_eq!(fen_lines, 1, "{out}");
+        assert!(out.contains("[Custom \"keep me\"]\n"), "{out}");
     }
 
     #[test]
