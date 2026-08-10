@@ -37,6 +37,7 @@ export interface SortState {
 }
 
 export interface GameFilter {
+  player?: string;
   white?: string;
   black?: string;
   ignoreColors?: boolean;
@@ -85,6 +86,13 @@ export interface FileProperties {
   gameCount: number;
   importedFiles: ImportedFileInfo[];
   indexes: IndexInfo[];
+}
+
+export interface EntityEntry {
+  name: string;
+  games: number;
+  yearFrom?: number | null;
+  yearTo?: number | null;
 }
 
 export interface GameTreeNode {

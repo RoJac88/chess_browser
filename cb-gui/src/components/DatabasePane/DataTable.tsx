@@ -1,0 +1,267 @@
+import { createSignal, createMemo, createEffect, For, Show } from 'solid-js';
+import { createVirtualizer } from '@tanstack/solid-virtual';
+import { Button } from '@kobalte/core/button';
+import './DataTable.css';
+import './StatusBar.css';
+
+const ROW_HEIGHT = 28;
+const OVERSCAN = 8;
+const MIN_COL_WIDTH = 40;
+const MAX_COL_WIDTH = 600;
+
+export interface DataTableColumn<T> {
+  key: string;
+  label: string;
+  width?: number;
+  align?: 'left' | 'right';
+  sortable?: boolean;
+  render?: (row: T) => string;
+}
+
+export interface DataTableSortState {
+  column: string;
+  direction: 'asc' | 'desc';
+}
+
+interface DataTableProps<T, K extends string | number> {
+  rows: T[];
+  getKey: (row: T, index: number) => K;
+  columns: DataTableColumn<T>[];
+  multiSelect?: boolean;
+  selectedKeys: ReadonlySet<K>;
+  lastClickedIndex?: number | null;
+  onSelectionChange: (keys: Set<K>, lastClickedIndex: number | null) => void;
+  onActivate: (key: K) => void;
+  sortState?: DataTableSortState;
+  onSortChange?: (key: string) => void;
+  onColumnResize?: (key: string, width: number) => void;
+  emptyMessage?: string;
+  footerText?: string;
+  getCellClass?: (row: T, column: DataTableColumn<T>) => string;
+}
+
+function columnStyle<T>(col: DataTableColumn<T>): Record<string, string> {
+  const w = `${col.width ?? 100}px`;
+  return { width: w, 'min-width': w, 'max-width': w };
+}
+
+export function DataTable<T, K extends string | number>(props: DataTableProps<T, K>) {
+  let containerRef: HTMLDivElement | undefined;
+
+  const [scrollTick, setScrollTick] = createSignal(0);
+
+  const virtualizer = createVirtualizer({
+    get count() { return props.rows.length },
+    getScrollElement: () => containerRef ?? null,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: OVERSCAN,
+    onChange: () => setScrollTick((t) => t + 1),
+  });
+
+  const visibleRows = createMemo(() => {
+    props.rows;
+    scrollTick();
+    return virtualizer.getVirtualItems().map((item) => ({
+      item,
+      key: props.getKey(props.rows[item.index], item.index),
+    }));
+  });
+
+  const headerCols = createMemo(() => {
+    const sort = props.sortState;
+    return props.columns.map((c) => ({
+      col: c,
+      isSorted: sort != null && sort.column === c.key,
+      indicator:
+        sort != null && sort.column === c.key ? (sort.direction === 'asc' ? ' ▲' : ' ▼') : '',
+    }));
+  });
+
+  createEffect(() => {
+    const idx = props.lastClickedIndex;
+    if (idx != null && idx >= 0 && idx < props.rows.length) {
+      virtualizer.scrollToIndex(idx, { align: 'auto' });
+    }
+  });
+
+  const handleRowClick = (key: K, index: number, event: MouseEvent) => {
+    if (props.multiSelect && (event.shiftKey || event.ctrlKey || event.metaKey)) {
+      if (event.shiftKey && props.lastClickedIndex != null) {
+        const from = Math.min(props.lastClickedIndex, index);
+        const to = Math.max(props.lastClickedIndex, index);
+        const keys = new Set<K>();
+        for (let i = from; i <= to; i++) keys.add(props.getKey(props.rows[i], i));
+        props.onSelectionChange(keys, props.lastClickedIndex);
+      } else if (event.ctrlKey || event.metaKey) {
+        const next = new Set<K>(props.selectedKeys);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        props.onSelectionChange(next, index);
+      } else {
+        props.onSelectionChange(new Set<K>([key]), index);
+      }
+    } else {
+      props.onSelectionChange(new Set<K>([key]), index);
+    }
+  };
+
+  const moveSelection = (direction: 'down' | 'up') => {
+    const count = props.rows.length;
+    if (count === 0) return;
+    const from = props.lastClickedIndex;
+    let next: number;
+    if (from == null || from < 0) {
+      next = direction === 'down' ? 0 : count - 1;
+    } else {
+      next = direction === 'down' ? Math.min(from + 1, count - 1) : Math.max(from - 1, 0);
+    }
+    props.onSelectionChange(new Set<K>([props.getKey(props.rows[next], next)]), next);
+  };
+
+  const handleKeyDown = (e: KeyboardEvent) => {
+    switch (e.key) {
+      case 'ArrowDown':
+        e.preventDefault();
+        moveSelection('down');
+        break;
+      case 'ArrowUp':
+        e.preventDefault();
+        moveSelection('up');
+        break;
+      case 'Enter':
+        e.preventDefault();
+        {
+          const first = props.selectedKeys.values().next().value;
+          if (first !== undefined) props.onActivate(first);
+        }
+        break;
+      case 'Escape':
+        e.preventDefault();
+        props.onSelectionChange(new Set<K>(), null);
+        break;
+      case 'a':
+      case 'A':
+        if ((e.ctrlKey || e.metaKey) && props.multiSelect) {
+          e.preventDefault();
+          const keys = new Set<K>(props.rows.map((r, i) => props.getKey(r, i)));
+          props.onSelectionChange(keys, null);
+        }
+        break;
+    }
+  };
+
+  const handleContainerClick = (e: MouseEvent) => {
+    const target = e.target as HTMLElement;
+    if (target === containerRef || target.classList.contains('data-table__spacer')) {
+      props.onSelectionChange(new Set<K>(), null);
+    }
+  };
+
+  const startColumnResize = (e: PointerEvent, col: DataTableColumn<T>) => {
+    if (!props.onColumnResize) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startWidth = col.width ?? 100;
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const width = Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, startWidth + dx));
+      props.onColumnResize?.(col.key, Math.round(width));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      document.body.style.cursor = '';
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    document.body.style.cursor = 'col-resize';
+  };
+
+  return (
+    <div class="data-table">
+      <div class="data-table__header">
+        <For each={headerCols()}>
+          {(h) => (
+            <div
+              class="data-table__header-cell"
+              classList={{ 'data-table__header-cell--right': h.col.align === 'right' }}
+              style={columnStyle(h.col)}
+            >
+              {h.col.sortable ? (
+                <Button
+                  class="data-table__header-button"
+                  classList={{ 'data-table__header-button--active': h.isSorted }}
+                  onClick={() => props.onSortChange?.(h.col.key)}
+                >
+                  {h.col.label}{h.indicator}
+                </Button>
+              ) : (
+                h.col.label
+              )}
+              <div
+                class="data-table__resize-handle"
+                onPointerDown={(e) => startColumnResize(e, h.col)}
+              />
+            </div>
+          )}
+        </For>
+      </div>
+      <div
+        class="data-table__scroll"
+        ref={containerRef}
+        tabIndex={0}
+        onKeyDown={handleKeyDown}
+        onClick={handleContainerClick}
+      >
+        {props.rows.length === 0 && props.emptyMessage ? (
+          <div class="data-table__empty">{props.emptyMessage}</div>
+        ) : (
+          <div
+            class="data-table__spacer"
+            style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }}
+          >
+            <For each={visibleRows()}>
+              {(row) => (
+                <div
+                  class="data-table__row"
+                  classList={{ 'data-table__row--selected': props.selectedKeys.has(row.key) }}
+                  style={`position: absolute; top: ${row.item.start}px; width: 100%;`}
+                  onClick={(e) => handleRowClick(row.key, row.item.index, e)}
+                  onDblClick={() => props.onActivate(row.key)}
+                >
+                  <For each={props.columns}>
+                    {(col) => {
+                      const data = props.rows[row.item.index];
+                      const display = col.render
+                        ? col.render(data)
+                        : String((data as Record<string, unknown>)[col.key] ?? '');
+                      const extra = props.getCellClass?.(data, col) ?? '';
+                      return (
+                        <div
+                          class="data-table__cell"
+                          classList={{
+                            'data-table__cell--right': col.align === 'right',
+                            [extra]: extra !== '',
+                          }}
+                          style={columnStyle(col)}
+                        >
+                          {display}
+                        </div>
+                      );
+                    }}
+                  </For>
+                </div>
+              )}
+            </For>
+          </div>
+        )}
+      </div>
+      <Show when={props.footerText != null}>
+        <div class="status-bar">
+          <span>{props.footerText}</span>
+        </div>
+      </Show>
+    </div>
+  );
+}

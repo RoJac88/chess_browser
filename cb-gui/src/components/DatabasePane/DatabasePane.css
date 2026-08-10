@@ -5,6 +5,17 @@
   background: var(--color-bg-surface);
 }
 
+.database-pane__tab-content {
+  display: none;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.database-pane__tab-content--active {
+  display: flex;
+}
+
 .database-pane__table-area {
   flex: 1;
   min-height: 0;

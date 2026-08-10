@@ -42,8 +42,8 @@ fn write_config_file(config: &Config) -> Result<(), String> {
 }
 
 use chess_browser_core::{
-    BoardFilter, BoardState, Color, Database, GameDate, GameId, GameResult, ListedGame,
-    MaskConstraint, MetadataQuery, PieceType, RangeFilter, parse_square,
+    BoardFilter, BoardState, Color, Database, EventEntry, GameDate, GameId, GameResult, ListedGame,
+    MaskConstraint, MetadataQuery, PieceType, PlayerEntry, PlayerFilter, RangeFilter, parse_square,
 };
 
 #[derive(Serialize)]
@@ -346,8 +346,10 @@ async fn list_games(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FilterDto {
+    player: Option<String>,
     white: Option<String>,
     black: Option<String>,
+    #[serde(default)]
     ignore_colors: bool,
     white_min_elo: Option<i32>,
     white_max_elo: Option<i32>,
@@ -399,6 +401,15 @@ fn parse_date(s: &str) -> Option<GameDate> {
 
 fn filter_to_metadata_query(f: &FilterDto) -> MetadataQuery {
     let mut q = MetadataQuery::default();
+
+    if let Some(ref p) = f.player {
+        if !p.is_empty() {
+            q.player = Some(PlayerFilter {
+                name: p.clone(),
+                color: None,
+            });
+        }
+    }
 
     if let Some(ref w) = f.white {
         if !w.is_empty() {
@@ -521,6 +532,30 @@ async fn filter_games(path: String, filter: FilterDto) -> Result<Vec<GameRecordD
     })
     .await
     .map_err(|e| format!("Task panicked: {e}"))?
+}
+
+// ---------------------------------------------------------------------------
+// Players / events listing
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+async fn list_players(path: String) -> Result<Vec<PlayerEntry>, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = Database::open(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+        db.list_players().map_err(cmd_error)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+}
+
+#[tauri::command]
+async fn list_events(path: String) -> Result<Vec<EventEntry>, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = Database::open(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+        db.list_events().map_err(cmd_error)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
 }
 
 // ---------------------------------------------------------------------------
@@ -935,6 +970,8 @@ pub fn run() {
             create_database,
             list_games,
             filter_games,
+            list_players,
+            list_events,
             load_game,
             save_game,
             validate_move,
@@ -950,4 +987,27 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filter_dto_accepts_partial_filters() {
+        let by_event: FilterDto =
+            serde_json::from_str(r#"{"event":"Alpha"}"#).expect("partial event filter");
+        assert_eq!(by_event.ignore_colors, false);
+        assert_eq!(by_event.event.as_deref(), Some("Alpha"));
+        assert!(by_event.player.is_none());
+
+        let by_player: FilterDto =
+            serde_json::from_str(r#"{"player":"Alice"}"#).expect("partial player filter");
+        assert_eq!(by_player.ignore_colors, false);
+        assert_eq!(by_player.player.as_deref(), Some("Alice"));
+
+        let with_flag: FilterDto =
+            serde_json::from_str(r#"{"player":"Alice","ignoreColors":true}"#).unwrap();
+        assert_eq!(with_flag.ignore_colors, true);
+    }
 }

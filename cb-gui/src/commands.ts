@@ -1,6 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { showError } from './notify';
-import type { FsEntry, GameRecord, GameFilter, GameViewData, GameTagsView, AnnotatedMoveDto, MoveResultDto, FileProperties } from './types';
+import type { FsEntry, GameRecord, GameFilter, GameViewData, GameTagsView, AnnotatedMoveDto, MoveResultDto, FileProperties, EntityEntry } from './types';
 
 export interface CommandError {
   code: string;
@@ -61,6 +61,14 @@ export function listGames(path: string): Promise<GameRecord[]> {
 
 export function filterGames(path: string, filter: GameFilter): Promise<GameRecord[]> {
   return request<GameRecord[]>('filter_games', { path, filter });
+}
+
+export function listPlayers(path: string): Promise<EntityEntry[]> {
+  return request<EntityEntry[]>('list_players', { path }, { silent: true });
+}
+
+export function listEvents(path: string): Promise<EntityEntry[]> {
+  return request<EntityEntry[]>('list_events', { path }, { silent: true });
 }
 
 export function loadGame(dbPath: string, gameId: number): Promise<GameViewData> {

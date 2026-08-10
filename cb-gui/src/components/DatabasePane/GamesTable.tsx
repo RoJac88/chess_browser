@@ -1,141 +1,63 @@
-import { createSignal, createMemo, createEffect, For } from 'solid-js';
-import { createVirtualizer } from '@tanstack/solid-virtual';
+import { createMemo } from 'solid-js';
 import type { ColumnDef, GameRecord, SortState } from '../../types';
-import { GamesTableRow } from './GamesTableRow';
-import { GamesTableHeader } from './GamesTableHeader';
-import './GamesTable.css';
-
-const ROW_HEIGHT = 28;
-const OVERSCAN = 8;
+import { DataTable } from './DataTable';
+import type { DataTableColumn } from './DataTable';
 
 interface GamesTableProps {
   allGames: GameRecord[];
   displayIds: number[];
   selection: Set<number>;
+  lastClickedIndex: number | null;
   columns: ColumnDef[];
   sortState: SortState;
-  lastClickedIndex: number | null;
   onSortChange: (column: keyof GameRecord) => void;
-  onSelect: (id: number, event: MouseEvent) => void;
+  onSelectionChange: (keys: Set<number>, lastClickedIndex: number | null) => void;
+  onColumnResize: (key: string, width: number) => void;
   onActivate: (id: number) => void;
-  onClearSelection: () => void;
-  onSelectAll: () => void;
-  onArrowNav: (direction: 'up' | 'down', fromIndex: number | null) => void;
-  selectedGameCount: number;
 }
 
 export function GamesTable(props: GamesTableProps) {
-  let containerRef: HTMLDivElement | undefined;
-
-  const [scrollTick, setScrollTick] = createSignal(0);
-
-  const virtualizer = createVirtualizer({
-    get count() { return props.displayIds.length },
-    getScrollElement: () => containerRef ?? null,
-    estimateSize: () => ROW_HEIGHT,
-    overscan: OVERSCAN,
-    onChange: () => setScrollTick(t => t + 1),
-  });
-
   const gameMap = createMemo(() => new Map(props.allGames.map((g) => [g.id, g])));
 
-  const visibleRows = createMemo(() => {
-    props.displayIds;
-    scrollTick();
-    const ids = props.displayIds;
-    return virtualizer.getVirtualItems().map((item) => {
-      const gameId = ids[item.index];
-      return {
-        item,
-        gameId,
-        game: gameMap().get(gameId),
-      };
-    });
-  });
+  const rows = createMemo(() =>
+    props.displayIds
+      .map((id) => gameMap().get(id))
+      .filter((g): g is GameRecord => g != null)
+  );
 
-  createEffect(() => {
-    const idx = props.lastClickedIndex;
-    if (idx != null && idx >= 0 && idx < props.displayIds.length) {
-      virtualizer.scrollToIndex(idx, { align: 'auto' });
-    }
-  });
+  const columns = createMemo<DataTableColumn<GameRecord>[]>(() =>
+    props.columns.map((c) => ({
+      key: c.key,
+      label: c.label,
+      width: c.width,
+      sortable: c.sortable,
+      render: (g) => (g[c.key] != null ? String(g[c.key]) : ''),
+    }))
+  );
 
-  const handleKeyDown = (e: KeyboardEvent) => {
-    const ids = props.displayIds;
-    if (ids.length === 0) return;
-
-    switch (e.key) {
-      case 'ArrowDown':
-        e.preventDefault();
-        props.onArrowNav('down', props.lastClickedIndex);
-        break;
-      case 'ArrowUp':
-        e.preventDefault();
-        props.onArrowNav('up', props.lastClickedIndex);
-        break;
-      case 'Enter':
-        e.preventDefault();
-        if (props.selection.size > 0) {
-          const selectedId = props.selection.values().next().value!;
-          props.onActivate(selectedId);
-        }
-        break;
-      case 'Escape':
-        e.preventDefault();
-        props.onClearSelection();
-        break;
-      case 'a':
-      case 'A':
-        if (e.ctrlKey || e.metaKey) {
-          e.preventDefault();
-          props.onSelectAll();
-        }
-        break;
-    }
-  };
-
-  const handleContainerClick = (e: MouseEvent) => {
-    const target = e.target as HTMLElement;
-    if (target === containerRef || target.classList.contains('games-table__spacer')) {
-      props.onClearSelection();
-    }
+  const getCellClass = (game: GameRecord, col: DataTableColumn<GameRecord>) => {
+    if (col.key !== 'result') return '';
+    const r = game.result;
+    if (r === '1-0') return 'data-table__cell--result-w';
+    if (r === '0-1') return 'data-table__cell--result-b';
+    if (r === '1/2-1/2') return 'data-table__cell--result-d';
+    return '';
   };
 
   return (
-    <div class="games-table-wrapper">
-      <GamesTableHeader
-        columns={props.columns}
-        sortState={props.sortState}
-        onSortChange={props.onSortChange}
-      />
-      <div
-        class="games-table"
-        ref={containerRef}
-        tabIndex={0}
-        onKeyDown={handleKeyDown}
-        onClick={handleContainerClick}
-      >
-        <div
-          class="games-table__spacer"
-          style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }}
-        >
-          <For each={visibleRows()}>
-            {(row) => {
-              if (!row.game) return null;
-              return (
-                <GamesTableRow
-                  game={row.game}
-                  columns={props.columns}
-                  selected={props.selection.has(row.gameId)}
-                  onSelect={(e) => props.onSelect(row.gameId, e)}
-                  onActivate={() => props.onActivate(row.gameId)}
-                  style={`position: absolute; top: ${row.item.start}px; width: 100%;`}
-                />
-              );
-            }}
-          </For>
-        </div>
-      </div>
-    </div>
+    <DataTable<GameRecord, number>
+      rows={rows()}
+      getKey={(g) => g.id}
+      columns={columns()}
+      multiSelect
+      selectedKeys={props.selection}
+      lastClickedIndex={props.lastClickedIndex}
+      onSelectionChange={props.onSelectionChange}
+      onActivate={props.onActivate}
+      sortState={props.sortState}
+      onSortChange={(key) => props.onSortChange(key as keyof GameRecord)}
+      onColumnResize={props.onColumnResize}
+      getCellClass={getCellClass}
+    />
   );
 }

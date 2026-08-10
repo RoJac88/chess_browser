@@ -1,13 +1,17 @@
 import { createSignal, createMemo, createEffect, Show } from 'solid-js';
-import type { GameRecord, GameFilter, SortState, OpenDatabase } from '../../types';
+import type { GameRecord, GameFilter, SortState, OpenDatabase, EntityEntry } from '../../types';
 import { DEFAULT_COLUMNS } from '../../types';
-import { listGames, filterGames, extractError } from '../../commands';
+import { listGames, filterGames, listPlayers, listEvents, extractError } from '../../commands';
 import type { CommandError } from '../../commands';
+import { DatabaseTabs } from './DatabaseTabs';
+import type { DatabaseTab } from './DatabaseTabs';
+import { EntityList } from './EntityList';
 import { GamesToolbar } from './GamesToolbar';
 import { GamesTable } from './GamesTable';
 import { FilterDialog } from './FilterDialog';
 import { EditPanel } from './EditPanel';
 import { StatusBar } from './StatusBar';
+import { loadColumnWidths, saveColumnWidths } from '../../utils';
 import './DatabasePane.css';
 
 interface DatabasePaneProps {
@@ -50,6 +54,12 @@ export function DatabasePane(props: DatabasePaneProps) {
   const [lastClickedIndex, setLastClickedIndex] = createSignal<number | null>(null);
   const [filterOpen, setFilterOpen] = createSignal(false);
   const [editOpen, setEditOpen] = createSignal(false);
+  const [activeTab, setActiveTab] = createSignal<DatabaseTab>('games');
+  const [players, setPlayers] = createSignal<EntityEntry[]>([]);
+  const [events, setEvents] = createSignal<EntityEntry[]>([]);
+  const [playersLoading, setPlayersLoading] = createSignal(false);
+  const [eventsLoading, setEventsLoading] = createSignal(false);
+  const [columnWidths, setColumnWidths] = createSignal<Record<string, number>>(loadColumnWidths());
 
   let loadGeneration = 0;
 
@@ -64,6 +74,11 @@ export function DatabasePane(props: DatabasePaneProps) {
     setSelection(new Set<number>());
     setLastClickedIndex(null);
     setActiveFilter({});
+    setActiveTab('games');
+    setPlayers([]);
+    setEvents([]);
+    setPlayersLoading(true);
+    setEventsLoading(true);
 
     listGames(path)
       .then((games) => {
@@ -77,6 +92,24 @@ export function DatabasePane(props: DatabasePaneProps) {
       })
       .finally(() => {
         if (gen === loadGeneration) setLoading(false);
+      });
+
+    listPlayers(path)
+      .then((entries) => {
+        if (gen === loadGeneration) setPlayers(entries);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (gen === loadGeneration) setPlayersLoading(false);
+      });
+
+    listEvents(path)
+      .then((entries) => {
+        if (gen === loadGeneration) setEvents(entries);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (gen === loadGeneration) setEventsLoading(false);
       });
   });
 
@@ -127,42 +160,9 @@ export function DatabasePane(props: DatabasePaneProps) {
     });
   };
 
-  const handleSelect = (id: number, event: MouseEvent) => {
-    const ids = sortedFilteredIds();
-    const currentIndex = ids.indexOf(id);
-    if (event.shiftKey && lastClickedIndex() != null) {
-      const from = Math.min(lastClickedIndex()!, currentIndex);
-      const to = Math.max(lastClickedIndex()!, currentIndex);
-      const range = ids.slice(from, to + 1);
-      setSelection(new Set(range));
-    } else if (event.ctrlKey || event.metaKey) {
-      setSelection((prev) => {
-        const next = new Set(prev);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-        return next;
-      });
-    } else {
-      setSelection(new Set([id]));
-      setLastClickedIndex(currentIndex);
-    }
-  };
-
-  const handleArrowNav = (direction: 'up' | 'down', fromIndex: number | null) => {
-    const ids = sortedFilteredIds();
-    if (ids.length === 0) return;
-
-    let nextIndex: number;
-    if (fromIndex == null || fromIndex < 0) {
-      nextIndex = direction === 'down' ? 0 : ids.length - 1;
-    } else {
-      nextIndex = direction === 'down'
-        ? Math.min(fromIndex + 1, ids.length - 1)
-        : Math.max(fromIndex - 1, 0);
-    }
-
-    setSelection(new Set([ids[nextIndex]]));
-    setLastClickedIndex(nextIndex);
+  const handleSelectionChange = (keys: Set<number>, lastClicked: number | null) => {
+    setSelection(keys);
+    setLastClickedIndex(lastClicked);
   };
 
   const handleActivate = (id: number) => {
@@ -180,13 +180,14 @@ export function DatabasePane(props: DatabasePaneProps) {
     });
   };
 
-  const handleClearSelection = () => {
-    setSelection(new Set<number>());
-    setLastClickedIndex(null);
+  const handleOpenPlayer = (player: EntityEntry) => {
+    setActiveTab('games');
+    setActiveFilter({ player: player.name });
   };
 
-  const handleSelectAll = () => {
-    setSelection(new Set<number>(sortedFilteredIds()));
+  const handleOpenEvent = (event: EntityEntry) => {
+    setActiveTab('games');
+    setActiveFilter({ event: event.name });
   };
 
   const handleToggleFilter = () => {
@@ -244,29 +245,23 @@ export function DatabasePane(props: DatabasePaneProps) {
     setEditOpen(false);
   };
 
-  const columns = () => DEFAULT_COLUMNS.filter((c) => c.visible);
+  const columns = () =>
+    DEFAULT_COLUMNS.filter((c) => c.visible).map((c) => ({
+      ...c,
+      width: columnWidths()[c.key] ?? c.width,
+    }));
+
+  const handleColumnResize = (key: string, width: number) => {
+    setColumnWidths((prev) => {
+      const next = { ...prev, [key]: width };
+      saveColumnWidths(next);
+      return next;
+    });
+  };
 
   return (
     <div class="database-pane">
-      <GamesToolbar
-        filterOpen={filterOpen()}
-        editOpen={editOpen()}
-        filterActive={filterActive()}
-        selectionCount={selection().size}
-        onToggleFilter={handleToggleFilter}
-        onToggleEdit={handleToggleEdit}
-        onClearFilter={handleClearFilter}
-        onDelete={handleDelete}
-        onCreateGame={handleCreate}
-        dbName={props.database.name}
-      />
-      <Show when={filterOpen()}>
-        <FilterDialog
-          initialFilter={activeFilter()}
-          onClose={() => setFilterOpen(false)}
-          onApply={(filter) => setActiveFilter(filter)}
-        />
-      </Show>
+      <DatabaseTabs value={activeTab()} onChange={setActiveTab} />
       <Show when={loadError()}>
         {(err) => (
           <div class="database-pane__error" role="alert">
@@ -281,52 +276,99 @@ export function DatabasePane(props: DatabasePaneProps) {
         )}
       </Show>
       <Show when={!loadError()}>
-        <div class="database-pane__table-area">
-          <Show when={loading()}>
-            <div class="database-pane__loading">
-              <span class="database-pane__loading-spinner" aria-hidden="true" />
-              Loading games...
-            </div>
-          </Show>
-          <Show when={!loading() && filterLoading()}>
-            <div class="database-pane__loading">
-              <span class="database-pane__loading-spinner" aria-hidden="true" />
-              Filtering games...
-            </div>
-          </Show>
-          <Show when={!loading() && !filterLoading()}>
-            <GamesTable
-              allGames={allGames()}
-              displayIds={sortedFilteredIds()}
-              selection={selection()}
-              columns={columns()}
-              sortState={sortState()}
-              lastClickedIndex={lastClickedIndex()}
-              onSortChange={handleSortChange}
-              onSelect={handleSelect}
-              onActivate={handleActivate}
-              onClearSelection={handleClearSelection}
-              onSelectAll={handleSelectAll}
-              onArrowNav={handleArrowNav}
-              selectedGameCount={selection().size}
+        <div
+          class="database-pane__tab-content"
+          classList={{ 'database-pane__tab-content--active': activeTab() === 'games' }}
+        >
+          <GamesToolbar
+            filterOpen={filterOpen()}
+            editOpen={editOpen()}
+            filterActive={filterActive()}
+            selectionCount={selection().size}
+            onToggleFilter={handleToggleFilter}
+            onToggleEdit={handleToggleEdit}
+            onClearFilter={handleClearFilter}
+            onDelete={handleDelete}
+            onCreateGame={handleCreate}
+            dbName={props.database.name}
+          />
+          <Show when={filterOpen()}>
+            <FilterDialog
+              initialFilter={activeFilter()}
+              onClose={() => setFilterOpen(false)}
+              onApply={(filter) => setActiveFilter(filter)}
             />
           </Show>
-          <Show when={editOpen() && selection().size > 0}>
-            <EditPanel
-              selectedGames={selectedGames()}
-              onSave={handleSave}
-              onClose={() => setEditOpen(false)}
-            />
+          <div class="database-pane__table-area">
+            <Show when={loading()}>
+              <div class="database-pane__loading">
+                <span class="database-pane__loading-spinner" aria-hidden="true" />
+                Loading games...
+              </div>
+            </Show>
+            <Show when={!loading() && filterLoading()}>
+              <div class="database-pane__loading">
+                <span class="database-pane__loading-spinner" aria-hidden="true" />
+                Filtering games...
+              </div>
+            </Show>
+            <Show when={!loading() && !filterLoading()}>
+              <GamesTable
+                allGames={allGames()}
+                displayIds={sortedFilteredIds()}
+                selection={selection()}
+                columns={columns()}
+                sortState={sortState()}
+                lastClickedIndex={lastClickedIndex()}
+                onSortChange={handleSortChange}
+                onSelectionChange={handleSelectionChange}
+                onColumnResize={handleColumnResize}
+                onActivate={handleActivate}
+              />
+            </Show>
+            <Show when={editOpen() && selection().size > 0}>
+              <EditPanel
+                selectedGames={selectedGames()}
+                onSave={handleSave}
+                onClose={() => setEditOpen(false)}
+              />
+            </Show>
+          </div>
+          <StatusBar
+            totalCount={allGames().length}
+            filteredCount={derived().filtered.length}
+            selectedCount={selection().size}
+            filterActive={filterActive()}
+            loading={loading()}
+            filterLoading={filterLoading()}
+          />
+        </div>
+        <div
+          class="database-pane__tab-content"
+          classList={{ 'database-pane__tab-content--active': activeTab() === 'players' }}
+        >
+          <Show when={playersLoading()} fallback={
+            <EntityList entries={players()} onActivate={handleOpenPlayer} emptyMessage="No players found" countLabel="players" />
+          }>
+            <div class="database-pane__loading">
+              <span class="database-pane__loading-spinner" aria-hidden="true" />
+              Loading players...
+            </div>
           </Show>
         </div>
-        <StatusBar
-          totalCount={allGames().length}
-          filteredCount={derived().filtered.length}
-          selectedCount={selection().size}
-          filterActive={filterActive()}
-          loading={loading()}
-          filterLoading={filterLoading()}
-        />
+        <div
+          class="database-pane__tab-content"
+          classList={{ 'database-pane__tab-content--active': activeTab() === 'events' }}
+        >
+          <Show when={eventsLoading()} fallback={
+            <EntityList entries={events()} onActivate={handleOpenEvent} emptyMessage="No events found" showYears countLabel="events" />
+          }>
+            <div class="database-pane__loading">
+              <span class="database-pane__loading-spinner" aria-hidden="true" />
+              Loading events...
+            </div>
+          </Show>
+        </div>
       </Show>
     </div>
   );

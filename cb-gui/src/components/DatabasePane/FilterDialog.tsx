@@ -48,10 +48,11 @@ function emptyState(): FilterFormState {
 }
 
 function stateFromFilter(f: GameFilter): FilterFormState {
+  const player = f.player ?? '';
   return {
-    white: f.white ?? '',
-    black: f.black ?? '',
-    ignoreColors: f.ignoreColors ?? false,
+    white: player || (f.white ?? ''),
+    black: player || (f.black ?? ''),
+    ignoreColors: (f.ignoreColors ?? false) || player !== '',
     whiteMinElo: f.whiteMinElo?.toString() ?? '',
     whiteMaxElo: f.whiteMaxElo?.toString() ?? '',
     blackMinElo: f.blackMinElo?.toString() ?? '',
