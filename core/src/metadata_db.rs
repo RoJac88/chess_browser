@@ -1,6 +1,7 @@
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::annotation::AnnotatedGame;
 use crate::types::*;
@@ -67,6 +68,7 @@ fn row_to_listed_game(row: &rusqlite::Row) -> rusqlite::Result<ListedGame> {
         round: row.get(10)?,
         result,
         moves: row.get::<_, i64>(12)? as u16,
+        deleted: row.get::<_, i64>(13)? != 0,
     })
 }
 
@@ -207,7 +209,8 @@ impl MetadataDb {
                 date_day   INTEGER,
                 round      TEXT,
                 result     INTEGER,
-                moves      INTEGER NOT NULL DEFAULT 0
+                moves      INTEGER NOT NULL DEFAULT 0,
+                deleted    INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_metadata_white ON metadata(white);
             CREATE INDEX IF NOT EXISTS idx_metadata_black ON metadata(black);
@@ -221,7 +224,26 @@ impl MetadataDb {
                 FOREIGN KEY (game_id) REFERENCES metadata(game_id)
             );",
         )?;
+        Self::migrate(&conn)?;
         Ok(Self { conn })
+    }
+
+    /// Adds columns introduced after the initial schema was deployed. Newer
+    /// databases already have them; older ones are upgraded in place so the
+    /// file format version never needs to change for metadata-only additions.
+    fn migrate(conn: &Connection) -> Result<()> {
+        let has_deleted: bool = conn
+            .prepare("PRAGMA table_info(metadata)")?
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .iter()
+            .any(|name| name == "deleted");
+        if !has_deleted {
+            conn.execute_batch(
+                "ALTER TABLE metadata ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0",
+            )?;
+        }
+        Ok(())
     }
 
     pub fn begin_transaction(&self) -> Result<MetadataTx<'_>> {
@@ -371,6 +393,132 @@ impl MetadataDb {
         }
     }
 
+    /// Soft-deletes a game: its metadata row stays (so the game keeps showing
+    /// up in listings, marked deleted) but it can no longer be opened or
+    /// edited. Returns an error if the game does not exist.
+    pub fn soft_delete(&self, game_id: u32) -> Result<()> {
+        let affected = self.conn.execute(
+            "UPDATE metadata SET deleted = 1 WHERE game_id = ?",
+            rusqlite::params![game_id],
+        )?;
+        if affected == 0 {
+            return Err(crate::ChessBrowserError::Other(format!(
+                "Game {game_id} not found"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Clears the soft-delete flag. Used when a duplicate import brings a
+    /// deleted game back to life.
+    pub fn restore(&self, game_id: u32) -> Result<()> {
+        self.conn.execute(
+            "UPDATE metadata SET deleted = 0 WHERE game_id = ?",
+            rusqlite::params![game_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn is_deleted(&self, game_id: u32) -> Result<bool> {
+        let deleted: i64 = self
+            .conn
+            .query_row(
+                "SELECT deleted FROM metadata WHERE game_id = ?",
+                rusqlite::params![game_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        Ok(deleted != 0)
+    }
+
+    pub fn deleted_ids(&self) -> Result<HashSet<u32>> {
+        let mut stmt =
+            self.conn.prepare("SELECT game_id FROM metadata WHERE deleted = 1")?;
+        let rows = stmt.query_map([], |row| row.get::<_, i64>(0))?;
+        let mut ids = HashSet::new();
+        for row in rows {
+            ids.insert(row? as u32);
+        }
+        Ok(ids)
+    }
+
+    /// Physically removes soft-deleted games and renumbers the survivors so
+    /// ids stay contiguous, in a single transaction.
+    ///
+    /// `remap` maps old id -> new id for every game that survives; purged
+    /// games are absent from it. Both the `metadata` and `annotations` tables
+    /// are updated, and every surviving game is marked live again. Renumbering
+    /// uses a two-phase negative-id staging pass so the integer primary key
+    /// never collides mid-update.
+    pub fn purge(&mut self, remap: &HashMap<u32, u32>) -> Result<()> {
+        if remap.is_empty() {
+            return Ok(());
+        }
+
+        let old_ids: Vec<i64> = remap.keys().map(|k| *k as i64).collect();
+        let placeholders: Vec<String> =
+            (0..old_ids.len()).map(|i| format!("?{}", i + 1)).collect();
+        let in_clause = placeholders.join(", ");
+
+        // Renumbering metadata primary keys mid-transaction would trip the
+        // annotations foreign key, so enforcement is disabled for the rewrite
+        // and restored afterwards (PRAGMA foreign_keys is a no-op in a tx).
+        let fk_before: i64 = self.conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0))?;
+        self.conn.execute_batch("PRAGMA foreign_keys = OFF")?;
+
+        let result = (|| -> Result<()> {
+            let tx = self.conn.transaction()?;
+            tx.execute(
+                &format!("DELETE FROM annotations WHERE game_id NOT IN ({in_clause})"),
+                rusqlite::params_from_iter(old_ids.iter()),
+            )?;
+            tx.execute(
+                &format!("DELETE FROM metadata WHERE game_id NOT IN ({in_clause})"),
+                rusqlite::params_from_iter(old_ids.iter()),
+            )?;
+
+            let mut stmt = tx.prepare_cached(
+                "UPDATE metadata SET game_id = ? WHERE game_id = ?",
+            )?;
+            for (&old, &new) in remap {
+                if old != new {
+                    stmt.execute(rusqlite::params![-(new as i64) - 1, old])?;
+                }
+            }
+            for (&old, &new) in remap {
+                if old != new {
+                    stmt.execute(rusqlite::params![new, -(new as i64) - 1])?;
+                }
+            }
+            drop(stmt);
+
+            let mut stmt = tx.prepare_cached(
+                "UPDATE annotations SET game_id = ? WHERE game_id = ?",
+            )?;
+            for (&old, &new) in remap {
+                if old != new {
+                    stmt.execute(rusqlite::params![-(new as i64) - 1, old])?;
+                }
+            }
+            for (&old, &new) in remap {
+                if old != new {
+                    stmt.execute(rusqlite::params![new, -(new as i64) - 1])?;
+                }
+            }
+            drop(stmt);
+
+            tx.execute_batch("UPDATE metadata SET deleted = 0")?;
+            tx.commit()?;
+            Ok(())
+        })();
+
+        let _ = self
+            .conn
+            .execute_batch(&format!("PRAGMA foreign_keys = {fk_before}"));
+        result
+    }
+
     pub fn search(
         &mut self,
         query: &MetadataQuery,
@@ -434,7 +582,7 @@ impl MetadataDb {
         let sql = format!(
             "SELECT game_id, white, black, white_elo, black_elo, \
                     event, site, date_year, date_month, date_day, \
-                    round, result, moves \
+                    round, result, moves, deleted \
              FROM metadata {where_clause} ORDER BY game_id"
         );
 
@@ -463,7 +611,7 @@ impl MetadataDb {
         let sql = format!(
             "SELECT game_id, white, black, white_elo, black_elo, \
                     event, site, date_year, date_month, date_day, \
-                    round, result, moves \
+                    round, result, moves, deleted \
              FROM metadata WHERE game_id IN ({}) ORDER BY game_id",
             placeholders.join(", ")
         );
@@ -538,7 +686,7 @@ impl MetadataDb {
         let mut stmt = self.conn.prepare(
             "SELECT game_id, white, black, white_elo, black_elo,
                     event, site, date_year, date_month, date_day,
-                    round, result, moves
+                    round, result, moves, deleted
              FROM metadata ORDER BY game_id",
         )?;
         let rows = stmt.query_map([], |row| row_to_listed_game(row))?;
@@ -1199,5 +1347,124 @@ mod tests {
         assert_eq!(events[1].games, 2);
         assert_eq!(events[1].year_from, Some(2019));
         assert_eq!(events[1].year_to, Some(2023));
+    }
+
+    #[test]
+    fn test_open_migrates_deleted_column() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metadata.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE metadata (
+                game_id    INTEGER PRIMARY KEY,
+                white      TEXT,
+                black      TEXT,
+                white_elo  INTEGER,
+                black_elo  INTEGER,
+                event      TEXT,
+                site       TEXT,
+                date_year  INTEGER,
+                date_month INTEGER,
+                date_day   INTEGER,
+                round      TEXT,
+                result     INTEGER,
+                moves      INTEGER NOT NULL DEFAULT 0
+            );",
+        )
+        .unwrap();
+        drop(conn);
+
+        let db = MetadataDb::open(dir.path()).unwrap();
+        let columns: Vec<String> = db
+            .conn
+            .prepare("PRAGMA table_info(metadata)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert!(columns.contains(&"deleted".to_string()));
+        assert!(!db.is_deleted(0).unwrap());
+    }
+
+    #[test]
+    fn test_soft_delete_and_restore() {
+        let (_dir, db) = setup_db();
+        db.append(0, &sample_tags(), 80).unwrap();
+        db.append(1, &sample_tags(), 80).unwrap();
+
+        db.soft_delete(0).unwrap();
+        assert!(db.is_deleted(0).unwrap());
+        assert!(!db.is_deleted(1).unwrap());
+        assert_eq!(db.deleted_ids().unwrap(), HashSet::from([0]));
+
+        let listed = db.list_all().unwrap();
+        assert_eq!(listed.len(), 2);
+        assert!(listed[0].deleted);
+        assert!(!listed[1].deleted);
+
+        db.restore(0).unwrap();
+        assert!(!db.is_deleted(0).unwrap());
+        assert!(db.deleted_ids().unwrap().is_empty());
+
+        assert!(db.soft_delete(99).is_err());
+        // Deleting twice is a no-op.
+        db.soft_delete(0).unwrap();
+        db.soft_delete(0).unwrap();
+    }
+
+    #[test]
+    fn test_search_includes_deleted_flag() {
+        let (_dir, mut db) = setup_db();
+        db.append(0, &sample_tags(), 80).unwrap();
+        db.append(1, &sample_tags(), 80).unwrap();
+        db.soft_delete(1).unwrap();
+
+        let by_player = db
+            .search_listed(&MetadataQuery {
+                player: Some(PlayerFilter {
+                    name: "Carlsen, Magnus".into(),
+                    color: None,
+                }),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(by_player.len(), 2);
+        assert!(!by_player[0].deleted);
+        assert!(by_player[1].deleted);
+
+        let by_ids = db.list_by_ids(&[GameId(0), GameId(1)]).unwrap();
+        assert_eq!(by_ids[1].deleted, true);
+    }
+
+    #[test]
+    fn test_purge_renumbers_and_drops() {
+        let (_dir, mut db) = setup_db();
+        db.append(0, &sample_tags(), 10).unwrap();
+        db.append(1, &sample_tags(), 20).unwrap();
+        db.append(2, &sample_tags(), 30).unwrap();
+        let ann = AnnotatedGame {
+            initial_comment: None,
+            moves: vec![],
+        };
+        db.write_annotations(0, &ann).unwrap();
+        db.write_annotations(2, &ann).unwrap();
+
+        db.soft_delete(1).unwrap();
+        let remap = HashMap::from([(0u32, 0u32), (2u32, 1u32)]);
+        db.purge(&remap).unwrap();
+
+        assert_eq!(db.len().unwrap(), 2);
+        assert!(db.get_by_id(2).unwrap().is_none());
+        assert!(db.get_by_id(0).unwrap().is_some());
+        assert!(db.get_by_id(1).unwrap().is_some());
+        // Old game 2's annotations followed it to new id 1.
+        assert!(db.get_annotations(1).unwrap().is_some());
+        // Everything is live again.
+        assert!(db.deleted_ids().unwrap().is_empty());
+
+        // Empty remap is a no-op.
+        db.purge(&HashMap::new()).unwrap();
+        assert_eq!(db.len().unwrap(), 2);
     }
 }

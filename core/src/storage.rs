@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -215,6 +215,57 @@ impl Storage {
         self.known_hashes.remove(&old_hash);
         self.known_hashes.insert(new_hash);
         Ok(())
+    }
+
+    /// Physically removes games from the database and renumbers the survivors
+    /// so ids stay contiguous (`0..N`).
+    ///
+    /// Because game records are variable-length, the whole `games.dat` /
+    /// `games.idx` pair is rewritten through temp files and renamed over the
+    /// originals (mirroring [`Storage::rewrite_game`]). Surviving games keep
+    /// their records but get new ids; the dedup hash set is reloaded from the
+    /// rewritten index, so the purged games' hashes are freed for re-import.
+    ///
+    /// Returns the old id -> new id map for every surviving game.
+    pub fn purge_games(&mut self, deleted: &HashSet<u32>) -> Result<HashMap<u32, u32>> {
+        let games = self.read_all_games()?;
+
+        let data_tmp = self.data_path.with_extension("dat.tmp");
+        let idx_tmp = self.idx_path.with_extension("idx.tmp");
+
+        let mut remap = HashMap::new();
+        {
+            let mut data_file = File::create(&data_tmp)?;
+            Self::write_header(&mut data_file)?;
+            let mut idx_file = File::create(&idx_tmp)?;
+
+            let mut record = Vec::new();
+            let mut offset: u64 = format::HEADER_SIZE as u64;
+            for g in &games {
+                if deleted.contains(&g.id) {
+                    continue;
+                }
+                let new_id = remap.len() as u32;
+                remap.insert(g.id, new_id);
+
+                Self::serialize_record(&mut record, new_id, &g.initial_fen, &g.moves);
+                data_file.write_all(&record)?;
+
+                let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
+                entry[0..8].copy_from_slice(&offset.to_le_bytes());
+                entry[8..16].copy_from_slice(&g.game_hash.to_le_bytes());
+                idx_file.write_all(&entry)?;
+
+                offset += record.len() as u64;
+            }
+        }
+
+        std::fs::rename(&data_tmp, &self.data_path)?;
+        std::fs::rename(&idx_tmp, &self.idx_path)?;
+
+        self.known_hashes = Self::load_hashes(&self.idx_path)?;
+
+        Ok(remap)
     }
 
     /// Appends the wire bytes of one game record to `buf`. Mirrors the layout
@@ -491,6 +542,72 @@ mod tests {
 
         assert_eq!(storage.game_count().unwrap(), 1);
         assert!(storage.has_game(0x1234));
+
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    fn appender_write(
+        storage: &mut Storage,
+        games: &[(u32, u64)],
+    ) {
+        let mut appender = storage.begin_append().unwrap();
+        for (id, hash) in games {
+            appender
+                .write_game(
+                    *id,
+                    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                    &[],
+                    *hash,
+                )
+                .unwrap();
+        }
+        appender.finish();
+    }
+
+    #[test]
+    fn test_purge_games_compacts_and_renumbers() {
+        let path = temp_path();
+        let mut storage = Storage::open(&path).unwrap();
+        appender_write(&mut storage, &[(0, 0x1111), (1, 0x2222), (2, 0x3333)]);
+
+        let remap = storage.purge_games(&HashSet::from([1])).unwrap();
+        assert_eq!(remap, HashMap::from([(0, 0), (2, 1)]));
+        assert_eq!(storage.game_count().unwrap(), 2);
+        assert!(storage.has_game(0x1111));
+        assert!(!storage.has_game(0x2222));
+        assert!(storage.has_game(0x3333));
+
+        let survivor = storage.read_game(1).unwrap().unwrap();
+        assert_eq!(survivor.id, 1);
+        assert_eq!(survivor.game_hash, 0x3333);
+
+        // A fresh append continues the compacted sequence.
+        appender_write(&mut storage, &[(2, 0x4444)]);
+        assert_eq!(storage.game_count().unwrap(), 3);
+        assert_eq!(storage.read_game(2).unwrap().unwrap().game_hash, 0x4444);
+
+        // Purge nothing leaves the files untouched.
+        let remap = storage.purge_games(&HashSet::new()).unwrap();
+        assert_eq!(remap, HashMap::from([(0, 0), (1, 1), (2, 2)]));
+        assert_eq!(storage.game_count().unwrap(), 3);
+
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn test_purge_all_games_leaves_empty_database() {
+        let path = temp_path();
+        let mut storage = Storage::open(&path).unwrap();
+        appender_write(&mut storage, &[(0, 0x1111), (1, 0x2222)]);
+
+        let remap = storage.purge_games(&HashSet::from([0, 1])).unwrap();
+        assert!(remap.is_empty());
+        assert_eq!(storage.game_count().unwrap(), 0);
+        assert!(!storage.has_game(0x1111));
+
+        // Can still ingest into the emptied database.
+        appender_write(&mut storage, &[(0, 0x5555)]);
+        assert_eq!(storage.game_count().unwrap(), 1);
 
         let _ = std::fs::remove_dir_all(&path);
     }

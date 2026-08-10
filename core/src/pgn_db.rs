@@ -132,6 +132,7 @@ impl PgnDatabase {
                 round: g.tags.round.clone(),
                 result: g.tags.result,
                 moves: g.mainline_ucis.len() as u16,
+                deleted: false,
             })
             .collect()
     }
@@ -291,9 +292,48 @@ impl PgnDatabase {
             .map(|g| g.start)
             .unwrap_or(self.file_bytes.len());
 
-        let mut new_bytes = Vec::with_capacity(self.file_bytes.len() + new_text.len());
+        self.splice_and_reload(start, end, new_text.as_bytes())
+    }
+
+    /// Physically removes a game from the PGN file; later games shift one
+    /// index down. PGN files do not support soft delete, so the game's bytes
+    /// are simply spliced out via [`Self::splice_and_reload`].
+    pub fn delete_game(&mut self, index: u32) -> Result<()> {
+        let game = self
+            .games
+            .get(index as usize)
+            .ok_or_else(|| game_not_found(index))?;
+        let start = game.start;
+        let end = self
+            .games
+            .get(index as usize + 1)
+            .map(|g| g.start)
+            .unwrap_or(self.file_bytes.len());
+        self.splice_and_reload(start, end, &[])
+    }
+
+    /// Replaces the byte span `[start, end)` with `replacement` and reloads.
+    ///
+    /// Refuses to write if the file changed on disk since this database was
+    /// opened (e.g. edited by another process): the splice offsets come from
+    /// our snapshot, so writing over a newer file would silently discard
+    /// another process's changes. The whole-bytes comparison (not just game
+    /// starts) also catches edits that keep the start offsets identical, e.g.
+    /// comment changes. The rewrite is atomic (temp file + rename), after
+    /// which the database is re-parsed from the new file.
+    fn splice_and_reload(&mut self, start: usize, end: usize, replacement: &[u8]) -> Result<()> {
+        let current = std::fs::read(&self.path)?;
+        if current != self.file_bytes {
+            return Err(ChessBrowserError::Other(
+                "Refusing to write: the file changed on disk since it was opened; reopen and retry"
+                    .into(),
+            ));
+        }
+
+        let mut new_bytes =
+            Vec::with_capacity(self.file_bytes.len() + replacement.len());
         new_bytes.extend_from_slice(&self.file_bytes[..start]);
-        new_bytes.extend_from_slice(new_text.as_bytes());
+        new_bytes.extend_from_slice(replacement);
         new_bytes.extend_from_slice(&self.file_bytes[end..]);
 
         atomic_write(&self.path, &new_bytes)?;
@@ -1161,5 +1201,75 @@ mod tests {
         // After a reload the snapshot matches again and saving works.
         let mut db = PgnDatabase::open(&path).unwrap();
         db.save_game(0, &db.get_game_edit(0).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn test_delete_game_removes_game_and_shifts_indices() {
+        let path = write_pgn(THREE_GAMES);
+        let original = std::fs::read(&path).unwrap();
+        let mut db = PgnDatabase::open(&path).unwrap();
+        let game1_start = db.starts[1];
+        let game2_start = db.starts[2];
+
+        db.delete_game(1).unwrap();
+
+        assert_eq!(db.game_count(), 2);
+        assert_eq!(db.get_game(0).unwrap().tags.white.as_deref(), Some("Player A"));
+        assert_eq!(db.get_game(1).unwrap().tags.white.as_deref(), Some("Player E"));
+        assert!(db.get_game(2).is_none());
+
+        // The surviving games' original bytes are preserved verbatim.
+        let after = std::fs::read(&path).unwrap();
+        assert_eq!(&after[..game1_start], &original[..game1_start]);
+        assert_eq!(&after[game1_start..], &original[game2_start..]);
+
+        // Persists across reopen.
+        let reopened = PgnDatabase::open(&path).unwrap();
+        assert_eq!(reopened.game_count(), 2);
+        assert_eq!(reopened.get_game(1).unwrap().moves.len(), 7);
+    }
+
+    #[test]
+    fn test_delete_last_game_and_first_game() {
+        let path = write_pgn(THREE_GAMES);
+        let mut db = PgnDatabase::open(&path).unwrap();
+        db.delete_game(2).unwrap();
+        assert_eq!(db.game_count(), 2);
+        assert!(db.get_game(2).is_none());
+
+        db.delete_game(0).unwrap();
+        assert_eq!(db.game_count(), 1);
+        assert_eq!(db.get_game(0).unwrap().tags.white.as_deref(), Some("Player C"));
+
+        let reopened = PgnDatabase::open(&path).unwrap();
+        assert_eq!(reopened.game_count(), 1);
+        assert_eq!(reopened.get_game(0).unwrap().tags.white.as_deref(), Some("Player C"));
+    }
+
+    #[test]
+    fn test_delete_game_out_of_range() {
+        let path = write_pgn(THREE_GAMES);
+        let mut db = PgnDatabase::open(&path).unwrap();
+        assert!(db.delete_game(99).is_err());
+        assert_eq!(db.game_count(), 3);
+    }
+
+    #[test]
+    fn test_delete_game_refuses_when_file_changed_on_disk() {
+        let path = write_pgn(THREE_GAMES);
+        let mut db = PgnDatabase::open(&path).unwrap();
+
+        let external = r#"[Event "External"]
+[White "X"]
+[Black "Y"]
+[Result "*"]
+
+1. e4 e5 *
+"#;
+        std::fs::write(&path, external).unwrap();
+
+        let err = db.delete_game(0).unwrap_err();
+        assert!(err.to_string().contains("changed on disk"), "{err}");
+        assert_eq!(std::fs::read(&path).unwrap(), external.as_bytes());
     }
 }

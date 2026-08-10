@@ -96,6 +96,7 @@ struct ImportProgressDto {
     total: usize,
     file: String,
     games_added: u32,
+    games_restored: u32,
     games_skipped: u32,
     errors: Vec<(usize, String)>,
     error: Option<String>,
@@ -107,6 +108,7 @@ struct ImportProgressDto {
 struct IngestReportDto {
     file: String,
     games_added: u32,
+    games_restored: u32,
     games_skipped: u32,
     errors: Vec<(usize, String)>,
     error: Option<String>,
@@ -259,6 +261,7 @@ struct GameRecordDto {
     round: String,
     result: String,
     moves: u32,
+    deleted: bool,
 }
 
 fn game_result_str(r: &Option<GameResult>) -> &str {
@@ -313,6 +316,7 @@ fn to_dto(g: ListedGame) -> GameRecordDto {
         round: g.round.unwrap_or_default(),
         result: game_result_str(&g.result).to_string(),
         moves: g.moves as u32,
+        deleted: g.deleted,
     }
 }
 
@@ -718,6 +722,54 @@ async fn pgn_save_game(path: String, req: SaveGameRequest) -> Result<(), Command
 }
 
 #[tauri::command]
+async fn delete_game(
+    path: String,
+    game_id: u32,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), CommandError> {
+    let delete_path = path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let db = Database::open(Path::new(&delete_path).to_path_buf()).map_err(cmd_error)?;
+        db.delete_game(GameId(game_id)).map_err(cmd_error)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+    .map(|()| {
+        state.games_cache.lock().unwrap().remove(&path);
+    });
+    result
+}
+
+#[tauri::command]
+async fn purge_deleted_games(
+    path: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<u32, CommandError> {
+    let purge_path = path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let mut db = Database::open(Path::new(&purge_path).to_path_buf()).map_err(cmd_error)?;
+        db.purge_deleted().map_err(cmd_error)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+    .map(|count| {
+        state.games_cache.lock().unwrap().remove(&path);
+        count
+    });
+    result
+}
+
+#[tauri::command]
+async fn pgn_delete_game(path: String, game_id: u32) -> Result<(), CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut db = PgnDatabase::open(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+        db.delete_game(game_id).map_err(cmd_error)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+}
+
+#[tauri::command]
 fn validate_move(fen: String, uci: String) -> Result<MoveResultDto, String> {
     let mut board = BoardState::new(Some(&fen)).map_err(|e| e.to_string())?;
     let result = board.try_move(&uci).map_err(|e| e.to_string())?;
@@ -802,6 +854,7 @@ fn run_import(
             &IngestReportDto {
                 file: pgn_path.clone(),
                 games_added: 0,
+                games_restored: 0,
                 games_skipped: 0,
                 errors: Vec::new(),
                 error: None,
@@ -811,6 +864,7 @@ fn run_import(
             Ok(report) => IngestReportDto {
                 file: report.file.to_string_lossy().to_string(),
                 games_added: report.games_added,
+                games_restored: report.games_restored,
                 games_skipped: report.games_skipped,
                 errors: report.errors,
                 error: None,
@@ -818,6 +872,7 @@ fn run_import(
             Err(e) => IngestReportDto {
                 file: pgn_path.clone(),
                 games_added: 0,
+                games_restored: 0,
                 games_skipped: 0,
                 errors: Vec::new(),
                 error: Some(format!("Failed to import {}: {}", pgn_path, e)),
@@ -862,6 +917,7 @@ async fn import_pgns_with_progress(
                     total,
                     file: dto.file.clone(),
                     games_added: dto.games_added,
+                    games_restored: dto.games_restored,
                     games_skipped: dto.games_skipped,
                     errors: dto.errors.clone(),
                     error: dto.error.clone(),
@@ -1043,9 +1099,12 @@ pub fn run() {
             list_events,
             load_game,
             save_game,
+            delete_game,
+            purge_deleted_games,
             pgn_list_games,
             pgn_load_game,
             pgn_save_game,
+            pgn_delete_game,
             validate_move,
             set_board_state,
             remove_board_state,

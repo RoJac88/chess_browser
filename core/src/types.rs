@@ -24,6 +24,10 @@ pub struct ListedGame {
     pub round: Option<String>,
     pub result: Option<GameResult>,
     pub moves: u16,
+    /// True when the game has been soft-deleted in the custom database format.
+    /// Soft-deleted games stay listed (callers render them struck through) but
+    /// cannot be opened or edited; the PGN format never sets this.
+    pub deleted: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -53,6 +57,9 @@ pub struct EventEntry {
 pub struct IngestReport {
     pub file: PathBuf,
     pub games_added: u32,
+    /// Soft-deleted games in the database that a duplicate import brought
+    /// back to life (flag flipped to live; no new record was written).
+    pub games_restored: u32,
     pub games_skipped: u32,
     pub errors: Vec<(usize, String)>,
 }

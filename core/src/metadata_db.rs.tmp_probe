@@ -1,0 +1,8 @@
+#[test]
+fn probe_fk() {
+    let (_dir, db) = setup_db();
+    let v: i64 = db.conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();
+    println!("FOREIGN_KEYS={v}");
+    let e = db.soft_delete(42).unwrap_err();
+    println!("soft_delete(42) err: {e}");
+}

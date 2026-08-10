@@ -131,6 +131,7 @@ impl Database {
             return Ok(IngestReport {
                 file: path.to_path_buf(),
                 games_added: 0,
+                games_restored: 0,
                 games_skipped: 0,
                 errors: vec![(0, "File already ingested".to_string())],
             });
@@ -141,7 +142,15 @@ impl Database {
 
         let mut new_games = Vec::new();
         let mut games_skipped = 0;
+        let mut games_restored = 0;
         let mut seen_in_file = HashSet::new();
+
+        // Soft-deleted games in the database. When a duplicate import hits
+        // their identity hash they are brought back to life instead of being
+        // skipped: the game clearly exists, so the user wants it back.
+        let deleted = self.metadata_db.deleted_ids()?;
+        let mut id_by_hash: Option<HashMap<u64, Vec<u32>>> = None;
+        let mut to_restore = Vec::new();
 
         for game in &games {
             let game_hash = pgn::game_identity(
@@ -151,10 +160,36 @@ impl Database {
                 game.tags.date.and_then(|d| d.year),
                 &game.moves,
             );
-            if self.storage.has_game(game_hash) || !seen_in_file.insert(game_hash) {
+            if !seen_in_file.insert(game_hash) {
                 games_skipped += 1;
-            } else {
+                continue;
+            }
+            if !self.storage.has_game(game_hash) {
                 new_games.push((game, game_hash));
+                continue;
+            }
+
+            let map = id_by_hash.get_or_insert_with(|| {
+                let mut m: HashMap<u64, Vec<u32>> = HashMap::new();
+                for g in self.storage.read_all_games().unwrap_or_default() {
+                    m.entry(g.game_hash).or_default().push(g.id);
+                }
+                m
+            });
+
+            let mut restored = false;
+            if let Some(ids) = map.get(&game_hash) {
+                for &id in ids {
+                    if deleted.contains(&id) {
+                        to_restore.push(id);
+                        restored = true;
+                    }
+                }
+            }
+            if restored {
+                games_restored += 1;
+            } else {
+                games_skipped += 1;
             }
         }
 
@@ -164,6 +199,10 @@ impl Database {
         let mut mask_postings: Vec<u64> = Vec::new();
 
         let tx = self.metadata_db.begin_transaction()?;
+
+        for id in &to_restore {
+            self.metadata_db.restore(*id)?;
+        }
 
         let mut appender = self.storage.begin_append()?;
 
@@ -210,6 +249,7 @@ impl Database {
         Ok(IngestReport {
             file: path.to_path_buf(),
             games_added,
+            games_restored,
             games_skipped,
             errors,
         })
@@ -269,6 +309,9 @@ impl Database {
     }
 
     pub fn get_game(&self, id: GameId) -> Result<Option<GameInfo>> {
+        if self.metadata_db.is_deleted(id.0)? {
+            return Ok(None);
+        }
         if let Some(stored_game) = self.storage.read_game(id.0)? {
             let tags = self.metadata_db.get_by_id(id.0)?.unwrap_or_default();
             Ok(Some(GameInfo {
@@ -305,6 +348,9 @@ impl Database {
         id: GameId,
         annotations: &AnnotatedGame,
     ) -> Result<()> {
+        if self.metadata_db.is_deleted(id.0)? {
+            return Err(game_deleted_error(id));
+        }
         let annotations = annotations.normalized();
         let stored = self
             .storage
@@ -379,6 +425,9 @@ impl Database {
         tags: &GameTags,
         annotations: &AnnotatedGame,
     ) -> Result<()> {
+        if self.metadata_db.is_deleted(id.0)? {
+            return Err(game_deleted_error(id));
+        }
         let annotations = annotations.normalized();
         let stored = self
             .storage
@@ -579,6 +628,38 @@ impl Database {
         self.storage.game_count()
     }
 
+    /// Soft-deletes a game from the custom database format.
+    ///
+    /// The game keeps its record and still appears in listings (flagged via
+    /// [`ListedGame::deleted`]) but can no longer be opened or edited. An
+    /// error is returned if the game does not exist; deleting an already
+    /// deleted game is a no-op. Use [`Database::purge_deleted`] to physically
+    /// remove deleted games.
+    pub fn delete_game(&self, id: GameId) -> Result<()> {
+        self.metadata_db.soft_delete(id.0)
+    }
+
+    /// Physically removes all soft-deleted games: the `games.dat` /
+    /// `games.idx` pair is compacted with survivors renumbered contiguously,
+    /// the metadata database drops their rows and renumbers, and the position
+    /// and mask indexes are rebuilt from scratch. Freed identity hashes can be
+    /// re-imported afterwards.
+    ///
+    /// Returns the number of games removed (0 when nothing is deleted).
+    pub fn purge_deleted(&mut self) -> Result<u32> {
+        let deleted = self.metadata_db.deleted_ids()?;
+        if deleted.is_empty() {
+            return Ok(0);
+        }
+
+        let remap = self.storage.purge_games(&deleted)?;
+        self.metadata_db.purge(&remap)?;
+        self.rebuild_indexes()?;
+        let _ = std::fs::remove_file(self.dirty_marker_path());
+
+        Ok(deleted.len() as u32)
+    }
+
     pub fn imported_files(&self) -> &HashMap<u64, Option<PathBuf>> {
         &self.ingested_files
     }
@@ -744,6 +825,10 @@ impl Database {
     }
 }
 
+fn game_deleted_error(id: GameId) -> crate::ChessBrowserError {
+    crate::ChessBrowserError::Other(format!("Game {} has been deleted", id.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -761,13 +846,17 @@ mod tests {
     }
 
     fn write_pgn(path: &Path) {
-        let content = r#"[Event "Test"]
+        write_pgn_event(path, "Test");
+    }
+
+    fn write_pgn_event(path: &Path, event: &str) {
+        let content = format!(r#"[Event "{event}"]
 [White "A"]
 [Black "B"]
 [Result "1-0"]
 
 1. e4 e5 1-0
-"#;
+"#);
         std::fs::write(path, content).unwrap();
     }
 
@@ -2161,6 +2250,162 @@ mod tests {
         let rd5 = &reloaded.tree.children[0].children[1];
         assert_eq!(rd5.san, "d5");
         assert!(rd5.children.is_empty());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    fn two_game_pgn(path: &Path) {
+        std::fs::write(
+            path,
+            r#"[Event "A"]
+[White "Alice"]
+[Black "Bob"]
+[Result "1-0"]
+
+1. e4 e5 1-0
+
+[Event "B"]
+[White "Carol"]
+[Black "Dave"]
+[Result "1-0"]
+
+1. d4 d5 1-0
+"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn test_soft_delete_blocks_open_and_edit() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("games.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        db.delete_game(GameId(0)).unwrap();
+
+        let listed = db.list_games().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].deleted);
+
+        // Cannot open a deleted game.
+        assert!(db.get_game(GameId(0)).unwrap().is_none());
+        assert!(crate::load_game_view(&db, GameId(0)).is_err());
+
+        // Cannot edit a deleted game.
+        assert!(db.save_game(GameId(0), &GameTags::default(), &plain_ann()).is_err());
+        assert!(db.save_game_annotations(GameId(0), &plain_ann()).is_err());
+
+        // Deleting twice is a no-op; a missing game errors.
+        db.delete_game(GameId(0)).unwrap();
+        assert!(db.delete_game(GameId(99)).is_err());
+
+        // The flag survives a reopen.
+        db.close().unwrap();
+        let db = Database::open(db_path.clone()).unwrap();
+        assert!(db.list_games().unwrap()[0].deleted);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_ingest_undeletes_soft_deleted_duplicate() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let p1 = db_path.join("g1.pgn");
+        write_pgn(&p1);
+        assert_eq!(db.ingest_pgn(&p1).unwrap().games_added, 1);
+        db.delete_game(GameId(0)).unwrap();
+
+        // A different file carrying the same game brings it back to life.
+        // The [Event] tag differs so the file hash differs, but the game
+        // identity (fen/white/black/year/moves) is identical.
+        let p2 = db_path.join("g2.pgn");
+        write_pgn_event(&p2, "Same Game, Other File");
+        let report = db.ingest_pgn(&p2).unwrap();
+        assert_eq!(report.games_added, 0);
+        assert_eq!(report.games_restored, 1);
+        assert_eq!(report.games_skipped, 0);
+        assert_eq!(db.game_count().unwrap(), 1);
+        assert!(!db.list_games().unwrap()[0].deleted);
+        assert!(db.get_game(GameId(0)).unwrap().is_some());
+
+        // A live duplicate is still just skipped.
+        let p3 = db_path.join("g3.pgn");
+        write_pgn_event(&p3, "Third Copy");
+        let report = db.ingest_pgn(&p3).unwrap();
+        assert_eq!(report.games_restored, 0);
+        assert_eq!(report.games_skipped, 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_purge_deleted_compacts_and_frees_hashes() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("two.pgn");
+        two_game_pgn(&pgn_path);
+        let report = db.ingest_pgn(&pgn_path).unwrap();
+        assert_eq!(report.games_added, 2);
+
+        db.delete_game(GameId(0)).unwrap();
+        assert_eq!(db.purge_deleted().unwrap(), 1);
+
+        // The survivor was renumbered to 0 and the deleted game is gone.
+        assert_eq!(db.game_count().unwrap(), 1);
+        let listed = db.list_games().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(!listed[0].deleted);
+        assert_eq!(listed[0].white.as_deref(), Some("Carol"));
+        assert!(db.get_game(GameId(0)).unwrap().is_some());
+        assert!(db.get_game(GameId(1)).unwrap().is_none());
+
+        // Position index was rebuilt: the purged game no longer matches.
+        let initial = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        let matches = db.search_by_position(initial).unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].game_id, GameId(0));
+
+        // The purged game's identity hash is freed: re-import adds it fresh.
+        let again = db_path.join("again.pgn");
+        std::fs::write(
+            &again,
+            r#"[Event "A"]
+[White "Alice"]
+[Black "Bob"]
+[Result "1-0"]
+
+1. e4 e5 1-0
+"#,
+        )
+        .unwrap();
+        let report = db.ingest_pgn(&again).unwrap();
+        assert_eq!(report.games_added, 1);
+        assert_eq!(db.game_count().unwrap(), 2);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_purge_with_nothing_deleted_is_noop() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        assert_eq!(db.purge_deleted().unwrap(), 0);
+        assert_eq!(db.game_count().unwrap(), 1);
+        assert_eq!(db.list_games().unwrap().len(), 1);
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
