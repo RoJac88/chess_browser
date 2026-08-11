@@ -27,6 +27,13 @@ interface GameViewerProps {
   mode?: 'view' | 'new';
 }
 
+interface HistoryEntry {
+  data: GameViewData;
+  path: number[];
+}
+
+const MAX_HISTORY = 100;
+
 function buildGameWindowTitle(tags: GameTagsView, gameId: number): string {
   const white = tags.white.trim();
   const black = tags.black.trim();
@@ -71,8 +78,41 @@ export function GameViewer(props: GameViewerProps) {
   const [movesWidth, setMovesWidth] = createSignal(320);
   const [isResizing, setIsResizing] = createSignal(false);
   const [boardResizeKey, setBoardResizeKey] = createSignal(0);
+  const [undoStack, setUndoStack] = createSignal<HistoryEntry[]>([]);
+  const [redoStack, setRedoStack] = createSignal<HistoryEntry[]>([]);
+  const canUndo = createMemo(() => undoStack().length > 0);
+  const canRedo = createMemo(() => redoStack().length > 0);
 
   let windowLabel: string | null = null;
+
+  function pushHistory() {
+    const data = gameData();
+    if (!data) return;
+    setUndoStack(prev => [...prev.slice(-(MAX_HISTORY - 1)), { data: structuredClone(data), path: currentPath() }]);
+    setRedoStack([]);
+  }
+
+  function undo() {
+    const stack = undoStack();
+    const entry = stack[stack.length - 1];
+    const current = gameData();
+    if (!entry || !current) return;
+    setUndoStack(prev => prev.slice(0, -1));
+    setRedoStack(prev => [...prev, { data: structuredClone(current), path: currentPath() }]);
+    setGameData(structuredClone(entry.data));
+    setCurrentPath(entry.path);
+  }
+
+  function redo() {
+    const stack = redoStack();
+    const entry = stack[stack.length - 1];
+    const current = gameData();
+    if (!entry || !current) return;
+    setRedoStack(prev => prev.slice(0, -1));
+    setUndoStack(prev => [...prev.slice(-(MAX_HISTORY - 1)), { data: structuredClone(current), path: currentPath() }]);
+    setGameData(structuredClone(entry.data));
+    setCurrentPath(entry.path);
+  }
 
 function getNodeAt(tree: GameTreeNode, path: number[]): GameTreeNode {
   let node = tree;
@@ -279,6 +319,7 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
 
   function insertMoveAsMainline(uci: string, result: MoveResultDto) {
     const path = currentPath();
+    pushHistory();
     setShowInsertDialog(false);
     setPendingInsertUci(null);
     setPendingInsertResult(null);
@@ -314,6 +355,7 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
     const prevNode = data ? getNodeAt(data.tree, path) : null;
     const varIndex = prevNode ? prevNode.children.length : 0;
 
+    pushHistory();
     setShowInsertDialog(false);
     setPendingInsertUci(null);
     setPendingInsertResult(null);
@@ -375,6 +417,7 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
     if (!branch) return;
 
     const parentPath = branch.parentPath;
+    pushHistory();
     setGameData(prev => {
       if (!prev) return prev;
       const newTree = structuredClone(prev.tree);
@@ -394,6 +437,7 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
     if (!branch) return;
 
     const parentPath = branch.parentPath;
+    pushHistory();
     setGameData(prev => {
       if (!prev) return prev;
       const newTree = structuredClone(prev.tree);
@@ -414,6 +458,7 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
     const path = menu.entry.path;
     const parentPath = path.slice(0, -1);
     const index = path[path.length - 1];
+    pushHistory();
     setGameData(prev => {
       if (!prev) return prev;
       const newTree = structuredClone(prev.tree);
@@ -441,6 +486,7 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
     if (!menu || menu.entry.comment == null) return;
 
     const path = menu.entry.path;
+    pushHistory();
     setGameData(prev => {
       if (!prev) return prev;
       const newTree = structuredClone(prev.tree);
@@ -457,6 +503,7 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
 
     const trimmed = text.trim();
     const comment = trimmed === '' ? null : trimmed;
+    pushHistory();
     setGameData(prev => {
       if (!prev) return prev;
       const newTree = structuredClone(prev.tree);
@@ -486,6 +533,7 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
     const target = annotationTarget();
     if (!target) return;
 
+    pushHistory();
     setGameData(prev => {
       if (!prev) return prev;
       const newTree = structuredClone(prev.tree);
@@ -521,6 +569,7 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
 
   function handleSaved(tags: GameTagsView) {
     const id = createdId() ?? gameId();
+    pushHistory();
     setGameData(prev => (prev ? { ...prev, tags } : prev));
     void refreshWindowTitle(tags, id);
     showSuccess('Game saved', `Game #${id} saved successfully.`);
@@ -544,6 +593,24 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
 
   function handleKeyDown(e: KeyboardEvent) {
     if (showVariationSelector() || showInsertDialog() || showSaveDialog() || commentTarget() || annotationTarget()) return;
+
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const key = e.key.toLowerCase();
+      if (key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          redo();
+        } else {
+          undo();
+        }
+        return;
+      }
+      if (key === 'y') {
+        e.preventDefault();
+        redo();
+        return;
+      }
+    }
 
     switch (e.key) {
       case 'ArrowRight':
@@ -593,7 +660,13 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
 
   return (
     <div class="game-viewer" classList={{ 'game-viewer--resizing': isResizing() }}>
-      <GameToolbar onSave={() => setShowSaveDialog(true)} />
+      <GameToolbar
+        onSave={() => setShowSaveDialog(true)}
+        onUndo={undo}
+        onRedo={redo}
+        canUndo={canUndo()}
+        canRedo={canRedo()}
+      />
       <Show when={loading()}>
         <div class="game-viewer__loading">Loading game...</div>
       </Show>
