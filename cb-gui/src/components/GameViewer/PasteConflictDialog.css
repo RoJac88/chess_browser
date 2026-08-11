@@ -1,0 +1,111 @@
+.paste-conflict__overlay {
+  position: fixed;
+  inset: 0;
+  background: var(--color-overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 900;
+}
+
+.paste-conflict {
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 16px 20px;
+  min-width: 340px;
+  max-width: 460px;
+  box-shadow: var(--shadow-md);
+}
+
+.paste-conflict__title {
+  font-size: 0.95rem;
+  margin-bottom: 12px;
+}
+
+.paste-conflict__moves {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  font-family: monospace;
+  font-size: 0.85rem;
+}
+
+.paste-conflict__move-label {
+  color: var(--color-text-secondary);
+}
+
+.paste-conflict__options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.paste-conflict__button {
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  font-size: 0.85rem;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: background 0.1s;
+}
+
+.paste-conflict__button:hover {
+  background: var(--color-bg-hover);
+}
+
+.paste-conflict__button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.paste-conflict__button:disabled:hover {
+  background: var(--color-bg-primary);
+}
+
+.paste-conflict__button-hint {
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+}
+
+.paste-conflict__button--primary {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.paste-conflict__button--primary:hover {
+  background: var(--color-accent);
+  color: var(--color-bg-primary);
+}
+
+.paste-conflict__button--primary:hover .paste-conflict__button-hint {
+  color: var(--color-bg-primary);
+}
+
+.paste-conflict__cancel {
+  padding: 6px 12px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font-size: 0.8rem;
+  text-align: center;
+  width: 100%;
+}
+
+.paste-conflict__cancel:hover {
+  color: var(--color-text-primary);
+}

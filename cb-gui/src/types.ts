@@ -157,6 +157,31 @@ export interface AnnotatedMoveDto {
   variations: AnnotatedMoveDto[][];
 }
 
+export type PasteMode = 'auto' | 'mainline' | 'variation';
+
+export interface PasteConflict {
+  kind: 'conflict';
+  ply: number;
+  buffer_san: string;
+  pasted_san: string;
+  can_insert_variation: boolean;
+}
+
+export interface PasteApplied {
+  kind: 'applied';
+  data: GameViewData;
+}
+
+export type PasteOutcome = PasteApplied | PasteConflict;
+
+export interface CopyGameRequest {
+  gameId: number;
+  initialFen: string;
+  initialComment: string | null;
+  annotations: AnnotatedMoveDto[];
+  tags: GameTagsView;
+}
+
 export interface MoveEntry {
   path: number[];
   ply: number;

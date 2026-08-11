@@ -668,6 +668,139 @@ fn new_game_view() -> Result<chess_browser_core::GameViewData, CommandError> {
     .map_err(cmd_error)
 }
 
+// ---------------------------------------------------------------------------
+// Copy / paste a game as PGN
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CopyGameRequest {
+    game_id: u32,
+    initial_fen: String,
+    initial_comment: Option<String>,
+    annotations: Vec<chess_browser_core::AnnotatedMove>,
+    tags: SaveGameTagsDto,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PasteGameRequest {
+    game_id: u32,
+    initial_fen: String,
+    initial_comment: Option<String>,
+    annotations: Vec<chess_browser_core::AnnotatedMove>,
+    tags: SaveGameTagsDto,
+    pgn: String,
+    mode: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum PasteOutcomeDto {
+    Applied { data: chess_browser_core::GameViewData },
+    Conflict {
+        ply: usize,
+        buffer_san: String,
+        pasted_san: String,
+        can_insert_variation: bool,
+    },
+}
+
+fn paste_error(e: chess_browser_core::ChessBrowserError) -> CommandError {
+    let msg = e.to_string();
+    if msg.starts_with("Could not parse pasted PGN")
+        || msg.starts_with("No moves found")
+    {
+        CommandError::new("invalid_pgn", msg)
+    } else {
+        cmd_error(chess_browser_core::ChessBrowserError::Other(msg))
+    }
+}
+
+/// Serializes the current viewer buffer (including unsaved edits) to canonical
+/// PGN text with all header tags. For a saved PGN-backed game the file's
+/// custom tags are included; chess-browser-database and unsaved new games
+/// carry none.
+#[tauri::command]
+async fn copy_game_pgn(
+    path: String,
+    format: String,
+    new_game: bool,
+    req: CopyGameRequest,
+) -> Result<String, CommandError> {
+    let copy_path = path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw_tags: Vec<(String, String)> = if format == "pgn" && !new_game {
+            PgnDatabase::open(Path::new(&copy_path).to_path_buf())
+                .map_err(cmd_error)?
+                .get_game_edit(req.game_id)
+                .map(|edit| edit.raw_tags)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let tags = req.tags.into_tags();
+        let initial_comment = req.initial_comment.clone();
+        let annotations = chess_browser_core::AnnotatedGame {
+            initial_comment: initial_comment.clone(),
+            moves: req.annotations,
+        };
+        chess_browser_core::serialize_buffer_to_pgn(
+            &raw_tags,
+            &tags,
+            &req.initial_fen,
+            initial_comment.as_deref(),
+            &annotations,
+        )
+        .map_err(cmd_error)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+}
+
+/// Parses `pgn` and merges it into the current viewer buffer. Returns
+/// [`PasteOutcomeDto::Applied`] with the new view when the paste is applied
+/// directly, or [`PasteOutcomeDto::Conflict`] when the caller must choose how
+/// to proceed.
+#[tauri::command]
+async fn apply_paste_game(req: PasteGameRequest) -> Result<PasteOutcomeDto, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let buffer = chess_browser_core::AnnotatedGame {
+            initial_comment: req.initial_comment,
+            moves: req.annotations,
+        };
+        let tags = req.tags.into_tags();
+        let pasted = chess_browser_core::parse_pgn_text(&req.pgn).map_err(paste_error)?;
+        let outcome = chess_browser_core::apply_paste(chess_browser_core::PasteRequest {
+            game_id: req.game_id,
+            buffer_annotations: &buffer,
+            buffer_tags: &tags,
+            buffer_initial_fen: &req.initial_fen,
+            pasted,
+            mode: chess_browser_core::PasteMode::from_opt(req.mode.as_deref()),
+        })
+        .map_err(cmd_error)?;
+        Ok(match outcome {
+            chess_browser_core::PasteOutcome::Applied { data } => {
+                PasteOutcomeDto::Applied { data }
+            }
+            chess_browser_core::PasteOutcome::Conflict {
+                ply,
+                buffer_san,
+                pasted_san,
+                can_insert_variation,
+            } => PasteOutcomeDto::Conflict {
+                ply,
+                buffer_san,
+                pasted_san,
+                can_insert_variation,
+            },
+        })
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CreateGameRequest {
@@ -1220,6 +1353,7 @@ fn resolve_favorites(paths: Vec<String>) -> Vec<FsEntry> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
                 let label = window.label();
@@ -1246,6 +1380,8 @@ pub fn run() {
             load_game,
             save_game,
             new_game_view,
+            copy_game_pgn,
+            apply_paste_game,
             create_game,
             delete_game,
             delete_games,
@@ -1292,5 +1428,21 @@ mod tests {
         let with_flag: FilterDto =
             serde_json::from_str(r#"{"player":"Alice","ignoreColors":true}"#).unwrap();
         assert_eq!(with_flag.ignore_colors, true);
+    }
+
+    #[test]
+    fn paste_outcome_dto_serde_shape() {
+        let conflict = PasteOutcomeDto::Conflict {
+            ply: 1,
+            buffer_san: "e5".into(),
+            pasted_san: "c5".into(),
+            can_insert_variation: true,
+        };
+        let json = serde_json::to_value(conflict).unwrap();
+        assert_eq!(json["kind"], "conflict");
+        assert_eq!(json["ply"], 1);
+        assert_eq!(json["buffer_san"], "e5");
+        assert_eq!(json["pasted_san"], "c5");
+        assert_eq!(json["can_insert_variation"], true);
     }
 }

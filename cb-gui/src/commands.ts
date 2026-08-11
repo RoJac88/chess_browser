@@ -1,6 +1,7 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { showError } from './notify';
-import type { FsEntry, GameRecord, GameFilter, GameViewData, GameTagsView, AnnotatedMoveDto, MoveResultDto, FileProperties, EntityEntry, PgnListResult } from './types';
+import type { FsEntry, GameRecord, GameFilter, GameViewData, GameTagsView, AnnotatedMoveDto, MoveResultDto, FileProperties, EntityEntry, PgnListResult, PasteMode, PasteOutcome, CopyGameRequest } from './types';
 
 export interface CommandError {
   code: string;
@@ -91,6 +92,37 @@ export function saveGame(
 
 export function newGameView(): Promise<GameViewData> {
   return request<GameViewData>('new_game_view', {}, { silent: true });
+}
+
+export function copyGamePgn(
+  dbPath: string,
+  format: 'chess_browser' | 'pgn',
+  newGame: boolean,
+  req: CopyGameRequest,
+): Promise<string> {
+  return request<string>('copy_game_pgn', { path: dbPath, format, newGame, req });
+}
+
+export function applyPasteGame(
+  req: {
+    gameId: number;
+    initialFen: string;
+    initialComment: string | null;
+    annotations: AnnotatedMoveDto[];
+    tags: GameTagsView;
+    pgn: string;
+    mode?: PasteMode;
+  },
+): Promise<PasteOutcome> {
+  return request<PasteOutcome>('apply_paste_game', { req });
+}
+
+export function readClipboardText(): Promise<string> {
+  return readText();
+}
+
+export function writeClipboardText(text: string): Promise<void> {
+  return writeText(text);
 }
 
 export function createGame(

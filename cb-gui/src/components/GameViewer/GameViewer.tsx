@@ -6,13 +6,14 @@ import {
   Show,
   createMemo,
 } from 'solid-js';
-import type { DbKind, GameViewData, GameTreeNode, MoveResultDto, GameTagsView, AnnotatedMoveDto, MoveEntry } from '../../types';
-import { loadGame, pgnLoadGame, validateMove, setBoardState, removeBoardState, extractError, saveGame, pgnSaveGame, newGameView, createGame, pgnCreateGame } from '../../commands';
-import { showSuccess } from '../../notify';
+import type { DbKind, GameViewData, GameTreeNode, MoveResultDto, GameTagsView, AnnotatedMoveDto, MoveEntry, PasteMode, PasteConflict } from '../../types';
+import { loadGame, pgnLoadGame, validateMove, setBoardState, removeBoardState, extractError, saveGame, pgnSaveGame, newGameView, createGame, pgnCreateGame, copyGamePgn, applyPasteGame, readClipboardText, writeClipboardText } from '../../commands';
+import { showSuccess, showInfo, showError } from '../../notify';
 import { Chessboard } from './Chessboard';
 import { MoveList } from './MoveList';
 import { VariationSelector } from './VariationSelector';
 import { InsertMoveDialog } from './InsertMoveDialog';
+import { PasteConflictDialog } from './PasteConflictDialog';
 import { GameToolbar } from './GameToolbar';
 import { SaveGameDialog } from './SaveGameDialog';
 import { CommentDialog } from './CommentDialog';
@@ -74,6 +75,7 @@ export function GameViewer(props: GameViewerProps) {
   const [annotationTarget, setAnnotationTarget] = createSignal<{ path: number[]; nags: number[] } | null>(null);
   const [showSaveDialog, setShowSaveDialog] = createSignal(false);
   const [createdId, setCreatedId] = createSignal<number | null>(null);
+  const [pendingPaste, setPendingPaste] = createSignal<{ pgn: string; conflict: PasteConflict } | null>(null);
   const gameId = () => props.gameId ?? 0;
   const [movesWidth, setMovesWidth] = createSignal(320);
   const [isResizing, setIsResizing] = createSignal(false);
@@ -575,6 +577,98 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
     showSuccess('Game saved', `Game #${id} saved successfully.`);
   }
 
+  async function handleCopyGame() {
+    const data = gameData();
+    if (!data) return;
+    const annotations = annotationsFromTree(data.tree);
+    const isPgn = props.format === 'pgn';
+    const newGame = props.mode === 'new' && createdId() === null;
+    let pgn: string;
+    try {
+      pgn = await copyGamePgn(props.dbPath, isPgn ? 'pgn' : 'chess_browser', newGame, {
+        gameId: gameId(),
+        initialFen: data.initial_fen,
+        initialComment: data.initial_comment,
+        annotations,
+        tags: data.tags,
+      });
+    } catch {
+      return;
+    }
+    try {
+      await writeClipboardText(pgn);
+      showSuccess('Copy game', 'Game copied to the clipboard as PGN.');
+    } catch {
+      showError('Copy game', 'Could not write to the clipboard.');
+    }
+  }
+
+  async function handlePasteGame() {
+    const data = gameData();
+    if (!data) return;
+    let pgn: string;
+    try {
+      pgn = await readClipboardText();
+    } catch {
+      return;
+    }
+    const trimmed = pgn.trim();
+    if (!trimmed) {
+      showInfo('Paste game', 'The clipboard is empty.');
+      return;
+    }
+    await applyPaste(trimmed, 'auto');
+  }
+
+  async function applyPaste(pgn: string, mode: PasteMode): Promise<void> {
+    const data = gameData();
+    if (!data) return;
+    const annotations = annotationsFromTree(data.tree);
+    let outcome;
+    try {
+      outcome = await applyPasteGame({
+        gameId: gameId(),
+        initialFen: data.initial_fen,
+        initialComment: data.initial_comment,
+        annotations,
+        tags: data.tags,
+        pgn,
+        mode,
+      });
+    } catch {
+      return;
+    }
+
+    if (outcome.kind === 'applied') {
+      pushHistory();
+      setGameData(structuredClone(outcome.data));
+      setCurrentPath([]);
+      void refreshWindowTitle(outcome.data.tags, outcome.data.game_id);
+      showSuccess('Paste game', 'Pasted game applied.');
+      return;
+    }
+
+    setPendingPaste({ pgn, conflict: outcome });
+  }
+
+  async function confirmPasteAsMainline() {
+    const pending = pendingPaste();
+    if (!pending) return;
+    setPendingPaste(null);
+    await applyPaste(pending.pgn, 'mainline');
+  }
+
+  async function confirmPasteAsVariation() {
+    const pending = pendingPaste();
+    if (!pending) return;
+    setPendingPaste(null);
+    await applyPaste(pending.pgn, 'variation');
+  }
+
+  function cancelPasteDialog() {
+    setPendingPaste(null);
+  }
+
   function startResize(e: MouseEvent) {
     e.preventDefault();
     setIsResizing(true);
@@ -592,10 +686,20 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
   }
 
   function handleKeyDown(e: KeyboardEvent) {
-    if (showVariationSelector() || showInsertDialog() || showSaveDialog() || commentTarget() || annotationTarget()) return;
+    if (showVariationSelector() || showInsertDialog() || showSaveDialog() || commentTarget() || annotationTarget() || pendingPaste()) return;
 
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       const key = e.key.toLowerCase();
+      if (key === 'c') {
+        e.preventDefault();
+        void handleCopyGame();
+        return;
+      }
+      if (key === 'v') {
+        e.preventDefault();
+        void handlePasteGame();
+        return;
+      }
       if (key === 'z') {
         e.preventDefault();
         if (e.shiftKey) {
@@ -666,6 +770,8 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
         onRedo={redo}
         canUndo={canUndo()}
         canRedo={canRedo()}
+        onCopyGame={handleCopyGame}
+        onPasteGame={handlePasteGame}
       />
       <Show when={loading()}>
         <div class="game-viewer__loading">Loading game...</div>
@@ -726,6 +832,17 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
             onInsertAsMainline={confirmInsertAsMainline}
             onInsertAsVariation={confirmInsertAsVariation}
             onCancel={cancelInsertDialog}
+          />
+        </Show>
+        <Show when={pendingPaste()}>
+          <PasteConflictDialog
+            ply={pendingPaste()!.conflict.ply}
+            bufferSan={pendingPaste()!.conflict.buffer_san}
+            pastedSan={pendingPaste()!.conflict.pasted_san}
+            canInsertVariation={pendingPaste()!.conflict.can_insert_variation}
+            onInsertAsMainline={confirmPasteAsMainline}
+            onInsertAsVariation={confirmPasteAsVariation}
+            onCancel={cancelPasteDialog}
           />
         </Show>
         <Show when={showSaveDialog()}>

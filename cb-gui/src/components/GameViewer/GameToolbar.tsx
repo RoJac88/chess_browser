@@ -12,6 +12,8 @@ interface GameToolbarProps {
   onRedo: () => void;
   canUndo: boolean;
   canRedo: boolean;
+  onCopyGame: () => void;
+  onPasteGame: () => void;
 }
 
 export function GameToolbar(props: GameToolbarProps) {
@@ -38,10 +40,10 @@ export function GameToolbar(props: GameToolbarProps) {
       >
         <FaSolidArrowRotateRight size={20} />
       </button>
-      <button class="game-toolbar__button game-toolbar__button--disabled" title="Copy annotations" disabled>
+      <button class="game-toolbar__button" title="Copy game (Ctrl+C)" onClick={props.onCopyGame}>
         <FaRegularCopy size={20} />
       </button>
-      <button class="game-toolbar__button game-toolbar__button--disabled" title="Paste annotations" disabled>
+      <button class="game-toolbar__button" title="Paste game (Ctrl+V)" onClick={props.onPasteGame}>
         <FaSolidPaste size={20} />
       </button>
       <button class="game-toolbar__button game-toolbar__button--disabled" title="Clear annotations" disabled>

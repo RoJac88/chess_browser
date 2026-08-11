@@ -2,6 +2,7 @@ pub mod annotation;
 pub mod database;
 pub mod error;
 pub mod game_view;
+pub mod paste;
 pub mod pgn_db;
 pub mod types;
 
@@ -24,6 +25,7 @@ pub use game_view::{
     GameViewData, GameTagsDto, GameTreeNode, annotated_game_from_tree, build_game_view,
     load_game_view, validate_annotated_move, validate_annotated_sequence,
 };
+pub use paste::{PasteMode, PasteOutcome, PasteRequest, ParsedPgnGame, apply_paste, parse_pgn_text, serialize_buffer_to_pgn};
 pub use pgn::count_games;
 pub use pgn_db::{GameEdit, PgnDatabase, PgnGame};
 pub use types::{
