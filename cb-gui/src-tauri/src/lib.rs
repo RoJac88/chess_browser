@@ -2047,6 +2047,62 @@ async fn clipboard_copy_game(
 }
 
 #[tauri::command]
+async fn append_games_to_scratchpad(
+    path: String,
+    format: String,
+    ids: Vec<u32>,
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<usize, CommandError> {
+    let append_path = path.clone();
+    let parts = tauri::async_runtime::spawn_blocking(move || {
+        let mut parts: Vec<String> = Vec::new();
+        if format == "pgn" {
+            let db = PgnDatabase::open(Path::new(&append_path)).map_err(cmd_error)?;
+            for &id in &ids {
+                if let Some(text) = db.raw_game_text(id) {
+                    parts.push(text.trim_end().to_string());
+                }
+            }
+        } else {
+            let db = Database::open(Path::new(&append_path).to_path_buf()).map_err(cmd_error)?;
+            for &id in &ids {
+                if let Some(text) = db.game_pgn_text(GameId(id)).map_err(cmd_error)? {
+                    parts.push(text.trim_end().to_string());
+                }
+            }
+        }
+        Ok::<Vec<String>, CommandError>(parts)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+
+    if parts.is_empty() {
+        return Ok(0);
+    }
+
+    let text = parts.join("\n\n");
+    append_to_scratch(&state, &app, &text)?;
+    emit_clipboard_changed(&app, PANE_SCRATCH);
+    let _ = app.emit("games-changed", GamesChangedDto { path: scratch_path_str(&app)? });
+    Ok(parts.len())
+}
+
+#[tauri::command]
+async fn clear_scratchpad(
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<(), CommandError> {
+    let path = ensure_scratch_path(&app)?;
+    fs::write(&path, "")
+        .map_err(|e| CommandError::new("io_error", format!("Failed to clear app scratch: {e}")))?;
+    *state.pgn_clipboard.lock().unwrap() = Some(PgnClipboardSlot { path });
+    emit_clipboard_changed(&app, PANE_SCRATCH);
+    let _ = app.emit("games-changed", GamesChangedDto { path: scratch_path_str(&app)? });
+    Ok(())
+}
+
+#[tauri::command]
 fn validate_move(fen: String, uci: String) -> Result<MoveResultDto, String> {
     let mut board = BoardState::new(Some(&fen)).map_err(|e| e.to_string())?;
     let result = board.try_move(&uci).map_err(|e| e.to_string())?;
@@ -2405,6 +2461,8 @@ pub fn run() {
             clipboard_delete_games,
             clipboard_move,
             clipboard_copy_game,
+            append_games_to_scratchpad,
+            clear_scratchpad,
             validate_move,
             set_board_state,
             remove_board_state,

@@ -1,6 +1,6 @@
 import { Show } from 'solid-js';
 import { Button } from '@kobalte/core/button';
-import { FilterIcon, ClearFilterIcon, NewGameIcon, OpenGameIcon, CopyIcon, PasteIcon, DeleteIcon } from '../icons';
+import { FilterIcon, ClearFilterIcon, NewGameIcon, OpenGameIcon, CopyIcon, PasteIcon, DeleteIcon, ClipboardPlusIcon } from '../icons';
 import './GamesToolbar.css';
 
 interface GamesToolbarProps {
@@ -16,6 +16,7 @@ interface GamesToolbarProps {
   onOpenGame: () => void;
   onCopy: () => void;
   onPaste: () => void;
+  onAppendToScratch: () => void;
   showFilter?: boolean;
   showCreateGame?: boolean;
   showDelete?: boolean;
@@ -74,6 +75,15 @@ export function GamesToolbar(props: GamesToolbarProps) {
           aria-label="Copy selected games"
         >
           <CopyIcon size={20} />
+        </Button>
+        <Button
+          class="games-toolbar__button"
+          disabled={props.selectionCount === 0}
+          onClick={props.onAppendToScratch}
+          title="Append selected games to app scratch"
+          aria-label="Append selected games to app scratch"
+        >
+          <ClipboardPlusIcon size={20} />
         </Button>
         <Button
           class="games-toolbar__button"

@@ -3,15 +3,16 @@ import { listen } from '@tauri-apps/api/event';
 import { Button } from '@kobalte/core/button';
 import type { ClipboardDb, ClipboardPane, GameRecord, SortState, ClipboardSource } from '../../types';
 import { DEFAULT_COLUMNS } from '../../types';
-import { clipboardList, clipboardMoveGames, clipboardDeleteGames, readClipboardText, extractError } from '../../commands';
+import { clipboardList, clipboardMoveGames, clipboardDeleteGames, readClipboardText, extractError, clearScratchpad } from '../../commands';
 import type { CommandError } from '../../commands';
 import { showError, showSuccess } from '../../notify';
 import { TabsBar } from '../ui/TabsBar';
 import { GamesTable } from '../DatabasePane/GamesTable';
 import { ConfirmDeleteDialog } from '../DatabasePane/ConfirmDeleteDialog';
+import { ConfirmClearDialog } from './ConfirmClearDialog';
 import { StatusBar } from '../DatabasePane/StatusBar';
 import { StatusMessage } from '../ui/StatusMessage';
-import { MoveIcon, NewGameIcon, OpenGameIcon, DeleteIcon } from '../icons';
+import { MoveIcon, NewGameIcon, OpenGameIcon, DeleteIcon, EraserIcon } from '../icons';
 import { loadColumnWidths, saveColumnWidths } from '../../utils';
 import './ClipboardPane.css';
 
@@ -46,6 +47,8 @@ export function ClipboardPane() {
   const [columnWidths, setColumnWidths] = createSignal<Record<string, number>>(loadColumnWidths());
   const [deleteTarget, setDeleteTarget] = createSignal<number[] | null>(null);
   const [deleting, setDeleting] = createSignal(false);
+  const [clearTarget, setClearTarget] = createSignal(false);
+  const [clearing, setClearing] = createSignal(false);
   const [moving, setMoving] = createSignal(false);
 
   let refreshGen = 0;
@@ -223,10 +226,18 @@ export function ClipboardPane() {
   };
 
   const handleDelete = () => {
-    const ids = allGames()
+    const pane = activePane();
+    const games = allGames();
+    const ids = games
       .filter((g) => selection().has(g.id))
       .map((g) => g.id);
     if (ids.length === 0) return;
+
+    if (pane === 'scratch' && ids.length === games.length) {
+      setClearTarget(true);
+      return;
+    }
+
     setDeleteTarget(ids);
   };
 
@@ -247,6 +258,29 @@ export function ClipboardPane() {
       await refresh();
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const handleClear = () => {
+    if (activePane() !== 'scratch' || allGames().length === 0) return;
+    setClearTarget(true);
+  };
+
+  const handleConfirmClear = async () => {
+    if (!clearTarget() || clearing()) return;
+    setClearing(true);
+    try {
+      await clearScratchpad();
+      setClearTarget(false);
+      setSelection(new Set<number>());
+      showSuccess('Cleared', 'The app scratch has been cleared.');
+      await refresh();
+    } catch (e) {
+      showError('Clear failed', extractError(e).message);
+      setClearTarget(false);
+      await refresh();
+    } finally {
+      setClearing(false);
     }
   };
 
@@ -321,6 +355,17 @@ export function ClipboardPane() {
           </span>
         </Button>
         <div class="clipboard-pane__toolbar-spacer" />
+        <Show when={activePane() === 'scratch'}>
+          <Button
+            class="clipboard-pane__button clipboard-pane__button--clear"
+            disabled={allGames().length === 0 || clearing()}
+            onClick={handleClear}
+            title="Clear app scratch"
+            aria-label="Clear app scratch"
+          >
+            <EraserIcon size={20} />
+          </Button>
+        </Show>
         <Button
           class="clipboard-pane__button clipboard-pane__button--delete"
           disabled={selectedCount() === 0 || deleting()}
@@ -375,6 +420,13 @@ export function ClipboardPane() {
               deleting={deleting()}
               onConfirm={handleConfirmDelete}
               onClose={() => setDeleteTarget(null)}
+            />
+          </Show>
+          <Show when={clearTarget()}>
+            <ConfirmClearDialog
+              deleting={clearing()}
+              onConfirm={handleConfirmClear}
+              onClose={() => setClearTarget(false)}
             />
           </Show>
         </div>

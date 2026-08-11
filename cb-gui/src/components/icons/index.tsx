@@ -107,6 +107,18 @@ export function ClipboardIcon(props: IconProps) {
   return <FaSolidClipboard {...props} />;
 }
 
+export function ClipboardPlusIcon(props: IconProps) {
+  const size = () => typeof props.size === 'number' ? props.size : 16;
+  return (
+    <span style={{ position: 'relative', display: 'inline-flex', width: `${size()}px`, height: `${size()}px` }}>
+      <FaSolidClipboard {...props} />
+      <span style={{ position: 'absolute', right: '-2px', bottom: '-2px', display: 'inline-flex' }}>
+        <FaSolidPlus size={Math.max(8, size() * 0.5)} color="currentColor" />
+      </span>
+    </span>
+  );
+}
+
 export function GearIcon(props: IconProps) {
   return <FaSolidGear {...props} />;
 }

@@ -369,3 +369,15 @@ export function clipboardCopyGame(
 ): Promise<string> {
   return request<string>('clipboard_copy_game', { pane, gameId, req }, { silent: true });
 }
+
+export function appendGamesToScratchpad(
+  path: string,
+  format: 'chess_browser' | 'pgn',
+  ids: number[],
+): Promise<number> {
+  return request<number>('append_games_to_scratchpad', { path, format, ids }, { silent: true });
+}
+
+export function clearScratchpad(): Promise<void> {
+  return request<void>('clear_scratchpad', {}, { silent: true });
+}

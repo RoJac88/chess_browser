@@ -53,6 +53,17 @@
   border-color: var(--color-text-error);
 }
 
+.clipboard-pane__button--clear {
+  color: var(--color-text-secondary);
+  border-color: var(--color-border);
+}
+
+.clipboard-pane__button--clear:hover:not(:disabled) {
+  color: var(--color-text-primary);
+  border-color: var(--color-border);
+  background: var(--color-bg-hover);
+}
+
 .clipboard-pane__table-area {
   flex: 1;
   min-height: 0;

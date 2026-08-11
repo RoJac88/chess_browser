@@ -2,7 +2,7 @@ import { createSignal, createMemo, createEffect, Show, onCleanup, batch } from '
 import { listen } from '@tauri-apps/api/event';
 import type { GameRecord, GameFilter, SortState, OpenDatabase, EntityEntry, PgnParseError } from '../../types';
 import { DEFAULT_COLUMNS } from '../../types';
-import { listGames, filterGames, listPlayers, listEvents, pgnListGames, deleteGames, restoreGames, pgnDeleteGames, extractError, copyGamesPgn, pasteFromClipboard, pasteGames, pasteGamesScratch, pasteGamesBoth, readClipboardText } from '../../commands';
+import { listGames, filterGames, listPlayers, listEvents, pgnListGames, deleteGames, restoreGames, pgnDeleteGames, extractError, copyGamesPgn, pasteFromClipboard, pasteGames, pasteGamesScratch, pasteGamesBoth, readClipboardText, appendGamesToScratchpad } from '../../commands';
 import type { IngestReport } from '../../commands';
 import type { CommandError } from '../../commands';
 import { showError, showSuccess } from '../../notify';
@@ -387,6 +387,25 @@ export function DatabasePane(props: DatabasePaneProps) {
     }
   };
 
+  const handleAppendToScratch = async () => {
+    const ids = [...selection()];
+    if (ids.length === 0) return;
+    try {
+      const count = await appendGamesToScratchpad(
+        props.database.path,
+        isPgn() ? 'pgn' : 'chess_browser',
+        ids,
+      );
+      if (count === 0) {
+        showError('Nothing to append', 'No appendable games are selected.');
+        return;
+      }
+      showSuccess('Appended to app scratch', `${count} game${count !== 1 ? 's' : ''} appended to the app scratch.`);
+    } catch (e) {
+      showError('Append failed', extractError(e).message);
+    }
+  };
+
   const showIngestReport = (report: IngestReport) => {
     const parts: string[] = [];
     if (report.gamesAdded > 0) parts.push(`${report.gamesAdded} added`);
@@ -530,6 +549,7 @@ export function DatabasePane(props: DatabasePaneProps) {
             onOpenGame={handleOpenSelectedGame}
             onCopy={handleCopy}
             onPaste={handlePaste}
+            onAppendToScratch={handleAppendToScratch}
             showFilter={!isPgn()}
             showCreateGame={true}
             showDelete={true}
