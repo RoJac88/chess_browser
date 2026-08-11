@@ -84,6 +84,34 @@ pub fn normalize_nags(mut nags: Vec<u8>) -> Vec<u8> {
     nags
 }
 
+/// Builds a plain annotation tree (SAN + UCI, no NAGs, comments or
+/// variations) for a mainline of UCIs, replayed from `initial_fen`.
+///
+/// Moves that cannot be replayed from the position (e.g. because an earlier
+/// move was illegal) are skipped, mirroring how stored move lists are turned
+/// into editable annotations elsewhere.
+pub fn annotated_from_ucis(initial_fen: &str, ucis: &[String]) -> crate::Result<AnnotatedGame> {
+    let mut board = crate::board::BoardState::new(Some(initial_fen))?;
+    let moves = ucis
+        .iter()
+        .filter_map(|uci| {
+            let san = board.san_for_uci(uci).ok()?;
+            board.apply_uci(uci).ok()?;
+            Some(AnnotatedMove {
+                san,
+                uci: uci.clone(),
+                nags: vec![],
+                comment: None,
+                variations: vec![],
+            })
+        })
+        .collect();
+    Ok(AnnotatedGame {
+        initial_comment: None,
+        moves,
+    })
+}
+
 pub fn nag_symbol(nag: u8) -> Option<&'static str> {
     match nag {
         1 => Some("!"),

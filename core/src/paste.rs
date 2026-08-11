@@ -47,23 +47,8 @@ pub fn parse_pgn_text(text: &str) -> Result<ParsedPgnGame> {
     let annotations = match g.annotations {
         Some(a) => a,
         None => {
-            let mut board = BoardState::new(Some(&initial_fen))?;
-            let moves = g
-                .moves
-                .iter()
-                .filter_map(|m| {
-                    let san = board.san_for_uci(&m.uci).ok()?;
-                    board.apply_uci(&m.uci).ok()?;
-                    Some(AnnotatedMove {
-                        san,
-                        uci: m.uci.clone(),
-                        nags: vec![],
-                        comment: None,
-                        variations: vec![],
-                    })
-                })
-                .collect();
-            AnnotatedGame { initial_comment: None, moves }
+            let ucis: Vec<String> = g.moves.iter().map(|m| m.uci.clone()).collect();
+            crate::annotation::annotated_from_ucis(&initial_fen, &ucis)?
         }
     };
 
@@ -80,6 +65,30 @@ pub fn parse_pgn_text(text: &str) -> Result<ParsedPgnGame> {
         raw_tags: g.raw_tags,
         annotations,
     })
+}
+
+/// Parses PGN text and returns the game-identity hash of every game it
+/// contains that has at least one move, in file order.
+///
+/// The hashes follow the same dedup convention as database imports, so two
+/// PGN sources can be compared for "same games" regardless of formatting or
+/// ordering. Games without moves (e.g. stray text or header-only games) are
+/// skipped, matching the app's notion of a pasteable game.
+pub fn pgn_identity_hashes(text: &str) -> Result<Vec<u64>> {
+    let (games, _errors) = crate::pgn::collect_games_bytes(text.as_bytes())?;
+    Ok(games
+        .iter()
+        .filter(|g| g.moves.iter().any(|m| !m.uci.is_empty()))
+        .map(|g| {
+            crate::pgn::game_identity(
+                &g.initial_fen,
+                g.tags.white.as_deref().unwrap_or_default(),
+                g.tags.black.as_deref().unwrap_or_default(),
+                g.tags.date.and_then(|d| d.year),
+                &g.moves,
+            )
+        })
+        .collect())
 }
 
 /// Serializes a viewer buffer to canonical PGN text with all header tags.
@@ -871,5 +880,31 @@ mod tests {
         assert_eq!(merged.moves.len(), 3);
         assert_eq!(merged.moves[2].variations.len(), 1);
         assert_eq!(merged.moves[2].variations[0][0].uci, "b1c3");
+    }
+
+    #[test]
+    fn identity_hashes_are_order_and_format_insensitive() {
+        let a = "[Event \"A\"]\n[White \"W\"]\n[Black \"B\"]\n\n1. e4 e5 1-0\n";
+        let b = "[Event \"B\"]\n[White \"W\"]\n[Black \"B\"]\n\n1. e4 e5 1-0\n";
+        let c = "[Event \"C\"]\n[White \"W\"]\n[Black \"B\"]\n\n1. e4 c5 1-0\n";
+
+        let ha = pgn_identity_hashes(a).unwrap();
+        let hb = pgn_identity_hashes(b).unwrap();
+        let hc = pgn_identity_hashes(c).unwrap();
+        // Same players/year/moves -> same identity even with different event.
+        assert_eq!(ha, hb);
+        // Different moves -> different identity.
+        assert_ne!(ha, hc);
+        assert_ne!(hb, hc);
+        // Reordered games produce the same set.
+        let both = format!("{a}\n\n{b}");
+        let reversed = format!("{b}\n\n{a}");
+        let mut s1 = pgn_identity_hashes(&both).unwrap();
+        let mut s2 = pgn_identity_hashes(&reversed).unwrap();
+        s1.sort_unstable();
+        s2.sort_unstable();
+        assert_eq!(s1, s2);
+        // Invalid text yields no games rather than an error.
+        assert!(pgn_identity_hashes("not a pgn at all").unwrap().is_empty());
     }
 }

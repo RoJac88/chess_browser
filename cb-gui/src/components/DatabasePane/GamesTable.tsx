@@ -15,6 +15,8 @@ interface GamesTableProps {
   onColumnResize: (key: string, width: number) => void;
   onActivate: (id: number) => void;
   onDeleteKey: () => void;
+  onCopyKey: () => void;
+  onPasteKey: () => void;
 }
 
 export function GamesTable(props: GamesTableProps) {
@@ -61,6 +63,8 @@ export function GamesTable(props: GamesTableProps) {
       getCellClass={getCellClass}
       getRowClass={(g) => (g.deleted ? 'data-table__row--deleted' : '')}
       onDeleteKey={props.onDeleteKey}
+      onCopyKey={props.onCopyKey}
+      onPasteKey={props.onPasteKey}
     />
   );
 }

@@ -181,25 +181,7 @@ impl PgnDatabase {
         let annotations = match g.annotations.clone() {
             Some(a) => a,
             None => {
-                let mut board = crate::board::BoardState::new(Some(&g.initial_fen)).ok()?;
-                crate::annotation::AnnotatedGame {
-                    initial_comment: None,
-                    moves: g
-                        .mainline_ucis
-                        .iter()
-                        .filter_map(|uci| {
-                            let san = board.san_for_uci(uci).ok()?;
-                            board.apply_uci(uci).ok()?;
-                            Some(crate::annotation::AnnotatedMove {
-                                san,
-                                uci: uci.clone(),
-                                nags: vec![],
-                                comment: None,
-                                variations: vec![],
-                            })
-                        })
-                        .collect(),
-                }
+                crate::annotation::annotated_from_ucis(&g.initial_fen, &g.mainline_ucis).ok()?
             }
         };
         Some(GameEdit {
@@ -313,6 +295,25 @@ impl PgnDatabase {
         tags: &GameTags,
         annotations: &AnnotatedGame,
     ) -> Result<u32> {
+        self.append_validated_game(initial_fen, tags, None, &[], annotations)
+    }
+
+    /// Appends a validated game to the end of the PGN file.
+    ///
+    /// Shared by [`Self::create_game`] (no custom tags) and pasting parsed
+    /// PGN text via [`Self::append_pgn_text`] (custom tags preserved). The
+    /// mainline is replayed from `initial_fen` to validate legality, the game
+    /// is serialized to PGN text, must re-parse back to exactly the intended
+    /// game, then is spliced in atomically. The write is refused if the file
+    /// changed on disk since this database was opened.
+    fn append_validated_game(
+        &mut self,
+        initial_fen: &str,
+        tags: &GameTags,
+        outcome: Option<GameResult>,
+        raw_tags: &[(String, String)],
+        annotations: &AnnotatedGame,
+    ) -> Result<u32> {
         let annotations = annotations.normalized();
 
         let mut board = crate::board::BoardState::new(Some(initial_fen))?;
@@ -321,9 +322,9 @@ impl PgnDatabase {
         }
 
         let new_text = crate::pgn_writer::serialize_game(
-            &[],
+            raw_tags,
             tags,
-            None,
+            outcome,
             initial_fen,
             annotations.initial_comment.as_deref(),
             &annotations.moves,
@@ -368,6 +369,57 @@ impl PgnDatabase {
 
         self.splice_and_reload(start, start, &new_bytes)?;
         Ok(new_index)
+    }
+
+    /// Parses `text` as PGN and appends every game in it to the file, in
+    /// order. Like [`Self::create_game`] no dedup is performed: every parsed
+    /// game is appended even if an identical one already exists. Custom tags
+    /// are preserved; games that fail to append (e.g. an illegal move) are
+    /// reported as errors and skipped without aborting the rest.
+    ///
+    /// Returns the number of games appended and the `(1-based game number,
+    /// message)` errors (parse errors plus per-game append failures).
+    pub fn append_pgn_text(&mut self, text: &str) -> Result<(u32, Vec<(usize, String)>)> {
+        let (games, mut errors) = crate::pgn::collect_games_bytes(text.as_bytes())?;
+        let mut added = 0u32;
+        for (i, g) in games.iter().enumerate() {
+            let annotations = match g.annotations.clone() {
+                Some(a) => a,
+                None => {
+                    let ucis: Vec<String> = g.moves.iter().map(|m| m.uci.clone()).collect();
+                    match crate::annotation::annotated_from_ucis(&g.initial_fen, &ucis) {
+                        Ok(a) => a,
+                        Err(e) => {
+                            errors.push((i + 1, format!("Failed to replay moves: {e}")));
+                            continue;
+                        }
+                    }
+                }
+            };
+            match self.append_validated_game(
+                &g.initial_fen,
+                &g.tags,
+                g.outcome,
+                &g.raw_tags,
+                &annotations,
+            ) {
+                Ok(_) => added += 1,
+                Err(e) => errors.push((i + 1, e.to_string())),
+            }
+        }
+        Ok((added, errors))
+    }
+
+    /// The exact file bytes of a game (first tag through the final result
+    /// token), preserving all original formatting, ordering and custom tags.
+    pub fn raw_game_text(&self, index: u32) -> Option<&str> {
+        let game = self.games.get(index as usize)?;
+        let end = self
+            .games
+            .get(index as usize + 1)
+            .map(|g| g.start)
+            .unwrap_or(self.file_bytes.len());
+        std::str::from_utf8(&self.file_bytes[game.start..end]).ok()
     }
 
     /// Physically removes a game from the PGN file; later games shift one
@@ -1441,5 +1493,89 @@ mod tests {
         let err = db.delete_game(0).unwrap_err();
         assert!(err.to_string().contains("changed on disk"), "{err}");
         assert_eq!(std::fs::read(&path).unwrap(), external.as_bytes());
+    }
+
+    #[test]
+    fn test_raw_game_text_slices_exact_bytes() {
+        let path = write_pgn(THREE_GAMES);
+        let db = PgnDatabase::open(&path).unwrap();
+
+        let first = db.raw_game_text(0).unwrap();
+        assert!(first.starts_with("[Event \"Ruy Lopez\"]"));
+        assert!(first.trim_end().ends_with("1-0"));
+        assert!(!first.contains("Queen's Gambit"));
+
+        let last = db.raw_game_text(2).unwrap();
+        assert!(last.starts_with("[Event \"Scholar's Mate\"]"));
+        assert!(last.ends_with("Qxf7# 1-0\n"));
+
+        assert!(db.raw_game_text(3).is_none());
+    }
+
+    #[test]
+    fn test_append_pgn_text_appends_all_games_preserving_custom_tags() {
+        let path = write_pgn(THREE_GAMES);
+        let mut db = PgnDatabase::open(&path).unwrap();
+
+        let pasted = r#"[Event "Pastie"]
+[Site "Clipboard"]
+[Date "2026.02.02"]
+[Round "1"]
+[White "X"]
+[Black "Y"]
+[Result "1-0"]
+[CustomTag "keep-me"]
+
+1. e4 e5 2. Nf3 Nc6 1-0
+
+[Event "Pastie 2"]
+[White "Y"]
+[Black "X"]
+[Result "*"]
+
+1. d4 d5 *
+"#;
+
+        let (added, errors) = db.append_pgn_text(pasted).unwrap();
+        assert_eq!(added, 2);
+        assert!(errors.is_empty(), "{errors:?}");
+
+        assert_eq!(db.game_count(), 5);
+        let edit = db.get_game_edit(3).unwrap();
+        assert_eq!(edit.tags.event.as_deref(), Some("Pastie"));
+        assert!(edit.raw_tags.iter().any(|(k, v)| k == "CustomTag" && v == "keep-me"));
+        assert_eq!(edit.tags.white.as_deref(), Some("X"));
+        assert_eq!(db.raw_game_text(4).unwrap().starts_with("[Event \"Pastie 2\"]"), true);
+
+        let reparsed = PgnDatabase::open(&path).unwrap();
+        assert_eq!(reparsed.game_count(), 5);
+        assert!(reparsed.raw_game_text(3).unwrap().contains("[CustomTag \"keep-me\"]"));
+    }
+
+    #[test]
+    fn test_append_pgn_text_reports_unparseable_sections() {
+        let path = write_pgn(THREE_GAMES);
+        let mut db = PgnDatabase::open(&path).unwrap();
+
+        let pasted = r#"[Event "Good"]
+[White "A"]
+[Black "B"]
+[Result "*"]
+
+1. e4 e5 *
+
+[Event "Broken"]
+[White "C"]
+[Black "D"]
+[Result "*"]
+
+1. e4 Qh3 *
+"#;
+
+        let (added, errors) = db.append_pgn_text(pasted).unwrap();
+        assert_eq!(added, 1);
+        assert_eq!(db.game_count(), 4);
+        assert!(!errors.is_empty());
+        assert!(errors.iter().any(|(n, _)| *n == 2), "{errors:?}");
     }
 }

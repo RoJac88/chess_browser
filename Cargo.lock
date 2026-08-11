@@ -518,6 +518,7 @@ dependencies = [
 name = "cb-gui"
 version = "0.1.0"
 dependencies = [
+ "arboard",
  "chess_browser_core",
  "dirs 5.0.1",
  "serde",
@@ -526,6 +527,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-opener",
+ "tokio",
  "toml 0.8.2",
 ]
 

@@ -81,6 +81,45 @@ fn cmd_error(e: chess_browser_core::ChessBrowserError) -> CommandError {
 struct AppState {
     board_states: Mutex<HashMap<String, BoardStateEntry>>,
     games_cache: Mutex<HashMap<String, String>>,
+    pgn_clipboard: Mutex<Option<PgnClipboardSlot>>,
+}
+
+/// The app-level clipboard: a scratch file holding the last batch of games
+/// that could not be placed on the system clipboard (e.g. because the
+/// compositor dropped the content). The fixed file name lets the future
+/// clipboard database open it directly.
+#[derive(Clone)]
+struct PgnClipboardSlot {
+    path: PathBuf,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CopyGamesPgnDto {
+    bytes: usize,
+    count: usize,
+    destination: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PasteSourceDto {
+    count: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PasteResolveDto {
+    status: String,
+    report: Option<IngestReportDto>,
+    sources: Option<PasteSourcesDto>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PasteSourcesDto {
+    system: PasteSourceDto,
+    app: PasteSourceDto,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -801,6 +840,340 @@ async fn apply_paste_game(req: PasteGameRequest) -> Result<PasteOutcomeDto, Comm
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
 }
 
+/// Serializes the selected games of a database to concatenated PGN text, for
+/// copying to the clipboard.
+///
+/// For a PGN-backed database (`format == "pgn"`) each game's exact file bytes
+/// are used, preserving custom tags and original formatting. For a
+/// chess-browser database the games are re-serialized from their stored tags,
+/// moves and annotations; soft-deleted games are skipped.
+#[tauri::command]
+async fn copy_games_pgn(
+    path: String,
+    format: String,
+    ids: Vec<u32>,
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<CopyGamesPgnDto, CommandError> {
+    let copy_path = path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let mut parts: Vec<String> = Vec::new();
+        if format == "pgn" {
+            let db = PgnDatabase::open(Path::new(&copy_path)).map_err(cmd_error)?;
+            for &id in &ids {
+                if let Some(text) = db.raw_game_text(id) {
+                    parts.push(text.trim_end().to_string());
+                }
+            }
+        } else {
+            let db = Database::open(Path::new(&copy_path).to_path_buf()).map_err(cmd_error)?;
+            for &id in &ids {
+                if let Some(text) = db.game_pgn_text(GameId(id)).map_err(cmd_error)? {
+                    parts.push(text.trim_end().to_string());
+                }
+            }
+        }
+        Ok((parts.join("\n\n"), parts.len()))
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+
+    let (text, count) = result;
+    if count == 0 {
+        return Ok(CopyGamesPgnDto {
+            bytes: 0,
+            count: 0,
+            destination: "scratch".to_string(),
+        });
+    }
+
+    // Prefer the system clipboard, but verify the content actually landed:
+    // some Linux compositors report a successful set while leaving the
+    // clipboard empty, which a naive arboard write would not detect.
+    let verify_text = text.clone();
+    let verified_fut = tauri::async_runtime::spawn_blocking(move || {
+        system_clipboard_write_verified(&verify_text)
+    });
+    let verified = match tokio::time::timeout(std::time::Duration::from_secs(3), verified_fut).await
+    {
+        Ok(Ok(v)) => v,
+        _ => false,
+    };
+    if verified {
+        clear_scratch(&state);
+        return Ok(CopyGamesPgnDto {
+            bytes: text.len(),
+            count,
+            destination: "system".to_string(),
+        });
+    }
+
+    // The system clipboard can't be trusted with this content, so keep the
+    // games in the app clipboard (a scratch file) instead. The system
+    // clipboard is left untouched so the user can still paste its own text.
+    let scratch_path = scratch_file_path(&app)?;
+    if let Some(parent) = scratch_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| {
+            CommandError::new("io_error", format!("Failed to create app data dir: {e}"))
+        })?;
+    }
+    fs::write(&scratch_path, &text)
+        .map_err(|e| CommandError::new("io_error", format!("Failed to write app clipboard: {e}")))?;
+    *state.pgn_clipboard.lock().unwrap() = Some(PgnClipboardSlot {
+        path: scratch_path,
+    });
+    Ok(CopyGamesPgnDto {
+        bytes: text.len(),
+        count,
+        destination: "scratch".to_string(),
+    })
+}
+
+/// Writes `text` to the system clipboard and reads it back, returning whether
+/// the content is still there. Runs on a blocking thread (see the caller).
+fn system_clipboard_write_verified(text: &str) -> bool {
+    let mut clipboard = match arboard::Clipboard::new() {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+    if clipboard.set_text(text.to_owned()).is_err() {
+        return false;
+    }
+    matches!(clipboard.get_text(), Ok(read_back) if read_back == text)
+}
+
+/// The app-clipboard scratch file lives in the app data dir so it survives
+/// reboots and is directly usable by the future clipboard database.
+fn scratch_file_path(app: &tauri::AppHandle) -> Result<PathBuf, CommandError> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| CommandError::new("io_error", e.to_string()))?;
+    Ok(dir.join("clipboard.pgn"))
+}
+
+fn clear_scratch(state: &tauri::State<'_, AppState>) {
+    if let Some(slot) = state.pgn_clipboard.lock().unwrap().take() {
+        let _ = fs::remove_file(&slot.path);
+    }
+}
+
+/// Reads the app-clipboard scratch text, if any.
+fn read_scratch(state: &tauri::State<'_, AppState>) -> Option<String> {
+    let slot = state.pgn_clipboard.lock().unwrap().clone()?;
+    fs::read_to_string(&slot.path).ok()
+}
+
+/// Imports the given PGN text into a database. A chess-browser database
+/// applies the same duplicate policy as a file import: games already present
+/// are skipped, soft-deleted ones restored, and duplicates within the text
+/// skipped. A PGN-backed database appends every game, preserving custom tags.
+fn ingest_pgn_blocking(path: &str, format: &str, pgn: &str) -> Result<IngestReportDto, CommandError> {
+    if format == "pgn" {
+        let mut db = PgnDatabase::open(Path::new(path)).map_err(cmd_error)?;
+        let (added, errors) = db.append_pgn_text(pgn).map_err(cmd_error)?;
+        Ok(IngestReportDto {
+            file: path.to_string(),
+            games_added: added,
+            games_restored: 0,
+            games_skipped: 0,
+            errors,
+            error: None,
+        })
+    } else {
+        let mut db = Database::open(Path::new(path).to_path_buf()).map_err(cmd_error)?;
+        let report = db
+            .ingest_pgn_text(pgn, PathBuf::from("Clipboard"))
+            .map_err(cmd_error)?;
+        Ok(IngestReportDto {
+            file: report.file.to_string_lossy().to_string(),
+            games_added: report.games_added,
+            games_restored: report.games_restored,
+            games_skipped: report.games_skipped,
+            errors: report.errors,
+            error: None,
+        })
+    }
+}
+
+/// Invalidates the games cache and notifies the frontend after an ingest.
+fn finalize_ingest(
+    state: &tauri::State<'_, AppState>,
+    app: &tauri::AppHandle,
+    path: &str,
+    dto: IngestReportDto,
+) -> IngestReportDto {
+    state.games_cache.lock().unwrap().remove(path);
+    let _ = app.emit("games-changed", GamesChangedDto { path: path.to_string() });
+    dto
+}
+
+/// Resolves a paste request against the system clipboard text and the app
+/// clipboard. Returns "empty" when neither source holds valid games, "pasted"
+/// when only one source is valid (or both hold the same games), and
+/// "conflict" when both hold valid but different games.
+#[tauri::command]
+async fn paste_from_clipboard(
+    path: String,
+    format: String,
+    os_text: String,
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<PasteResolveDto, CommandError> {
+    let scratch_text = read_scratch(&state);
+
+    let os_hashes = chess_browser_core::pgn_identity_hashes(&os_text).unwrap_or_default();
+    let scratch_hashes = match &scratch_text {
+        Some(text) => chess_browser_core::pgn_identity_hashes(text).unwrap_or_default(),
+        None => Vec::new(),
+    };
+
+    let os_valid = !os_hashes.is_empty();
+    let scratch_valid = !scratch_hashes.is_empty();
+
+    if !os_valid && !scratch_valid {
+        return Ok(PasteResolveDto {
+            status: "empty".to_string(),
+            report: None,
+            sources: None,
+        });
+    }
+
+    // "Same games" means the same set of game identities, regardless of
+    // formatting or order.
+    let same = os_valid
+        && scratch_valid
+        && {
+            let mut a = os_hashes.clone();
+            a.sort_unstable();
+            let mut b = scratch_hashes.clone();
+            b.sort_unstable();
+            a == b
+        };
+
+    if os_valid && (!scratch_valid || same) {
+        let pgn = os_text;
+        let paste_path = path.clone();
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            ingest_pgn_blocking(&paste_path, &format, &pgn)
+        })
+        .await
+        .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+        let report = finalize_ingest(&state, &app, &path, result);
+        return Ok(PasteResolveDto {
+            status: "pasted".to_string(),
+            report: Some(report),
+            sources: None,
+        });
+    }
+
+    if scratch_valid && !os_valid {
+        let pgn = scratch_text.unwrap();
+        let paste_path = path.clone();
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            ingest_pgn_blocking(&paste_path, &format, &pgn)
+        })
+        .await
+        .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+        let report = finalize_ingest(&state, &app, &path, result);
+        return Ok(PasteResolveDto {
+            status: "pasted".to_string(),
+            report: Some(report),
+            sources: None,
+        });
+    }
+
+    Ok(PasteResolveDto {
+        status: "conflict".to_string(),
+        report: None,
+        sources: Some(PasteSourcesDto {
+            system: PasteSourceDto {
+                count: os_hashes.len(),
+            },
+            app: PasteSourceDto {
+                count: scratch_hashes.len(),
+            },
+        }),
+    })
+}
+
+/// Pastes the games held in the app clipboard (scratch file) into a database.
+#[tauri::command]
+async fn paste_games_scratch(
+    path: String,
+    format: String,
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<IngestReportDto, CommandError> {
+    let pgn = read_scratch(&state).ok_or_else(|| {
+        CommandError::new("clipboard_empty", "The app clipboard is empty")
+    })?;
+    let paste_path = path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        ingest_pgn_blocking(&paste_path, &format, &pgn)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    Ok(finalize_ingest(&state, &app, &path, result))
+}
+
+/// Pastes both the system clipboard text and the app clipboard, concatenated,
+/// into a database as a single ingest.
+#[tauri::command]
+async fn paste_games_both(
+    path: String,
+    format: String,
+    os_text: String,
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<IngestReportDto, CommandError> {
+    let mut combined = os_text;
+    if let Some(scratch) = read_scratch(&state) {
+        if !scratch.trim().is_empty() {
+            if !combined.trim().is_empty() {
+                combined.push_str("\n\n");
+            }
+            combined.push_str(&scratch);
+        }
+    }
+    if combined.trim().is_empty() {
+        return Err(CommandError::new("invalid_pgn", "Nothing to paste"));
+    }
+    let paste_path = path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        ingest_pgn_blocking(&paste_path, &format, &combined)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    Ok(finalize_ingest(&state, &app, &path, result))
+}
+
+/// Imports the given PGN text (e.g. from the clipboard) into a database.
+///
+/// A chess-browser database applies the same duplicate policy as a file
+/// import: games already present are skipped, soft-deleted ones restored, and
+/// duplicates within the pasted text skipped. A PGN-backed database appends
+/// every game, preserving custom tags.
+#[tauri::command]
+async fn paste_games(
+    path: String,
+    format: String,
+    pgn: String,
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<IngestReportDto, CommandError> {
+    if pgn.trim().is_empty() {
+        return Err(CommandError::new("invalid_pgn", "Clipboard is empty"));
+    }
+    let paste_path = path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        ingest_pgn_blocking(&paste_path, &format, &pgn)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    Ok(finalize_ingest(&state, &app, &path, result))
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CreateGameRequest {
@@ -1367,6 +1740,7 @@ pub fn run() {
         .manage(AppState {
             board_states: Mutex::new(HashMap::new()),
             games_cache: Mutex::new(HashMap::new()),
+            pgn_clipboard: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             list_directory,
@@ -1382,6 +1756,11 @@ pub fn run() {
             new_game_view,
             copy_game_pgn,
             apply_paste_game,
+            copy_games_pgn,
+            paste_from_clipboard,
+            paste_games_scratch,
+            paste_games_both,
+            paste_games,
             create_game,
             delete_game,
             delete_games,
@@ -1444,5 +1823,63 @@ mod tests {
         assert_eq!(json["buffer_san"], "e5");
         assert_eq!(json["pasted_san"], "c5");
         assert_eq!(json["can_insert_variation"], true);
+    }
+
+    #[test]
+    fn ingest_report_dto_serde_shape() {
+        let dto = IngestReportDto {
+            file: "Clipboard".into(),
+            games_added: 3,
+            games_restored: 1,
+            games_skipped: 2,
+            errors: vec![(2, "bad move".into())],
+            error: None,
+        };
+        let json = serde_json::to_value(dto).unwrap();
+        assert_eq!(json["file"], "Clipboard");
+        assert_eq!(json["gamesAdded"], 3);
+        assert_eq!(json["gamesRestored"], 1);
+        assert_eq!(json["gamesSkipped"], 2);
+        assert_eq!(json["errors"][0][0], 2);
+        assert_eq!(json["errors"][0][1], "bad move");
+    }
+
+    #[test]
+    fn copy_games_pgn_dto_serde_shape() {
+        let dto = CopyGamesPgnDto {
+            bytes: 4096,
+            count: 190,
+            destination: "system".into(),
+        };
+        let json = serde_json::to_value(dto).unwrap();
+        assert_eq!(json["bytes"], 4096);
+        assert_eq!(json["count"], 190);
+        assert_eq!(json["destination"], "system");
+    }
+
+    #[test]
+    fn paste_resolve_dto_serde_shape() {
+        let empty = PasteResolveDto {
+            status: "empty".into(),
+            report: None,
+            sources: None,
+        };
+        let json = serde_json::to_value(empty).unwrap();
+        assert_eq!(json["status"], "empty");
+        assert!(json["report"].is_null());
+        assert!(json["sources"].is_null());
+
+        let conflict = PasteResolveDto {
+            status: "conflict".into(),
+            report: None,
+            sources: Some(PasteSourcesDto {
+                system: PasteSourceDto { count: 190 },
+                app: PasteSourceDto { count: 5 },
+            }),
+        };
+        let json = serde_json::to_value(conflict).unwrap();
+        assert_eq!(json["status"], "conflict");
+        assert_eq!(json["sources"]["system"]["count"], 190);
+        assert_eq!(json["sources"]["app"]["count"], 5);
     }
 }

@@ -234,6 +234,7 @@ export function resolveFavorites(paths: string[]): Promise<FsEntry[]> {
 export interface IngestReport {
   file: string;
   gamesAdded: number;
+  gamesRestored: number;
   gamesSkipped: number;
   errors: [number, string][];
   error?: string | null;
@@ -241,6 +242,47 @@ export interface IngestReport {
 
 export function importPgns(dbPath: string, pgnPaths: string[]): Promise<IngestReport[]> {
   return request<IngestReport[]>('import_pgns', { dbPath, pgnPaths });
+}
+
+export interface CopyGamesPgnResult {
+  bytes: number;
+  count: number;
+  destination: 'system' | 'scratch';
+}
+
+export interface PasteSourceCount {
+  count: number;
+}
+
+export interface PasteSources {
+  system: PasteSourceCount;
+  app: PasteSourceCount;
+}
+
+export interface PasteResolveResult {
+  status: 'empty' | 'pasted' | 'conflict';
+  report?: IngestReport | null;
+  sources?: PasteSources | null;
+}
+
+export function copyGamesPgn(path: string, format: string, ids: number[]): Promise<CopyGamesPgnResult> {
+  return request<CopyGamesPgnResult>('copy_games_pgn', { path, format, ids });
+}
+
+export function pasteFromClipboard(path: string, format: string, osText: string): Promise<PasteResolveResult> {
+  return request<PasteResolveResult>('paste_from_clipboard', { path, format, osText }, { silent: true });
+}
+
+export function pasteGamesScratch(path: string, format: string): Promise<IngestReport> {
+  return request<IngestReport>('paste_games_scratch', { path, format });
+}
+
+export function pasteGamesBoth(path: string, format: string, osText: string): Promise<IngestReport> {
+  return request<IngestReport>('paste_games_both', { path, format, osText });
+}
+
+export function pasteGames(path: string, format: string, pgn: string): Promise<IngestReport> {
+  return request<IngestReport>('paste_games', { path, format, pgn });
 }
 
 export interface ImportProgressDto {

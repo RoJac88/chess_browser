@@ -2,7 +2,8 @@ import { createSignal, createMemo, createEffect, Show, onCleanup } from 'solid-j
 import { listen } from '@tauri-apps/api/event';
 import type { GameRecord, GameFilter, SortState, OpenDatabase, EntityEntry, PgnParseError } from '../../types';
 import { DEFAULT_COLUMNS } from '../../types';
-import { listGames, filterGames, listPlayers, listEvents, pgnListGames, deleteGames, restoreGames, pgnDeleteGames, extractError } from '../../commands';
+import { listGames, filterGames, listPlayers, listEvents, pgnListGames, deleteGames, restoreGames, pgnDeleteGames, extractError, copyGamesPgn, pasteFromClipboard, pasteGames, pasteGamesScratch, pasteGamesBoth, readClipboardText } from '../../commands';
+import type { IngestReport } from '../../commands';
 import type { CommandError } from '../../commands';
 import { showError, showSuccess } from '../../notify';
 import { DatabaseTabs } from './DatabaseTabs';
@@ -11,6 +12,8 @@ import { EntityList } from './EntityList';
 import { GamesToolbar } from './GamesToolbar';
 import { GamesTable } from './GamesTable';
 import { ConfirmDeleteDialog } from './ConfirmDeleteDialog';
+import { ClipboardSourceDialog } from './ClipboardSourceDialog';
+import type { ClipboardSource } from './ClipboardSourceDialog';
 import { FilterDialog } from './FilterDialog';
 import { EditPanel } from './EditPanel';
 import { StatusBar } from './StatusBar';
@@ -67,6 +70,9 @@ export function DatabasePane(props: DatabasePaneProps) {
   const [pgnErrors, setPgnErrors] = createSignal<PgnParseError[]>([]);
   const [deleteTarget, setDeleteTarget] = createSignal<number[] | null>(null);
   const [deleting, setDeleting] = createSignal(false);
+  const [clipboardConflict, setClipboardConflict] = createSignal<{ systemCount: number; appCount: number } | null>(null);
+  const [clipboardOsText, setClipboardOsText] = createSignal<string>('');
+  const [pastingClipboard, setPastingClipboard] = createSignal(false);
 
   const isPgn = () => props.database.kind === 'pgn';
 
@@ -356,6 +362,98 @@ export function DatabasePane(props: DatabasePaneProps) {
     }
   };
 
+  const handleCopy = async () => {
+    const ids = [...selection()];
+    if (ids.length === 0) return;
+    try {
+      const result = await copyGamesPgn(
+        props.database.path,
+        isPgn() ? 'pgn' : 'chess_browser',
+        ids,
+      );
+      if (result.count === 0) {
+        showError('Nothing to copy', 'No copyable games are selected.');
+        return;
+      }
+      if (result.destination === 'system') {
+        showSuccess('Copied', `${result.count} game${result.count !== 1 ? 's' : ''} copied to the clipboard.`);
+      } else {
+        showSuccess('Copied to app clipboard', `${result.count} game${result.count !== 1 ? 's' : ''} copied to the app clipboard, because the system clipboard could not hold them.`);
+      }
+    } catch (e) {
+      showError('Copy failed', extractError(e).message);
+    }
+  };
+
+  const showIngestReport = (report: IngestReport) => {
+    const parts: string[] = [];
+    if (report.gamesAdded > 0) parts.push(`${report.gamesAdded} added`);
+    if (report.gamesRestored > 0) parts.push(`${report.gamesRestored} restored`);
+    if (report.gamesSkipped > 0) parts.push(`${report.gamesSkipped} skipped`);
+    if (report.errors.length > 0) parts.push(`${report.errors.length} error${report.errors.length !== 1 ? 's' : ''}`);
+    const summary = parts.length > 0 ? parts.join(', ') : 'Nothing was pasted';
+    if (report.errors.length > 0) {
+      showError('Paste incomplete', `${summary}.`);
+    } else {
+      showSuccess('Paste complete', `${summary}.`);
+    }
+  };
+
+  const handlePaste = async () => {
+    let osText: string;
+    try {
+      osText = await readClipboardText();
+    } catch {
+      osText = '';
+    }
+    try {
+      const result = await pasteFromClipboard(
+        props.database.path,
+        isPgn() ? 'pgn' : 'chess_browser',
+        osText,
+      );
+      if (result.status === 'empty') {
+        showError('Nothing to paste', 'Neither the system clipboard nor the app clipboard contains any PGN text.');
+        return;
+      }
+      if (result.status === 'conflict') {
+        const sources = result.sources!;
+        setClipboardOsText(osText);
+        setClipboardConflict({
+          systemCount: sources.system.count,
+          appCount: sources.app.count,
+        });
+        return;
+      }
+      if (result.report) {
+        showIngestReport(result.report);
+      }
+    } catch (e) {
+      showError('Paste failed', extractError(e).message);
+    }
+  };
+
+  const handlePasteSource = async (source: ClipboardSource) => {
+    setPastingClipboard(true);
+    try {
+      const path = props.database.path;
+      const format = isPgn() ? 'pgn' : 'chess_browser';
+      const report =
+        source === 'system'
+          ? await pasteGames(path, format, clipboardOsText())
+          : source === 'app'
+            ? await pasteGamesScratch(path, format)
+            : await pasteGamesBoth(path, format, clipboardOsText());
+      setClipboardConflict(null);
+      showIngestReport(report);
+    } catch (e) {
+      showError('Paste failed', extractError(e).message);
+      setClipboardConflict(null);
+    } finally {
+      setPastingClipboard(false);
+    }
+  };
+
   const handleCreate = () => {
     const dbPath = encodeURIComponent(props.database.path);
     const format = isPgn() ? '&format=pgn' : '';
@@ -476,6 +574,8 @@ export function DatabasePane(props: DatabasePaneProps) {
                 onColumnResize={handleColumnResize}
                 onActivate={handleActivate}
                 onDeleteKey={handleDelete}
+                onCopyKey={handleCopy}
+                onPasteKey={handlePaste}
               />
             </Show>
             <Show when={editOpen() && selection().size > 0}>
@@ -492,6 +592,15 @@ export function DatabasePane(props: DatabasePaneProps) {
                 deleting={deleting()}
                 onConfirm={handleConfirmDelete}
                 onClose={() => setDeleteTarget(null)}
+              />
+            </Show>
+            <Show when={clipboardConflict()}>
+              <ClipboardSourceDialog
+                systemCount={clipboardConflict()!.systemCount}
+                appCount={clipboardConflict()!.appCount}
+                pasting={pastingClipboard()}
+                onSelect={handlePasteSource}
+                onClose={() => setClipboardConflict(null)}
               />
             </Show>
           </div>

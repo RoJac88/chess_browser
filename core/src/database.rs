@@ -138,6 +138,25 @@ impl Database {
         }
 
         let (games, parse_errors) = pgn::collect_games(path)?;
+        let report = self.ingest_parsed_games(&games, parse_errors, path.to_path_buf())?;
+        self.register_file(file_hash, path)?;
+        Ok(report)
+    }
+
+    /// Imports already-parsed games with the same policy as
+    /// [`Self::ingest_pgn`] — identity-hash dedup: games already present are
+    /// skipped, soft-deleted ones are restored, and duplicates within the
+    /// input are skipped — but without registering any source file in the
+    /// ingested-files registry.
+    ///
+    /// `report_file` is only used as the display name in the returned report
+    /// (the ingest command for pasted PGN text passes "Clipboard").
+    fn ingest_parsed_games(
+        &mut self,
+        games: &[pgn::GameWithMoves],
+        parse_errors: Vec<(usize, String)>,
+        report_file: PathBuf,
+    ) -> Result<IngestReport> {
         let errors = parse_errors;
 
         let mut new_games = Vec::new();
@@ -152,7 +171,7 @@ impl Database {
         let mut id_by_hash: Option<HashMap<u64, Vec<u32>>> = None;
         let mut to_restore = Vec::new();
 
-        for game in &games {
+        for game in games {
             let game_hash = pgn::game_identity(
                 &game.initial_fen,
                 game.tags.white.as_deref().unwrap_or_default(),
@@ -244,15 +263,23 @@ impl Database {
             self.mask_index.append_mask_segment(&mut mask_postings)?;
         }
 
-        self.register_file(file_hash, path)?;
-
         Ok(IngestReport {
-            file: path.to_path_buf(),
+            file: report_file,
             games_added,
             games_restored,
             games_skipped,
             errors,
         })
+    }
+
+    /// Imports PGN text (e.g. from the clipboard) with the same duplicate
+    /// policy as [`Self::ingest_pgn`]: games already present are skipped,
+    /// soft-deleted ones are restored, and duplicates within the pasted text
+    /// are skipped. The pasted content is not registered in the ingested-files
+    /// registry.
+    pub fn ingest_pgn_text(&mut self, text: &str, report_file: PathBuf) -> Result<IngestReport> {
+        let (games, parse_errors) = pgn::collect_games_bytes(text.as_bytes())?;
+        self.ingest_parsed_games(&games, parse_errors, report_file)
     }
 
     pub fn search_by_position(&mut self, fen: &str) -> Result<Vec<PositionMatch>> {
@@ -327,6 +354,31 @@ impl Database {
 
     pub fn get_game_annotations(&self, id: GameId) -> Result<Option<AnnotatedGame>> {
         self.metadata_db.get_annotations(id.0)
+    }
+
+    /// Serializes a stored game to canonical PGN text with all its standard
+    /// tags, moves and stored annotations (NAGs, comments, variations).
+    ///
+    /// Returns `None` for soft-deleted or missing games. Custom (non-standard)
+    /// tags are not preserved: the database format only stores the standard
+    /// roster.
+    pub fn game_pgn_text(&self, id: GameId) -> Result<Option<String>> {
+        let Some(info) = self.get_game(id)? else {
+            return Ok(None);
+        };
+        let annotations = match self.get_game_annotations(id)? {
+            Some(a) => a,
+            None => crate::annotation::annotated_from_ucis(&info.initial_fen, &info.moves)?,
+        };
+        let text = crate::pgn_writer::serialize_game(
+            &[],
+            &info.tags,
+            None,
+            &info.initial_fen,
+            annotations.initial_comment.as_deref(),
+            &annotations.moves,
+        )?;
+        Ok(Some(text))
     }
 
     /// Persists a fully edited annotation tree (NAGs, comments, variations)
@@ -2586,6 +2638,75 @@ mod tests {
         assert_eq!(db.purge_deleted().unwrap(), 0);
         assert_eq!(db.game_count().unwrap(), 1);
         assert_eq!(db.list_games().unwrap().len(), 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_ingest_pgn_text_dedups_and_restores_like_import() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pasted = r#"[Event "Clip"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 Nc6 1-0
+
+[Event "Clip 2"]
+[White "C"]
+[Black "D"]
+[Result "1-0"]
+
+1. e4 c5 1-0
+"#;
+
+        let first = db.ingest_pgn_text(pasted, PathBuf::from("Clipboard")).unwrap();
+        assert_eq!(first.games_added, 2);
+        assert_eq!(first.games_skipped, 0);
+        assert!(first.errors.is_empty());
+        assert_eq!(first.file.to_string_lossy(), "Clipboard");
+
+        let second = db.ingest_pgn_text(pasted, PathBuf::from("Clipboard")).unwrap();
+        assert_eq!(second.games_added, 0);
+        assert_eq!(second.games_skipped, 2);
+        assert_eq!(second.games_restored, 0);
+        assert_eq!(db.game_count().unwrap(), 2);
+
+        db.delete_game(GameId(0)).unwrap();
+        let third = db.ingest_pgn_text(pasted, PathBuf::from("Clipboard")).unwrap();
+        assert_eq!(third.games_added, 0);
+        assert_eq!(third.games_skipped, 1);
+        assert_eq!(third.games_restored, 1);
+
+        let listed = db.list_games().unwrap();
+        assert_eq!(listed.len(), 2);
+        assert!(listed.iter().all(|g| !g.deleted));
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_game_pgn_text_roundtrip_and_deleted() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("games.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let text = db.game_pgn_text(GameId(0)).unwrap().expect("game exists");
+        assert!(text.contains("[Event \"Test\"]"));
+        assert!(text.contains("[White \"A\"]"));
+        assert!(text.contains("1. e4 e5 1-0"));
+        assert!(text.trim_end().ends_with("1-0"));
+
+        db.delete_game(GameId(0)).unwrap();
+        assert!(db.game_pgn_text(GameId(0)).unwrap().is_none());
+        assert!(db.game_pgn_text(GameId(99)).unwrap().is_none());
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);

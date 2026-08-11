@@ -40,6 +40,8 @@ interface DataTableProps<T, K extends string | number> {
   getCellClass?: (row: T, column: DataTableColumn<T>) => string;
   getRowClass?: (row: T) => string;
   onDeleteKey?: () => void;
+  onCopyKey?: () => void;
+  onPasteKey?: () => void;
 }
 
 function columnStyle<T>(col: DataTableColumn<T>): Record<string, string> {
@@ -147,6 +149,20 @@ export function DataTable<T, K extends string | number>(props: DataTableProps<T,
           e.preventDefault();
           const keys = new Set<K>(props.rows.map((r, i) => props.getKey(r, i)));
           props.onSelectionChange(keys, null);
+        }
+        break;
+      case 'c':
+      case 'C':
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          props.onCopyKey?.();
+        }
+        break;
+      case 'v':
+      case 'V':
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          props.onPasteKey?.();
         }
         break;
       case 'Delete':
