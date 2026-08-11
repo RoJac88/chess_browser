@@ -1,4 +1,4 @@
-.database-tabs {
+.tabs-bar {
   display: flex;
   align-items: flex-end;
   background: var(--color-bg-secondary);
@@ -8,7 +8,7 @@
   gap: var(--spacing-xs);
 }
 
-.database-tabs__trigger {
+.tabs-bar__trigger {
   padding: 8px 16px;
   border: none;
   background: transparent;
@@ -20,11 +20,11 @@
   outline: none;
 }
 
-.database-tabs__trigger:hover {
+.tabs-bar__trigger:hover {
   color: var(--color-text-primary);
 }
 
-.database-tabs__trigger--active {
+.tabs-bar__trigger--active {
   color: var(--color-text-primary);
   border-bottom-color: var(--color-accent);
 }

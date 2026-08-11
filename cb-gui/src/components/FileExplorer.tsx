@@ -2,7 +2,7 @@ import { createSignal, createEffect, onMount, onCleanup, Show } from 'solid-js';
 import { emit } from '@tauri-apps/api/event';
 import { Separator } from '@kobalte/core/separator';
 import { StatusMessage } from './ui/StatusMessage';
-import { PlusIcon } from './icons';
+import { PlusIcon, ClipboardIcon } from './icons';
 import { FsEntry, OpenDatabase } from '../types';
 import { listDirectory, getDefaultDirectory, getConfig, saveConfig, resolveFavorites, importPgnsWithProgress, createDatabase, purgeDeletedGames, extractError } from '../commands';
 import { showError, showSuccess } from '../notify';
@@ -160,6 +160,32 @@ export function FileExplorer(props: FileExplorerProps) {
     } else if (entry.entry_type === 'directory') {
       await navigateTo(entry.path);
     }
+  };
+
+  const handleOpenClipboard = () => {
+    const label = 'clipboard-db';
+    const url = '/index.html?format=clipboard';
+    import('@tauri-apps/api/webviewWindow').then(async ({ WebviewWindow }) => {
+      const existing = await WebviewWindow.getByLabel(label);
+      if (existing) {
+        await existing.setFocus();
+        return;
+      }
+      const win = new WebviewWindow(label, {
+        url,
+        title: 'Clipboard',
+        width: 900,
+        height: 600,
+        center: true,
+      });
+      win.once('tauri://error', (e) => {
+        console.error('Failed to open clipboard window:', e);
+        showError('Failed to open window', 'The clipboard window could not be opened.');
+      });
+    }).catch((e) => {
+      console.error('Failed to open clipboard window:', e);
+      showError('Failed to open window', String(e));
+    });
   };
 
   const handleOpenInWindow = (entry: FsEntry) => {
@@ -417,6 +443,15 @@ export function FileExplorer(props: FileExplorerProps) {
 
   return (
     <div class="file-explorer">
+      <button
+        class="file-explorer__clipboard"
+        onClick={handleOpenClipboard}
+        title="Open the clipboard database"
+      >
+        <span class="file-explorer__clipboard-icon"><ClipboardIcon size={14} /></span>
+        <span class="file-explorer__clipboard-name">Clipboard</span>
+      </button>
+      <Separator class="file-explorer__separator" />
       <FavoritesList
         favorites={favorites()}
         selectedPath={selectedDbPath()}

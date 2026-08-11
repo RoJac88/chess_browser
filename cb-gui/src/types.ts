@@ -63,6 +63,33 @@ export interface GameFilter {
 
 export type DbKind = 'chess_browser' | 'pgn';
 
+export type ClipboardPane = 'system' | 'scratch';
+
+export interface ClipboardSource {
+  status: 'empty' | 'no_games' | 'ok' | 'parse_error';
+  games: GameRecord[];
+  errors: PgnParseError[];
+  error: string | null;
+}
+
+export interface ClipboardDb {
+  system: ClipboardSource;
+  scratch: ClipboardSource;
+}
+
+export interface ClipboardWriteBack {
+  writeBackFailed: boolean;
+}
+
+export interface ClipboardMove {
+  moved: number;
+  writeBackFailed: boolean;
+}
+
+export interface ClipboardChanged {
+  pane: ClipboardPane;
+}
+
 export interface OpenDatabase {
   path: string;
   name: string;

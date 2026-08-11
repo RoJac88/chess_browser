@@ -12,6 +12,8 @@
     "core:webview:allow-create-webview-window",
     "opener:default",
     "clipboard-manager:allow-read-text",
-    "clipboard-manager:allow-write-text"
+    "clipboard-manager:allow-write-text",
+    "clipboard:monitor-all",
+    "clipboard:read-all"
   ]
 }

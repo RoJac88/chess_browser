@@ -1,7 +1,7 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { showError } from './notify';
-import type { FsEntry, GameRecord, GameFilter, GameViewData, GameTagsView, AnnotatedMoveDto, MoveResultDto, FileProperties, EntityEntry, PgnListResult, PasteMode, PasteOutcome, CopyGameRequest } from './types';
+import type { FsEntry, GameRecord, GameFilter, GameViewData, GameTagsView, AnnotatedMoveDto, MoveResultDto, FileProperties, EntityEntry, PgnListResult, PasteMode, PasteOutcome, CopyGameRequest, ClipboardDb, ClipboardPane, ClipboardWriteBack, ClipboardMove } from './types';
 
 export interface CommandError {
   code: string;
@@ -312,4 +312,56 @@ export function importPgnsWithProgress(
 
 export function getFileProperties(path: string): Promise<FileProperties> {
   return request<FileProperties>('get_file_properties', { path }, { silent: true });
+}
+
+export function clipboardList(): Promise<ClipboardDb> {
+  return request<ClipboardDb>('clipboard_list', {}, { silent: true });
+}
+
+export function clipboardLoadGame(pane: ClipboardPane, gameId: number): Promise<GameViewData> {
+  return request<GameViewData>('clipboard_load_game', { pane, gameId }, { silent: true });
+}
+
+export function clipboardSaveGame(
+  pane: ClipboardPane,
+  gameId: number,
+  initialComment: string | null,
+  annotations: AnnotatedMoveDto[],
+  tags: GameTagsView,
+): Promise<ClipboardWriteBack> {
+  return request<ClipboardWriteBack>(
+    'clipboard_save_game',
+    { pane, gameId, req: { gameId, initialComment, annotations, tags } },
+    { silent: true },
+  );
+}
+
+export function clipboardCreateGame(
+  pane: ClipboardPane,
+  initialFen: string,
+  initialComment: string | null,
+  annotations: AnnotatedMoveDto[],
+  tags: GameTagsView,
+): Promise<number> {
+  return request<number>(
+    'clipboard_create_game',
+    { pane, req: { initialFen, initialComment, annotations, tags } },
+    { silent: true },
+  );
+}
+
+export function clipboardDeleteGames(pane: ClipboardPane, ids: number[]): Promise<number> {
+  return request<number>('clipboard_delete_games', { pane, ids }, { silent: true });
+}
+
+export function clipboardMoveGames(sourcePane: ClipboardPane, ids: number[]): Promise<ClipboardMove> {
+  return request<ClipboardMove>('clipboard_move', { sourcePane, ids });
+}
+
+export function clipboardCopyGame(
+  pane: ClipboardPane,
+  gameId: number,
+  req: CopyGameRequest,
+): Promise<string> {
+  return request<string>('clipboard_copy_game', { pane, gameId, req }, { silent: true });
 }

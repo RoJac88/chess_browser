@@ -1,8 +1,10 @@
 import {
   FaSolidArrowRotateLeft,
   FaSolidArrowRotateRight,
+  FaSolidArrowRightArrowLeft,
   FaSolidArrowUp,
   FaSolidChessKnight,
+  FaSolidClipboard,
   FaSolidDatabase,
   FaSolidEraser,
   FaSolidFileLines,
@@ -98,4 +100,12 @@ export function StarIcon(props: IconProps) {
 
 export function PlusIcon(props: IconProps) {
   return <FaSolidPlus {...props} />;
+}
+
+export function ClipboardIcon(props: IconProps) {
+  return <FaSolidClipboard {...props} />;
+}
+
+export function MoveIcon(props: IconProps) {
+  return <FaSolidArrowRightArrowLeft {...props} />;
 }

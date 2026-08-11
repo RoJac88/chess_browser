@@ -6,8 +6,8 @@ import {
   Show,
   createMemo,
 } from 'solid-js';
-import type { DbKind, GameViewData, GameTreeNode, MoveResultDto, GameTagsView, AnnotatedMoveDto, MoveEntry, PasteMode, PasteConflict } from '../../types';
-import { loadGame, pgnLoadGame, validateMove, setBoardState, removeBoardState, extractError, saveGame, pgnSaveGame, newGameView, createGame, pgnCreateGame, copyGamePgn, applyPasteGame, readClipboardText, writeClipboardText } from '../../commands';
+import type { DbKind, ClipboardPane, GameViewData, GameTreeNode, MoveResultDto, GameTagsView, AnnotatedMoveDto, MoveEntry, PasteMode, PasteConflict } from '../../types';
+import { loadGame, pgnLoadGame, clipboardLoadGame, validateMove, setBoardState, removeBoardState, extractError, saveGame, pgnSaveGame, clipboardSaveGame, clipboardCreateGame, newGameView, createGame, pgnCreateGame, copyGamePgn, clipboardCopyGame, applyPasteGame, readClipboardText, writeClipboardText } from '../../commands';
 import { showSuccess, showInfo, showError } from '../../notify';
 import { Chessboard } from './Chessboard';
 import { MoveList } from './MoveList';
@@ -24,7 +24,8 @@ import './GameViewer.css';
 interface GameViewerProps {
   dbPath: string;
   gameId?: number;
-  format?: DbKind;
+  format?: DbKind | 'clipboard';
+  pane?: ClipboardPane;
   mode?: 'view' | 'new';
 }
 
@@ -84,6 +85,10 @@ export function GameViewer(props: GameViewerProps) {
   const [redoStack, setRedoStack] = createSignal<HistoryEntry[]>([]);
   const canUndo = createMemo(() => undoStack().length > 0);
   const canRedo = createMemo(() => redoStack().length > 0);
+  const saveDbLabel = () =>
+    props.format === 'clipboard'
+      ? `Clipboard (${props.pane === 'scratch' ? 'App scratch' : 'System clipboard'})`
+      : props.dbPath;
 
   let windowLabel: string | null = null;
 
@@ -160,6 +165,7 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
 
     try {
       const isPgn = props.format === 'pgn';
+      const isClipboard = props.format === 'clipboard';
       let data: GameViewData;
       if (props.mode === 'new') {
         data = await newGameView();
@@ -170,9 +176,11 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
           // Window title updates are best-effort
         }
       } else {
-        data = isPgn
-          ? await pgnLoadGame(props.dbPath, gameId())
-          : await loadGame(props.dbPath, gameId());
+        data = isClipboard
+          ? await clipboardLoadGame(props.pane ?? 'system', gameId())
+          : isPgn
+            ? await pgnLoadGame(props.dbPath, gameId())
+            : await loadGame(props.dbPath, gameId());
         const title = buildGameWindowTitle(data.tags, gameId());
         document.title = title;
         try {
@@ -555,17 +563,30 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
     const data = gameData();
     if (!data) return;
     const isPgn = props.format === 'pgn';
+    const isClipboard = props.format === 'clipboard';
     const annotations = annotationsFromTree(data.tree);
     const existingId = createdId();
     if (props.mode === 'new' && existingId === null) {
-      const id = isPgn
-        ? await pgnCreateGame(props.dbPath, data.initial_fen, data.initial_comment, annotations, tags)
-        : await createGame(props.dbPath, data.initial_fen, data.initial_comment, annotations, tags);
+      const id = isClipboard
+        ? await clipboardCreateGame(props.pane ?? 'system', data.initial_fen, data.initial_comment, annotations, tags)
+        : isPgn
+          ? await pgnCreateGame(props.dbPath, data.initial_fen, data.initial_comment, annotations, tags)
+          : await createGame(props.dbPath, data.initial_fen, data.initial_comment, annotations, tags);
       setCreatedId(id);
     } else {
       const id = existingId ?? gameId();
-      const save = isPgn ? pgnSaveGame : saveGame;
-      await save(props.dbPath, id, data.initial_comment, annotations, tags);
+      if (isClipboard) {
+        const result = await clipboardSaveGame(props.pane ?? 'system', id, data.initial_comment, annotations, tags);
+        if (result.writeBackFailed) {
+          showError(
+            'Saved to app scratch',
+            'The system clipboard could not be rewritten, so the game was preserved in the app scratch.',
+          );
+        }
+      } else {
+        const save = isPgn ? pgnSaveGame : saveGame;
+        await save(props.dbPath, id, data.initial_comment, annotations, tags);
+      }
     }
   }
 
@@ -582,16 +603,25 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
     if (!data) return;
     const annotations = annotationsFromTree(data.tree);
     const isPgn = props.format === 'pgn';
+    const isClipboard = props.format === 'clipboard';
     const newGame = props.mode === 'new' && createdId() === null;
     let pgn: string;
     try {
-      pgn = await copyGamePgn(props.dbPath, isPgn ? 'pgn' : 'chess_browser', newGame, {
-        gameId: gameId(),
-        initialFen: data.initial_fen,
-        initialComment: data.initial_comment,
-        annotations,
-        tags: data.tags,
-      });
+      pgn = isClipboard
+        ? await clipboardCopyGame(props.pane ?? 'system', gameId(), {
+            gameId: gameId(),
+            initialFen: data.initial_fen,
+            initialComment: data.initial_comment,
+            annotations,
+            tags: data.tags,
+          })
+        : await copyGamePgn(props.dbPath, isPgn ? 'pgn' : 'chess_browser', newGame, {
+            gameId: gameId(),
+            initialFen: data.initial_fen,
+            initialComment: data.initial_comment,
+            annotations,
+            tags: data.tags,
+          });
     } catch {
       return;
     }
@@ -847,7 +877,7 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
         </Show>
         <Show when={showSaveDialog()}>
           <SaveGameDialog
-            dbPath={props.dbPath}
+            dbPath={saveDbLabel()}
             gameId={props.mode === 'new' ? createdId() ?? 0 : gameId()}
             tags={gameData()!.tags}
             isNew={props.mode === 'new' && createdId() === null}

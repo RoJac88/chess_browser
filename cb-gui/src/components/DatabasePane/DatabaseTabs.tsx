@@ -1,5 +1,4 @@
-import { For } from 'solid-js';
-import './DatabaseTabs.css';
+import { TabsBar } from '../ui/TabsBar';
 
 export type DatabaseTab = 'games' | 'players' | 'events';
 
@@ -21,21 +20,10 @@ export function DatabaseTabs(props: DatabaseTabsProps) {
     return available ? TABS.filter((t) => available.includes(t.id)) : TABS;
   };
   return (
-    <div class="database-tabs" role="tablist">
-      <For each={tabs()}>
-        {(tab) => (
-          <button
-            type="button"
-            role="tab"
-            class="database-tabs__trigger"
-            classList={{ 'database-tabs__trigger--active': props.value === tab.id }}
-            aria-selected={props.value === tab.id}
-            onClick={() => props.onChange(tab.id)}
-          >
-            {tab.label}
-          </button>
-        )}
-      </For>
-    </div>
+    <TabsBar
+      value={props.value}
+      onChange={(tab) => props.onChange(tab as DatabaseTab)}
+      tabs={tabs()}
+    />
   );
 }

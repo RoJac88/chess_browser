@@ -73,6 +73,38 @@
   padding: 0;
 }
 
+.file-explorer__clipboard {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  width: 100%;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: none;
+  background: transparent;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-base);
+  text-align: left;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.file-explorer__clipboard:hover {
+  background: var(--color-bg-hover);
+}
+
+.file-explorer__clipboard-icon {
+  flex-shrink: 0;
+  width: 24px;
+  text-align: center;
+  color: var(--color-text-secondary);
+}
+
+.file-explorer__clipboard-name {
+  font-weight: 600;
+}
+
 .file-explorer__fab:hover {
   background: var(--color-accent-hover);
 }

@@ -1236,8 +1236,8 @@ async fn pgn_list_games(path: String) -> Result<tauri::ipc::Response, CommandErr
     let open_path = Path::new(&path).to_path_buf();
     let dto: PgnListGamesDto = tauri::async_runtime::spawn_blocking(move || {
         let db = PgnDatabase::open(open_path).map_err(cmd_error)?;
-        let games = db.list_games().into_iter().map(to_dto).collect();
-        let errors = db
+    let games: Vec<GameRecordDto> = db.list_games().into_iter().map(to_dto).collect();
+    let errors: Vec<PgnErrorDto> = db
             .errors()
             .iter()
             .map(|(section, message)| PgnErrorDto {
@@ -1416,6 +1416,604 @@ async fn pgn_delete_games(path: String, indices: Vec<u32>) -> Result<u32, Comman
             db.delete_game(*index).map_err(cmd_error)?;
         }
         Ok(total as u32)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+}
+
+// ---------------------------------------------------------------------------
+// Clipboard database (system clipboard + scratch PGN file)
+// ---------------------------------------------------------------------------
+
+const PANE_SYSTEM: &str = "system";
+const PANE_SCRATCH: &str = "scratch";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClipboardSourceDto {
+    status: String,
+    games: Vec<GameRecordDto>,
+    errors: Vec<PgnErrorDto>,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClipboardDbDto {
+    system: ClipboardSourceDto,
+    scratch: ClipboardSourceDto,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClipboardWriteBackDto {
+    write_back_failed: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClipboardMoveDto {
+    moved: u32,
+    write_back_failed: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClipboardChangedDto {
+    pane: String,
+}
+
+fn emit_clipboard_changed(app: &tauri::AppHandle, pane: &str) {
+    let _ = app.emit("clipboard-changed", ClipboardChangedDto { pane: pane.to_string() });
+}
+
+/// Creates the app data dir if needed and returns the scratch file path.
+fn ensure_scratch_path(app: &tauri::AppHandle) -> Result<PathBuf, CommandError> {
+    let path = scratch_file_path(app)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| {
+            CommandError::new("io_error", format!("Failed to create app data dir: {e}"))
+        })?;
+    }
+    Ok(path)
+}
+
+/// The scratch PGN file path as a lossy string, ensuring the app data dir
+/// exists (used as the `games-changed` path payload).
+fn scratch_path_str(app: &tauri::AppHandle) -> Result<String, CommandError> {
+    ensure_scratch_path(app).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Reads the current system clipboard text; a missing/unreadable clipboard
+/// reads as empty. Runs on a blocking thread (see the callers).
+fn read_os_clipboard_blocking() -> String {
+    arboard::Clipboard::new()
+        .and_then(|mut c| c.get_text())
+        .unwrap_or_default()
+}
+
+/// Unique path for a transient PGN snapshot of the system clipboard.
+fn system_snapshot_path(app: &tauri::AppHandle) -> Result<PathBuf, CommandError> {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| CommandError::new("io_error", e.to_string()))?;
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Ok(dir.join(format!("clipboard-sync-{}-{n}.pgn", std::process::id())))
+}
+
+/// Writes `text` into a fresh snapshot file and opens a PGN database on it.
+///
+/// The snapshot file is the operation's scratch space: `PgnDatabase` persists
+/// through it, and the caller reads the resulting text back before removing it.
+fn open_system_pane(app: &tauri::AppHandle, text: &str) -> Result<(PgnDatabase, PathBuf), CommandError> {
+    let snapshot = system_snapshot_path(app)?;
+    if let Some(parent) = snapshot.parent() {
+        fs::create_dir_all(parent).map_err(|e| {
+            CommandError::new("io_error", format!("Failed to create app data dir: {e}"))
+        })?;
+    }
+    if let Err(e) = fs::write(&snapshot, text) {
+        return Err(CommandError::new(
+            "io_error",
+            format!("Failed to write clipboard snapshot: {e}"),
+        ));
+    }
+    match PgnDatabase::open(&snapshot) {
+        Ok(db) => Ok((db, snapshot)),
+        Err(e) => {
+            let _ = fs::remove_file(&snapshot);
+            Err(cmd_error(e))
+        }
+    }
+}
+
+/// Opens the scratch PGN database, creating an empty file when it does not
+/// exist yet (an absent scratch file reads as an empty source).
+fn open_scratch_pane(app: &tauri::AppHandle) -> Result<PgnDatabase, CommandError> {
+    let path = ensure_scratch_path(app)?;
+    if !path.exists() {
+        fs::write(&path, "").map_err(|e| {
+            CommandError::new("io_error", format!("Failed to create app clipboard: {e}"))
+        })?;
+    }
+    PgnDatabase::open(&path).map_err(cmd_error)
+}
+
+/// Builds the listing DTO for one clipboard source.
+fn build_source(text: &str, db: &PgnDatabase) -> ClipboardSourceDto {
+    let games: Vec<GameRecordDto> = db.list_games().into_iter().map(to_dto).collect();
+    let errors: Vec<PgnErrorDto> = db
+        .errors()
+        .iter()
+        .map(|(section, message)| PgnErrorDto {
+            section: *section,
+            message: message.clone(),
+        })
+        .collect();
+    let status = if text.trim().is_empty() {
+        "empty".to_string()
+    } else if games.is_empty() && errors.is_empty() {
+        "no_games".to_string()
+    } else if errors.is_empty() {
+        "ok".to_string()
+    } else {
+        "parse_error".to_string()
+    };
+    ClipboardSourceDto { status, games, errors, error: None }
+}
+
+/// Applies a viewer save request to a PGN database.
+fn apply_pgn_save(db: &mut PgnDatabase, game_id: u32, req: SaveGameRequest) -> Result<(), CommandError> {
+    let mut edit = db
+        .get_game_edit(game_id)
+        .ok_or_else(|| CommandError::new("game_not_found", format!("Game {} not found", game_id)))?;
+    edit.tags = req.tags.into_tags();
+    edit.annotations = chess_browser_core::AnnotatedGame {
+        initial_comment: req.initial_comment,
+        moves: req.annotations,
+    };
+    db.save_game(game_id, &edit).map_err(cmd_error)
+}
+
+/// Appends `text` to the scratch PGN file (creating it if needed) and points
+/// the app-clipboard slot at it, so the legacy paste flows see the content.
+fn append_to_scratch(
+    state: &tauri::State<'_, AppState>,
+    app: &tauri::AppHandle,
+    text: &str,
+) -> Result<(), CommandError> {
+    if text.trim().is_empty() {
+        return Ok(());
+    }
+    let path = ensure_scratch_path(app)?;
+    let mut existing = String::new();
+    if path.exists() {
+        existing = std::fs::read_to_string(&path)
+            .map_err(|e| CommandError::new("io_error", format!("Failed to read app clipboard: {e}")))?;
+    }
+    let joined = if existing.trim().is_empty() {
+        text.to_string()
+    } else {
+        format!("{existing}\n\n{text}")
+    };
+    fs::write(&path, joined)
+        .map_err(|e| CommandError::new("io_error", format!("Failed to write app clipboard: {e}")))?;
+    *state.pgn_clipboard.lock().unwrap() = Some(PgnClipboardSlot { path });
+    Ok(())
+}
+
+/// Writes `text` back to the system clipboard, verifying it landed. When the
+/// write fails (too large for the compositor, dropped content, etc.) the
+/// attempted payload is appended to the scratch file so nothing is lost, and
+/// `true` is returned. An empty payload clears the clipboard by design.
+async fn system_write_back(
+    state: &tauri::State<'_, AppState>,
+    app: &tauri::AppHandle,
+    text: &str,
+) -> Result<bool, CommandError> {
+    if text.trim().is_empty() {
+        let _ = system_clipboard_write_verified("");
+        return Ok(false);
+    }
+    let verify_text = text.to_string();
+    let verified_fut = tauri::async_runtime::spawn_blocking(move || {
+        system_clipboard_write_verified(&verify_text)
+    });
+    let verified = match tokio::time::timeout(std::time::Duration::from_secs(3), verified_fut).await {
+        Ok(Ok(v)) => v,
+        _ => false,
+    };
+    if verified {
+        return Ok(false);
+    }
+    append_to_scratch(state, app, text)?;
+    Ok(true)
+}
+
+/// Lists the games of both clipboards (system clipboard text and scratch file).
+#[tauri::command]
+async fn clipboard_list(app: tauri::AppHandle) -> Result<tauri::ipc::Response, CommandError> {
+    let scratch_path = ensure_scratch_path(&app)?;
+    let dto: ClipboardDbDto = tauri::async_runtime::spawn_blocking(move || {
+        let system_text = read_os_clipboard_blocking();
+        let (system_db, sys_snapshot) = open_system_pane(&app, &system_text)?;
+        let system = build_source(&system_text, &system_db);
+        drop(system_db);
+        let _ = fs::remove_file(&sys_snapshot);
+
+        let scratch = if scratch_path.exists() {
+            match PgnDatabase::open(&scratch_path) {
+                Ok(db) => {
+                    let text = std::fs::read_to_string(&scratch_path).unwrap_or_default();
+                    build_source(&text, &db)
+                }
+                Err(e) => ClipboardSourceDto {
+                    status: "parse_error".into(),
+                    games: Vec::new(),
+                    errors: Vec::new(),
+                    error: Some(e.to_string()),
+                },
+            }
+        } else {
+            ClipboardSourceDto {
+                status: "empty".into(),
+                games: Vec::new(),
+                errors: Vec::new(),
+                error: None,
+            }
+        };
+
+        Ok(ClipboardDbDto { system, scratch })
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+
+    let json = serde_json::to_string(&dto)
+        .map_err(|e| CommandError::new("serialization_error", format!("Failed to serialize games: {e}")))?;
+    Ok(tauri::ipc::Response::new(json))
+}
+
+/// Loads one game of a clipboard pane into the viewer.
+#[tauri::command]
+async fn clipboard_load_game(
+    pane: String,
+    game_id: u32,
+    app: tauri::AppHandle,
+) -> Result<chess_browser_core::GameViewData, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if pane == PANE_SCRATCH {
+            let db = open_scratch_pane(&app)?;
+            return db.load_game_view(game_id).map_err(cmd_error);
+        }
+        let text = read_os_clipboard_blocking();
+        let (db, snapshot) = open_system_pane(&app, &text)?;
+        let result = db.load_game_view(game_id).map_err(cmd_error);
+        let _ = fs::remove_file(&snapshot);
+        result
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+}
+
+/// Saves an edited game back into a clipboard pane, in place.
+///
+/// Editing the system clipboard rewrites the whole text; when that write-back
+/// is rejected (too large/empty failure) the attempted payload is preserved in
+/// the scratch file and `writeBackFailed` is reported so the UI can tell the
+/// user nothing was lost.
+#[tauri::command]
+async fn clipboard_save_game(
+    pane: String,
+    game_id: u32,
+    req: SaveGameRequest,
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<ClipboardWriteBackDto, CommandError> {
+    if pane == PANE_SCRATCH {
+        tauri::async_runtime::spawn_blocking({
+            let app = app.clone();
+            move || {
+                let mut db = open_scratch_pane(&app)?;
+                apply_pgn_save(&mut db, game_id, req)
+            }
+        })
+        .await
+        .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+        *state.pgn_clipboard.lock().unwrap() = Some(PgnClipboardSlot { path: ensure_scratch_path(&app)? });
+        emit_clipboard_changed(&app, PANE_SCRATCH);
+        let _ = app.emit("games-changed", GamesChangedDto { path: scratch_path_str(&app)? });
+        return Ok(ClipboardWriteBackDto { write_back_failed: false });
+    }
+
+    let new_text = tauri::async_runtime::spawn_blocking({
+        let app = app.clone();
+        move || {
+            let text = read_os_clipboard_blocking();
+            let (mut db, snapshot) = open_system_pane(&app, &text)?;
+            let result = apply_pgn_save(&mut db, game_id, req).and_then(|()| {
+                std::fs::read_to_string(&snapshot).map_err(|e| {
+                    CommandError::new("io_error", format!("Failed to read clipboard snapshot: {e}"))
+                })
+            });
+            let _ = fs::remove_file(&snapshot);
+            result
+        }
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+
+    let write_back_failed = system_write_back(&state, &app, &new_text).await?;
+    emit_clipboard_changed(&app, PANE_SYSTEM);
+    Ok(ClipboardWriteBackDto { write_back_failed })
+}
+
+/// Creates a brand-new game in a clipboard pane.
+#[tauri::command]
+async fn clipboard_create_game(
+    pane: String,
+    req: CreateGameRequest,
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<u32, CommandError> {
+    if pane == PANE_SCRATCH {
+        let result = tauri::async_runtime::spawn_blocking({
+            let app = app.clone();
+            move || {
+                let mut db = open_scratch_pane(&app)?;
+                let annotations = chess_browser_core::AnnotatedGame {
+                    initial_comment: req.initial_comment,
+                    moves: req.annotations,
+                };
+                db.create_game(&req.initial_fen, &req.tags.into_tags(), &annotations)
+                    .map_err(cmd_error)
+            }
+        })
+        .await
+        .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+        *state.pgn_clipboard.lock().unwrap() = Some(PgnClipboardSlot { path: ensure_scratch_path(&app)? });
+        emit_clipboard_changed(&app, PANE_SCRATCH);
+        let _ = app.emit("games-changed", GamesChangedDto { path: scratch_path_str(&app)? });
+        return Ok(result);
+    }
+
+    let (id, new_text) = tauri::async_runtime::spawn_blocking({
+        let app = app.clone();
+        move || {
+            let text = read_os_clipboard_blocking();
+            let (mut db, snapshot) = open_system_pane(&app, &text)?;
+            let annotations = chess_browser_core::AnnotatedGame {
+                initial_comment: req.initial_comment,
+                moves: req.annotations,
+            };
+            let id = db.create_game(&req.initial_fen, &req.tags.into_tags(), &annotations).map_err(cmd_error)?;
+            let new_text = std::fs::read_to_string(&snapshot).map_err(|e| {
+                CommandError::new("io_error", format!("Failed to read clipboard snapshot: {e}"))
+            })?;
+            let _ = fs::remove_file(&snapshot);
+            Ok::<(u32, String), CommandError>((id, new_text))
+        }
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+
+    let _ = system_write_back(&state, &app, &new_text).await?;
+    emit_clipboard_changed(&app, PANE_SYSTEM);
+    Ok(id)
+}
+
+/// Removes games from a clipboard pane. On the system clipboard the rewritten
+/// text is verified; on a failed write-back the remainder is preserved in the
+/// scratch file.
+#[tauri::command]
+async fn clipboard_delete_games(
+    pane: String,
+    ids: Vec<u32>,
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<u32, CommandError> {
+    let total = ids.len() as u32;
+    if pane == PANE_SCRATCH {
+        let count = tauri::async_runtime::spawn_blocking({
+            let app = app.clone();
+            move || {
+                let mut db = open_scratch_pane(&app)?;
+                let mut desc = ids.clone();
+                desc.sort_unstable_by(|a, b| b.cmp(a));
+                desc.dedup();
+                let total = desc.len();
+                for id in &desc {
+                    if db.get_game(*id).is_some() {
+                        db.delete_game(*id).map_err(cmd_error)?;
+                    }
+                }
+                Ok(total as u32)
+            }
+        })
+        .await
+        .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+        *state.pgn_clipboard.lock().unwrap() = Some(PgnClipboardSlot { path: ensure_scratch_path(&app)? });
+        emit_clipboard_changed(&app, PANE_SCRATCH);
+        let _ = app.emit("games-changed", GamesChangedDto { path: scratch_path_str(&app)? });
+        return Ok(count);
+    }
+
+    let new_text = tauri::async_runtime::spawn_blocking({
+        let app = app.clone();
+        move || {
+            let text = read_os_clipboard_blocking();
+            let (mut db, snapshot) = open_system_pane(&app, &text)?;
+            let mut desc = ids.clone();
+            desc.sort_unstable_by(|a, b| b.cmp(a));
+            desc.dedup();
+            for id in &desc {
+                if db.get_game(*id).is_some() {
+                    db.delete_game(*id).map_err(cmd_error)?;
+                }
+            }
+            let new_text = std::fs::read_to_string(&snapshot).map_err(|e| {
+                CommandError::new("io_error", format!("Failed to read clipboard snapshot: {e}"))
+            })?;
+            let _ = fs::remove_file(&snapshot);
+            Ok::<String, CommandError>(new_text)
+        }
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+
+    let _ = system_write_back(&state, &app, &new_text).await?;
+    emit_clipboard_changed(&app, PANE_SYSTEM);
+    Ok(total)
+}
+
+/// Moves the selected games of one clipboard pane to the other.
+///
+/// system -> scratch: the games are appended to the scratch file, then the
+/// remaining text is written back to the system clipboard (on failure it is
+/// also preserved in scratch). scratch -> system: the games are appended to
+/// the current system clipboard text and only removed from the scratch file
+/// once the write-back is verified, so a failed move loses nothing.
+#[tauri::command]
+async fn clipboard_move(
+    source_pane: String,
+    ids: Vec<u32>,
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<ClipboardMoveDto, CommandError> {
+    let moved = ids.len() as u32;
+    if moved == 0 {
+        return Ok(ClipboardMoveDto { moved: 0, write_back_failed: false });
+    }
+
+    if source_pane == PANE_SYSTEM {
+        let (captured, new_text) = tauri::async_runtime::spawn_blocking({
+            let app = app.clone();
+            move || {
+                let text = read_os_clipboard_blocking();
+                let (mut db, snapshot) = open_system_pane(&app, &text)?;
+                let mut captured: Vec<String> = Vec::new();
+                for &id in &ids {
+                    if let Some(raw) = db.raw_game_text(id) {
+                        captured.push(raw.trim_end().to_string());
+                    }
+                }
+                let mut desc = ids.clone();
+                desc.sort_unstable_by(|a, b| b.cmp(a));
+                desc.dedup();
+                for id in &desc {
+                    if db.get_game(*id).is_some() {
+                        db.delete_game(*id).map_err(cmd_error)?;
+                    }
+                }
+                let new_text = std::fs::read_to_string(&snapshot).map_err(|e| {
+                    CommandError::new("io_error", format!("Failed to read clipboard snapshot: {e}"))
+                })?;
+                let _ = fs::remove_file(&snapshot);
+                Ok::<(String, String), CommandError>((captured.join("\n\n"), new_text))
+            }
+        })
+        .await
+        .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+
+        append_to_scratch(&state, &app, &captured)?;
+        let write_back_failed = system_write_back(&state, &app, &new_text).await?;
+        emit_clipboard_changed(&app, PANE_SYSTEM);
+        let _ = app.emit("games-changed", GamesChangedDto { path: scratch_path_str(&app)? });
+        return Ok(ClipboardMoveDto { moved, write_back_failed });
+    }
+
+    // source == scratch
+    let (captured, ids) = tauri::async_runtime::spawn_blocking({
+        let app = app.clone();
+        move || {
+            let db = open_scratch_pane(&app)?;
+            let mut captured: Vec<String> = Vec::new();
+            for &id in &ids {
+                if let Some(raw) = db.raw_game_text(id) {
+                    captured.push(raw.trim_end().to_string());
+                }
+            }
+            Ok::<(String, Vec<u32>), CommandError>((captured.join("\n\n"), ids))
+        }
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+
+    let new_text = tauri::async_runtime::spawn_blocking(move || {
+        let current = read_os_clipboard_blocking();
+        let joined = if current.trim().is_empty() {
+            captured.clone()
+        } else {
+            format!("{current}\n\n{captured}")
+        };
+        Ok::<String, CommandError>(joined)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+
+    let write_back_failed = system_write_back(&state, &app, &new_text).await?;
+    if !write_back_failed {
+        tauri::async_runtime::spawn_blocking({
+            let app = app.clone();
+            move || {
+                let mut db = open_scratch_pane(&app)?;
+                let mut desc = ids;
+                desc.sort_unstable_by(|a, b| b.cmp(a));
+                desc.dedup();
+                for id in &desc {
+                    if db.get_game(*id).is_some() {
+                        db.delete_game(*id).map_err(cmd_error)?;
+                    }
+                }
+                Ok::<(), CommandError>(())
+            }
+        })
+        .await
+        .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+        *state.pgn_clipboard.lock().unwrap() = Some(PgnClipboardSlot { path: ensure_scratch_path(&app)? });
+    }
+    emit_clipboard_changed(&app, PANE_SCRATCH);
+    let _ = app.emit("games-changed", GamesChangedDto { path: scratch_path_str(&app)? });
+    Ok(ClipboardMoveDto { moved, write_back_failed })
+}
+
+/// Serializes the current viewer buffer (including unsaved edits) of a
+/// clipboard game to PGN, including the source's custom tags.
+#[tauri::command]
+async fn clipboard_copy_game(
+    pane: String,
+    game_id: u32,
+    req: CopyGameRequest,
+    app: tauri::AppHandle,
+) -> Result<String, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw_tags: Vec<(String, String)> = if pane == PANE_SCRATCH {
+            open_scratch_pane(&app)?
+                .get_game_edit(game_id)
+                .map(|edit| edit.raw_tags)
+                .unwrap_or_default()
+        } else {
+            let text = read_os_clipboard_blocking();
+            let (db, snapshot) = open_system_pane(&app, &text)?;
+            let raw_tags = db.get_game_edit(game_id).map(|edit| edit.raw_tags).unwrap_or_default();
+            let _ = fs::remove_file(&snapshot);
+            raw_tags
+        };
+        let tags = req.tags.into_tags();
+        let initial_comment = req.initial_comment.clone();
+        let annotations = chess_browser_core::AnnotatedGame {
+            initial_comment: initial_comment.clone(),
+            moves: req.annotations,
+        };
+        chess_browser_core::serialize_buffer_to_pgn(
+            &raw_tags,
+            &tags,
+            &req.initial_fen,
+            initial_comment.as_deref(),
+            &annotations,
+        )
+        .map_err(cmd_error)
     })
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
@@ -1727,6 +2325,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_clipboard::init())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
                 let label = window.label();
@@ -1772,6 +2371,13 @@ pub fn run() {
             pgn_create_game,
             pgn_delete_game,
             pgn_delete_games,
+            clipboard_list,
+            clipboard_load_game,
+            clipboard_save_game,
+            clipboard_create_game,
+            clipboard_delete_games,
+            clipboard_move,
+            clipboard_copy_game,
             validate_move,
             set_board_state,
             remove_board_state,
