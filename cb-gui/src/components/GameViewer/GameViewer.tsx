@@ -17,6 +17,7 @@ import { GameToolbar } from './GameToolbar';
 import { SaveGameDialog } from './SaveGameDialog';
 import { CommentDialog } from './CommentDialog';
 import { AnnotationDialog } from './AnnotationDialog';
+import { StatusMessage } from '../ui/StatusMessage';
 import './GameViewer.css';
 
 interface GameViewerProps {
@@ -597,7 +598,7 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
         <div class="game-viewer__loading">Loading game...</div>
       </Show>
       <Show when={error()}>
-        <div class="game-viewer__error">{error()}</div>
+        <StatusMessage variant="danger" class="game-viewer__error">{error()}</StatusMessage>
       </Show>
       <Show when={gameData() && !loading()}>
         <div class="game-viewer__content">

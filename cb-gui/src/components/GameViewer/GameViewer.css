@@ -5,6 +5,7 @@
 	background: var(--color-bg-primary);
 	color: var(--color-text-primary);
 	overflow: hidden;
+	-webkit-user-select: none;
 	user-select: none;
 }
 
@@ -12,8 +13,7 @@
 	cursor: col-resize;
 }
 
-.game-viewer__loading,
-.game-viewer__error {
+.game-viewer__loading {
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -22,7 +22,10 @@
 }
 
 .game-viewer__error {
-	color: var(--color-text-error);
+	height: 100vh;
+	margin: 0;
+	border-radius: 0;
+	align-items: center;
 }
 
 .game-viewer__content {

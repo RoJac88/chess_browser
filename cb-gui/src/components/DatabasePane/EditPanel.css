@@ -95,22 +95,6 @@
   border-color: var(--color-accent);
 }
 
-.edit-panel__select {
-  width: 100%;
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border: 1px solid var(--color-border);
-  border-radius: var(--border-radius);
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  font-size: var(--font-size-sm);
-  outline: none;
-  cursor: pointer;
-}
-
-.edit-panel__select:focus {
-  border-color: var(--color-accent);
-}
-
 .edit-panel__footer {
   display: flex;
   gap: var(--spacing-sm);

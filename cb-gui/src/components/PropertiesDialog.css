@@ -39,10 +39,6 @@
   line-height: 1.4;
 }
 
-.properties-dialog__text--error {
-  color: var(--color-text-error);
-}
-
 .properties-dialog__spinner {
   width: 32px;
   height: 32px;

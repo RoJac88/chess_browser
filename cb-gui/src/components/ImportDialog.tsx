@@ -1,5 +1,6 @@
 import { For, Show } from 'solid-js';
 import type { IngestReport, ImportProgressDto } from '../commands';
+import { StatusMessage } from './ui/StatusMessage';
 import './ImportDialog.css';
 
 interface ImportDialogProps {
@@ -52,12 +53,12 @@ export function ImportDialog(props: ImportDialogProps) {
                 />
               </div>
               <Show when={props.progress!.error}>
-                <p class="import-dialog__text import-dialog__text--error">{props.progress!.error}</p>
+                <StatusMessage variant="danger" class="status-message--inline">{props.progress!.error}</StatusMessage>
               </Show>
               <Show when={!props.progress!.error && props.progress!.errors.length > 0}>
-                <p class="import-dialog__text import-dialog__text--error">
+                <StatusMessage variant="danger" class="status-message--inline">
                   {props.progress!.errors.length} error(s) so far
-                </p>
+                </StatusMessage>
               </Show>
             </Show>
             <div class="import-dialog__spinner" />
@@ -70,7 +71,7 @@ export function ImportDialog(props: ImportDialogProps) {
               {props.error ? 'Import failed' : 'Import complete'}
             </h2>
             <Show when={props.error}>
-              <p class="import-dialog__text import-dialog__text--error">{props.error}</p>
+              <StatusMessage variant="danger" class="status-message--inline">{props.error}</StatusMessage>
             </Show>
             <Show when={!props.error && props.result}>
               <For each={props.result}>
@@ -94,7 +95,7 @@ export function ImportDialog(props: ImportDialogProps) {
                         </Show>
                       </div>
                     }>
-                      <p class="import-dialog__text import-dialog__text--error">{r.error}</p>
+                      <StatusMessage variant="danger" class="status-message--inline">{r.error}</StatusMessage>
                     </Show>
                     <Show when={!r.error && r.errors.length > 0}>
                       <ul class="import-dialog__error-list">

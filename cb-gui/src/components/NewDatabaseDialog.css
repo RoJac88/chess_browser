@@ -57,12 +57,6 @@
   border-color: var(--color-accent);
 }
 
-.new-db-dialog__error {
-  margin: var(--spacing-sm) 0 0;
-  font-size: var(--font-size-sm);
-  color: var(--color-text-error);
-}
-
 .new-db-dialog__footer {
   display: flex;
   justify-content: flex-end;

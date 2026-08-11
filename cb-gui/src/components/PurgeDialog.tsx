@@ -1,4 +1,5 @@
 import { Show } from 'solid-js';
+import { StatusMessage } from './ui/StatusMessage';
 import './PurgeDialog.css';
 
 interface PurgeDialogProps {
@@ -22,7 +23,7 @@ export function PurgeDialog(props: PurgeDialogProps) {
               indexes are freed.
             </p>
             <Show when={props.error}>
-              <p class="purge-dialog__text purge-dialog__text--error">{props.error}</p>
+              <StatusMessage variant="danger" class="status-message--inline">{props.error}</StatusMessage>
             </Show>
           </div>
         }>

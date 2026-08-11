@@ -15,6 +15,13 @@
   --color-success: #4caf50;
   --color-text-on-accent: #ffffff;
 
+  --color-bg-warning: #4a3a00;
+  --color-text-warning: #ffcf40;
+  --color-bg-info: #0d2a3d;
+  --color-text-info: #64b5f6;
+  --color-bg-success: #0d3312;
+  --color-text-success: #8bc34a;
+
   --color-icon-database: #ffd700;
   --color-icon-directory: #64b5f6;
   --color-icon-pgn: #a8d8a8;

@@ -1,0 +1,66 @@
+.status-message {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-accent);
+  border-radius: var(--border-radius);
+  font-size: var(--font-size-sm);
+}
+
+.status-message__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.status-message__title {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.status-message__dismiss {
+  flex-shrink: 0;
+  align-self: center;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: var(--border-radius);
+  padding: 2px var(--spacing-sm);
+  font-size: var(--font-size-sm);
+  color: inherit;
+  cursor: pointer;
+}
+
+.status-message--info {
+  background: var(--color-bg-info);
+  color: var(--color-text-info);
+  border-left-color: var(--color-text-info);
+}
+
+.status-message--success {
+  background: var(--color-bg-success);
+  color: var(--color-text-success);
+  border-left-color: var(--color-success);
+}
+
+.status-message--warning {
+  background: var(--color-bg-warning);
+  color: var(--color-text-warning);
+  border-left-color: #e0a800;
+}
+
+.status-message--danger {
+  background: var(--color-bg-error);
+  color: var(--color-text-error);
+  border-left-color: var(--color-accent);
+}
+
+.status-message--standalone {
+  margin: var(--spacing-md) var(--spacing-md) 0;
+}
+
+.status-message--inline {
+  margin-top: var(--spacing-xs);
+}

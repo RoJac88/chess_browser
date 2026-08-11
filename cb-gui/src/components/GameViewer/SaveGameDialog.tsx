@@ -1,6 +1,8 @@
 import { createSignal, onMount, onCleanup, Show } from 'solid-js';
 import type { GameTagsView } from '../../types';
 import { extractError } from '../../commands';
+import { StatusMessage } from '../ui/StatusMessage';
+import { SelectField } from '../ui/SelectField';
 import './SaveGameDialog.css';
 
 interface SaveGameDialogProps {
@@ -208,20 +210,19 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
             </div>
             <div class="save-game__field save-game__field--fixed">
               <label class="save-game__label">Result</label>
-              <select
-                class="save-game__input save-game__select"
+              <SelectField
+                options={['1-0', '0-1', '1/2-1/2', '*']}
+                optionValue={(o) => o}
+                optionLabel={(o) => o}
                 value={result()}
-                onChange={(e) => setResult(e.currentTarget.value)}
-              >
-                <option value="1-0">1-0</option>
-                <option value="0-1">0-1</option>
-                <option value="1/2-1/2">1/2-1/2</option>
-                <option value="*">*</option>
-              </select>
+                onChange={(v) => setResult(v ?? '')}
+                class="save-game__select"
+                ariaLabel="Result"
+              />
             </div>
           </div>
           <Show when={saveError()}>
-            <div class="save-game__error">{saveError()}</div>
+            <StatusMessage variant="danger" class="status-message--inline">{saveError()}</StatusMessage>
           </Show>
         </div>
         <div class="save-game__footer">

@@ -36,11 +36,6 @@
   line-height: 1.4;
 }
 
-.purge-dialog__text--error {
-  color: var(--color-text-error);
-  margin-top: var(--spacing-sm);
-}
-
 .purge-dialog__footer {
   display: flex;
   justify-content: flex-end;

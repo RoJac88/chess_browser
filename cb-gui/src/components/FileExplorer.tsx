@@ -1,7 +1,7 @@
 import { createSignal, createEffect, onMount, onCleanup, Show } from 'solid-js';
 import { emit } from '@tauri-apps/api/event';
-import { Alert } from '@kobalte/core/alert';
 import { Separator } from '@kobalte/core/separator';
+import { StatusMessage } from './ui/StatusMessage';
 import { FsEntry, OpenDatabase } from '../types';
 import { listDirectory, getDefaultDirectory, getConfig, saveConfig, resolveFavorites, importPgnsWithProgress, createDatabase, purgeDeletedGames, extractError } from '../commands';
 import { showError, showSuccess } from '../notify';
@@ -438,7 +438,7 @@ export function FileExplorer(props: FileExplorerProps) {
       />
       <Separator class="file-explorer__separator" />
       <Show when={error()}>
-        <Alert class="file-explorer__error">{error()}</Alert>
+        <StatusMessage variant="danger" class="file-explorer__error">{error()}</StatusMessage>
       </Show>
       <EntryList
         entries={entries()}

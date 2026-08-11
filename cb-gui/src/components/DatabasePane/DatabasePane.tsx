@@ -14,6 +14,7 @@ import { ConfirmDeleteDialog } from './ConfirmDeleteDialog';
 import { FilterDialog } from './FilterDialog';
 import { EditPanel } from './EditPanel';
 import { StatusBar } from './StatusBar';
+import { StatusMessage } from '../ui/StatusMessage';
 import { loadColumnWidths, saveColumnWidths, hashString } from '../../utils';
 import './DatabasePane.css';
 
@@ -397,29 +398,26 @@ export function DatabasePane(props: DatabasePaneProps) {
     <div class="database-pane">
       <DatabaseTabs value={activeTab()} onChange={setActiveTab} availableTabs={availableTabs()} />
       <Show when={pgnErrors().length > 0}>
-        <div class="database-pane__pgn-warning" role="alert">
-          <span class="database-pane__pgn-warning-text">
-            {pgnErrors().length} game{pgnErrors().length !== 1 ? 's' : ''} could not be parsed and {pgnErrors().length !== 1 ? 'are' : 'is'} not shown.
-          </span>
-          <button
-            class="database-pane__pgn-warning-close"
-            onClick={() => setPgnErrors([])}
-          >
-            Dismiss
-          </button>
-        </div>
+        <StatusMessage
+          variant="warning"
+          class="status-message--standalone"
+          onDismiss={() => setPgnErrors([])}
+          dismissLabel="Dismiss"
+        >
+          {pgnErrors().length} game{pgnErrors().length !== 1 ? 's' : ''} could not be parsed and {pgnErrors().length !== 1 ? 'are' : 'is'} not shown.
+        </StatusMessage>
       </Show>
       <Show when={loadError()}>
         {(err) => (
-          <div class="database-pane__error" role="alert">
-            <span class="database-pane__error-message">
-              <span class="database-pane__error-title">
-                {err().code === 'incompatible_version' ? 'Incompatible database' : 'Failed to load games'}
-              </span>
-              {err().message}
-            </span>
-            <button class="database-pane__error-close" onClick={props.onClose}>Close</button>
-          </div>
+          <StatusMessage
+            variant="danger"
+            class="status-message--standalone"
+            title={err().code === 'incompatible_version' ? 'Incompatible database' : 'Failed to load games'}
+            onDismiss={props.onClose}
+            dismissLabel="Close"
+          >
+            {err().message}
+          </StatusMessage>
         )}
       </Show>
       <Show when={!loadError()}>

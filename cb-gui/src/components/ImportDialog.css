@@ -39,10 +39,6 @@
   line-height: 1.4;
 }
 
-.import-dialog__text--error {
-  color: var(--color-text-error);
-}
-
 .import-dialog__file-list {
   max-height: 200px;
   overflow-y: auto;

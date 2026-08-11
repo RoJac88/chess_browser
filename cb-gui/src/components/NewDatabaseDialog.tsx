@@ -1,6 +1,7 @@
 import { createSignal, Show, onMount, onCleanup } from 'solid-js';
 import { TextField } from '@kobalte/core/text-field';
 import { extractError } from '../commands';
+import { StatusMessage } from './ui/StatusMessage';
 import './NewDatabaseDialog.css';
 
 interface NewDatabaseDialogProps {
@@ -56,7 +57,7 @@ export function NewDatabaseDialog(props: NewDatabaseDialogProps) {
             />
           </TextField>
           <Show when={error()}>
-            <p class="new-db-dialog__error">{error()}</p>
+            <StatusMessage variant="danger" class="status-message--inline">{error()}</StatusMessage>
           </Show>
         </div>
         <div class="new-db-dialog__footer">

@@ -1,6 +1,7 @@
 import { createSignal, Show, For, onMount, onCleanup } from 'solid-js';
 import type { FileProperties } from '../types';
 import { getFileProperties, extractError } from '../commands';
+import { StatusMessage } from './ui/StatusMessage';
 import './PropertiesDialog.css';
 
 interface PropertiesDialogProps {
@@ -55,7 +56,7 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
         <div class="properties-dialog__body">
           <h2 class="properties-dialog__title">Properties</h2>
           <Show when={error()}>
-            <p class="properties-dialog__text properties-dialog__text--error">{error()}</p>
+            <StatusMessage variant="danger" class="status-message--inline">{error()}</StatusMessage>
           </Show>
           <Show when={!error() && !data()}>
             <div class="properties-dialog__spinner" />

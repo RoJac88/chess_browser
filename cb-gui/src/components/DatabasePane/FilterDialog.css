@@ -187,6 +187,7 @@
   font-size: var(--font-size-sm);
   color: var(--color-text-primary);
   cursor: pointer;
+  -webkit-user-select: none;
   user-select: none;
 }
 

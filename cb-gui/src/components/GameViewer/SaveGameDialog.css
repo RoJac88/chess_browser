@@ -108,12 +108,6 @@
   width: 90px;
 }
 
-.save-game__error {
-  color: var(--color-text-error);
-  font-size: var(--font-size-sm);
-  margin-top: var(--spacing-xs);
-}
-
 .save-game__footer {
   display: flex;
   justify-content: flex-end;

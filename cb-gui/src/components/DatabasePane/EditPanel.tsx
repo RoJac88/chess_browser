@@ -2,6 +2,7 @@ import { createSignal } from 'solid-js';
 import { Button } from '@kobalte/core/button';
 import { TextField } from '@kobalte/core/text-field';
 import type { GameRecord } from '../../types';
+import { SelectField } from '../ui/SelectField';
 import './EditPanel.css';
 
 interface EditPanelProps {
@@ -101,15 +102,15 @@ export function EditPanel(props: EditPanelProps) {
               <div class="edit-panel__field">
                 <label class="edit-panel__label">{field.label}</label>
                 {field.type === 'select' ? (
-                  <select
-                    class="edit-panel__select"
-                    value={values()[field.key] ?? ''}
-                    onChange={(e) => handleChange(field.key, e.currentTarget.value)}
-                  >
-                    {field.options!.map((opt) => (
-                      <option value={opt}>{opt}</option>
-                    ))}
-                  </select>
+                  <SelectField
+                    options={field.options!}
+                    optionValue={(o) => o}
+                    optionLabel={(o) => o}
+                    placeholder={mixed ? '(multiple)' : ''}
+                    value={values()[field.key] ?? null}
+                    onChange={(v) => handleChange(field.key, v ?? '')}
+                    ariaLabel={field.label}
+                  />
                 ) : (
                   <TextField
                     class="edit-panel__text-field"

@@ -11,6 +11,7 @@
   font-size: var(--font-size-base);
   text-align: left;
   cursor: pointer;
+  -webkit-user-select: none;
   user-select: none;
 }
 
