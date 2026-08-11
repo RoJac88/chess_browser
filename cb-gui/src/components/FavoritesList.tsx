@@ -1,6 +1,8 @@
 import { For, Show } from 'solid-js';
 import { Button } from '@kobalte/core/button';
 import type { FsEntry } from '../types';
+import { DatabaseIcon, DirectoryIcon, PgnFileIcon, StarIcon } from './icons';
+import type { JSX } from 'solid-js';
 import './FavoritesList.css';
 
 interface FavoritesListProps {
@@ -16,11 +18,11 @@ interface FavoritesListProps {
   onDrop?: (entry: FsEntry, e: DragEvent) => void;
 }
 
-function iconFor(type: FsEntry['entry_type']): string {
+function iconFor(type: FsEntry['entry_type']): JSX.Element {
   switch (type) {
-    case 'database': return '⛃';
-    case 'pgn_file': return '♟';
-    case 'directory': return '📁';
+    case 'database': return <DatabaseIcon size={14} />;
+    case 'pgn_file': return <PgnFileIcon size={14} />;
+    case 'directory': return <DirectoryIcon size={14} />;
   }
 }
 
@@ -42,7 +44,7 @@ export function FavoritesList(props: FavoritesListProps) {
 
   return (
     <div class="favorites-list">
-      <div class="favorites-list__header">★ Favorites</div>
+      <div class="favorites-list__header"><StarIcon size={12} /> Favorites</div>
       <For each={props.favorites}>
         {(entry) => {
           const button = (

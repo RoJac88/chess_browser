@@ -2,6 +2,7 @@ import { createSignal, createEffect, onMount, onCleanup, Show } from 'solid-js';
 import { emit } from '@tauri-apps/api/event';
 import { Separator } from '@kobalte/core/separator';
 import { StatusMessage } from './ui/StatusMessage';
+import { PlusIcon } from './icons';
 import { FsEntry, OpenDatabase } from '../types';
 import { listDirectory, getDefaultDirectory, getConfig, saveConfig, resolveFavorites, importPgnsWithProgress, createDatabase, purgeDeletedGames, extractError } from '../commands';
 import { showError, showSuccess } from '../notify';
@@ -550,7 +551,7 @@ export function FileExplorer(props: FileExplorerProps) {
         title="New database"
         onClick={() => setNewDbOpen(true)}
       >
-        +
+        <PlusIcon size={20} />
       </button>
       <Show when={newDbOpen()}>
         <NewDatabaseDialog

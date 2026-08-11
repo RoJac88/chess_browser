@@ -4,7 +4,9 @@ import type { DbKind, OpenDatabase } from './types';
 import { getConfig, saveConfig } from './commands';
 import { FileExplorer } from './components/FileExplorer';
 import { DatabasePane } from './components/DatabasePane/DatabasePane';
+import { DatabaseHeader } from './components/DatabasePane/DatabaseHeader';
 import { GameViewer } from './components/GameViewer/GameViewer';
+import { ChessIcon } from './components/icons';
 import './App.css';
 import './toasts.css';
 
@@ -159,11 +161,16 @@ export function App() {
       <main class="app-layout__main">
         <Show when={openDatabase()} keyed fallback={
           <div class="app-layout__welcome">
-            <span class="app-layout__welcome-icon">♟</span>
+            <span class="app-layout__welcome-icon"><ChessIcon size={48} /></span>
             <p>Open a chess database to browse games</p>
           </div>
         }>
-          {(db) => <DatabasePane database={db} onClose={handleCloseDatabase} />}
+        {(db) => (
+          <>
+            <DatabaseHeader name={db.name} />
+            <DatabasePane database={db} onClose={handleCloseDatabase} />
+          </>
+        )}
         </Show>
       </main>
       <ToastRegion class="toast-region">

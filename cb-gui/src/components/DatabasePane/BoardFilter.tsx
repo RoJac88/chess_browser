@@ -1,6 +1,7 @@
 import { createSignal, createEffect, createMemo, onMount, onCleanup } from 'solid-js';
 import { listen } from '@tauri-apps/api/event';
 import { SelectField } from '../ui/SelectField';
+import { CloseIcon } from '../icons';
 import { Chessground } from '@lichess-org/chessground';
 import type { Key } from '@lichess-org/chessground/types';
 import { listBoardStates } from '../../commands';
@@ -333,7 +334,7 @@ export function BoardFilter(props: BoardFilterProps) {
             class="board-filter__palette-piece board-filter__palette-tool"
             classList={{ 'board-filter__palette-piece--selected': selectedPalette() === 'delete' }}
             onClick={() => handlePaletteClick('delete')}
-          >✕</button>
+          ><CloseIcon size={16} /></button>
         </div>
       </div>
 

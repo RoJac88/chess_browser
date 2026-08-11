@@ -1,4 +1,5 @@
 import { createSignal, createMemo, createEffect, Show } from 'solid-js';
+import { SearchIcon, CloseIcon } from '../icons';
 import type { EntityEntry } from '../../types';
 import { DataTable } from './DataTable';
 import type { DataTableColumn, DataTableSortState } from './DataTable';
@@ -51,6 +52,7 @@ export function EntityList(props: EntityListProps) {
   });
   const [columnWidths, setColumnWidths] = createSignal<Record<string, number>>(loadColumnWidths());
   const [query, setQuery] = createSignal('');
+  let searchInputRef: HTMLInputElement | undefined;
 
   createEffect(() => {
     props.entries;
@@ -134,16 +136,24 @@ export function EntityList(props: EntityListProps) {
   const emptyText = () =>
     querying() ? `No ${props.countLabel} match` : (props.emptyMessage ?? 'No entries');
 
+  const submitSearch = () => {
+    requestAnimationFrame(() => searchInputRef?.focus());
+  };
+
   return (
     <div class="entity-list">
       <div class="entity-list__search">
         <input
+          ref={searchInputRef}
           class="entity-list__search-input"
           type="text"
           placeholder={`Search ${props.countLabel}…`}
           aria-label={`Search ${props.countLabel}`}
           value={query()}
           onInput={(e) => setQuery(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') submitSearch();
+          }}
         />
         <Show when={query() !== ''}>
           <button
@@ -152,9 +162,19 @@ export function EntityList(props: EntityListProps) {
             aria-label="Clear search"
             onClick={() => setQuery('')}
           >
-            ×
+            <CloseIcon size={14} />
           </button>
         </Show>
+        <button
+          class="entity-list__search-trigger"
+          classList={{ 'entity-list__search-trigger--active': query() !== '' }}
+          type="button"
+          aria-label={`Search ${props.countLabel}`}
+          title={`Search ${props.countLabel}`}
+          onClick={submitSearch}
+        >
+          <SearchIcon size={16} />
+        </button>
       </div>
       <DataTable<EntityEntry, string>
         rows={sortedEntries()}

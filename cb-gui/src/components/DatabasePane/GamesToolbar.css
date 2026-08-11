@@ -1,21 +1,11 @@
 .games-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   padding: var(--spacing-xs) var(--spacing-md);
   background: var(--color-bg-secondary);
   border-bottom: 1px solid var(--color-border);
   flex-shrink: 0;
-  gap: var(--spacing-sm);
-}
-
-.games-toolbar__title {
-  font-size: var(--font-size-base);
-  font-weight: 600;
-  color: var(--color-text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .games-toolbar__actions {
@@ -25,6 +15,10 @@
 }
 
 .games-toolbar__button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: var(--spacing-xs) var(--spacing-sm);
   border: 1px solid var(--color-border);
   border-radius: var(--border-radius);
@@ -44,17 +38,36 @@
   cursor: not-allowed;
 }
 
-.games-toolbar__button--filter-active {
+.games-toolbar__button--active {
   color: var(--color-icon-database);
   border-color: var(--color-icon-database);
 }
 
-.games-toolbar__button--armed {
-  background: var(--color-danger-bg);
-  border-color: var(--color-accent);
+.games-toolbar__button--clear-active {
   color: var(--color-accent);
+  border-color: var(--color-accent);
 }
 
-.games-toolbar__button--armed:hover:not(:disabled) {
-  background: var(--color-danger-bg);
+.games-toolbar__button--restore {
+  color: var(--color-success);
+  border-color: var(--color-success);
+}
+
+.games-toolbar__badge {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
 }

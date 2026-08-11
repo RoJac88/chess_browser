@@ -5,6 +5,7 @@ import {
   Description as ToastDescription,
   CloseButton as ToastCloseButton,
 } from '@kobalte/core/toast';
+import { CloseIcon } from './components/icons';
 
 type ToastKind = 'error' | 'info' | 'success';
 
@@ -15,7 +16,7 @@ function show(kind: ToastKind, title: string, message?: string) {
         <ToastTitle class="toast__title">{title}</ToastTitle>
         {message ? <ToastDescription class="toast__description">{message}</ToastDescription> : null}
       </div>
-      <ToastCloseButton class="toast__close" aria-label="Dismiss">✕</ToastCloseButton>
+      <ToastCloseButton class="toast__close" aria-label="Dismiss"><CloseIcon size={12} /></ToastCloseButton>
     </ToastRoot>
   ));
 }

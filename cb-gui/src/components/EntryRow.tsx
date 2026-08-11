@@ -1,5 +1,7 @@
 import { Button } from '@kobalte/core/button';
 import { FsEntry } from '../types';
+import { DatabaseIcon, DirectoryIcon, PgnFileIcon } from './icons';
+import type { JSX } from 'solid-js';
 import './EntryRow.css';
 
 interface EntryRowProps {
@@ -20,14 +22,14 @@ interface EntryRowProps {
   onDrop?: (entry: FsEntry, e: DragEvent) => void;
 }
 
-function iconFor(type: FsEntry['entry_type']): string {
+function iconFor(type: FsEntry['entry_type']): JSX.Element {
   switch (type) {
     case 'database':
-      return '⛃';
+      return <DatabaseIcon size={14} />;
     case 'directory':
-      return '📁';
+      return <DirectoryIcon size={14} />;
     case 'pgn_file':
-      return '♟';
+      return <PgnFileIcon size={14} />;
   }
 }
 

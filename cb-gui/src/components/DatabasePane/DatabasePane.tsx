@@ -15,7 +15,6 @@ import { ConfirmDeleteDialog } from './ConfirmDeleteDialog';
 import { ClipboardSourceDialog } from './ClipboardSourceDialog';
 import type { ClipboardSource } from './ClipboardSourceDialog';
 import { FilterDialog } from './FilterDialog';
-import { EditPanel } from './EditPanel';
 import { StatusBar } from './StatusBar';
 import { StatusMessage } from '../ui/StatusMessage';
 import { loadColumnWidths, saveColumnWidths, hashString } from '../../utils';
@@ -60,7 +59,6 @@ export function DatabasePane(props: DatabasePaneProps) {
   const [selection, setSelection] = createSignal<Set<number>>(new Set());
   const [lastClickedIndex, setLastClickedIndex] = createSignal<number | null>(null);
   const [filterOpen, setFilterOpen] = createSignal(false);
-  const [editOpen, setEditOpen] = createSignal(false);
   const [activeTab, setActiveTab] = createSignal<DatabaseTab>('games');
   const [players, setPlayers] = createSignal<EntityEntry[]>([]);
   const [events, setEvents] = createSignal<EntityEntry[]>([]);
@@ -240,10 +238,6 @@ export function DatabasePane(props: DatabasePaneProps) {
     return sel.length > 0 && sel.every((g) => g.deleted);
   });
 
-  const editDisabled = createMemo(() =>
-    !isPgn() && selectedGames().some((g) => g.deleted)
-  );
-
   const handleSortChange = (column: keyof GameRecord) => {
     setSortState((prev) => {
       if (prev.column === column) {
@@ -279,6 +273,12 @@ export function DatabasePane(props: DatabasePaneProps) {
     });
   };
 
+  const handleOpenSelectedGame = () => {
+    const first = selection().values().next().value;
+    if (first === undefined) return;
+    handleActivate(first);
+  };
+
   const handleOpenPlayer = (player: EntityEntry) => {
     setActiveTab('games');
     setActiveFilter({ player: player.name });
@@ -291,10 +291,6 @@ export function DatabasePane(props: DatabasePaneProps) {
 
   const handleToggleFilter = () => {
     setFilterOpen((prev) => !prev);
-  };
-
-  const handleToggleEdit = () => {
-    setEditOpen((prev) => !prev);
   };
 
   const handleClearFilter = () => {
@@ -476,14 +472,6 @@ export function DatabasePane(props: DatabasePaneProps) {
     });
   };
 
-  const handleSave = (updates: Partial<GameRecord>) => {
-    const sel = selection();
-    setAllGames((prev) =>
-      prev.map((g) => (sel.has(g.id) ? { ...g, ...updates } : g))
-    );
-    setEditOpen(false);
-  };
-
   const columns = () =>
     DEFAULT_COLUMNS.filter((c) => c.visible).map((c) => ({
       ...c,
@@ -531,18 +519,17 @@ export function DatabasePane(props: DatabasePaneProps) {
         >
           <GamesToolbar
             filterOpen={filterOpen()}
-            editOpen={editOpen()}
             filterActive={filterActive()}
             selectionCount={selection().size}
             restoreMode={selectedAllDeleted()}
             deleting={deleting()}
-            editDisabled={editDisabled()}
             onToggleFilter={handleToggleFilter}
-            onToggleEdit={handleToggleEdit}
             onClearFilter={handleClearFilter}
             onDelete={handleDelete}
             onCreateGame={handleCreate}
-            dbName={props.database.name}
+            onOpenGame={handleOpenSelectedGame}
+            onCopy={handleCopy}
+            onPaste={handlePaste}
             showFilter={!isPgn()}
             showCreateGame={true}
             showDelete={true}
@@ -582,13 +569,6 @@ export function DatabasePane(props: DatabasePaneProps) {
                 onDeleteKey={handleDelete}
                 onCopyKey={handleCopy}
                 onPasteKey={handlePaste}
-              />
-            </Show>
-            <Show when={editOpen() && selection().size > 0}>
-              <EditPanel
-                selectedGames={selectedGames()}
-                onSave={handleSave}
-                onClose={() => setEditOpen(false)}
               />
             </Show>
             <Show when={deleteTarget()}>

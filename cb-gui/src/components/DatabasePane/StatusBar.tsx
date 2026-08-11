@@ -1,4 +1,5 @@
 import { Show } from 'solid-js';
+import { FilterIcon } from '../icons';
 import './StatusBar.css';
 
 interface StatusBarProps {
@@ -20,7 +21,7 @@ export function StatusBar(props: StatusBarProps) {
           <span>{props.totalCount.toLocaleString()} games</span>
         }>
           <span class="status-bar__filtered">
-            ⊿ {props.filteredCount.toLocaleString()} of {props.totalCount.toLocaleString()} games
+            <FilterIcon size={12} /> {props.filteredCount.toLocaleString()} of {props.totalCount.toLocaleString()} games
           </span>
         </Show>
       </Show>
