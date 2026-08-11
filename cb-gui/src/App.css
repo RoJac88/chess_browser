@@ -37,6 +37,13 @@ html, body, #root {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+}
+
+.app-layout__main > .database-pane {
+  height: auto;
+  flex: 1;
+  min-height: 0;
 }
 
 .app-layout__welcome {
