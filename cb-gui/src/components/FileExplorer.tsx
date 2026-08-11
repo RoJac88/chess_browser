@@ -2,9 +2,9 @@ import { createSignal, createEffect, onMount, onCleanup, Show } from 'solid-js';
 import { emit } from '@tauri-apps/api/event';
 import { Separator } from '@kobalte/core/separator';
 import { StatusMessage } from './ui/StatusMessage';
-import { PlusIcon, ClipboardIcon } from './icons';
+import { ClipboardIcon, DirectoryIcon, DatabaseIcon, GearIcon } from './icons';
 import { FsEntry, OpenDatabase } from '../types';
-import { listDirectory, getDefaultDirectory, getConfig, saveConfig, resolveFavorites, importPgnsWithProgress, createDatabase, purgeDeletedGames, extractError } from '../commands';
+import { listDirectory, getDefaultDirectory, getConfig, saveConfig, resolveFavorites, importPgnsWithProgress, createDatabase, createFolder, purgeDeletedGames, extractError } from '../commands';
 import { showError, showSuccess } from '../notify';
 import type { IngestReport, ImportProgressDto } from '../commands';
 import { parentPath, hashString } from '../utils';
@@ -15,6 +15,8 @@ import { ImportDialog } from './ImportDialog';
 import { PurgeDialog } from './PurgeDialog';
 import { PropertiesDialog } from './PropertiesDialog';
 import { NewDatabaseDialog } from './NewDatabaseDialog';
+import { NewFolderDialog } from './NewFolderDialog';
+import { SettingsModal } from './SettingsModal';
 import './FileExplorer.css';
 
 const FALLBACK_PATH = '/';
@@ -37,6 +39,8 @@ export function FileExplorer(props: FileExplorerProps) {
   const [clipboardContextMenu, setClipboardContextMenu] = createSignal<{ x: number; y: number } | null>(null);
   const [propertiesEntry, setPropertiesEntry] = createSignal<FsEntry | null>(null);
   const [newDbOpen, setNewDbOpen] = createSignal(false);
+  const [newFolderOpen, setNewFolderOpen] = createSignal(false);
+  const [settingsOpen, setSettingsOpen] = createSignal(false);
   const [selectedDbPath, setSelectedDbPath] = createSignal<string | null>(null);
   const [selectedIndices, setSelectedIndices] = createSignal<Set<number>>(new Set());
   const [lastClickedIndex, setLastClickedIndex] = createSignal<number | null>(null);
@@ -353,6 +357,14 @@ export function FileExplorer(props: FileExplorerProps) {
     if (idx >= 0) setSelectedIndex(idx);
   };
 
+  const handleCreateFolder = async (name: string) => {
+    await createFolder(currentPath(), name);
+    setNewFolderOpen(false);
+    await loadDirectory(currentPath());
+    const idx = entries().findIndex(e => e.name === name && e.entry_type === 'directory');
+    if (idx >= 0) setSelectedIndex(idx);
+  };
+
   const isMultiSelected = (index: number) => selectedIndices().has(index);
 
   const handleKeyDown = (e: KeyboardEvent) => {
@@ -639,17 +651,51 @@ export function FileExplorer(props: FileExplorerProps) {
           />
         )}
       </Show>
-      <button
-        class="file-explorer__fab"
-        title="New database"
-        onClick={() => setNewDbOpen(true)}
-      >
-        <PlusIcon size={20} />
-      </button>
+      <div class="file-explorer__toolbar">
+        <div class="file-explorer__toolbar-section">
+          <button
+            type="button"
+            class="file-explorer__toolbar-button"
+            title="New database"
+            onClick={() => setNewDbOpen(true)}
+          >
+            <DatabaseIcon size={16} />
+          </button>
+          <button
+            type="button"
+            class="file-explorer__toolbar-button"
+            title="New folder"
+            onClick={() => setNewFolderOpen(true)}
+          >
+            <DirectoryIcon size={16} />
+          </button>
+        </div>
+        <div class="file-explorer__toolbar-section">
+          <button
+            type="button"
+            class="file-explorer__toolbar-button"
+            title="Settings"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <GearIcon size={16} />
+          </button>
+        </div>
+      </div>
       <Show when={newDbOpen()}>
         <NewDatabaseDialog
           onCreate={handleCreateDatabase}
           onClose={() => setNewDbOpen(false)}
+        />
+      </Show>
+      <Show when={newFolderOpen()}>
+        <NewFolderDialog
+          onCreate={handleCreateFolder}
+          onClose={() => setNewFolderOpen(false)}
+        />
+      </Show>
+      <Show when={settingsOpen()}>
+        <SettingsModal
+          onClose={() => setSettingsOpen(false)}
         />
       </Show>
     </div>

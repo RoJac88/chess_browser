@@ -56,6 +56,10 @@ export function createDatabase(parentPath: string, name: string): Promise<FsEntr
   return request<FsEntry>('create_database', { parentPath, name }, { silent: true });
 }
 
+export function createFolder(parentPath: string, name: string): Promise<FsEntry> {
+  return request<FsEntry>('create_folder', { parentPath, name }, { silent: true });
+}
+
 export function listGames(path: string): Promise<GameRecord[]> {
   return request<GameRecord[]>('list_games', { path }, { silent: true });
 }

@@ -280,6 +280,33 @@ fn create_database(parent_path: String, name: String) -> Result<FsEntry, String>
     })
 }
 
+#[tauri::command]
+fn create_folder(parent_path: String, name: String) -> Result<FsEntry, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("Folder name cannot be empty".to_string());
+    }
+    if name == "." || name == ".." || name.starts_with('.')
+        || name.contains('/') || name.contains('\\')
+    {
+        return Err(format!("Invalid folder name: {}", name));
+    }
+
+    let dir = Path::new(&parent_path).join(&name);
+    if dir.exists() {
+        return Err(format!("{} already exists", name));
+    }
+
+    fs::create_dir(&dir)
+        .map_err(|e| format!("Failed to create folder: {}", e))?;
+
+    Ok(FsEntry {
+        name,
+        path: dir.to_string_lossy().to_string(),
+        entry_type: FsEntryType::Directory,
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Game listing
 // ---------------------------------------------------------------------------
@@ -2345,6 +2372,7 @@ pub fn run() {
             get_default_directory,
             open_database,
             create_database,
+            create_folder,
             list_games,
             filter_games,
             list_players,

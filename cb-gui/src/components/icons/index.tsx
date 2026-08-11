@@ -12,6 +12,7 @@ import {
   FaSolidFilterCircleXmark,
   FaSolidFloppyDisk,
   FaSolidFolder,
+  FaSolidGear,
   FaSolidMagnifyingGlass,
   FaSolidPaste,
   FaSolidPlus,
@@ -104,6 +105,10 @@ export function PlusIcon(props: IconProps) {
 
 export function ClipboardIcon(props: IconProps) {
   return <FaSolidClipboard {...props} />;
+}
+
+export function GearIcon(props: IconProps) {
+  return <FaSolidGear {...props} />;
 }
 
 export function MoveIcon(props: IconProps) {
