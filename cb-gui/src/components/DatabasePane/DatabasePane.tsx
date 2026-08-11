@@ -171,6 +171,19 @@ export function DatabasePane(props: DatabasePaneProps) {
   });
 
   createEffect(() => {
+    let unlisten: (() => void) | undefined;
+    listen('games-changed', (event) => {
+      const payload = event.payload as { path?: string };
+      if (payload.path === props.database.path) {
+        refreshGames();
+      }
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    onCleanup(() => unlisten?.());
+  });
+
+  createEffect(() => {
     const filter = activeFilter();
     const gen = loadGeneration;
     if (!hasFilter(filter)) {
@@ -343,35 +356,19 @@ export function DatabasePane(props: DatabasePaneProps) {
   };
 
   const handleCreate = () => {
-    const today = new Date();
-    const y = today.getFullYear();
-    const m = String(today.getMonth() + 1).padStart(2, '0');
-    const d = String(today.getDate()).padStart(2, '0');
-    const dateStr = `${y}.${m}.${d}`;
-    const maxId = allGames().reduce((max, g) => Math.max(max, g.id), -1);
-
-    const newGame: GameRecord = {
-      id: maxId + 1,
-      white: '',
-      black: '',
-      white_elo: null,
-      black_elo: null,
-      event: '',
-      site: '',
-      date: dateStr,
-      date_year: y,
-      date_month: today.getMonth() + 1,
-      date_day: today.getDate(),
-      round: '',
-      result: '*',
-      moves: 0,
-      deleted: false,
-    };
-
-    setAllGames((prev) => [...prev, newGame]);
-    setSelection(new Set([newGame.id]));
-    setEditOpen(true);
-    setActiveFilter({});
+    const dbPath = encodeURIComponent(props.database.path);
+    const format = isPgn() ? '&format=pgn' : '';
+    const url = `/index.html?db=${dbPath}&new=1${format}`;
+    const label = `game-new-${hashString(props.database.path)}-${Date.now()}`;
+    import('@tauri-apps/api/webviewWindow').then(({ WebviewWindow }) => {
+      new WebviewWindow(label, {
+        url,
+        title: 'New game',
+        width: 1000,
+        height: 700,
+        center: true,
+      });
+    });
   };
 
   const handleSave = (updates: Partial<GameRecord>) => {
@@ -445,7 +442,7 @@ export function DatabasePane(props: DatabasePaneProps) {
             onCreateGame={handleCreate}
             dbName={props.database.name}
             showFilter={!isPgn()}
-            showCreateGame={!isPgn()}
+            showCreateGame={true}
             showDelete={true}
           />
           <Show when={filterOpen()}>

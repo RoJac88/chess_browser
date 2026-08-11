@@ -89,6 +89,24 @@ export function saveGame(
   );
 }
 
+export function newGameView(): Promise<GameViewData> {
+  return request<GameViewData>('new_game_view', {}, { silent: true });
+}
+
+export function createGame(
+  dbPath: string,
+  initialFen: string,
+  initialComment: string | null,
+  annotations: AnnotatedMoveDto[],
+  tags: GameTagsView,
+): Promise<number> {
+  return request<number>(
+    'create_game',
+    { path: dbPath, req: { initialFen, initialComment, annotations, tags } },
+    { silent: true },
+  );
+}
+
 export function deleteGames(dbPath: string, ids: number[]): Promise<number> {
   return request<number>('delete_games', { path: dbPath, ids }, { silent: true });
 }
@@ -123,6 +141,20 @@ export function pgnSaveGame(
   return request<void>(
     'pgn_save_game',
     { path: dbPath, req: { gameId, initialComment, annotations, tags } },
+    { silent: true },
+  );
+}
+
+export function pgnCreateGame(
+  dbPath: string,
+  initialFen: string,
+  initialComment: string | null,
+  annotations: AnnotatedMoveDto[],
+  tags: GameTagsView,
+): Promise<number> {
+  return request<number>(
+    'pgn_create_game',
+    { path: dbPath, req: { initialFen, initialComment, annotations, tags } },
     { silent: true },
   );
 }

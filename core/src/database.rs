@@ -487,6 +487,91 @@ impl Database {
         Ok(())
     }
 
+    /// Persists a brand-new game the user typed into the viewer (moves, tags,
+    /// annotations) at the given initial position.
+    ///
+    /// Unlike an import, no dedup check is performed: the user explicitly
+    /// asked for this game, so it is appended even if an identical game
+    /// already exists. The mainline is derived from the annotation moves,
+    /// validated by replaying from `initial_fen`, then appended to
+    /// `games.dat` / `games.idx`; metadata and annotations are written to
+    /// SQLite, and the position/mask indexes gain the new game's postings
+    /// immediately so board searches find it.
+    ///
+    /// Returns the new game's id (the next sequential id in the database).
+    pub fn create_game(
+        &mut self,
+        initial_fen: &str,
+        tags: &GameTags,
+        annotations: &AnnotatedGame,
+    ) -> Result<u32> {
+        let annotations = annotations.normalized();
+        let mut board = BoardState::new(Some(initial_fen))?;
+        let mut mainline = Vec::with_capacity(annotations.moves.len());
+        for mv in &annotations.moves {
+            Self::validate_annotated_move(&mut board, mv, 0)?;
+            if !mv.uci.is_empty() {
+                mainline.push(mv.uci.clone());
+            }
+        }
+
+        let game_hash = pgn::game_identity_from_ucis(
+            initial_fen,
+            tags.white.as_deref().unwrap_or_default(),
+            tags.black.as_deref().unwrap_or_default(),
+            tags.date.and_then(|d| d.year),
+            &mainline,
+        );
+
+        let game_id = self.storage.game_count()?;
+
+        let mut board = BoardState::new(Some(initial_fen))?;
+        let initial_hash = board.hash();
+        let initial_keys = board.piece_keys();
+        let mut moves: Vec<pgn::GameMove> = Vec::with_capacity(mainline.len());
+        let mut exact_postings = Vec::with_capacity(mainline.len() + 1);
+        let mut mask_postings: Vec<u64> = Vec::with_capacity(mainline.len() * 8 + initial_keys.len());
+        exact_postings.push((initial_hash, game_id, 0));
+        for &key in &initial_keys {
+            mask_postings.push(pack_mask_posting(key as u16, game_id, 0));
+        }
+        for (i, uci) in mainline.iter().enumerate() {
+            board.apply_uci(uci)?;
+            let hash = board.hash();
+            let keys = board.piece_keys();
+            moves.push(pgn::GameMove {
+                uci: uci.clone(),
+                hash,
+                piece_keys: keys.clone(),
+            });
+            exact_postings.push((hash, game_id, (i + 1) as u32));
+            for &key in &keys {
+                mask_postings.push(pack_mask_posting(key as u16, game_id, (i + 1) as u16));
+            }
+        }
+
+        let tx = self.metadata_db.begin_transaction()?;
+        {
+            let mut appender = self.storage.begin_append()?;
+            appender.write_game(game_id, initial_fen, &moves, game_hash)?;
+            appender.finish();
+        }
+        self.metadata_db.append(game_id, tags, mainline.len() as u16)?;
+        if !annotations.is_empty() {
+            self.metadata_db.write_annotations(game_id, &annotations)?;
+        }
+        tx.commit()?;
+
+        if !exact_postings.is_empty() {
+            self.position_index.append_exact_segment(&mut exact_postings)?;
+        }
+        if !mask_postings.is_empty() {
+            self.mask_index.append_mask_segment(&mut mask_postings)?;
+        }
+
+        Ok(game_id)
+    }
+
     /// Rebuilds the exact-position and piece-square mask indexes from scratch
     /// by replaying every stored game. Called lazily on the first board
     /// search after a mainline change (see [`Database::ensure_indexes_current`]):
@@ -1524,6 +1609,96 @@ mod tests {
         let db = Database::open(db_path.clone()).unwrap();
         let saved = db.get_game_annotations(GameId(0)).unwrap().unwrap();
         assert_eq!(saved.moves[0].nags, vec![1]);
+        assert_eq!(saved.moves[0].variations.len(), 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+    fn create_test_game(db: &mut Database, ann: &AnnotatedGame) -> u32 {
+        db.create_game(
+            START_FEN,
+            &GameTags {
+                white: Some("Alice".into()),
+                black: Some("Bob".into()),
+                date: Some(GameDate { year: Some(2026), month: Some(1), day: Some(1) }),
+                result: Some(GameResult::WhiteWins),
+                ..Default::default()
+            },
+            ann,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn test_create_game_empty() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let id = create_test_game(&mut db, &AnnotatedGame { initial_comment: None, moves: vec![] });
+        assert_eq!(id, 0);
+        assert_eq!(db.game_count().unwrap(), 1);
+
+        let view = crate::load_game_view(&db, GameId(0)).unwrap();
+        assert_eq!(view.tags.white, "Alice");
+        assert_eq!(view.tree.children.len(), 0);
+        assert_eq!(view.tree.legal_moves.len(), 10); // 8 pawn files + 2 knight squares
+
+        // Empty game is still found by its start position.
+        assert_eq!(db.search_by_position(START_FEN).unwrap().len(), 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_create_game_with_moves() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let id = create_test_game(&mut db, &plain_ann());
+        assert_eq!(id, 0);
+
+        let view = crate::load_game_view(&db, GameId(0)).unwrap();
+        assert_eq!(view.tags.white, "Alice");
+        assert_eq!(view.initial_comment.as_deref(), Some("sharp"));
+        assert_eq!(view.tree.children.len(), 2); // mainline e4 + variation d4
+        assert_eq!(view.tree.children[0].uci, "e2e4");
+        assert_eq!(view.tree.children[1].uci, "d2d4");
+        assert_eq!(view.tree.children[1].children[0].uci, "d7d5");
+
+        // Mainline stored in games.dat, annotations persisted.
+        let stored = db.storage.read_game(0).unwrap().unwrap();
+        assert_eq!(stored.moves, vec!["e2e4", "e7e5"]);
+        let saved = db.get_game_annotations(GameId(0)).unwrap().unwrap();
+        assert_eq!(saved.moves[0].nags, vec![1]);
+
+        // Found by position search: both start and after-e4 positions.
+        let after_e4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+        assert_eq!(db.search_by_position(START_FEN).unwrap().len(), 1);
+        assert_eq!(db.search_by_position(after_e4).unwrap().len(), 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_create_game_persists_across_reopen() {
+        let db_path = temp_db();
+
+        {
+            let mut db = Database::open(db_path.clone()).unwrap();
+            create_test_game(&mut db, &plain_ann());
+            db.close().unwrap();
+        }
+
+        let db = Database::open(db_path.clone()).unwrap();
+        assert_eq!(db.game_count().unwrap(), 1);
+        let g = db.get_game(GameId(0)).unwrap().unwrap();
+        assert_eq!(g.moves, vec!["e2e4", "e7e5"]);
+        let saved = db.get_game_annotations(GameId(0)).unwrap().unwrap();
         assert_eq!(saved.moves[0].variations.len(), 1);
 
         db.close().unwrap();

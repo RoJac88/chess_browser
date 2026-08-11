@@ -7,7 +7,7 @@ import {
   createMemo,
 } from 'solid-js';
 import type { DbKind, GameViewData, GameTreeNode, MoveResultDto, GameTagsView, AnnotatedMoveDto, MoveEntry } from '../../types';
-import { loadGame, pgnLoadGame, validateMove, setBoardState, removeBoardState, extractError, saveGame, pgnSaveGame } from '../../commands';
+import { loadGame, pgnLoadGame, validateMove, setBoardState, removeBoardState, extractError, saveGame, pgnSaveGame, newGameView, createGame, pgnCreateGame } from '../../commands';
 import { showSuccess } from '../../notify';
 import { Chessboard } from './Chessboard';
 import { MoveList } from './MoveList';
@@ -21,8 +21,9 @@ import './GameViewer.css';
 
 interface GameViewerProps {
   dbPath: string;
-  gameId: number;
+  gameId?: number;
   format?: DbKind;
+  mode?: 'view' | 'new';
 }
 
 function buildGameWindowTitle(tags: GameTagsView, gameId: number): string {
@@ -64,6 +65,8 @@ export function GameViewer(props: GameViewerProps) {
   const [commentTarget, setCommentTarget] = createSignal<{ path: number[]; initialComment: string } | null>(null);
   const [annotationTarget, setAnnotationTarget] = createSignal<{ path: number[]; nags: number[] } | null>(null);
   const [showSaveDialog, setShowSaveDialog] = createSignal(false);
+  const [createdId, setCreatedId] = createSignal<number | null>(null);
+  const gameId = () => props.gameId ?? 0;
   const [movesWidth, setMovesWidth] = createSignal(320);
   const [isResizing, setIsResizing] = createSignal(false);
   const [boardResizeKey, setBoardResizeKey] = createSignal(0);
@@ -114,15 +117,26 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
 
     try {
       const isPgn = props.format === 'pgn';
-      const data = isPgn
-        ? await pgnLoadGame(props.dbPath, props.gameId)
-        : await loadGame(props.dbPath, props.gameId);
-      const title = buildGameWindowTitle(data.tags, props.gameId);
-      document.title = title;
-      try {
-        await currentWindow?.setTitle(title);
-      } catch {
-        // Window title updates are best-effort
+      let data: GameViewData;
+      if (props.mode === 'new') {
+        data = await newGameView();
+        document.title = 'New game';
+        try {
+          await currentWindow?.setTitle('New game');
+        } catch {
+          // Window title updates are best-effort
+        }
+      } else {
+        data = isPgn
+          ? await pgnLoadGame(props.dbPath, gameId())
+          : await loadGame(props.dbPath, gameId());
+        const title = buildGameWindowTitle(data.tags, gameId());
+        document.title = title;
+        try {
+          await currentWindow?.setTitle(title);
+        } catch {
+          // Window title updates are best-effort
+        }
       }
       setGameData(data);
     } catch (e) {
@@ -490,14 +504,25 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
     const data = gameData();
     if (!data) return;
     const isPgn = props.format === 'pgn';
-    const save = isPgn ? pgnSaveGame : saveGame;
-    await save(props.dbPath, props.gameId, data.initial_comment, annotationsFromTree(data.tree), tags);
+    const annotations = annotationsFromTree(data.tree);
+    const existingId = createdId();
+    if (props.mode === 'new' && existingId === null) {
+      const id = isPgn
+        ? await pgnCreateGame(props.dbPath, data.initial_fen, data.initial_comment, annotations, tags)
+        : await createGame(props.dbPath, data.initial_fen, data.initial_comment, annotations, tags);
+      setCreatedId(id);
+    } else {
+      const id = existingId ?? gameId();
+      const save = isPgn ? pgnSaveGame : saveGame;
+      await save(props.dbPath, id, data.initial_comment, annotations, tags);
+    }
   }
 
   function handleSaved(tags: GameTagsView) {
+    const id = createdId() ?? gameId();
     setGameData(prev => (prev ? { ...prev, tags } : prev));
-    void refreshWindowTitle(tags, props.gameId);
-    showSuccess('Game saved', `Game #${props.gameId} saved successfully.`);
+    void refreshWindowTitle(tags, id);
+    showSuccess('Game saved', `Game #${id} saved successfully.`);
   }
 
   function startResize(e: MouseEvent) {
@@ -632,8 +657,9 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
         <Show when={showSaveDialog()}>
           <SaveGameDialog
             dbPath={props.dbPath}
-            gameId={props.gameId}
+            gameId={props.mode === 'new' ? createdId() ?? 0 : gameId()}
             tags={gameData()!.tags}
+            isNew={props.mode === 'new' && createdId() === null}
             onSave={handleSave}
             onSaved={handleSaved}
             onCancel={() => setShowSaveDialog(false)}

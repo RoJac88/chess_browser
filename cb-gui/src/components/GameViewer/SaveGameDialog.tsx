@@ -7,6 +7,7 @@ interface SaveGameDialogProps {
   dbPath: string;
   gameId: number;
   tags: GameTagsView;
+  isNew?: boolean;
   onSave: (tags: GameTagsView) => Promise<void>;
   onSaved: (tags: GameTagsView) => void;
   onCancel: () => void;
@@ -96,7 +97,9 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
           <div class="save-game__title">Save game</div>
           <div class="save-game__info">
             <span class="save-game__info-item" title={props.dbPath}>DB: {props.dbPath}</span>
-            <span class="save-game__info-item">Game #{props.gameId}</span>
+            {props.isNew
+              ? <span class="save-game__info-item">New game</span>
+              : <span class="save-game__info-item">Game #{props.gameId}</span>}
           </div>
         </div>
         <div class="save-game__body">

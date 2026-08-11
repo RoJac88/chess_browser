@@ -295,6 +295,81 @@ impl PgnDatabase {
         self.splice_and_reload(start, end, new_text.as_bytes())
     }
 
+    /// Persists a brand-new game the user typed into the viewer (moves, tags,
+    /// annotations) at the given initial position.
+    ///
+    /// Unlike an import, no dedup check is performed: the user explicitly
+    /// asked for this game, so it is appended to the end of the file even if
+    /// an identical game already exists. The mainline is derived from the
+    /// annotation moves, validated by replaying from `initial_fen`, then the
+    /// game is serialized to PGN text. Like [`Self::save_game`] the write is
+    /// atomic and refused if the file changed on disk since it was opened,
+    /// after which the database is re-parsed from the new file.
+    ///
+    /// Returns the new game's index (the number of games before this one).
+    pub fn create_game(
+        &mut self,
+        initial_fen: &str,
+        tags: &GameTags,
+        annotations: &AnnotatedGame,
+    ) -> Result<u32> {
+        let annotations = annotations.normalized();
+
+        let mut board = crate::board::BoardState::new(Some(initial_fen))?;
+        for mv in &annotations.moves {
+            game_view::validate_annotated_move(&mut board, mv, 0)?;
+        }
+
+        let new_text = crate::pgn_writer::serialize_game(
+            &[],
+            tags,
+            None,
+            initial_fen,
+            annotations.initial_comment.as_deref(),
+            &annotations.moves,
+        )?;
+
+        // The serialized game must re-parse to exactly the intended game:
+        // same starting position, same mainline, and no errors. This catches
+        // writer bugs and stored SANs that re-parse to a different legal move.
+        let (reparsed, re_errors) = crate::pgn::collect_games_bytes(new_text.as_bytes())?;
+        let intended_ucis: Vec<String> = annotations
+            .moves
+            .iter()
+            .filter(|m| !m.uci.is_empty())
+            .map(|m| m.uci.clone())
+            .collect();
+        let re_ok = match reparsed.first() {
+            Some(g) if reparsed.len() == 1 => {
+                let ucis: Vec<String> = g.moves.iter().map(|m| m.uci.clone()).collect();
+                ucis == intended_ucis && g.initial_fen == initial_fen
+            }
+            _ => false,
+        };
+        if !re_errors.is_empty() || !re_ok {
+            return Err(ChessBrowserError::Other(format!(
+                "Refusing to create: the new game does not re-parse cleanly ({})",
+                re_errors
+                    .first()
+                    .map(|(_, e)| e.as_str())
+                    .unwrap_or("no game produced")
+            )));
+        }
+
+        let new_index = self.games.len() as u32;
+        let start = self.file_bytes.len();
+
+        // Separate the appended game from the previous one with a blank line
+        // (the serialized game itself already ends with a newline).
+        let mut new_bytes = new_text.into_bytes();
+        if start != 0 {
+            new_bytes.insert(0, b'\n');
+        }
+
+        self.splice_and_reload(start, start, &new_bytes)?;
+        Ok(new_index)
+    }
+
     /// Physically removes a game from the PGN file; later games shift one
     /// index down. PGN files do not support soft delete, so the game's bytes
     /// are simply spliced out via [`Self::splice_and_reload`].
@@ -567,6 +642,101 @@ mod tests {
         let reopened = PgnDatabase::open(&path).unwrap();
         let rv = reopened.load_game_view(0).unwrap();
         assert_eq!(rv.initial_comment.as_deref(), Some("open"));
+    }
+
+    #[test]
+    fn test_create_game_empty() {
+        let path = write_pgn(THREE_GAMES);
+        let mut db = PgnDatabase::open(&path).unwrap();
+
+        let id = db
+            .create_game(
+                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                &GameTags {
+                    white: Some("Alice".into()),
+                    black: Some("Bob".into()),
+                    result: Some(GameResult::Unknown),
+                    ..Default::default()
+                },
+                &crate::AnnotatedGame { initial_comment: None, moves: vec![] },
+            )
+            .unwrap();
+        assert_eq!(id, 3);
+        assert_eq!(db.game_count(), 4);
+
+        let view = db.load_game_view(3).unwrap();
+        assert_eq!(view.tags.white, "Alice");
+        assert_eq!(view.tree.children.len(), 0);
+
+        let reopened = PgnDatabase::open(&path).unwrap();
+        assert_eq!(reopened.game_count(), 4);
+        let rv = reopened.load_game_view(3).unwrap();
+        assert_eq!(rv.tags.white, "Alice");
+        assert_eq!(rv.tree.children.len(), 0);
+    }
+
+    #[test]
+    fn test_create_game_with_moves_and_annotations() {
+        let path = write_pgn(THREE_GAMES);
+        let mut db = PgnDatabase::open(&path).unwrap();
+
+        let mut e4 = mv("e4", "e2e4");
+        e4.nags = vec![1];
+        e4.comment = Some("nice".into());
+        let annotations = crate::AnnotatedGame {
+            initial_comment: Some("open".into()),
+            moves: vec![e4, mv("e5", "e7e5")],
+        };
+
+        let id = db
+            .create_game(
+                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                &GameTags {
+                    white: Some("Alice".into()),
+                    black: Some("Bob".into()),
+                    result: Some(GameResult::WhiteWins),
+                    ..Default::default()
+                },
+                &annotations,
+            )
+            .unwrap();
+        assert_eq!(id, 3);
+
+        let reopened = PgnDatabase::open(&path).unwrap();
+        assert_eq!(reopened.game_count(), 4);
+        let view = reopened.load_game_view(3).unwrap();
+        assert_eq!(view.initial_comment.as_deref(), Some("open"));
+        assert_eq!(view.tags.white, "Alice");
+        assert_eq!(view.tree.children.len(), 1);
+        assert_eq!(view.tree.children[0].san, "e4");
+        assert_eq!(view.tree.children[0].children[0].uci, "e7e5");
+        let roundtrip = annotated_game_from_tree(view.initial_comment.clone(), &view.tree);
+        assert_eq!(roundtrip.moves[0].nags, vec![1]);
+        assert_eq!(roundtrip.moves[0].comment.as_deref(), Some("nice"));
+
+        // Other games untouched.
+        let g = reopened.get_game(0).unwrap();
+        assert_eq!(g.moves, vec!["e2e4", "e7e5", "g1f3", "b8c6"]);
+    }
+
+    #[test]
+    fn test_create_game_uses_given_initial_fen() {
+        let path = write_pgn("");
+        let mut db = PgnDatabase::open(&path).unwrap();
+
+        let fen = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 4 3";
+        db.create_game(
+            fen,
+            &GameTags { white: Some("Alice".into()), ..Default::default() },
+            &crate::AnnotatedGame { initial_comment: None, moves: vec![mv("d4", "d2d4")] },
+        )
+        .unwrap();
+
+        let reopened = PgnDatabase::open(&path).unwrap();
+        assert_eq!(reopened.game_count(), 1);
+        let view = reopened.load_game_view(0).unwrap();
+        assert_eq!(view.initial_fen, fen);
+        assert_eq!(view.tree.children.len(), 1);
     }
 
     #[test]

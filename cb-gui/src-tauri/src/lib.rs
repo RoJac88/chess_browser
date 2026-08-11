@@ -653,6 +653,62 @@ async fn save_game(
     result
 }
 
+/// Returns the view of a fresh, empty game (standard start position, no
+/// moves, no tags) shown in the "new game" window before anything is saved.
+#[tauri::command]
+fn new_game_view() -> Result<chess_browser_core::GameViewData, CommandError> {
+    let board = BoardState::new(None).map_err(cmd_error)?;
+    chess_browser_core::build_game_view(
+        0,
+        board.fen(),
+        &[],
+        None,
+        &chess_browser_core::GameTags::default(),
+    )
+    .map_err(cmd_error)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateGameRequest {
+    initial_fen: String,
+    initial_comment: Option<String>,
+    annotations: Vec<chess_browser_core::AnnotatedMove>,
+    tags: SaveGameTagsDto,
+}
+
+#[derive(Clone, Serialize)]
+struct GamesChangedDto {
+    path: String,
+}
+
+#[tauri::command]
+async fn create_game(
+    path: String,
+    req: CreateGameRequest,
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<u32, CommandError> {
+    let save_path = path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let mut db = Database::open(Path::new(&save_path).to_path_buf()).map_err(cmd_error)?;
+        let annotations = chess_browser_core::AnnotatedGame {
+            initial_comment: req.initial_comment,
+            moves: req.annotations,
+        };
+        db.create_game(&req.initial_fen, &req.tags.into_tags(), &annotations)
+            .map_err(cmd_error)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+    .map(|game_id| {
+        state.games_cache.lock().unwrap().remove(&path);
+        let _ = app.emit("games-changed", GamesChangedDto { path });
+        game_id
+    });
+    result
+}
+
 // ---------------------------------------------------------------------------
 // PGN database (browse, open and edit a PGN file in place)
 // ---------------------------------------------------------------------------
@@ -719,6 +775,33 @@ async fn pgn_save_game(path: String, req: SaveGameRequest) -> Result<(), Command
     })
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+}
+
+#[tauri::command]
+async fn pgn_create_game(
+    path: String,
+    req: CreateGameRequest,
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<u32, CommandError> {
+    let save_path = path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let mut db = PgnDatabase::open(Path::new(&save_path).to_path_buf()).map_err(cmd_error)?;
+        let annotations = chess_browser_core::AnnotatedGame {
+            initial_comment: req.initial_comment,
+            moves: req.annotations,
+        };
+        db.create_game(&req.initial_fen, &req.tags.into_tags(), &annotations)
+            .map_err(cmd_error)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+    .map(|game_id| {
+        state.games_cache.lock().unwrap().remove(&path);
+        let _ = app.emit("games-changed", GamesChangedDto { path });
+        game_id
+    });
+    result
 }
 
 #[tauri::command]
@@ -1162,6 +1245,8 @@ pub fn run() {
             list_events,
             load_game,
             save_game,
+            new_game_view,
+            create_game,
             delete_game,
             delete_games,
             restore_games,
@@ -1169,6 +1254,7 @@ pub fn run() {
             pgn_list_games,
             pgn_load_game,
             pgn_save_game,
+            pgn_create_game,
             pgn_delete_game,
             pgn_delete_games,
             validate_move,

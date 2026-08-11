@@ -27,6 +27,15 @@ function getGameViewerParams(): { dbPath: string; gameId: number; format: DbKind
   return null;
 }
 
+function getNewGameViewerParams(): { dbPath: string; format: DbKind } | null {
+  const params = new URLSearchParams(window.location.search);
+  const dbPath = params.get('db');
+  if (dbPath && params.get('new') === '1') {
+    return { dbPath, format: getFormat() };
+  }
+  return null;
+}
+
 function getDatabaseWindowParams(): { dbPath: string; dbName: string; kind: DbKind } | null {
   const params = new URLSearchParams(window.location.search);
   const dbPath = params.get('db');
@@ -44,8 +53,21 @@ function closeCurrentWindow() {
 }
 
 export function App() {
+  const [newGameParams] = createSignal(getNewGameViewerParams());
   const [gameViewerParams] = createSignal(getGameViewerParams());
   const [dbWindowParams] = createSignal(getDatabaseWindowParams());
+
+  if (newGameParams()) {
+    const params = newGameParams()!;
+    return (
+      <>
+        <GameViewer dbPath={params.dbPath} format={params.format} mode="new" />
+        <ToastRegion class="toast-region">
+          <ToastList class="toast-list" />
+        </ToastRegion>
+      </>
+    );
+  }
 
   if (gameViewerParams()) {
     const params = gameViewerParams()!;
