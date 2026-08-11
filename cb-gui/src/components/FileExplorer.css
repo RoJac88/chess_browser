@@ -94,6 +94,11 @@
   background: var(--color-bg-hover);
 }
 
+.file-explorer__clipboard--active,
+.file-explorer__clipboard--active:hover {
+  background: var(--color-bg-selected);
+}
+
 .file-explorer__clipboard-icon {
   flex-shrink: 0;
   width: 24px;

@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capability for the main window",
-  "windows": ["main", "game-*", "db-*"],
+  "windows": ["main", "game-*", "db-*", "clipboard-db"],
   "permissions": [
     "core:default",
     "core:window:allow-create",
@@ -12,8 +12,6 @@
     "core:webview:allow-create-webview-window",
     "opener:default",
     "clipboard-manager:allow-read-text",
-    "clipboard-manager:allow-write-text",
-    "clipboard:monitor-all",
-    "clipboard:read-all"
+    "clipboard-manager:allow-write-text"
   ]
 }

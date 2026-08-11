@@ -154,6 +154,7 @@ export function App() {
   }
 
   const [openDatabase, setOpenDatabase] = createSignal<OpenDatabase | null>(null);
+  const [clipboardOpen, setClipboardOpen] = createSignal(false);
   const [sidebarWidth, setSidebarWidth] = createSignal(DEFAULT_SIDEBAR_WIDTH);
 
   onMount(async () => {
@@ -168,7 +169,13 @@ export function App() {
   });
 
   const handleDatabaseOpen = (db: OpenDatabase) => {
+    setClipboardOpen(false);
     setOpenDatabase((prev) => (prev && prev.path === db.path ? prev : db));
+  };
+
+  const handleClipboardOpen = () => {
+    setOpenDatabase(null);
+    setClipboardOpen(true);
   };
 
   const handleCloseDatabase = () => {
@@ -201,22 +208,34 @@ export function App() {
   return (
     <div class="app-layout">
       <div class="app-layout__sidebar" style={{ width: sidebarWidth() + 'px' }}>
-        <FileExplorer onDatabaseOpen={handleDatabaseOpen} activeDbPath={openDatabase()?.path ?? null} />
+        <FileExplorer
+          onDatabaseOpen={handleDatabaseOpen}
+          activeDbPath={openDatabase()?.path ?? null}
+          onClipboardOpen={handleClipboardOpen}
+          activeClipboard={clipboardOpen()}
+        />
       </div>
       <div class="app-layout__divider" onMouseDown={handleDividerMouseDown} />
       <main class="app-layout__main">
-        <Show when={openDatabase()} keyed fallback={
+        <Show when={openDatabase()} keyed>
+          {(db) => (
+            <>
+              <DatabaseHeader name={db.name} />
+              <DatabasePane database={db} onClose={handleCloseDatabase} />
+            </>
+          )}
+        </Show>
+        <Show when={!openDatabase() && clipboardOpen()}>
+          <>
+            <DatabaseHeader name="Clipboard" />
+            <ClipboardPane />
+          </>
+        </Show>
+        <Show when={!openDatabase() && !clipboardOpen()}>
           <div class="app-layout__welcome">
             <span class="app-layout__welcome-icon"><ChessIcon size={48} /></span>
             <p>Open a chess database to browse games</p>
           </div>
-        }>
-        {(db) => (
-          <>
-            <DatabaseHeader name={db.name} />
-            <DatabasePane database={db} onClose={handleCloseDatabase} />
-          </>
-        )}
         </Show>
       </main>
       <ToastRegion class="toast-region">

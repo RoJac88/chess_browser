@@ -22,6 +22,8 @@ const FALLBACK_PATH = '/';
 interface FileExplorerProps {
   onDatabaseOpen?: (db: OpenDatabase) => void;
   activeDbPath?: string | null;
+  onClipboardOpen?: () => void;
+  activeClipboard?: boolean;
 }
 
 export function FileExplorer(props: FileExplorerProps) {
@@ -32,6 +34,7 @@ export function FileExplorer(props: FileExplorerProps) {
   const [favorites, setFavorites] = createSignal<FsEntry[]>([]);
   const [favoritePaths, setFavoritePaths] = createSignal<string[]>([]);
   const [contextMenu, setContextMenu] = createSignal<{ x: number; y: number; entry: FsEntry } | null>(null);
+  const [clipboardContextMenu, setClipboardContextMenu] = createSignal<{ x: number; y: number } | null>(null);
   const [propertiesEntry, setPropertiesEntry] = createSignal<FsEntry | null>(null);
   const [newDbOpen, setNewDbOpen] = createSignal(false);
   const [selectedDbPath, setSelectedDbPath] = createSignal<string | null>(null);
@@ -408,7 +411,13 @@ export function FileExplorer(props: FileExplorerProps) {
     setContextMenu({ x: e.clientX, y: e.clientY, entry });
   };
 
+  const handleClipboardContextMenu = (e: MouseEvent) => {
+    e.preventDefault();
+    setClipboardContextMenu({ x: e.clientX, y: e.clientY });
+  };
+
   const closeContextMenu = () => setContextMenu(null);
+  const closeClipboardContextMenu = () => setClipboardContextMenu(null);
 
   createEffect(() => {
     if (props.activeDbPath == null) {
@@ -441,16 +450,65 @@ export function FileExplorer(props: FileExplorerProps) {
     });
   });
 
+  createEffect(() => {
+    const menu = clipboardContextMenu();
+    if (!menu) return;
+
+    const clickHandler = (e: MouseEvent) => {
+      const el = document.querySelector('.clipboard-context-menu');
+      if (el && !el.contains(e.target as Node)) {
+        closeClipboardContextMenu();
+      }
+    };
+    const keyHandler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeClipboardContextMenu();
+    };
+
+    document.addEventListener('click', clickHandler);
+    document.addEventListener('keydown', keyHandler);
+
+    onCleanup(() => {
+      document.removeEventListener('click', clickHandler);
+      document.removeEventListener('keydown', keyHandler);
+    });
+  });
+
   return (
     <div class="file-explorer">
       <button
+        type="button"
         class="file-explorer__clipboard"
-        onClick={handleOpenClipboard}
+        classList={{ 'file-explorer__clipboard--active': props.activeClipboard }}
+        onClick={props.onClipboardOpen}
+        onDblClick={handleOpenClipboard}
+        onContextMenu={handleClipboardContextMenu}
         title="Open the clipboard database"
       >
         <span class="file-explorer__clipboard-icon"><ClipboardIcon size={14} /></span>
         <span class="file-explorer__clipboard-name">Clipboard</span>
       </button>
+      <Show when={clipboardContextMenu()}>
+        {(menu) => (
+          <div
+            class="context-menu clipboard-context-menu"
+            style={{
+              left: menu().x + 'px',
+              top: menu().y + 'px',
+            }}
+          >
+            <button
+              type="button"
+              class="context-menu__item"
+              onClick={() => {
+                closeClipboardContextMenu();
+                handleOpenClipboard();
+              }}
+            >
+              Open in new window
+            </button>
+          </div>
+        )}
+      </Show>
       <Separator class="file-explorer__separator" />
       <FavoritesList
         favorites={favorites()}

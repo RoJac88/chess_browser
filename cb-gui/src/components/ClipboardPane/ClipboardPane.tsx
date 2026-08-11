@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { Button } from '@kobalte/core/button';
 import type { ClipboardDb, ClipboardPane, GameRecord, SortState, ClipboardSource } from '../../types';
 import { DEFAULT_COLUMNS } from '../../types';
-import { clipboardList, clipboardMoveGames, clipboardDeleteGames, extractError } from '../../commands';
+import { clipboardList, clipboardMoveGames, clipboardDeleteGames, readClipboardText, extractError } from '../../commands';
 import type { CommandError } from '../../commands';
 import { showError, showSuccess } from '../../notify';
 import { TabsBar } from '../ui/TabsBar';
@@ -49,6 +49,7 @@ export function ClipboardPane() {
   const [moving, setMoving] = createSignal(false);
 
   let refreshGen = 0;
+  let lastSystemText = '';
 
   async function refresh() {
     const gen = ++refreshGen;
@@ -57,10 +58,30 @@ export function ClipboardPane() {
       if (gen !== refreshGen) return;
       setDb(data);
       setLoadError(null);
+      if (activePane() === 'system') {
+        try {
+          lastSystemText = await readClipboardText();
+        } catch {
+          // ignore
+        }
+      }
     } catch (e) {
       if (gen === refreshGen) setLoadError(extractError(e));
     } finally {
       if (gen === refreshGen) setLoading(false);
+    }
+  }
+
+  async function checkSystemClipboard() {
+    if (activePane() !== 'system') return;
+    try {
+      const text = await readClipboardText();
+      if (text !== lastSystemText) {
+        lastSystemText = text;
+        await refresh();
+      }
+    } catch {
+      // ignore
     }
   }
 
@@ -89,16 +110,20 @@ export function ClipboardPane() {
   });
 
   createEffect(() => {
-    let unlisten: (() => void) | undefined;
-    import('tauri-plugin-clipboard-api')
-      .then(({ startMonitor, onTextUpdate }) => startMonitor().then(() => onTextUpdate(() => void refresh())))
-      .then((fn) => {
-        unlisten = fn;
-      })
-      .catch(() => {
-        // Clipboard monitor is best-effort (permissions/plugin availability)
-      });
-    onCleanup(() => unlisten?.());
+    const handleFocus = () => void checkSystemClipboard();
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
+
+    onCleanup(() => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
+    });
+  });
+
+  createEffect(() => {
+    if (activePane() === 'system') {
+      void checkSystemClipboard();
+    }
   });
 
   const source = createMemo<ClipboardSource | null>(() => db()?.[activePane()] ?? null);
