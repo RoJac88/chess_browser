@@ -1,4 +1,4 @@
-import { createSignal, createMemo, createEffect, Show, onCleanup } from 'solid-js';
+import { createSignal, createMemo, createEffect, Show, onCleanup, batch } from 'solid-js';
 import { listen } from '@tauri-apps/api/event';
 import type { GameRecord, GameFilter, SortState, OpenDatabase, EntityEntry, PgnParseError } from '../../types';
 import { DEFAULT_COLUMNS } from '../../types';
@@ -104,12 +104,16 @@ export function DatabasePane(props: DatabasePaneProps) {
       .then((result) => {
         if (gen !== loadGeneration) return;
         if (isPgn() && 'errors' in result) {
-          setAllGames(result.games);
-          setFilteredGames(result.games);
+          batch(() => {
+            setAllGames(result.games);
+            setFilteredGames(result.games);
+          });
           setPgnErrors(result.errors);
         } else {
-          setAllGames(result as GameRecord[]);
-          setFilteredGames(result as GameRecord[]);
+          batch(() => {
+            setAllGames(result as GameRecord[]);
+            setFilteredGames(result as GameRecord[]);
+          });
         }
       })
       .catch((err) => {
@@ -151,8 +155,10 @@ export function DatabasePane(props: DatabasePaneProps) {
       const result = isPgn() ? await pgnListGames(props.database.path) : await listGames(props.database.path);
       if (gen !== loadGeneration) return;
       if (isPgn() && 'errors' in result) {
-        setAllGames(result.games);
-        setPgnErrors(result.errors);
+        batch(() => {
+          setAllGames(result.games);
+          setPgnErrors(result.errors);
+        });
       } else {
         setAllGames(result as GameRecord[]);
       }

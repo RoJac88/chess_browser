@@ -65,10 +65,13 @@ export function DataTable<T, K extends string | number>(props: DataTableProps<T,
   const visibleRows = createMemo(() => {
     props.rows;
     scrollTick();
-    return virtualizer.getVirtualItems().map((item) => ({
-      item,
-      key: props.getKey(props.rows[item.index], item.index),
-    }));
+    return virtualizer
+      .getVirtualItems()
+      .filter((item) => item.index >= 0 && item.index < props.rows.length)
+      .map((item) => ({
+        item,
+        key: props.getKey(props.rows[item.index], item.index),
+      }));
   });
 
   const headerCols = createMemo(() => {
