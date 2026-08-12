@@ -163,3 +163,39 @@ export function applyColumnDefaults(
     };
   });
 }
+
+// snake_case to kebab-case
+export function toKebabCase(str: string): string {
+  return str.replace(/_/g, '-');
+}
+
+// kebab-case to snake_case
+export function toSnakeCase(str: string): string {
+  return str.replace(/-/g, '_');
+}
+
+// Apply theme CSS variables to :root
+export function applyTheme(
+  themeName: string,
+  themes: Record<string, Record<string, string>> | null
+): void {
+  const theme = themes?.[themeName];
+  if (!theme) return;
+
+  const root = document.documentElement;
+  for (const [key, value] of Object.entries(theme)) {
+    const cssVar = `--${toKebabCase(key)}`;
+    root.style.setProperty(cssVar, value);
+  }
+}
+
+export function getThemeNames(
+  themes: Record<string, Record<string, string>> | null
+): string[] {
+  return themes ? Object.keys(themes) : [];
+}
+
+// Capitalize first letter for display
+export function capitalize(str: string): string {
+  return str.charAt(0).toUpperCase() + str.slice(1);
+}

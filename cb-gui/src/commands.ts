@@ -230,6 +230,8 @@ export interface Config {
   boardAnimationDuration: number | null;
   fontSize: number | null;
   columns: ColumnConfig[] | null;
+  theme: string | null;
+  themes: Record<string, Record<string, string>> | null;
 }
 
 export function getConfig(): Promise<Config> {

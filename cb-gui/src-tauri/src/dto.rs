@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 use chess_browser_core::{
     Color, GameDate, GameResult, ListedGame, MaskConstraint, PieceType, parse_square,
@@ -313,6 +314,8 @@ pub struct Config {
     pub board_animation_duration: Option<u32>,
     pub font_size: Option<f64>,
     pub columns: Option<Vec<ColumnConfig>>,
+    pub theme: Option<String>,
+    pub themes: Option<HashMap<String, HashMap<String, String>>>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]

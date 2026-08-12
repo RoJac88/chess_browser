@@ -3,7 +3,7 @@ import { Region as ToastRegion, List as ToastList } from '@kobalte/core/toast';
 import { Button } from '@kobalte/core/button';
 import type { DbKind, ClipboardPane as ClipboardPaneKind, OpenDatabase } from './types';
 import { getConfig } from './commands';
-import { loadSidebarWidth, saveSidebarWidth, loadGameWindowSize } from './utils';
+import { loadSidebarWidth, saveSidebarWidth, loadGameWindowSize, applyTheme } from './utils';
 import { FileExplorer } from './components/FileExplorer';
 import { DatabasePane } from './components/DatabasePane/DatabasePane';
 import { DatabaseHeader } from './components/DatabasePane/DatabaseHeader';
@@ -167,11 +167,18 @@ export function App() {
 
     try {
       const config = await getConfig();
+
+      // 1. Apply theme FIRST (if defined)
+      if (config.theme && config.themes) {
+        applyTheme(config.theme, config.themes);
+      }
+
+      // 2. Apply font_size LAST (takes precedence over theme)
       if (config.fontSize != null && config.fontSize > 0) {
         document.documentElement.style.setProperty('--font-size-base', `${config.fontSize}rem`);
       }
     } catch {
-      // use default
+      // use defaults
     }
   });
 
