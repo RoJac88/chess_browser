@@ -9,7 +9,7 @@
 }
 
 .tabs-bar__trigger {
-  padding: 8px 16px;
+  padding: var(--spacing-sm) var(--spacing-lg);
   border: none;
   background: transparent;
   color: var(--color-text-secondary);

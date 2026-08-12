@@ -170,7 +170,7 @@
 .filter-dialog__inline-label {
   font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
-  padding-bottom: 4px;
+  padding-bottom: var(--spacing-xs);
 }
 
 .filter-dialog__checkbox-row {
@@ -201,14 +201,14 @@
   color: var(--color-text-secondary);
   padding: 0 2px;
   align-self: flex-end;
-  padding-bottom: 4px;
+  padding-bottom: var(--spacing-xs);
 }
 
 .filter-dialog__board {
   display: flex;
   justify-content: center;
   align-items: center;
-  padding: 24px;
+  padding: var(--spacing-xl);
 }
 
 .filter-dialog__board .chessboard {
@@ -243,8 +243,8 @@
 }
 
 .board-filter__mode-indicator--exact {
-  background: rgba(13, 115, 119, 0.25);
-  color: #4dd0c8;
+  background: var(--color-selected-bg);
+  color: var(--color-selected-text);
 }
 
 .board-filter__board {
@@ -269,14 +269,14 @@
 .board-filter__palette {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--spacing-xs);
   flex-shrink: 0;
 }
 
 .board-filter__palette-row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--spacing-xs);
 }
 
 .board-filter__palette-label {
@@ -313,11 +313,11 @@
 
 .board-filter__palette-piece--selected {
   border-color: var(--color-accent);
-  background: rgba(233, 69, 96, 0.15);
+  background: var(--color-accent-soft);
 }
 
 .board-filter__palette-piece--black {
-  color: #000;
+  color: var(--color-black);
 }
 
 .board-filter__palette-tool {
@@ -360,7 +360,7 @@
 }
 
 .filter-dialog__button {
-  padding: 6px 20px;
+  padding: var(--spacing-2xs) 20px;
   border: 1px solid var(--color-border);
   border-radius: var(--border-radius);
   background: var(--color-bg-surface);
@@ -386,7 +386,7 @@
 }
 
 .filter-dialog__clear-btn {
-  padding: 4px 12px;
+  padding: var(--spacing-xs) var(--spacing-md);
   border: 1px solid var(--color-border);
   border-radius: var(--border-radius);
   background: var(--color-bg-surface);

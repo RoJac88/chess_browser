@@ -48,7 +48,7 @@
 .status-message--warning {
   background: var(--color-bg-warning);
   color: var(--color-text-warning);
-  border-left-color: #e0a800;
+  border-left-color: var(--color-warning-border);
 }
 
 .status-message--danger {

@@ -1,17 +1,17 @@
 .nag-group {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--spacing-2xs);
 }
 
 .nag-group__header {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--spacing-2xs);
 }
 
 .nag-group__title {
-  font-size: 0.75rem;
+  font-size: var(--font-size-xs);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -25,9 +25,9 @@
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #b8860b;
-  color: #1a1a2e;
-  font-size: 0.7rem;
+  background: var(--color-nag-badge);
+  color: var(--color-bg-primary);
+  font-size: var(--font-size-2xs);
   font-weight: 700;
   line-height: 1;
   cursor: help;
@@ -35,16 +35,16 @@
 }
 
 .nag-group__badge:hover {
-  background: #d4a017;
+  background: var(--color-nag-badge-hover);
 }
 
 .nag-group__tooltip {
   max-width: 260px;
   background: var(--color-bg-surface);
   border: 1px solid var(--color-border);
-  border-radius: 4px;
-  padding: 6px 8px;
-  font-size: 0.75rem;
+  border-radius: var(--border-radius);
+  padding: var(--spacing-2xs) var(--spacing-sm);
+  font-size: var(--font-size-xs);
   color: var(--color-text-primary);
   box-shadow: var(--shadow-md);
   z-index: 1000;
@@ -53,16 +53,16 @@
 .nag-group__options {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--spacing-xs);
 }
 
 .nag-group__option {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
+  gap: var(--spacing-xs);
+  padding: 3px var(--spacing-sm);
   border: 1px solid var(--color-border);
-  border-radius: 4px;
+  border-radius: var(--border-radius);
   background: var(--color-bg-primary);
   color: var(--color-text-secondary);
   font-size: 0.78rem;
@@ -83,14 +83,14 @@
 
 .nag-group__option--pressed.nag-group__option--conflict {
   background: var(--color-danger-bg);
-  border-color: #ff6b6b;
+  border-color: var(--color-text-error);
   color: var(--color-text-error);
 }
 
 .nag-group__symbol {
   font-weight: 700;
   font-family: monospace;
-  font-size: 0.9rem;
+  font-size: var(--font-size-base);
 }
 
 .nag-group__label {

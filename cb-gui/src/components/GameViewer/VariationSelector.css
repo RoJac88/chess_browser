@@ -11,27 +11,27 @@
 .variation-selector {
   background: var(--color-bg-secondary);
   border: 1px solid var(--color-border);
-  border-radius: 8px;
-  padding: 12px 0;
+  border-radius: var(--border-radius-lg);
+  padding: var(--spacing-md) 0;
   min-width: 280px;
   box-shadow: var(--shadow-md);
 }
 
 .variation-selector__title {
-  padding: 4px 16px 8px;
-  font-size: 0.85rem;
+  padding: var(--spacing-xs) var(--spacing-lg) var(--spacing-sm);
+  font-size: var(--font-size-base);
   color: var(--color-text-secondary);
   border-bottom: 1px solid var(--color-border);
-  margin-bottom: 4px;
+  margin-bottom: var(--spacing-xs);
 }
 
 .variation-selector__option {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 16px;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-2xs) var(--spacing-lg);
   cursor: pointer;
-  font-size: 0.9rem;
+  font-size: var(--font-size-base);
   transition: background 0.1s;
 }
 
@@ -44,7 +44,7 @@
 }
 
 .variation-selector__marker {
-  font-size: 0.75rem;
+  font-size: var(--font-size-xs);
   color: var(--color-accent);
   width: 16px;
   text-align: center;
@@ -57,12 +57,12 @@
 
 .variation-selector__label {
   color: var(--color-text-secondary);
-  font-size: 0.8rem;
+  font-size: var(--font-size-sm);
 }
 
 .variation-selector__comment {
   color: var(--color-text-muted);
   font-style: italic;
-  font-size: 0.8rem;
-  margin-left: 4px;
+  font-size: var(--font-size-sm);
+  margin-left: var(--spacing-xs);
 }

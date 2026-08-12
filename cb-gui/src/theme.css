@@ -8,10 +8,14 @@
 
   --color-text-primary: #e0e0e0;
   --color-text-secondary: #a0a0a0;
+  --color-text-muted: #b0b0b0;
   --color-text-error: #ff6b6b;
 
   --color-accent: #e94560;
   --color-accent-hover: #ff6b81;
+  --color-accent-focus: rgba(233, 69, 96, 0.25);
+  --color-accent-soft: rgba(233, 69, 96, 0.15);
+  --color-text-accent: #ff6b81;
   --color-success: #4caf50;
   --color-text-on-accent: #ffffff;
 
@@ -26,6 +30,9 @@
   --color-icon-directory: #64b5f6;
   --color-icon-pgn: #a8d8a8;
 
+  --color-nag-badge: #b8860b;
+  --color-nag-badge-hover: #d4a017;
+
   --color-border: #2a2a4a;
   --color-separator: #3a3a5a;
   --color-up-button-bg: #3a3a5a;
@@ -38,20 +45,29 @@
   --color-result-draw: #888888;
   --color-overlay: rgba(0, 0, 0, 0.5);
   --color-danger-bg: #6b1a1a;
+  --color-warning-border: #e0a800;
+  --color-selected-bg: rgba(13, 115, 119, 0.25);
+  --color-selected-text: #4dd0c8;
+  --color-black: #000000;
 
   --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.5);
   --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.5);
+  --shadow-dropdown: 0 6px 20px rgba(0, 0, 0, 0.55);
 
   --font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-size-2xs: 0.7rem;
+  --font-size-xs: 0.75rem;
   --font-size-sm: 0.8rem;
   --font-size-base: 0.9rem;
   --font-size-lg: 1rem;
 
+  --spacing-2xs: 6px;
   --spacing-xs: 4px;
   --spacing-sm: 8px;
   --spacing-md: 12px;
   --spacing-lg: 16px;
+  --spacing-xl: 24px;
 
   --border-radius: 4px;
   --border-radius-lg: 8px;

@@ -11,27 +11,27 @@
 .comment-dialog {
   background: var(--color-bg-secondary);
   border: 1px solid var(--color-border);
-  border-radius: 8px;
-  padding: 16px 20px;
+  border-radius: var(--border-radius-lg);
+  padding: var(--spacing-lg) 20px;
   min-width: 340px;
   box-shadow: var(--shadow-md);
 }
 
 .comment-dialog__title {
-  font-size: 0.95rem;
-  margin-bottom: 12px;
+  font-size: var(--font-size-lg);
+  margin-bottom: var(--spacing-md);
   font-family: monospace;
 }
 
 .comment-dialog__input {
   width: 100%;
   min-height: 96px;
-  padding: 8px;
+  padding: var(--spacing-sm);
   border: 1px solid var(--color-border);
-  border-radius: 4px;
+  border-radius: var(--border-radius);
   background: var(--color-bg-primary);
   color: var(--color-text-primary);
-  font-size: 0.85rem;
+  font-size: var(--font-size-base);
   font-family: inherit;
   resize: vertical;
   box-sizing: border-box;
@@ -45,18 +45,18 @@
 .comment-dialog__actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
-  margin-top: 12px;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-md);
 }
 
 .comment-dialog__button {
-  padding: 6px 14px;
+  padding: var(--spacing-2xs) 14px;
   border: 1px solid var(--color-border);
-  border-radius: 4px;
+  border-radius: var(--border-radius);
   background: var(--color-bg-primary);
   color: var(--color-text-primary);
   cursor: pointer;
-  font-size: 0.85rem;
+  font-size: var(--font-size-base);
 }
 
 .comment-dialog__button:hover {
@@ -74,7 +74,7 @@
 }
 
 .comment-dialog__hint {
-  margin-top: 8px;
-  font-size: 0.75rem;
+  margin-top: var(--spacing-sm);
+  font-size: var(--font-size-xs);
   color: var(--color-text-secondary);
 }

@@ -11,38 +11,38 @@
 .annotation-dialog {
   background: var(--color-bg-secondary);
   border: 1px solid var(--color-border);
-  border-radius: 8px;
-  padding: 16px 20px;
+  border-radius: var(--border-radius-lg);
+  padding: var(--spacing-lg) 20px;
   width: 560px;
   max-width: calc(100vw - 48px);
   max-height: calc(100vh - 96px);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--spacing-md);
   box-shadow: var(--shadow-md);
 }
 
 .annotation-dialog__title {
-  font-size: 0.95rem;
+  font-size: var(--font-size-lg);
   font-family: monospace;
 }
 
 .annotation-dialog__body {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--spacing-lg);
   overflow-y: auto;
 }
 
 .annotation-dialog__hint {
-  font-size: 0.75rem;
+  font-size: var(--font-size-xs);
   color: var(--color-text-secondary);
 }
 
 .annotation-dialog__actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--spacing-sm);
 }
 
 .annotation-dialog__spacer {
@@ -50,13 +50,13 @@
 }
 
 .annotation-dialog__button {
-  padding: 6px 14px;
+  padding: var(--spacing-2xs) 14px;
   border: 1px solid var(--color-border);
-  border-radius: 4px;
+  border-radius: var(--border-radius);
   background: var(--color-bg-primary);
   color: var(--color-text-primary);
   cursor: pointer;
-  font-size: 0.85rem;
+  font-size: var(--font-size-base);
   font-family: inherit;
 }
 
