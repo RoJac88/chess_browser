@@ -4,6 +4,7 @@ import type { Key, Dests } from '@lichess-org/chessground/types';
 import '@lichess-org/chessground/assets/chessground.base.css';
 import '@lichess-org/chessground/assets/chessground.brown.css';
 import '@lichess-org/chessground/assets/chessground.cburnett.css';
+import { getConfig } from '../../commands';
 import './Chessboard.css';
 
 type CgApi = ReturnType<typeof Chessground>;
@@ -36,7 +37,19 @@ export function Chessboard(props: ChessboardProps) {
     props.onUserMove(orig, dest);
   };
 
-  onMount(() => {
+  const DEFAULT_ANIMATION_DURATION = 150;
+
+  onMount(async () => {
+    let animationDuration = DEFAULT_ANIMATION_DURATION;
+    try {
+      const config = await getConfig();
+      if (config.boardAnimationDuration != null && config.boardAnimationDuration > 0) {
+        animationDuration = config.boardAnimationDuration;
+      }
+    } catch {
+      // use default
+    }
+
     api = Chessground(boardEl, {
       fen: props.fen,
       orientation: 'white',
@@ -51,7 +64,7 @@ export function Chessboard(props: ChessboardProps) {
       },
       animation: {
         enabled: true,
-        duration: 150,
+        duration: animationDuration,
       },
       movable: {
         free: false,

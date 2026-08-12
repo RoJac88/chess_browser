@@ -307,9 +307,20 @@ pub struct PasteSourcesDto {
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
-    pub last_opened_directory: Option<String>,
     pub favorites: Vec<String>,
-    pub sidebar_width: Option<f64>,
+    pub default_directory: Option<String>,
+    pub max_history: Option<u32>,
+    pub board_animation_duration: Option<u32>,
+    pub font_size: Option<f64>,
+    pub columns: Option<Vec<ColumnConfig>>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ColumnConfig {
+    pub key: String,
+    pub visible: bool,
+    pub width: f64,
 }
 
 #[derive(Serialize, Deserialize, Clone)]

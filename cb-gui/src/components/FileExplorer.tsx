@@ -7,7 +7,7 @@ import { FsEntry, OpenDatabase } from '../types';
 import { listDirectory, getDefaultDirectory, getConfig, saveConfig, resolveFavorites, importPgnsWithProgress, createDatabase, createFolder, purgeDeletedGames, extractError } from '../commands';
 import { showError, showSuccess } from '../notify';
 import type { IngestReport, ImportProgressDto } from '../commands';
-import { parentPath, hashString } from '../utils';
+import { parentPath, hashString, loadLastOpenedDir, saveLastOpenedDir } from '../utils';
 import { AddressBar } from './AddressBar';
 import { EntryList } from './EntryList';
 import { FavoritesList } from './FavoritesList';
@@ -87,10 +87,10 @@ export function FileExplorer(props: FileExplorerProps) {
     }
 
     try {
-      const config = await getConfig();
-      if (config.lastOpenedDirectory) {
-        setCurrentPath(config.lastOpenedDirectory);
-        await loadDirectory(config.lastOpenedDirectory);
+      const lastDir = loadLastOpenedDir();
+      if (lastDir) {
+        setCurrentPath(lastDir);
+        await loadDirectory(lastDir);
         return;
       }
     } catch {
@@ -130,8 +130,8 @@ export function FileExplorer(props: FileExplorerProps) {
   const navigateTo = async (path: string) => {
     setCurrentPath(path);
     await loadDirectory(path);
+    saveLastOpenedDir(path);
     getConfig().then(cfg => {
-      cfg.lastOpenedDirectory = path;
       cfg.favorites = favoritePaths();
       saveConfig(cfg);
     }).catch(() => {});

@@ -217,10 +217,19 @@ export function listBoardStates(): Promise<BoardStateInfo[]> {
   return request<BoardStateInfo[]>('list_board_states', {});
 }
 
+export interface ColumnConfig {
+  key: string;
+  visible: boolean;
+  width: number;
+}
+
 export interface Config {
-  lastOpenedDirectory: string | null;
   favorites: string[];
-  sidebarWidth: number | null;
+  defaultDirectory: string | null;
+  maxHistory: number | null;
+  boardAnimationDuration: number | null;
+  fontSize: number | null;
+  columns: ColumnConfig[] | null;
 }
 
 export function getConfig(): Promise<Config> {

@@ -2,7 +2,8 @@ import { createSignal, onMount, Show } from 'solid-js';
 import { Region as ToastRegion, List as ToastList } from '@kobalte/core/toast';
 import { Button } from '@kobalte/core/button';
 import type { DbKind, ClipboardPane as ClipboardPaneKind, OpenDatabase } from './types';
-import { getConfig, saveConfig } from './commands';
+import { getConfig } from './commands';
+import { loadSidebarWidth, saveSidebarWidth, loadGameWindowSize } from './utils';
 import { FileExplorer } from './components/FileExplorer';
 import { DatabasePane } from './components/DatabasePane/DatabasePane';
 import { DatabaseHeader } from './components/DatabasePane/DatabaseHeader';
@@ -159,10 +160,15 @@ export function App() {
   const [sidebarWidth, setSidebarWidth] = createSignal(DEFAULT_SIDEBAR_WIDTH);
 
   onMount(async () => {
+    const saved = loadSidebarWidth();
+    if (saved != null) {
+      setSidebarWidth(saved);
+    }
+
     try {
       const config = await getConfig();
-      if (config.sidebarWidth) {
-        setSidebarWidth(config.sidebarWidth);
+      if (config.fontSize != null && config.fontSize > 0) {
+        document.documentElement.style.setProperty('--font-size-base', `${config.fontSize}rem`);
       }
     } catch {
       // use default
@@ -186,12 +192,13 @@ export function App() {
   const handleNewGameInScratch = () => {
     const url = `/index.html?format=clipboard&pane=scratch&new=1`;
     const label = `game-new-clipboard-scratch-${Date.now()}`;
+    const size = loadGameWindowSize();
     import('@tauri-apps/api/webviewWindow').then(({ WebviewWindow }) => {
       new WebviewWindow(label, {
         url,
         title: 'New game',
-        width: 1000,
-        height: 700,
+        width: size?.width ?? 1000,
+        height: size?.height ?? 700,
         center: true,
       });
     });
@@ -210,10 +217,7 @@ export function App() {
     const onMouseUp = () => {
       document.removeEventListener('mousemove', onMouseMove);
       document.removeEventListener('mouseup', onMouseUp);
-      getConfig().then(cfg => {
-        cfg.sidebarWidth = sidebarWidth();
-        saveConfig(cfg);
-      }).catch(() => {});
+      saveSidebarWidth(sidebarWidth());
     };
 
     document.addEventListener('mousemove', onMouseMove);

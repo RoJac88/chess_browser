@@ -7,7 +7,7 @@ import {
   createMemo,
 } from 'solid-js';
 import type { DbKind, ClipboardPane, GameViewData, GameTreeNode, MoveResultDto, GameTagsView, AnnotatedMoveDto, MoveEntry, PasteMode, PasteConflict } from '../../types';
-import { loadGame, pgnLoadGame, clipboardLoadGame, validateMove, setBoardState, removeBoardState, extractError, saveGame, pgnSaveGame, clipboardSaveGame, clipboardCreateGame, newGameView, createGame, pgnCreateGame, copyGamePgn, clipboardCopyGame, applyPasteGame, readClipboardText, writeClipboardText } from '../../commands';
+import { loadGame, pgnLoadGame, clipboardLoadGame, validateMove, setBoardState, removeBoardState, extractError, saveGame, pgnSaveGame, clipboardSaveGame, clipboardCreateGame, newGameView, createGame, pgnCreateGame, copyGamePgn, clipboardCopyGame, applyPasteGame, readClipboardText, writeClipboardText, getConfig } from '../../commands';
 import { showSuccess, showInfo, showError } from '../../notify';
 import { Chessboard } from './Chessboard';
 import { MoveList } from './MoveList';
@@ -20,6 +20,7 @@ import { CommentDialog } from './CommentDialog';
 import { AnnotationDialog } from './AnnotationDialog';
 import { ClearAnnotationsDialog } from './ClearAnnotationsDialog';
 import { StatusMessage } from '../ui/StatusMessage';
+import { loadMovesWidth, saveMovesWidth } from '../../utils';
 import './GameViewer.css';
 
 interface GameViewerProps {
@@ -35,7 +36,7 @@ interface HistoryEntry {
   path: number[];
 }
 
-const MAX_HISTORY = 100;
+const DEFAULT_MAX_HISTORY = 100;
 
 function buildGameWindowTitle(tags: GameTagsView, gameId: number): string {
   const white = tags.white.trim();
@@ -79,8 +80,9 @@ export function GameViewer(props: GameViewerProps) {
   const [createdId, setCreatedId] = createSignal<number | null>(null);
   const [pendingPaste, setPendingPaste] = createSignal<{ pgn: string; conflict: PasteConflict } | null>(null);
   const [showClearDialog, setShowClearDialog] = createSignal(false);
+  const [maxHistory, setMaxHistory] = createSignal(DEFAULT_MAX_HISTORY);
   const gameId = () => props.gameId ?? 0;
-  const [movesWidth, setMovesWidth] = createSignal(320);
+  const [movesWidth, setMovesWidth] = createSignal(loadMovesWidth() ?? 320);
   const [isResizing, setIsResizing] = createSignal(false);
   const [boardResizeKey, setBoardResizeKey] = createSignal(0);
   const [undoStack, setUndoStack] = createSignal<HistoryEntry[]>([]);
@@ -97,7 +99,7 @@ export function GameViewer(props: GameViewerProps) {
   function pushHistory() {
     const data = gameData();
     if (!data) return;
-    setUndoStack(prev => [...prev.slice(-(MAX_HISTORY - 1)), { data: structuredClone(data), path: currentPath() }]);
+    setUndoStack(prev => [...prev.slice(-(maxHistory() - 1)), { data: structuredClone(data), path: currentPath() }]);
     setRedoStack([]);
   }
 
@@ -118,7 +120,7 @@ export function GameViewer(props: GameViewerProps) {
     const current = gameData();
     if (!entry || !current) return;
     setRedoStack(prev => prev.slice(0, -1));
-    setUndoStack(prev => [...prev.slice(-(MAX_HISTORY - 1)), { data: structuredClone(current), path: currentPath() }]);
+    setUndoStack(prev => [...prev.slice(-(maxHistory() - 1)), { data: structuredClone(current), path: currentPath() }]);
     setGameData(structuredClone(entry.data));
     setCurrentPath(entry.path);
   }
@@ -174,6 +176,15 @@ function clearAnnotationsRecursive(node: GameTreeNode, opts: { nags: boolean; va
       windowLabel = currentWindow.label;
     } catch {
       // Not in a Tauri context or main window — no label
+    }
+
+    try {
+      const config = await getConfig();
+      if (config.maxHistory != null && config.maxHistory > 0) {
+        setMaxHistory(config.maxHistory);
+      }
+    } catch {
+      // use default
     }
 
     try {
@@ -741,6 +752,7 @@ function clearAnnotationsRecursive(node: GameTreeNode, opts: { nags: boolean; va
   function endResize() {
     setIsResizing(false);
     setBoardResizeKey(k => k + 1);
+    saveMovesWidth(movesWidth());
   }
 
   function handleKeyDown(e: KeyboardEvent) {
