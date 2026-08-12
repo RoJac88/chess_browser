@@ -248,12 +248,14 @@ export function FileExplorer(props: FileExplorerProps) {
     const to = index;
     const start = Math.min(from, to);
     const end = Math.max(from, to);
-    const allPgnIndices: number[] = [];
+    const allSelectableIndices: number[] = [];
     for (let i = start; i <= end; i++) {
       const entry = entries()[i];
-      if (entry && entry.entry_type === 'pgn_file') allPgnIndices.push(i);
+      if (entry && (entry.entry_type === 'database' || entry.entry_type === 'pgn_file')) {
+        allSelectableIndices.push(i);
+      }
     }
-    setSelectedIndices(new Set(allPgnIndices));
+    setSelectedIndices(new Set(allSelectableIndices));
   };
 
   const handleDragStart = (entry: FsEntry, e: DragEvent) => {
@@ -412,6 +414,48 @@ export function FileExplorer(props: FileExplorerProps) {
       updated = current.filter(p => p !== entry.path);
     } else {
       updated = [...current, entry.path];
+    }
+    setFavoritePaths(updated);
+    await saveFavorites(updated);
+    await loadFavorites();
+  };
+
+  const getContextMenuEntries = (): FsEntry[] => {
+    const menuEntry = contextMenu()?.entry;
+    if (!menuEntry) return [];
+    const multi = selectedIndices();
+    if (multi.size > 0) {
+      const selectedEntries: FsEntry[] = [];
+      for (const idx of multi) {
+        const entry = entries()[idx];
+        if (entry && (entry.entry_type === 'database' || entry.entry_type === 'pgn_file')) {
+          selectedEntries.push(entry);
+        }
+      }
+      if (menuEntry.entry_type === 'database' || menuEntry.entry_type === 'pgn_file') {
+        if (!selectedEntries.some(e => e.path === menuEntry.path)) {
+          selectedEntries.push(menuEntry);
+        }
+      }
+      return selectedEntries;
+    }
+    return [menuEntry];
+  };
+
+  const toggleFavoriteBatch = async (batch: FsEntry[]) => {
+    closeContextMenu();
+    if (batch.length === 0) return;
+    const current = favoritePaths();
+    const paths = batch.map(e => e.path);
+    const favCount = paths.filter(p => current.includes(p)).length;
+    const nonFavCount = paths.filter(p => !current.includes(p)).length;
+    let updated: string[];
+    if (favCount === 0) {
+      updated = [...current, ...paths];
+    } else if (nonFavCount === 0) {
+      updated = current.filter(p => !paths.includes(p));
+    } else {
+      updated = [...current, ...paths.filter(p => !current.includes(p))];
     }
     setFavoritePaths(updated);
     await saveFavorites(updated);
@@ -600,9 +644,19 @@ export function FileExplorer(props: FileExplorerProps) {
             </Show>
             <button
               class="context-menu__item"
-              onClick={() => toggleFavorite(menu().entry)}
+              onClick={() => toggleFavoriteBatch(getContextMenuEntries())}
             >
-              {isFavorite(menu().entry.path) ? 'Remove from favorites' : 'Add to favorites'}
+              {(() => {
+                const entries = getContextMenuEntries();
+                if (entries.length <= 1) {
+                  return isFavorite(entries[0]?.path) ? 'Remove from favorites' : 'Add to favorites';
+                }
+                const favCount = entries.filter(e => isFavorite(e.path)).length;
+                const nonFavCount = entries.length - favCount;
+                if (favCount === 0) return `Add to favorites (${entries.length})`;
+                if (nonFavCount === 0) return `Remove from favorites (${entries.length})`;
+                return `Add to favorites (${nonFavCount})`;
+              })()}
             </button>
             <button
               class="context-menu__item"
@@ -683,12 +737,14 @@ export function FileExplorer(props: FileExplorerProps) {
       </div>
       <Show when={newDbOpen()}>
         <NewDatabaseDialog
+          path={currentPath()}
           onCreate={handleCreateDatabase}
           onClose={() => setNewDbOpen(false)}
         />
       </Show>
       <Show when={newFolderOpen()}>
         <NewFolderDialog
+          path={currentPath()}
           onCreate={handleCreateFolder}
           onClose={() => setNewFolderOpen(false)}
         />

@@ -1,5 +1,6 @@
 import { createSignal, onMount, Show } from 'solid-js';
 import { Region as ToastRegion, List as ToastList } from '@kobalte/core/toast';
+import { Button } from '@kobalte/core/button';
 import type { DbKind, ClipboardPane as ClipboardPaneKind, OpenDatabase } from './types';
 import { getConfig, saveConfig } from './commands';
 import { FileExplorer } from './components/FileExplorer';
@@ -7,7 +8,7 @@ import { DatabasePane } from './components/DatabasePane/DatabasePane';
 import { DatabaseHeader } from './components/DatabasePane/DatabaseHeader';
 import { ClipboardPane } from './components/ClipboardPane/ClipboardPane';
 import { GameViewer } from './components/GameViewer/GameViewer';
-import { ChessIcon } from './components/icons';
+import { ChessIcon, NewGameIcon } from './components/icons';
 import './App.css';
 import './toasts.css';
 
@@ -182,6 +183,20 @@ export function App() {
     setOpenDatabase(null);
   };
 
+  const handleNewGameInScratch = () => {
+    const url = `/index.html?format=clipboard&pane=scratch&new=1`;
+    const label = `game-new-clipboard-scratch-${Date.now()}`;
+    import('@tauri-apps/api/webviewWindow').then(({ WebviewWindow }) => {
+      new WebviewWindow(label, {
+        url,
+        title: 'New game',
+        width: 1000,
+        height: 700,
+        center: true,
+      });
+    });
+  };
+
   const handleDividerMouseDown = (e: MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
@@ -235,6 +250,15 @@ export function App() {
           <div class="app-layout__welcome">
             <span class="app-layout__welcome-icon"><ChessIcon size={48} /></span>
             <p>Open a chess database to browse games</p>
+            <Button
+              class="app-layout__welcome-button"
+              onClick={handleNewGameInScratch}
+              title="Open a new game in the app scratch"
+              aria-label="Open a new game in the app scratch"
+            >
+              <NewGameIcon size={18} />
+              <span>New game</span>
+            </Button>
           </div>
         </Show>
       </main>

@@ -36,13 +36,13 @@ function iconFor(type: FsEntry['entry_type']): JSX.Element {
 export function EntryRow(props: EntryRowProps) {
   const handleClick = (e: MouseEvent) => {
     if (e.ctrlKey || e.metaKey) {
-      if (props.entry.entry_type === 'pgn_file') {
+      if (props.entry.entry_type === 'database' || props.entry.entry_type === 'pgn_file') {
         props.onMultiSelect?.();
       }
       return;
     }
     if (e.shiftKey) {
-      if (props.entry.entry_type === 'pgn_file') {
+      if (props.entry.entry_type === 'database' || props.entry.entry_type === 'pgn_file') {
         props.onRangeSelect?.();
       }
       return;

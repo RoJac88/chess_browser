@@ -5,6 +5,7 @@ import { StatusMessage } from './ui/StatusMessage';
 import './NewFolderDialog.css';
 
 interface NewFolderDialogProps {
+  path: string;
   onCreate: (name: string) => Promise<void>;
   onClose: () => void;
 }
@@ -40,6 +41,7 @@ export function NewFolderDialog(props: NewFolderDialogProps) {
       <div class="new-folder-dialog" onClick={(e) => e.stopPropagation()}>
         <div class="new-folder-dialog__body">
           <h2 class="new-folder-dialog__title">New folder</h2>
+          <p class="new-folder-dialog__path">Create in: {props.path}</p>
           <TextField
             class="new-folder-dialog__field"
             value={name()}

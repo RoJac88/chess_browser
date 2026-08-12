@@ -5,6 +5,7 @@ import { StatusMessage } from './ui/StatusMessage';
 import './NewDatabaseDialog.css';
 
 interface NewDatabaseDialogProps {
+  path: string;
   onCreate: (name: string) => Promise<void>;
   onClose: () => void;
 }
@@ -40,6 +41,7 @@ export function NewDatabaseDialog(props: NewDatabaseDialogProps) {
       <div class="new-db-dialog" onClick={(e) => e.stopPropagation()}>
         <div class="new-db-dialog__body">
           <h2 class="new-db-dialog__title">New database</h2>
+          <p class="new-db-dialog__path">Create in: {props.path}</p>
           <TextField
             class="new-db-dialog__field"
             value={name()}

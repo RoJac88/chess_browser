@@ -29,6 +29,13 @@
   color: var(--color-text-primary);
 }
 
+.new-folder-dialog__path {
+  margin: 0 0 var(--spacing-md);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  word-break: break-all;
+}
+
 .new-folder-dialog__field {
   display: flex;
   flex-direction: column;

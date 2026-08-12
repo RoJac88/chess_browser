@@ -59,3 +59,21 @@ html, body, #root {
 .app-layout__welcome-icon {
   font-size: 48px;
 }
+
+.app-layout__welcome-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: none;
+  border-radius: var(--border-radius);
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  margin-top: var(--spacing-sm);
+}
+
+.app-layout__welcome-button:hover {
+  background: var(--color-accent-hover);
+}
