@@ -18,6 +18,7 @@ import { GameToolbar } from './GameToolbar';
 import { SaveGameDialog } from './SaveGameDialog';
 import { CommentDialog } from './CommentDialog';
 import { AnnotationDialog } from './AnnotationDialog';
+import { ClearAnnotationsDialog } from './ClearAnnotationsDialog';
 import { StatusMessage } from '../ui/StatusMessage';
 import './GameViewer.css';
 
@@ -77,6 +78,7 @@ export function GameViewer(props: GameViewerProps) {
   const [showSaveDialog, setShowSaveDialog] = createSignal(false);
   const [createdId, setCreatedId] = createSignal<number | null>(null);
   const [pendingPaste, setPendingPaste] = createSignal<{ pgn: string; conflict: PasteConflict } | null>(null);
+  const [showClearDialog, setShowClearDialog] = createSignal(false);
   const gameId = () => props.gameId ?? 0;
   const [movesWidth, setMovesWidth] = createSignal(320);
   const [isResizing, setIsResizing] = createSignal(false);
@@ -151,6 +153,17 @@ function chainToAnnotated(node: GameTreeNode, extras: GameTreeNode[]): Annotated
 function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
   if (tree.children.length === 0) return [];
   return chainToAnnotated(tree.children[0], tree.children.slice(1));
+}
+
+function clearAnnotationsRecursive(node: GameTreeNode, opts: { nags: boolean; variations: boolean; comments: boolean }) {
+  if (opts.nags) node.nags = [];
+  if (opts.comments) node.comment = null;
+  if (opts.variations && node.children.length > 1) {
+    node.children = [node.children[0]];
+  }
+  for (const child of node.children) {
+    clearAnnotationsRecursive(child, opts);
+  }
 }
 
   onMount(async () => {
@@ -559,6 +572,21 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
     setAnnotationTarget(null);
   }
 
+  function handleClearAnnotations(selections: { nags: boolean; variations: boolean; comments: boolean }) {
+    if (!selections.nags && !selections.variations && !selections.comments) {
+      setShowClearDialog(false);
+      return;
+    }
+    pushHistory();
+    setGameData(prev => {
+      if (!prev) return prev;
+      const newTree = structuredClone(prev.tree);
+      clearAnnotationsRecursive(newTree, selections);
+      return { ...prev, tree: newTree };
+    });
+    setShowClearDialog(false);
+  }
+
   async function handleSave(tags: GameTagsView): Promise<void> {
     const data = gameData();
     if (!data) return;
@@ -716,7 +744,7 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
   }
 
   function handleKeyDown(e: KeyboardEvent) {
-    if (showVariationSelector() || showInsertDialog() || showSaveDialog() || commentTarget() || annotationTarget() || pendingPaste()) return;
+    if (showVariationSelector() || showInsertDialog() || showSaveDialog() || commentTarget() || annotationTarget() || pendingPaste() || showClearDialog()) return;
 
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       const key = e.key.toLowerCase();
@@ -802,6 +830,7 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
         canRedo={canRedo()}
         onCopyGame={handleCopyGame}
         onPasteGame={handlePasteGame}
+        onClearAnnotations={() => setShowClearDialog(true)}
       />
       <Show when={loading()}>
         <div class="game-viewer__loading">Loading game...</div>
@@ -971,6 +1000,12 @@ function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
             initialNags={annotationTarget()!.nags}
             onSave={saveAnnotations}
             onCancel={cancelAnnotationEditor}
+          />
+        </Show>
+        <Show when={showClearDialog()}>
+          <ClearAnnotationsDialog
+            onConfirm={handleClearAnnotations}
+            onCancel={() => setShowClearDialog(false)}
           />
         </Show>
       </Show>
