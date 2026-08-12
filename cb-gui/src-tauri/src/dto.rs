@@ -313,6 +313,7 @@ pub struct Config {
     pub max_history: Option<u32>,
     pub board_animation_duration: Option<u32>,
     pub font_size: Option<f64>,
+    pub icon_size: Option<String>,
     pub columns: Option<Vec<ColumnConfig>>,
     pub theme: Option<String>,
     pub themes: Option<HashMap<String, HashMap<String, String>>>,

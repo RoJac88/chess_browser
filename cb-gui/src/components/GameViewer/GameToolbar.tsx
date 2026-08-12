@@ -1,4 +1,5 @@
 import { SaveIcon, UndoIcon, RedoIcon, CopyIcon, PasteIcon, EraserIcon } from '../icons';
+import { toolbarIconSize } from '../../uiPreferences';
 import './GameToolbar.css';
 
 interface GameToolbarProps {
@@ -16,7 +17,7 @@ export function GameToolbar(props: GameToolbarProps) {
   return (
     <div class="game-toolbar">
       <button class="game-toolbar__button" title="Save game" onClick={props.onSave}>
-        <SaveIcon size={20} />
+        <SaveIcon size={toolbarIconSize(20)} />
       </button>
       <button
         class="game-toolbar__button"
@@ -25,7 +26,7 @@ export function GameToolbar(props: GameToolbarProps) {
         onClick={props.onUndo}
         disabled={!props.canUndo}
       >
-        <UndoIcon size={20} />
+        <UndoIcon size={toolbarIconSize(20)} />
       </button>
       <button
         class="game-toolbar__button"
@@ -34,16 +35,16 @@ export function GameToolbar(props: GameToolbarProps) {
         onClick={props.onRedo}
         disabled={!props.canRedo}
       >
-        <RedoIcon size={20} />
+        <RedoIcon size={toolbarIconSize(20)} />
       </button>
       <button class="game-toolbar__button" title="Copy game (Ctrl+C)" onClick={props.onCopyGame}>
-        <CopyIcon size={20} />
+        <CopyIcon size={toolbarIconSize(20)} />
       </button>
       <button class="game-toolbar__button" title="Paste game (Ctrl+V)" onClick={props.onPasteGame}>
-        <PasteIcon size={20} />
+        <PasteIcon size={toolbarIconSize(20)} />
       </button>
       <button class="game-toolbar__button" title="Clear annotations" onClick={props.onClearAnnotations}>
-        <EraserIcon size={20} />
+        <EraserIcon size={toolbarIconSize(20)} />
       </button>
     </div>
   );

@@ -4,6 +4,7 @@ import type { EntityEntry } from '../../types';
 import { DataTable } from './DataTable';
 import type { DataTableColumn, DataTableSortState } from './DataTable';
 import { loadColumnWidths, saveColumnWidths } from '../../utils';
+import { toolbarIconSize } from '../../uiPreferences';
 import './EntityList.css';
 
 const MIN_QUERY_LENGTH = 2;
@@ -162,7 +163,7 @@ export function EntityList(props: EntityListProps) {
             aria-label="Clear search"
             onClick={() => setQuery('')}
           >
-            <CloseIcon size={14} />
+            <CloseIcon size={toolbarIconSize(14)} />
           </button>
         </Show>
         <button
@@ -173,7 +174,7 @@ export function EntityList(props: EntityListProps) {
           title={`Search ${props.countLabel}`}
           onClick={submitSearch}
         >
-          <SearchIcon size={16} />
+          <SearchIcon size={toolbarIconSize(16)} />
         </button>
       </div>
       <DataTable<EntityEntry, string>

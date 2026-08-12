@@ -14,6 +14,7 @@ import { StatusBar } from '../DatabasePane/StatusBar';
 import { StatusMessage } from '../ui/StatusMessage';
 import { MoveIcon, NewGameIcon, OpenGameIcon, DeleteIcon, EraserIcon } from '../icons';
 import { loadColumnWidths, saveColumnWidths, applyColumnDefaults, loadDefaultSortColumn, saveDefaultSortColumn, loadDefaultSortDirection, saveDefaultSortDirection, loadGameWindowSize, loadClipboardPane, saveClipboardPane } from '../../utils';
+import { toolbarIconSize } from '../../uiPreferences';
 import './ClipboardPane.css';
 
 const PANE_LABELS: Record<ClipboardPane, string> = {
@@ -359,7 +360,7 @@ export function ClipboardPane() {
           title="Open selected game"
           aria-label="Open selected game"
         >
-          <OpenGameIcon size={20} />
+          <OpenGameIcon size={toolbarIconSize(20)} />
         </Button>
         <Button
           class="clipboard-pane__button"
@@ -367,7 +368,7 @@ export function ClipboardPane() {
           title="New game"
           aria-label="New game"
         >
-          <NewGameIcon size={20} />
+          <NewGameIcon size={toolbarIconSize(20)} />
         </Button>
         <div class="clipboard-pane__toolbar-spacer" />
         <Button
@@ -377,7 +378,7 @@ export function ClipboardPane() {
           title={`Move selected games to the ${activePane() === 'system' ? 'app scratch' : 'system clipboard'}`}
           aria-label="Move selected games to the other clipboard"
         >
-          <MoveIcon size={20} />
+          <MoveIcon size={toolbarIconSize(20)} />
           <span class="clipboard-pane__move-label">
             Move to {activePane() === 'system' ? 'app scratch' : 'system clipboard'}
           </span>
@@ -391,7 +392,7 @@ export function ClipboardPane() {
             title="Clear app scratch"
             aria-label="Clear app scratch"
           >
-            <EraserIcon size={20} />
+            <EraserIcon size={toolbarIconSize(20)} />
           </Button>
         </Show>
         <Button
@@ -401,7 +402,7 @@ export function ClipboardPane() {
           title="Delete selected games"
           aria-label="Delete selected games"
         >
-          <DeleteIcon size={20} />
+          <DeleteIcon size={toolbarIconSize(20)} />
         </Button>
       </div>
       <Show when={loadError()}>

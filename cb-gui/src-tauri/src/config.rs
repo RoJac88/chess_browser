@@ -92,6 +92,7 @@ fn default_config() -> Config {
         max_history: Some(100),
         board_animation_duration: Some(150),
         font_size: Some(0.9),
+        icon_size: None,
         columns: None,
         theme: Some("default".into()),
         themes: Some(themes),

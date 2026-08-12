@@ -229,6 +229,7 @@ export interface Config {
   maxHistory: number | null;
   boardAnimationDuration: number | null;
   fontSize: number | null;
+  iconSize: string | null;
   columns: ColumnConfig[] | null;
   theme: string | null;
   themes: Record<string, Record<string, string>> | null;

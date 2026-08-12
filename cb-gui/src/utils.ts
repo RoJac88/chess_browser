@@ -148,10 +148,10 @@ export interface ColumnDefault {
   width?: number;
 }
 
-export function applyColumnDefaults(
-  columns: { key: string; visible: boolean; width: number }[],
+export function applyColumnDefaults<T extends { key: string; visible: boolean; width: number }>(
+  columns: T[],
   overrides: ColumnDefault[],
-): { key: string; visible: boolean; width: number }[] {
+): T[] {
   const byKey = new Map(overrides.map(o => [o.key, o]));
   return columns.map(col => {
     const override = byKey.get(col.key);
@@ -175,6 +175,8 @@ export function toSnakeCase(str: string): string {
 }
 
 // Apply theme CSS variables to :root
+let appliedThemeVars: string[] = [];
+
 export function applyTheme(
   themeName: string,
   themes: Record<string, Record<string, string>> | null
@@ -183,10 +185,21 @@ export function applyTheme(
   if (!theme) return;
 
   const root = document.documentElement;
+  appliedThemeVars = [];
   for (const [key, value] of Object.entries(theme)) {
     const cssVar = `--${toKebabCase(key)}`;
     root.style.setProperty(cssVar, value);
+    appliedThemeVars.push(cssVar);
   }
+}
+
+// Revert any applied theme overrides, falling back to the base theme.css values
+export function applyDefaultTheme(): void {
+  const root = document.documentElement;
+  for (const cssVar of appliedThemeVars) {
+    root.style.removeProperty(cssVar);
+  }
+  appliedThemeVars = [];
 }
 
 export function getThemeNames(

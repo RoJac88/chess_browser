@@ -15,7 +15,8 @@
   border-radius: var(--border-radius-lg);
   box-shadow: var(--shadow-lg);
   width: 90%;
-  max-width: 560px;
+  max-width: 640px;
+  height: 520px;
   max-height: 80vh;
   overflow: hidden;
   display: flex;
@@ -68,8 +69,8 @@
 
 .settings-modal__body {
   flex: 1;
-  overflow-y: auto;
-  padding: var(--spacing-md);
+  overflow: hidden;
+  display: flex;
 }
 
 .settings-modal__loading {
@@ -77,45 +78,54 @@
   align-items: center;
   justify-content: center;
   height: 200px;
+  flex: 1;
   color: var(--color-text-muted);
 }
 
-.settings-modal__tabs {
+.settings-modal__nav {
   display: flex;
-  gap: var(--spacing-xs);
-  margin-bottom: var(--spacing-sm);
-  border-bottom: 1px solid var(--color-border);
-  padding-bottom: var(--spacing-xs);
+  flex-direction: column;
+  gap: var(--spacing-2xs);
+  width: 180px;
+  flex-shrink: 0;
+  padding: var(--spacing-md);
+  border-right: 1px solid var(--color-border);
+  overflow-y: auto;
 }
 
-.settings-modal__tab {
+.settings-modal__nav-item {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  width: 100%;
   background: none;
   border: none;
-  padding: var(--spacing-xs) var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md);
   font-size: var(--font-size-sm);
   font-weight: 500;
   color: var(--color-text-secondary);
   cursor: pointer;
   border-radius: var(--border-radius);
+  text-align: left;
   transition: color 0.15s, background 0.15s;
 }
 
-.settings-modal__tab:hover {
+.settings-modal__nav-item:hover {
   color: var(--color-text-primary);
   background: var(--color-bg-hover);
 }
 
-.settings-modal__tab.active {
+.settings-modal__nav-item.active {
   color: var(--color-accent);
   background: var(--color-accent-soft);
 }
 
-.settings-modal__tab-separator {
-  margin: 0 calc(var(--spacing-md) * -1) var(--spacing-lg);
-}
-
-.settings-modal__panel {
-  min-height: 200px;
+.settings-modal__content {
+  flex: 1;
+  min-width: 0;
+  padding: var(--spacing-lg);
+  overflow-y: auto;
+  min-height: 260px;
 }
 
 .settings-modal__section {
@@ -162,6 +172,22 @@
 .settings-modal__reset-button {
   height: 36px;
   margin-bottom: 2px;
+  padding: var(--spacing-xs) var(--spacing-md);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--border-radius);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.settings-modal__reset-button:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+  border-color: var(--color-accent);
 }
 
 .settings-modal__placeholder {

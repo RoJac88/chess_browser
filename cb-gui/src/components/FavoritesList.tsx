@@ -2,6 +2,7 @@ import { For, Show } from 'solid-js';
 import { Button } from '@kobalte/core/button';
 import type { FsEntry } from '../types';
 import { DatabaseIcon, DirectoryIcon, PgnFileIcon, StarIcon } from './icons';
+import { toolbarIconSize } from '../uiPreferences';
 import type { JSX } from 'solid-js';
 import './FavoritesList.css';
 
@@ -20,9 +21,9 @@ interface FavoritesListProps {
 
 function iconFor(type: FsEntry['entry_type']): JSX.Element {
   switch (type) {
-    case 'database': return <DatabaseIcon size={14} />;
-    case 'pgn_file': return <PgnFileIcon size={14} />;
-    case 'directory': return <DirectoryIcon size={14} />;
+    case 'database': return <DatabaseIcon size={toolbarIconSize(14)} />;
+    case 'pgn_file': return <PgnFileIcon size={toolbarIconSize(14)} />;
+    case 'directory': return <DirectoryIcon size={toolbarIconSize(14)} />;
   }
 }
 

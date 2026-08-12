@@ -8,6 +8,7 @@ import { listDirectory, getDefaultDirectory, getConfig, saveConfig, resolveFavor
 import { showError, showSuccess } from '../notify';
 import type { IngestReport, ImportProgressDto } from '../commands';
 import { parentPath, hashString, loadLastOpenedDir, saveLastOpenedDir } from '../utils';
+import { toolbarIconSize } from '../uiPreferences';
 import { AddressBar } from './AddressBar';
 import { EntryList } from './EntryList';
 import { FavoritesList } from './FavoritesList';
@@ -406,20 +407,6 @@ export function FileExplorer(props: FileExplorerProps) {
 
   const isFavorite = (path: string) => favoritePaths().includes(path);
 
-  const toggleFavorite = async (entry: FsEntry) => {
-    closeContextMenu();
-    const current = favoritePaths();
-    let updated: string[];
-    if (current.includes(entry.path)) {
-      updated = current.filter(p => p !== entry.path);
-    } else {
-      updated = [...current, entry.path];
-    }
-    setFavoritePaths(updated);
-    await saveFavorites(updated);
-    await loadFavorites();
-  };
-
   const getContextMenuEntries = (): FsEntry[] => {
     const menuEntry = contextMenu()?.entry;
     if (!menuEntry) return [];
@@ -540,7 +527,7 @@ export function FileExplorer(props: FileExplorerProps) {
         onContextMenu={handleClipboardContextMenu}
         title="Open the clipboard database"
       >
-        <span class="file-explorer__clipboard-icon"><ClipboardIcon size={14} /></span>
+        <span class="file-explorer__clipboard-icon"><ClipboardIcon size={toolbarIconSize(14)} /></span>
         <span class="file-explorer__clipboard-name">Clipboard</span>
       </button>
       <Show when={clipboardContextMenu()}>
@@ -713,7 +700,7 @@ export function FileExplorer(props: FileExplorerProps) {
             title="New database"
             onClick={() => setNewDbOpen(true)}
           >
-            <DatabaseIcon size={16} />
+            <DatabaseIcon size={toolbarIconSize(16)} />
           </button>
           <button
             type="button"
@@ -721,7 +708,7 @@ export function FileExplorer(props: FileExplorerProps) {
             title="New folder"
             onClick={() => setNewFolderOpen(true)}
           >
-            <DirectoryIcon size={16} />
+            <DirectoryIcon size={toolbarIconSize(16)} />
           </button>
         </div>
         <div class="file-explorer__toolbar-section">
@@ -731,7 +718,7 @@ export function FileExplorer(props: FileExplorerProps) {
             title="Settings"
             onClick={() => setSettingsOpen(true)}
           >
-            <GearIcon size={16} />
+            <GearIcon size={toolbarIconSize(16)} />
           </button>
         </div>
       </div>

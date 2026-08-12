@@ -3,7 +3,8 @@ import { Region as ToastRegion, List as ToastList } from '@kobalte/core/toast';
 import { Button } from '@kobalte/core/button';
 import type { DbKind, ClipboardPane as ClipboardPaneKind, OpenDatabase } from './types';
 import { getConfig } from './commands';
-import { loadSidebarWidth, saveSidebarWidth, loadGameWindowSize, applyTheme } from './utils';
+import { loadSidebarWidth, saveSidebarWidth, loadGameWindowSize } from './utils';
+import { applyUiPreferences } from './uiPreferences';
 import { FileExplorer } from './components/FileExplorer';
 import { DatabasePane } from './components/DatabasePane/DatabasePane';
 import { DatabaseHeader } from './components/DatabasePane/DatabaseHeader';
@@ -103,6 +104,14 @@ export function App() {
   const [gameViewerParams] = createSignal(getGameViewerParams());
   const [dbWindowParams] = createSignal(getDatabaseWindowParams());
 
+  onMount(async () => {
+    try {
+      applyUiPreferences(await getConfig());
+    } catch {
+      // use defaults
+    }
+  });
+
   if (newGameParams()) {
     const params = newGameParams()!;
     return (
@@ -159,26 +168,10 @@ export function App() {
   const [clipboardOpen, setClipboardOpen] = createSignal(false);
   const [sidebarWidth, setSidebarWidth] = createSignal(DEFAULT_SIDEBAR_WIDTH);
 
-  onMount(async () => {
+  onMount(() => {
     const saved = loadSidebarWidth();
     if (saved != null) {
       setSidebarWidth(saved);
-    }
-
-    try {
-      const config = await getConfig();
-
-      // 1. Apply theme FIRST (if defined)
-      if (config.theme && config.themes) {
-        applyTheme(config.theme, config.themes);
-      }
-
-      // 2. Apply font_size LAST (takes precedence over theme)
-      if (config.fontSize != null && config.fontSize > 0) {
-        document.documentElement.style.setProperty('--font-size-base', `${config.fontSize}rem`);
-      }
-    } catch {
-      // use defaults
     }
   });
 

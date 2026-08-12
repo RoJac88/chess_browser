@@ -14,10 +14,13 @@ import {
   FaSolidFolder,
   FaSolidGear,
   FaSolidMagnifyingGlass,
+  FaSolidPalette,
   FaSolidPaste,
   FaSolidPlus,
+  FaSolidSliders,
   FaSolidStar,
   FaSolidTrash,
+  FaSolidWrench,
   FaSolidXmark,
   FaRegularCopy,
 } from 'solid-icons/fa';
@@ -121,6 +124,18 @@ export function ClipboardPlusIcon(props: IconProps) {
 
 export function GearIcon(props: IconProps) {
   return <FaSolidGear {...props} />;
+}
+
+export function PaletteIcon(props: IconProps) {
+  return <FaSolidPalette {...props} />;
+}
+
+export function SlidersIcon(props: IconProps) {
+  return <FaSolidSliders {...props} />;
+}
+
+export function WrenchIcon(props: IconProps) {
+  return <FaSolidWrench {...props} />;
 }
 
 export function MoveIcon(props: IconProps) {

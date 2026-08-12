@@ -1,6 +1,7 @@
 import { Show } from 'solid-js';
 import { Button } from '@kobalte/core/button';
 import { FilterIcon, ClearFilterIcon, NewGameIcon, OpenGameIcon, CopyIcon, PasteIcon, DeleteIcon, ClipboardPlusIcon } from '../icons';
+import { toolbarIconSize } from '../../uiPreferences';
 import './GamesToolbar.css';
 
 interface GamesToolbarProps {
@@ -35,7 +36,7 @@ export function GamesToolbar(props: GamesToolbarProps) {
             aria-label="Filter games"
             aria-pressed={props.filterOpen}
           >
-            <FilterIcon size={20} />
+            <FilterIcon size={toolbarIconSize(20)} />
           </Button>
           <Button
             class="games-toolbar__button"
@@ -45,7 +46,7 @@ export function GamesToolbar(props: GamesToolbarProps) {
             title="Clear filters"
             aria-label="Clear filters"
           >
-            <ClearFilterIcon size={20} />
+            <ClearFilterIcon size={toolbarIconSize(20)} />
           </Button>
         </Show>
         <Show when={props.showCreateGame !== false}>
@@ -55,7 +56,7 @@ export function GamesToolbar(props: GamesToolbarProps) {
             title="New game"
             aria-label="New game"
           >
-            <NewGameIcon size={20} />
+            <NewGameIcon size={toolbarIconSize(20)} />
           </Button>
         </Show>
         <Button
@@ -65,7 +66,7 @@ export function GamesToolbar(props: GamesToolbarProps) {
           title="Open selected game"
           aria-label="Open selected game"
         >
-          <OpenGameIcon size={20} />
+          <OpenGameIcon size={toolbarIconSize(20)} />
         </Button>
         <Button
           class="games-toolbar__button"
@@ -74,7 +75,7 @@ export function GamesToolbar(props: GamesToolbarProps) {
           title="Copy selected games"
           aria-label="Copy selected games"
         >
-          <CopyIcon size={20} />
+          <CopyIcon size={toolbarIconSize(20)} />
         </Button>
         <Button
           class="games-toolbar__button"
@@ -83,7 +84,7 @@ export function GamesToolbar(props: GamesToolbarProps) {
           title="Append selected games to app scratch"
           aria-label="Append selected games to app scratch"
         >
-          <ClipboardPlusIcon size={20} />
+          <ClipboardPlusIcon size={toolbarIconSize(20)} />
         </Button>
         <Button
           class="games-toolbar__button"
@@ -91,7 +92,7 @@ export function GamesToolbar(props: GamesToolbarProps) {
           title="Paste games from clipboard"
           aria-label="Paste games from clipboard"
         >
-          <PasteIcon size={20} />
+          <PasteIcon size={toolbarIconSize(20)} />
         </Button>
         <Show when={props.showDelete !== false}>
           <Button
@@ -102,7 +103,7 @@ export function GamesToolbar(props: GamesToolbarProps) {
             title={props.restoreMode ? 'Restore selected games' : props.deleting ? 'Deleting...' : 'Delete selected games'}
             aria-label={props.restoreMode ? 'Restore selected games' : 'Delete selected games'}
           >
-            <DeleteIcon size={20} />
+            <DeleteIcon size={toolbarIconSize(20)} />
             <Show when={props.selectionCount > 0}>
               <span class="games-toolbar__badge">{props.selectionCount}</span>
             </Show>

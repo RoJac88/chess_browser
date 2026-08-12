@@ -2,6 +2,7 @@ import { createSignal, createEffect } from 'solid-js';
 import { TextField } from '@kobalte/core/text-field';
 import { Tooltip } from '@kobalte/core/tooltip';
 import { ArrowUpIcon } from './icons';
+import { toolbarIconSize } from '../uiPreferences';
 import './AddressBar.css';
 
 interface AddressBarProps {
@@ -34,7 +35,7 @@ export function AddressBar(props: AddressBarProps) {
           onClick={props.onUp}
           aria-label="Navigate up"
         >
-          <ArrowUpIcon size={14} />
+          <ArrowUpIcon size={toolbarIconSize(14)} />
         </Tooltip.Trigger>
         <Tooltip.Portal>
           <Tooltip.Content class="address-bar__tooltip">

@@ -1,6 +1,7 @@
 import { Button } from '@kobalte/core/button';
 import { FsEntry } from '../types';
 import { DatabaseIcon, DirectoryIcon, PgnFileIcon } from './icons';
+import { toolbarIconSize } from '../uiPreferences';
 import type { JSX } from 'solid-js';
 import './EntryRow.css';
 
@@ -25,11 +26,11 @@ interface EntryRowProps {
 function iconFor(type: FsEntry['entry_type']): JSX.Element {
   switch (type) {
     case 'database':
-      return <DatabaseIcon size={14} />;
+      return <DatabaseIcon size={toolbarIconSize(14)} />;
     case 'directory':
-      return <DirectoryIcon size={14} />;
+      return <DirectoryIcon size={toolbarIconSize(14)} />;
     case 'pgn_file':
-      return <PgnFileIcon size={14} />;
+      return <PgnFileIcon size={toolbarIconSize(14)} />;
   }
 }
 
