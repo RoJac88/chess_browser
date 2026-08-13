@@ -2,7 +2,7 @@ import { createSignal, createMemo, createEffect, onMount, onCleanup, Show } from
 import { Button } from '@kobalte/core/button';
 import type { ClipboardDb, ClipboardPaneKind, GameRecord, ClipboardSource } from '../../types';
 import { DEFAULT_COLUMNS, CLIPBOARD_PANE_LABELS } from '../../types';
-import { clipboardList, clipboardMoveGames, clipboardDeleteGames, readClipboardText, extractError, clearScratchpad } from '../../commands';
+import { clipboardList, clipboardMoveGames, clipboardDeleteGames, readClipboardText, extractError, clearScratchpad, importGameTransfer, type GameTransferReport } from '../../commands';
 import type { CommandError } from '../../commands';
 import { showError, showSuccess } from '../../notify';
 import { TabsBar } from '../ui/TabsBar';
@@ -17,6 +17,8 @@ import { useColumnDefaults, useColumnWidths, usePersistedSort, useSelectionState
 import { openGameWindow } from '../../webview';
 import { toolbarIconSize } from '../../uiPreferences';
 import './ClipboardPane.css';
+import { readGameTransfer, type GameTransferPayload, type GameTransferDestination } from '../../gameTransfer';
+import { GameTransferDialog } from '../GameTransferDialog';
 
 export function ClipboardPane() {
   const [db, setDb] = createSignal<ClipboardDb | null>(null);
@@ -35,6 +37,7 @@ export function ClipboardPane() {
   const [clearTarget, setClearTarget] = createSignal(false);
   const [clearing, setClearing] = createSignal(false);
   const [moving, setMoving] = createSignal(false);
+  const [gameTransfer, setGameTransfer] = createSignal<{ source: GameTransferPayload; destination: GameTransferDestination; state: 'confirm' | 'importing' | 'result'; report?: GameTransferReport | null; error?: string | null } | null>(null);
 
   let refreshGen = 0;
   let lastSystemText = '';
@@ -134,6 +137,50 @@ export function ClipboardPane() {
     const url = `/index.html?format=clipboard&pane=${pane}&new=1`;
     const label = `game-new-clipboard-${pane}-${Date.now()}`;
     openGameWindow(label, url, 'New game');
+  };
+
+  const transferSource = (): GameTransferPayload => ({
+    version: 1,
+    sourceKind: 'clipboard',
+    sourcePath: '',
+    sourcePane: activePane(),
+    sourceIds: [...selection()],
+    sourceName: CLIPBOARD_PANE_LABELS[activePane()],
+    count: selection().size,
+  });
+
+  const handleGameDrop = (e: DragEvent) => {
+    const source = readGameTransfer(e);
+    if (!source || (source.sourceKind === 'clipboard' && source.sourcePane === activePane())) return;
+    e.preventDefault();
+    setGameTransfer({
+      source,
+      destination: { kind: 'clipboard', path: '', pane: activePane(), name: CLIPBOARD_PANE_LABELS[activePane()] },
+      state: 'confirm',
+      report: null,
+      error: null,
+    });
+  };
+
+  const confirmGameTransfer = async () => {
+    const transfer = gameTransfer();
+    if (!transfer) return;
+    setGameTransfer({ ...transfer, state: 'importing', error: null });
+    try {
+      const report = await importGameTransfer(
+        transfer.source.sourceKind,
+        transfer.source.sourcePath,
+        transfer.source.sourcePane,
+        transfer.source.sourceIds,
+        transfer.destination.kind,
+        transfer.destination.path,
+        transfer.destination.pane,
+      );
+      await refresh();
+      setGameTransfer({ ...transfer, state: 'result', report });
+    } catch (e) {
+      setGameTransfer({ ...transfer, state: 'result', error: extractError(e).message });
+    }
   };
 
   const handleMove = async () => {
@@ -343,9 +390,25 @@ export function ClipboardPane() {
               onActivate={handleActivate}
               onDeleteKey={handleDelete}
               onCopyKey={() => {}}
-              onPasteKey={() => {}}
-            />
-          </Show>
+               onPasteKey={() => {}}
+               transfer={transferSource()}
+               onDragOver={(e) => { e.preventDefault(); e.dataTransfer!.dropEffect = 'copy'; }}
+               onDrop={handleGameDrop}
+             />
+           </Show>
+           <Show when={gameTransfer()}>
+             {(transfer) => (
+               <GameTransferDialog
+                 source={transfer().source}
+                 destination={transfer().destination}
+                 state={transfer().state}
+                 report={transfer().report}
+                 error={transfer().error}
+                 onConfirm={confirmGameTransfer}
+                 onClose={() => setGameTransfer(null)}
+               />
+             )}
+           </Show>
           <Show when={deleteTarget()}>
             <ConfirmDeleteDialog
               count={deleteTarget()!.length}

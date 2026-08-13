@@ -28,7 +28,7 @@ function iconFor(type: FsEntry['entry_type']): JSX.Element {
 }
 
 export function FavoritesList(props: FavoritesListProps) {
-  const handleDragOver = (entry: FsEntry, e: DragEvent) => {
+  const handleDragOver = (entry: FavoriteEntry, e: DragEvent) => {
     if (entry.entry_type === 'database') {
       e.preventDefault();
       e.dataTransfer!.dropEffect = 'copy';
@@ -36,7 +36,7 @@ export function FavoritesList(props: FavoritesListProps) {
     }
   };
 
-  const handleDrop = (entry: FsEntry, e: DragEvent) => {
+  const handleDrop = (entry: FavoriteEntry, e: DragEvent) => {
     if (entry.entry_type === 'database') {
       e.preventDefault();
       props.onDrop?.(entry, e);

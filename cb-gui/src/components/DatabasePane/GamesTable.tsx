@@ -2,6 +2,8 @@ import { createMemo } from 'solid-js';
 import type { ColumnDef, GameRecord, GameResult, SortState } from '../../types';
 import { DataTable } from './DataTable';
 import type { DataTableColumn } from './DataTable';
+import { setGameTransfer } from '../../gameTransfer';
+import type { GameTransferPayload } from '../../gameTransfer';
 
 interface GamesTableProps {
   allGames: GameRecord[];
@@ -17,6 +19,9 @@ interface GamesTableProps {
   onDeleteKey: () => void;
   onCopyKey: () => void;
   onPasteKey: () => void;
+  transfer?: GameTransferPayload;
+  onDrop?: (e: DragEvent) => void;
+  onDragOver?: (e: DragEvent) => void;
 }
 
 const RESULT_CLASS: Partial<Record<GameResult, string>> = {
@@ -67,6 +72,22 @@ export function GamesTable(props: GamesTableProps) {
       onDeleteKey={props.onDeleteKey}
       onCopyKey={props.onCopyKey}
       onPasteKey={props.onPasteKey}
+      onDragStart={(_game, key, e) => {
+        if (!props.transfer) return;
+        const ids = props.transfer.sourceIds.includes(Number(key))
+          ? props.transfer.sourceIds
+          : [Number(key)];
+        props.transfer.sourceIds = ids;
+        props.transfer.count = ids.length;
+        setGameTransfer(e, props.transfer);
+      }}
+      onDragOver={(e) => {
+        if (props.onDragOver) {
+          e.preventDefault();
+          props.onDragOver(e);
+        }
+      }}
+      onDrop={props.onDrop}
     />
   );
 }

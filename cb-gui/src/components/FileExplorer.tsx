@@ -3,9 +3,9 @@ import { Separator } from '@kobalte/core/separator';
 import { StatusMessage } from './ui/StatusMessage';
 import { ClipboardIcon, DirectoryIcon, DatabaseIcon, GearIcon } from './icons';
 import { FsEntry, FavoriteEntry, OpenDatabase } from '../types';
-import { listDirectory, getDefaultDirectory, getConfig, saveConfig, resolveFavorites, importPgnsWithProgress, createDatabase, createFolder, purgeDeletedGames, extractError } from '../commands';
+import { listDirectory, getDefaultDirectory, getConfig, saveConfig, resolveFavorites, importPgnsWithProgress, createDatabase, createFolder, purgeDeletedGames, extractError, importGameTransfer, type GameTransferReport } from '../commands';
 import { showError, showSuccess } from '../notify';
-import type { CommandError, IngestReport, ImportProgressDto } from '../commands';
+import type { IngestReport, ImportProgressDto } from '../commands';
 import { parentPath, hashString, loadLastOpenedDir, saveLastOpenedDir } from '../utils';
 import { toolbarIconSize } from '../uiPreferences';
 import { AddressBar } from './AddressBar';
@@ -18,6 +18,8 @@ import { NameInputDialog } from './NameInputDialog';
 import { SettingsModal } from './SettingsModal';
 import { useTauriEvent } from '../lib/composables';
 import './FileExplorer.css';
+import { readGameTransfer, type GameTransferPayload, type GameTransferDestination } from '../gameTransfer';
+import { GameTransferDialog } from './GameTransferDialog';
 
 const FALLBACK_PATH = '/';
 
@@ -33,7 +35,7 @@ export function FileExplorer(props: FileExplorerProps) {
   const [entries, setEntries] = createSignal<FsEntry[]>([]);
   const [selectedIndex, setSelectedIndex] = createSignal<number | null>(null);
   const [error, setError] = createSignal<string | null>(null);
-  const [favorites, setFavorites] = createSignal<FsEntry[]>([]);
+  const [favorites, setFavorites] = createSignal<FavoriteEntry[]>([]);
   const [favoritePaths, setFavoritePaths] = createSignal<string[]>([]);
   const [contextMenu, setContextMenu] = createSignal<{ x: number; y: number; entry: FsEntry } | null>(null);
   const [clipboardContextMenu, setClipboardContextMenu] = createSignal<{ x: number; y: number } | null>(null);
@@ -54,6 +56,7 @@ export function FileExplorer(props: FileExplorerProps) {
   const [importResult, setImportResult] = createSignal<IngestReport[] | null>(null);
   const [importError, setImportError] = createSignal<string | null>(null);
   const [importProgress, setImportProgress] = createSignal<ImportProgressDto | null>(null);
+  const [gameTransfer, setGameTransfer] = createSignal<{ source: GameTransferPayload; destination: GameTransferDestination; state: 'confirm' | 'importing' | 'result'; report?: GameTransferReport | null; error?: string | null } | null>(null);
   const [purgeTarget, setPurgeTarget] = createSignal<{
     entry: FsEntry;
     state: 'confirm' | 'purging';
@@ -325,6 +328,18 @@ export function FileExplorer(props: FileExplorerProps) {
 
   const handleDrop = (entry: FsEntry, e: DragEvent) => {
     setDragOverPath(null);
+    const gameSource = readGameTransfer(e);
+    if (gameSource && entry.entry_type === 'database') {
+      e.preventDefault();
+      setGameTransfer({
+        source: gameSource,
+        destination: { kind: 'chess_browser', path: entry.path, pane: null, name: entry.name },
+        state: 'confirm',
+        report: null,
+        error: null,
+      });
+      return;
+    }
     const raw = e.dataTransfer?.getData('application/json');
     if (!raw) return;
     let pgnPaths: string[];
@@ -342,6 +357,26 @@ export function FileExplorer(props: FileExplorerProps) {
       setImportError(null);
     } else if (entry.entry_type === 'pgn_file') {
       showError('Not supported', 'Importing a database into a PGN file is not supported.');
+    }
+  };
+
+  const confirmGameTransfer = async () => {
+    const transfer = gameTransfer();
+    if (!transfer) return;
+    setGameTransfer({ ...transfer, state: 'importing', error: null });
+    try {
+      const report = await importGameTransfer(
+        transfer.source.sourceKind,
+        transfer.source.sourcePath,
+        transfer.source.sourcePane,
+        transfer.source.sourceIds,
+        transfer.destination.kind,
+        transfer.destination.path,
+        transfer.destination.pane,
+      );
+      setGameTransfer({ ...transfer, state: 'result', report });
+    } catch (e) {
+      setGameTransfer({ ...transfer, state: 'result', error: extractError(e).message });
     }
   };
 
@@ -707,6 +742,19 @@ export function FileExplorer(props: FileExplorerProps) {
             progress={importProgress() ?? undefined}
             onConfirm={handleImportConfirm}
             onClose={handleImportClose}
+          />
+        )}
+      </Show>
+      <Show when={gameTransfer()}>
+        {(transfer) => (
+          <GameTransferDialog
+            source={transfer().source}
+            destination={transfer().destination}
+            state={transfer().state}
+            report={transfer().report}
+            error={transfer().error}
+            onConfirm={confirmGameTransfer}
+            onClose={() => setGameTransfer(null)}
           />
         )}
       </Show>

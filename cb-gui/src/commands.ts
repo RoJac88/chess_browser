@@ -1,7 +1,7 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { showError } from './notify';
-import type { FsEntry, GameRecord, GameFilter, GameViewData, GameTagsView, AnnotatedMoveDto, MoveResultDto, FileProperties, EntityEntry, PgnListResult, PasteMode, PasteOutcome, CopyGameRequest, ClipboardDb, ClipboardPaneKind, ClipboardWriteBack, ClipboardMove, Config } from './types';
+import type { FsEntry, FavoriteEntry, GameRecord, GameFilter, GameViewData, GameTagsView, AnnotatedMoveDto, MoveResultDto, FileProperties, EntityEntry, PgnListResult, PasteMode, PasteOutcome, CopyGameRequest, ClipboardDb, ClipboardPaneKind, ClipboardWriteBack, ClipboardMove, Config } from './types';
 
 export type { Config, ColumnConfig, ThemeMode } from './types';
 
@@ -234,8 +234,8 @@ export function saveConfig(config: Config): Promise<void> {
   return request<void>('save_config', { config }, { silent: true });
 }
 
-export function resolveFavorites(paths: string[]): Promise<FsEntry[]> {
-  return request<FsEntry[]>('resolve_favorites', { paths });
+export function resolveFavorites(paths: string[]): Promise<FavoriteEntry[]> {
+  return request<FavoriteEntry[]>('resolve_favorites', { paths });
 }
 
 export interface IngestReport {
@@ -375,6 +375,35 @@ export function appendGamesToScratchpad(
   ids: number[],
 ): Promise<number> {
   return request<number>('append_games_to_scratchpad', { path, format, ids }, { silent: true });
+}
+
+export interface GameTransferReport {
+  file: string;
+  gamesAdded: number;
+  gamesRestored: number;
+  gamesSkipped: number;
+  errors: [number, string][];
+  error?: string | null;
+}
+
+export function importGameTransfer(
+  sourceKind: string,
+  sourcePath: string,
+  sourcePane: string | null,
+  sourceIds: number[],
+  destinationKind: string,
+  destinationPath: string,
+  destinationPane: string | null,
+): Promise<GameTransferReport> {
+  return request<GameTransferReport>('import_game_transfer', {
+    sourceKind,
+    sourcePath,
+    sourcePane,
+    sourceIds,
+    destinationKind,
+    destinationPath,
+    destinationPane,
+  }, { silent: true });
 }
 
 export function clearScratchpad(): Promise<void> {

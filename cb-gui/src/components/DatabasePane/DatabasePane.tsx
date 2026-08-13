@@ -20,6 +20,9 @@ import { StatusMessage } from '../ui/StatusMessage';
 import { hashString, applyColumnDefaults, loadActiveTab, saveActiveTab, sortGames } from '../../utils';
 import { useColumnDefaults, useColumnWidths, usePersistedSort, useSelectionState, useTauriEvent } from '../../lib/composables';
 import { openGameWindow } from '../../webview';
+import { importGameTransfer, type GameTransferReport } from '../../commands';
+import { readGameTransfer, type GameTransferPayload, type GameTransferDestination } from '../../gameTransfer';
+import { GameTransferDialog } from '../GameTransferDialog';
 import './DatabasePane.css';
 
 interface DatabasePaneProps {
@@ -61,6 +64,7 @@ export function DatabasePane(props: DatabasePaneProps) {
   const [clipboardConflict, setClipboardConflict] = createSignal<{ systemCount: number; appCount: number } | null>(null);
   const [clipboardOsText, setClipboardOsText] = createSignal<string>('');
   const [pastingClipboard, setPastingClipboard] = createSignal(false);
+  const [gameTransfer, setGameTransfer] = createSignal<{ source: GameTransferPayload; destination: GameTransferDestination; state: 'confirm' | 'importing' | 'result'; report?: GameTransferReport | null; error?: string | null } | null>(null);
 
   const reportOpenError = (error: unknown) => {
     const commandError = extractError(error);
@@ -456,6 +460,51 @@ export function DatabasePane(props: DatabasePaneProps) {
     }
   };
 
+  const transferSource = (): GameTransferPayload => ({
+    version: 1,
+    sourceKind: isPgn() ? 'pgn' : 'chess_browser',
+    sourcePath: props.database.path,
+    sourcePane: null,
+    sourceIds: [...selection()],
+    sourceName: props.database.name,
+    count: selection().size,
+  });
+
+  const handleGameDrop = (e: DragEvent) => {
+    const source = readGameTransfer(e);
+    if (!source || source.sourcePath === props.database.path && source.sourceKind === (isPgn() ? 'pgn' : 'chess_browser')) return;
+    e.preventDefault();
+    setGameTransfer({
+      source,
+      destination: { kind: isPgn() ? 'pgn' : 'chess_browser', path: props.database.path, pane: null, name: props.database.name },
+      state: 'confirm',
+      report: null,
+      error: null,
+    });
+  };
+
+  const confirmGameTransfer = async () => {
+    const transfer = gameTransfer();
+    if (!transfer) return;
+    setGameTransfer({ ...transfer, state: 'importing', error: null });
+    try {
+      const report = await importGameTransfer(
+        transfer.source.sourceKind,
+        transfer.source.sourcePath,
+        transfer.source.sourcePane,
+        transfer.source.sourceIds,
+        transfer.destination.kind,
+        transfer.destination.path,
+        transfer.destination.pane,
+      );
+      await refreshGames();
+      await refreshEntities();
+      setGameTransfer({ ...transfer, state: 'result', report });
+    } catch (e) {
+      setGameTransfer({ ...transfer, state: 'result', error: extractError(e).message });
+    }
+  };
+
   const handleCreate = () => {
     const dbPath = encodeURIComponent(props.database.path);
     const format = isPgn() ? '&format=pgn' : '';
@@ -555,9 +604,25 @@ export function DatabasePane(props: DatabasePaneProps) {
                 onActivate={handleActivate}
                 onDeleteKey={handleDelete}
                 onCopyKey={handleCopy}
-                onPasteKey={handlePaste}
-              />
-            </Show>
+                 onPasteKey={handlePaste}
+                 transfer={transferSource()}
+                 onDragOver={(e) => { e.preventDefault(); e.dataTransfer!.dropEffect = 'copy'; }}
+                 onDrop={handleGameDrop}
+               />
+             </Show>
+             <Show when={gameTransfer()}>
+               {(transfer) => (
+                 <GameTransferDialog
+                   source={transfer().source}
+                   destination={transfer().destination}
+                   state={transfer().state}
+                   report={transfer().report}
+                   error={transfer().error}
+                   onConfirm={confirmGameTransfer}
+                   onClose={() => setGameTransfer(null)}
+                 />
+               )}
+             </Show>
             <Show when={deleteTarget()}>
               <ConfirmDeleteDialog
                 count={deleteTarget()!.length}

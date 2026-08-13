@@ -38,6 +38,9 @@ interface DataTableProps<T, K extends string | number> {
   onDeleteKey?: () => void;
   onCopyKey?: () => void;
   onPasteKey?: () => void;
+  onDragStart?: (row: T, key: K, e: DragEvent) => void;
+  onDragOver?: (e: DragEvent) => void;
+  onDrop?: (e: DragEvent) => void;
 }
 
 function columnStyle<T>(col: DataTableColumn<T>): Record<string, string> {
@@ -236,6 +239,8 @@ export function DataTable<T, K extends string | number>(props: DataTableProps<T,
         tabIndex={0}
         onKeyDown={handleKeyDown}
         onClick={handleContainerClick}
+        onDragOver={props.onDragOver}
+        onDrop={props.onDrop}
       >
         {props.rows.length === 0 && props.emptyMessage ? (
           <div class="data-table__empty">{props.emptyMessage}</div>
@@ -256,8 +261,10 @@ export function DataTable<T, K extends string | number>(props: DataTableProps<T,
                       [rowClass]: rowClass !== '',
                     }}
                     style={`position: absolute; top: ${row.item.start}px; width: 100%;`}
+                    draggable={props.onDragStart != null}
                     onClick={(e) => handleRowClick(row.key, row.item.index, e)}
                     onDblClick={() => props.onActivate(row.key)}
+                    onDragStart={(e) => props.onDragStart?.(data, row.key, e)}
                   >
                     <For each={props.columns}>
                       {(col) => {
