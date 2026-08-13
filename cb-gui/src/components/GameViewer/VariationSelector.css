@@ -14,7 +14,7 @@
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
-  padding: var(--spacing-2xs) var(--spacing-lg);
+  padding: var(--spacing-xs) var(--spacing-lg);
   cursor: pointer;
   font-size: var(--font-size-base);
   transition: background 0.1s;
@@ -36,7 +36,7 @@
 }
 
 .variation-selector__san {
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   font-family: monospace;
 }
 

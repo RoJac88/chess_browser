@@ -19,7 +19,7 @@
   white-space: nowrap;
   padding: 0 var(--spacing-xs);
   font-size: var(--font-size-sm);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   line-height: 28px;
   height: 28px;
   color: var(--color-text-secondary);
@@ -97,11 +97,11 @@
 }
 
 .data-table__row--selected {
-  background: var(--color-bg-selected);
+  background: var(--color-selection-bg);
 }
 
 .data-table__row--selected:hover {
-  background: var(--color-bg-selected);
+  background: var(--color-selection-bg);
 }
 
 .data-table__row--deleted {

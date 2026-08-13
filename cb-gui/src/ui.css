@@ -100,9 +100,9 @@
 }
 
 .btn--danger {
-  background: var(--color-text-error);
+  background: var(--color-error);
   color: var(--color-text-on-accent);
-  border-color: var(--color-text-error);
+  border-color: var(--color-error);
 }
 
 .btn--danger:hover:not(:disabled) {
@@ -161,6 +161,7 @@
 
 .text-input:focus {
   border-color: var(--color-accent);
+  box-shadow: var(--focus-ring);
 }
 
 .text-input--numeric {
@@ -240,7 +241,7 @@
 }
 
 .toolbar-button:active {
-  background: var(--color-bg-selected);
+  background: var(--color-selection-bg);
 }
 
 /* --- List rows --- */
@@ -267,7 +268,7 @@
 
 .list-row--selected,
 .list-row--selected:hover {
-  background: var(--color-bg-selected);
+  background: var(--color-selection-bg);
 }
 
 .list-row--drag-over {
@@ -302,7 +303,7 @@
 }
 
 .context-menu__item {
-  padding: var(--spacing-2xs) var(--spacing-md);
+  padding: var(--spacing-xs) var(--spacing-md);
   cursor: pointer;
   font-size: var(--font-size-base);
   color: var(--color-text-secondary);

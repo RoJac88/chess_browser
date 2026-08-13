@@ -51,7 +51,7 @@
 }
 
 .insert-move__cancel {
-  padding: var(--spacing-2xs) var(--spacing-md);
+  padding: var(--spacing-xs) var(--spacing-md);
   border: none;
   border-radius: var(--border-radius);
   background: transparent;

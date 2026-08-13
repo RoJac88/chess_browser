@@ -59,7 +59,7 @@
 }
 
 .file-explorer__toolbar-button:active {
-  background: var(--color-bg-selected);
+  background: var(--color-selection-bg);
 }
 
 .file-explorer__clipboard {
@@ -85,7 +85,7 @@
 
 .file-explorer__clipboard--active,
 .file-explorer__clipboard--active:hover {
-  background: var(--color-bg-selected);
+  background: var(--color-selection-bg);
 }
 
 .file-explorer__clipboard-icon {
@@ -96,5 +96,5 @@
 }
 
 .file-explorer__clipboard-name {
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }

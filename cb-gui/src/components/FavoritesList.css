@@ -40,11 +40,11 @@
 }
 
 .favorites-list__row--selected {
-  background: var(--color-bg-selected);
+  background: var(--color-selection-bg);
 }
 
 .favorites-list__row--selected:hover {
-  background: var(--color-bg-selected);
+  background: var(--color-selection-bg);
 }
 
 .favorites-list__row--drag-over {
@@ -66,11 +66,11 @@
 }
 
 .favorites-list__row[data-entry-type='database'] .favorites-list__icon {
-  color: var(--color-icon-database);
+  color: var(--color-database);
 }
 
 .favorites-list__row[data-entry-type='pgn_file'] .favorites-list__icon {
-  color: var(--color-icon-pgn);
+  color: var(--color-pgn);
 }
 
 .favorites-list__name {

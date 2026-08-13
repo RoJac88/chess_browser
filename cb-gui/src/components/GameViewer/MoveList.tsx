@@ -1,5 +1,6 @@
 import { createMemo, For, Show } from 'solid-js';
 import type { GameTreeNode, MoveEntry } from '../../types';
+import { nagQuality, primaryNagQuality } from './nagQuality';
 import { nagSymbolStr } from './nagSymbols';
 import './MoveList.css';
 
@@ -109,13 +110,14 @@ export function MoveList(props: MoveListProps) {
             );
           })();
 
+          const sanQuality = primaryNagQuality(entry.nags);
+
           return (
             <>
               {breakBefore && <br />}
               <span
                 class="move-entry"
                 classList={{
-                  'move-entry--current': isCurrentMove(entry),
                   'move-entry--variation': entry.is_variation,
                   [`move-entry--depth-${Math.min(entry.variation_depth, 3)}`]: entry.is_variation,
                 }}
@@ -124,18 +126,34 @@ export function MoveList(props: MoveListProps) {
                 onContextMenu={(e) => props.onContextMenu(e, entry)}
               >
                 <Show when={showMoveNumber}>
-                  <span class="move-entry__number">
+                  <span
+                    class="move-entry__number"
+                    classList={{ 'move-entry__number--current': isCurrentMove(entry) }}
+                  >
                     {entry.is_white ? `${entry.move_number}.` : `${entry.move_number}...`}
                   </span>
                 </Show>
-                <span class="move-entry__san">{entry.san}</span>
+                <span
+                  class="move-entry__san"
+                  classList={{
+                    [`move-entry__san--${sanQuality}`]: sanQuality !== undefined,
+                    'move-entry__san--current': isCurrentMove(entry),
+                  }}
+                >
+                  {entry.san}
+                </span>
                 <Show when={entry.nags.length > 0}>
-                  <span class="move-entry__nags">
-                    {entry.nags.map(n => nagSymbolStr(n)).join('')}
+                  <span
+                    class="move-entry__nags"
+                    classList={{ 'move-entry__nags--current': isCurrentMove(entry) }}
+                  >
+                    {entry.nags.map(n => (
+                      <span class={`move-entry__nag move-entry__nag--${nagQuality(n)}`}>{nagSymbolStr(n)}</span>
+                    ))}
                   </span>
                 </Show>
                 <Show when={entry.comment}>
-                  <span class="move-entry__comment">{` {${entry.comment}}`}</span>
+                  <span class="move-entry__comment">{` ${entry.comment}`}</span>
                 </Show>
               </span>
               {' '}

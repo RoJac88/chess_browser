@@ -2,7 +2,7 @@
   position: fixed;
   bottom: 0;
   right: 0;
-  z-index: 2000;
+  z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
   width: 360px;
@@ -37,7 +37,7 @@
 }
 
 .toast--error {
-  border-left-color: var(--color-accent);
+  border-left-color: var(--color-error);
 }
 
 .toast--success {
@@ -45,7 +45,7 @@
 }
 
 .toast--info {
-  border-left-color: var(--color-icon-directory);
+  border-left-color: var(--color-info);
 }
 
 .toast__body {
@@ -57,7 +57,7 @@
 }
 
 .toast__title {
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 
 .toast__description {

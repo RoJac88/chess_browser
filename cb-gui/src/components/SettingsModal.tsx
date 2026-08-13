@@ -281,7 +281,7 @@ function AppearanceTab(props: {
       <div class="settings-modal__section">
         <h3 class="settings-modal__section-title">Font Size</h3>
         <p class="settings-modal__section-description">
-          Base font size for the application. This overrides any theme font size.
+          Base font size for the application.
         </p>
         <div class="settings-modal__field">
           <label class="settings-modal__label">Font Size</label>

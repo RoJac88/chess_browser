@@ -2,7 +2,7 @@
 	display: flex;
 	align-items: center;
 	gap: var(--spacing-xs);
-	padding: var(--spacing-2xs) 10px;
+	padding: var(--spacing-xs) 10px;
 	border-bottom: 1px solid var(--color-border);
 	background: var(--color-bg-secondary);
 	flex: 0 0 auto;

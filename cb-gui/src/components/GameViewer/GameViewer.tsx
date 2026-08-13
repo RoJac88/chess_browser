@@ -1,1002 +1,1174 @@
 import {
-  createSignal,
-  createEffect,
-  onMount,
-  onCleanup,
-  Show,
-  createMemo,
-} from 'solid-js';
-import type { DbKind, ClipboardPaneKind, GameViewData, GameTreeNode, MoveResultDto, GameTagsView, AnnotatedMoveDto, MoveEntry, PasteMode, PasteConflict } from '../../types';
-import { loadGame, pgnLoadGame, clipboardLoadGame, validateMove, setBoardState, removeBoardState, extractError, saveGame, pgnSaveGame, clipboardSaveGame, clipboardCreateGame, newGameView, createGame, pgnCreateGame, copyGamePgn, clipboardCopyGame, applyPasteGame, readClipboardText, writeClipboardText, getConfig } from '../../commands';
-import { showSuccess, showInfo, showError } from '../../notify';
-import { Chessboard } from './Chessboard';
-import { MoveList } from './MoveList';
-import { VariationSelector } from './VariationSelector';
-import { InsertMoveDialog } from './InsertMoveDialog';
-import { PasteConflictDialog } from './PasteConflictDialog';
-import { GameToolbar } from './GameToolbar';
-import { SaveGameDialog } from './SaveGameDialog';
-import { CommentDialog } from './CommentDialog';
-import { AnnotationDialog } from './AnnotationDialog';
-import { ClearAnnotationsDialog } from './ClearAnnotationsDialog';
-import { StatusMessage } from '../ui/StatusMessage';
-import { loadMovesWidth, saveMovesWidth } from '../../utils';
-import { getCurrentWindowLabel, setCurrentWindowTitle } from '../../webview';
-import './GameViewer.css';
+	createSignal,
+	createEffect,
+	onMount,
+	onCleanup,
+	Show,
+	createMemo,
+} from "solid-js";
+import type {
+	DbKind,
+	ClipboardPaneKind,
+	GameViewData,
+	GameTreeNode,
+	MoveResultDto,
+	GameTagsView,
+	AnnotatedMoveDto,
+	MoveEntry,
+	PasteMode,
+	PasteConflict,
+} from "../../types";
+import {
+	loadGame,
+	pgnLoadGame,
+	clipboardLoadGame,
+	validateMove,
+	setBoardState,
+	removeBoardState,
+	extractError,
+	saveGame,
+	pgnSaveGame,
+	clipboardSaveGame,
+	clipboardCreateGame,
+	newGameView,
+	createGame,
+	pgnCreateGame,
+	copyGamePgn,
+	clipboardCopyGame,
+	applyPasteGame,
+	readClipboardText,
+	writeClipboardText,
+	getConfig,
+} from "../../commands";
+import { showSuccess, showInfo, showError } from "../../notify";
+import { Chessboard } from "./Chessboard";
+import { MoveList } from "./MoveList";
+import { VariationSelector } from "./VariationSelector";
+import { InsertMoveDialog } from "./InsertMoveDialog";
+import { PasteConflictDialog } from "./PasteConflictDialog";
+import { GameToolbar } from "./GameToolbar";
+import { SaveGameDialog } from "./SaveGameDialog";
+import { CommentDialog } from "./CommentDialog";
+import { AnnotationDialog } from "./AnnotationDialog";
+import { ClearAnnotationsDialog } from "./ClearAnnotationsDialog";
+import { StatusMessage } from "../ui/StatusMessage";
+import { loadMovesWidth, saveMovesWidth } from "../../utils";
+import { getCurrentWindowLabel, setCurrentWindowTitle } from "../../webview";
+import "./GameViewer.css";
 
 interface GameViewerProps {
-  dbPath: string;
-  gameId?: number;
-  format?: DbKind | 'clipboard';
-  pane?: ClipboardPaneKind;
-  mode?: 'view' | 'new';
+	dbPath: string;
+	gameId?: number;
+	format?: DbKind | "clipboard";
+	pane?: ClipboardPaneKind;
+	mode?: "view" | "new";
 }
 
 interface HistoryEntry {
-  data: GameViewData;
-  path: number[];
+	data: GameViewData;
+	path: number[];
 }
 
 const DEFAULT_MAX_HISTORY = 100;
 
 function buildGameWindowTitle(tags: GameTagsView, gameId: number): string {
-  const white = tags.white.trim();
-  const black = tags.black.trim();
-  const event = tags.event.trim();
-  const year = tags.date.match(/^(\d{4})\./)?.[1] ?? '';
+	const white = tags.white.trim();
+	const black = tags.black.trim();
+	const event = tags.event.trim();
+	const year = tags.date.match(/^(\d{4})\./)?.[1] ?? "";
 
-  const players = white && black ? `${white} - ${black}` : white || black;
-  const title = [players, event].filter(Boolean).join(', ') + (year ? ` (${year})` : '');
-  return title || `Game #${gameId}`;
+	const players = white && black ? `${white} - ${black}` : white || black;
+	const title =
+		[players, event].filter(Boolean).join(", ") + (year ? ` (${year})` : "");
+	return title || `Game #${gameId}`;
 }
 
 async function refreshWindowTitle(tags: GameTagsView, gameId: number) {
-  await setCurrentWindowTitle(buildGameWindowTitle(tags, gameId));
+	await setCurrentWindowTitle(buildGameWindowTitle(tags, gameId));
 }
 
 export function GameViewer(props: GameViewerProps) {
-  // Mirrors `MAX_VARIATION_DEPTH` in chess_browser_core::annotation; the
-  // backend enforces the actual limit, this only disables the UI choice.
-  const MAX_VARIATION_DEPTH = 4;
-  const [gameData, setGameData] = createSignal<GameViewData | null>(null);
-  const [currentPath, setCurrentPath] = createSignal<number[]>([]);
-  const [loading, setLoading] = createSignal(true);
-  const [error, setError] = createSignal<string | null>(null);
-  const [showVariationSelector, setShowVariationSelector] = createSignal(false);
-  const [pendingForwardPath, setPendingForwardPath] = createSignal<number[] | null>(null);
-  const [showInsertDialog, setShowInsertDialog] = createSignal(false);
-  const [pendingInsertUci, setPendingInsertUci] = createSignal<string | null>(null);
-  const [pendingInsertResult, setPendingInsertResult] = createSignal<MoveResultDto | null>(null);
-  const [contextMenu, setContextMenu] = createSignal<{ x: number; y: number; entry: MoveEntry } | null>(null);
-  const [commentTarget, setCommentTarget] = createSignal<{ path: number[]; initialComment: string } | null>(null);
-  const [annotationTarget, setAnnotationTarget] = createSignal<{ path: number[]; nags: number[] } | null>(null);
-  const [showSaveDialog, setShowSaveDialog] = createSignal(false);
-  const [createdId, setCreatedId] = createSignal<number | null>(null);
-  const [pendingPaste, setPendingPaste] = createSignal<{ pgn: string; conflict: PasteConflict } | null>(null);
-  const [showClearDialog, setShowClearDialog] = createSignal(false);
-  const [maxHistory, setMaxHistory] = createSignal(DEFAULT_MAX_HISTORY);
-  const gameId = () => props.gameId ?? 0;
-  const [movesWidth, setMovesWidth] = createSignal(loadMovesWidth() ?? 320);
-  const [isResizing, setIsResizing] = createSignal(false);
-  const [boardResizeKey, setBoardResizeKey] = createSignal(0);
-  const [undoStack, setUndoStack] = createSignal<HistoryEntry[]>([]);
-  const [redoStack, setRedoStack] = createSignal<HistoryEntry[]>([]);
-  const canUndo = createMemo(() => undoStack().length > 0);
-  const canRedo = createMemo(() => redoStack().length > 0);
-  const saveDbLabel = () =>
-    props.format === 'clipboard'
-      ? `Clipboard (${props.pane === 'scratch' ? 'App scratch' : 'System clipboard'})`
-      : props.dbPath;
-
-  let windowLabel: string | null = null;
-
-  function pushHistory() {
-    const data = gameData();
-    if (!data) return;
-    setUndoStack(prev => [...prev.slice(-(maxHistory() - 1)), { data: structuredClone(data), path: currentPath() }]);
-    setRedoStack([]);
-  }
-
-  function undo() {
-    const stack = undoStack();
-    const entry = stack[stack.length - 1];
-    const current = gameData();
-    if (!entry || !current) return;
-    setUndoStack(prev => prev.slice(0, -1));
-    setRedoStack(prev => [...prev, { data: structuredClone(current), path: currentPath() }]);
-    setGameData(structuredClone(entry.data));
-    setCurrentPath(entry.path);
-  }
-
-  function redo() {
-    const stack = redoStack();
-    const entry = stack[stack.length - 1];
-    const current = gameData();
-    if (!entry || !current) return;
-    setRedoStack(prev => prev.slice(0, -1));
-    setUndoStack(prev => [...prev.slice(-(maxHistory() - 1)), { data: structuredClone(current), path: currentPath() }]);
-    setGameData(structuredClone(entry.data));
-    setCurrentPath(entry.path);
-  }
-
-function getNodeAt(tree: GameTreeNode, path: number[]): GameTreeNode {
-  let node = tree;
-  for (const i of path) {
-    node = node.children[i];
-  }
-  return node;
-}
-
-function chainToAnnotated(node: GameTreeNode, extras: GameTreeNode[]): AnnotatedMoveDto[] {
-  const moves: AnnotatedMoveDto[] = [];
-  // Blank nodes (empty UCI) carry no move and must never be persisted; skip
-  // them so an in-memory blank can't leak into the saved annotations.
-  if (node.uci !== '') {
-    moves.push({
-      san: node.san,
-      uci: node.uci,
-      nags: node.nags,
-      comment: node.comment,
-      variations: extras.map(v => chainToAnnotated(v, [])),
-    });
-  }
-  if (node.children.length > 0) {
-    moves.push(...chainToAnnotated(node.children[0], node.children.slice(1)));
-  }
-  return moves;
-}
-
-function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
-  if (tree.children.length === 0) return [];
-  return chainToAnnotated(tree.children[0], tree.children.slice(1));
-}
-
-function clearAnnotationsRecursive(node: GameTreeNode, opts: { nags: boolean; variations: boolean; comments: boolean }) {
-  if (opts.nags) node.nags = [];
-  if (opts.comments) node.comment = null;
-  if (opts.variations && node.children.length > 1) {
-    node.children = [node.children[0]];
-  }
-  for (const child of node.children) {
-    clearAnnotationsRecursive(child, opts);
-  }
-}
-
-  onMount(async () => {
-    windowLabel = await getCurrentWindowLabel();
-
-    try {
-      const config = await getConfig();
-      if (config.maxHistory != null && config.maxHistory > 0) {
-        setMaxHistory(config.maxHistory);
-      }
-    } catch {
-      // use default
-    }
-
-    try {
-      const isPgn = props.format === 'pgn';
-      const isClipboard = props.format === 'clipboard';
-      let data: GameViewData;
-      if (props.mode === 'new') {
-        data = await newGameView();
-        await setCurrentWindowTitle('New game');
-      } else {
-        data = isClipboard
-          ? await clipboardLoadGame(props.pane ?? 'system', gameId())
-          : isPgn
-            ? await pgnLoadGame(props.dbPath, gameId())
-            : await loadGame(props.dbPath, gameId());
-        await setCurrentWindowTitle(buildGameWindowTitle(data.tags, gameId()));
-      }
-      setGameData(data);
-    } catch (e) {
-      setError(extractError(e).message);
-    } finally {
-      setLoading(false);
-    }
-  });
-
-  createEffect(() => {
-    const fen = currentFen();
-    if (windowLabel && fen) {
-      setBoardState(windowLabel, document.title, fen);
-    }
-  });
-
-  const currentNode = createMemo(() => {
-    const data = gameData();
-    if (!data) return null;
-    return getNodeAt(data.tree, currentPath());
-  });
-
-  const currentFen = createMemo(() => currentNode()?.fen ?? '');
-  const currentTurnColor = createMemo(() => (currentNode()?.turn_color ?? 'white') as 'white' | 'black');
-  const currentIsCheck = createMemo(() => currentNode()?.is_check ?? false);
-  const currentLegalMoves = createMemo(() => (currentNode()?.legal_moves ?? {}) as Record<string, string[]>);
-
-  const currentLastMove = createMemo((): [string, string] | null => {
-    const uci = currentNode()?.uci;
-    if (!uci || uci.length < 4) return null;
-    return [uci.substring(0, 2), uci.substring(2, 4)];
-  });
-
-  // Number of non-mainline child steps in the current path: how deep a new
-  // variation inserted here would sit inside the variation tree.
-  const currentVariationDepth = createMemo(
-    () => currentPath().filter((i) => i > 0).length
-  );
-
-  function goForward(mainlineOnly: boolean = false) {
-    const node = currentNode();
-    if (!node || node.children.length === 0) return;
-
-    if (!mainlineOnly && node.children.length > 1) {
-      setPendingForwardPath(currentPath());
-      setShowVariationSelector(true);
-      return;
-    }
-
-    setCurrentPath(prev => [...prev, 0]);
-  }
-
-  function goBackward() {
-    const path = currentPath();
-    if (path.length === 0) return;
-    setCurrentPath(path.slice(0, -1));
-  }
-
-  function goToStart() {
-    setCurrentPath([]);
-  }
-
-  function goToEnd() {
-    const data = gameData();
-    if (!data) return;
-
-    const path: number[] = [];
-    let node = data.tree;
-    while (node.children.length > 0) {
-      path.push(0);
-      node = node.children[0];
-    }
-    setCurrentPath(path);
-  }
-
-  function jumpToPly(path?: number[]) {
-    if (path !== undefined) {
-      setCurrentPath(path);
-    }
-  }
-
-  async function selectVariation(childIndex: number) {
-    setShowVariationSelector(false);
-    const branchPath = pendingForwardPath();
-    if (branchPath === null) return;
-
-    setCurrentPath([...branchPath, childIndex]);
-    setPendingForwardPath(null);
-  }
-
-  function cancelVariationSelector() {
-    setShowVariationSelector(false);
-    setPendingForwardPath(null);
-  }
-
-  async function handleUserMove(from: string, to: string) {
-    const data = gameData();
-    if (!data) return;
-
-    const uci = from + to;
-    const path = currentPath();
-    const node = getNodeAt(data.tree, path);
-
-    for (let i = 0; i < node.children.length; i++) {
-      if (node.children[i].uci === uci) {
-        setCurrentPath([...path, i]);
-        return;
-      }
-    }
-
-    try {
-      const result = await validateMove(node.fen, uci);
-
-      if (node.children.length === 0) {
-        insertMoveAsMainline(uci, result);
-      } else {
-        setPendingInsertUci(uci);
-        setPendingInsertResult(result);
-        setShowInsertDialog(true);
-      }
-    } catch {
-      return;
-    }
-  }
-
-  async function confirmInsertAsMainline() {
-    const uci = pendingInsertUci();
-    const result = pendingInsertResult();
-    if (!uci || !result) return;
-    insertMoveAsMainline(uci, result);
-  }
-
-  async function confirmInsertAsVariation() {
-    const uci = pendingInsertUci();
-    const result = pendingInsertResult();
-    if (!uci || !result) return;
-    insertMoveAsVariation(uci, result);
-  }
-
-  function insertMoveAsMainline(uci: string, result: MoveResultDto) {
-    const path = currentPath();
-    pushHistory();
-    setShowInsertDialog(false);
-    setPendingInsertUci(null);
-    setPendingInsertResult(null);
-
-    setGameData(prev => {
-      if (!prev) return prev;
-
-      const newTree = structuredClone(prev.tree);
-      const parent = getNodeAt(newTree, path);
-
-      const newNode: GameTreeNode = {
-        fen: result.fen,
-        turn_color: result.turn_color,
-        is_check: result.is_check,
-        legal_moves: result.legal_moves,
-        san: result.san,
-        uci,
-        nags: [],
-        comment: null,
-        children: [],
-      };
-
-      parent.children = [newNode, ...parent.children];
-      return { ...prev, tree: newTree };
-    });
-
-    setCurrentPath([...path, 0]);
-  }
-
-  function insertMoveAsVariation(uci: string, result: MoveResultDto) {
-    const path = currentPath();
-    const data = gameData();
-    const prevNode = data ? getNodeAt(data.tree, path) : null;
-    const varIndex = prevNode ? prevNode.children.length : 0;
-
-    pushHistory();
-    setShowInsertDialog(false);
-    setPendingInsertUci(null);
-    setPendingInsertResult(null);
-
-    setGameData(prev => {
-      if (!prev) return prev;
-
-      const newTree = structuredClone(prev.tree);
-      const parent = getNodeAt(newTree, path);
-
-      parent.children.push({
-        fen: result.fen,
-        turn_color: result.turn_color,
-        is_check: result.is_check,
-        legal_moves: result.legal_moves,
-        san: result.san,
-        uci,
-        nags: [],
-        comment: null,
-        children: [],
-      });
-
-      return { ...prev, tree: newTree };
-    });
-
-    setCurrentPath([...path, varIndex]);
-  }
-
-  function cancelInsertDialog() {
-    setShowInsertDialog(false);
-    setPendingInsertUci(null);
-    setPendingInsertResult(null);
-  }
-
-  function handleContextMenu(e: MouseEvent, entry: MoveEntry) {
-    e.preventDefault();
-    setContextMenu({ x: e.clientX, y: e.clientY, entry });
-  }
-
-  function closeContextMenu() {
-    setContextMenu(null);
-  }
-
-  // For the clicked move, locates the top-level variation branch it belongs
-  // to: the sibling node at the first path index > 0, plus its parent path.
-  function variationBranch(path: number[]): { parentPath: number[]; branchIndex: number } | null {
-    for (let i = 0; i < path.length; i++) {
-      if (path[i] > 0) {
-        return { parentPath: path.slice(0, i), branchIndex: i };
-      }
-    }
-    return null;
-  }
-
-  function deleteVariation() {
-    const menu = contextMenu();
-    if (!menu) return;
-    const branch = variationBranch(menu.entry.path);
-    if (!branch) return;
-
-    const parentPath = branch.parentPath;
-    pushHistory();
-    setGameData(prev => {
-      if (!prev) return prev;
-      const newTree = structuredClone(prev.tree);
-      const parent = getNodeAt(newTree, parentPath);
-      parent.children.splice(branch.branchIndex, 1);
-      return { ...prev, tree: newTree };
-    });
-
-    setCurrentPath(parentPath);
-    closeContextMenu();
-  }
-
-  function promoteVariation() {
-    const menu = contextMenu();
-    if (!menu) return;
-    const branch = variationBranch(menu.entry.path);
-    if (!branch) return;
-
-    const parentPath = branch.parentPath;
-    pushHistory();
-    setGameData(prev => {
-      if (!prev) return prev;
-      const newTree = structuredClone(prev.tree);
-      const parent = getNodeAt(newTree, parentPath);
-      const [promoted] = parent.children.splice(branch.branchIndex, 1);
-      parent.children.unshift(promoted);
-      return { ...prev, tree: newTree };
-    });
-
-    setCurrentPath([...parentPath, 0]);
-    closeContextMenu();
-  }
-
-  function deleteFromHere() {
-    const menu = contextMenu();
-    if (!menu) return;
-
-    const path = menu.entry.path;
-    const parentPath = path.slice(0, -1);
-    const index = path[path.length - 1];
-    pushHistory();
-    setGameData(prev => {
-      if (!prev) return prev;
-      const newTree = structuredClone(prev.tree);
-      const parent = getNodeAt(newTree, parentPath);
-      parent.children.splice(index, 1);
-      return { ...prev, tree: newTree };
-    });
-
-    setCurrentPath(parentPath);
-    closeContextMenu();
-  }
-
-  function openCommentEditor() {
-    const menu = contextMenu();
-    if (!menu) return;
-    const data = gameData();
-    if (!data) return;
-    const node = getNodeAt(data.tree, menu.entry.path);
-    setCommentTarget({ path: menu.entry.path, initialComment: node.comment ?? '' });
-    closeContextMenu();
-  }
-
-  function removeComment() {
-    const menu = contextMenu();
-    if (!menu || menu.entry.comment == null) return;
-
-    const path = menu.entry.path;
-    pushHistory();
-    setGameData(prev => {
-      if (!prev) return prev;
-      const newTree = structuredClone(prev.tree);
-      getNodeAt(newTree, path).comment = null;
-      return { ...prev, tree: newTree };
-    });
-
-    closeContextMenu();
-  }
-
-  function saveComment(text: string) {
-    const target = commentTarget();
-    if (!target) return;
-
-    const trimmed = text.trim();
-    const comment = trimmed === '' ? null : trimmed;
-    pushHistory();
-    setGameData(prev => {
-      if (!prev) return prev;
-      const newTree = structuredClone(prev.tree);
-      getNodeAt(newTree, target.path).comment = comment;
-      return { ...prev, tree: newTree };
-    });
-
-    setCurrentPath(target.path);
-    setCommentTarget(null);
-  }
-
-  function cancelCommentEditor() {
-    setCommentTarget(null);
-  }
-
-  function openAnnotationEditor() {
-    const menu = contextMenu();
-    if (!menu) return;
-    const data = gameData();
-    if (!data) return;
-    const node = getNodeAt(data.tree, menu.entry.path);
-    setAnnotationTarget({ path: menu.entry.path, nags: node.nags });
-    closeContextMenu();
-  }
-
-  function saveAnnotations(nags: number[]) {
-    const target = annotationTarget();
-    if (!target) return;
-
-    pushHistory();
-    setGameData(prev => {
-      if (!prev) return prev;
-      const newTree = structuredClone(prev.tree);
-      getNodeAt(newTree, target.path).nags = nags;
-      return { ...prev, tree: newTree };
-    });
-
-    setCurrentPath(target.path);
-    setAnnotationTarget(null);
-  }
-
-  function cancelAnnotationEditor() {
-    setAnnotationTarget(null);
-  }
-
-  function handleClearAnnotations(selections: { nags: boolean; variations: boolean; comments: boolean }) {
-    if (!selections.nags && !selections.variations && !selections.comments) {
-      setShowClearDialog(false);
-      return;
-    }
-    pushHistory();
-    setGameData(prev => {
-      if (!prev) return prev;
-      const newTree = structuredClone(prev.tree);
-      clearAnnotationsRecursive(newTree, selections);
-      return { ...prev, tree: newTree };
-    });
-    setShowClearDialog(false);
-  }
-
-  async function handleSave(tags: GameTagsView): Promise<void> {
-    const data = gameData();
-    if (!data) return;
-    const isPgn = props.format === 'pgn';
-    const isClipboard = props.format === 'clipboard';
-    const annotations = annotationsFromTree(data.tree);
-    const existingId = createdId();
-    if (props.mode === 'new' && existingId === null) {
-      const id = isClipboard
-        ? await clipboardCreateGame(props.pane ?? 'system', data.initial_fen, data.initial_comment, annotations, tags)
-        : isPgn
-          ? await pgnCreateGame(props.dbPath, data.initial_fen, data.initial_comment, annotations, tags)
-          : await createGame(props.dbPath, data.initial_fen, data.initial_comment, annotations, tags);
-      setCreatedId(id);
-    } else {
-      const id = existingId ?? gameId();
-      if (isClipboard) {
-        const result = await clipboardSaveGame(props.pane ?? 'system', id, data.initial_comment, annotations, tags);
-        if (result.writeBackFailed) {
-          showError(
-            'Saved to app scratch',
-            'The system clipboard could not be rewritten, so the game was preserved in the app scratch.',
-          );
-        }
-      } else {
-        const save = isPgn ? pgnSaveGame : saveGame;
-        await save(props.dbPath, id, data.initial_comment, annotations, tags);
-      }
-    }
-  }
-
-  function handleSaved(tags: GameTagsView) {
-    const id = createdId() ?? gameId();
-    pushHistory();
-    setGameData(prev => (prev ? { ...prev, tags } : prev));
-    void refreshWindowTitle(tags, id);
-    showSuccess('Game saved', `Game #${id} saved successfully.`);
-  }
-
-  async function handleCopyGame() {
-    const data = gameData();
-    if (!data) return;
-    const annotations = annotationsFromTree(data.tree);
-    const isPgn = props.format === 'pgn';
-    const isClipboard = props.format === 'clipboard';
-    const newGame = props.mode === 'new' && createdId() === null;
-    let pgn: string;
-    try {
-      pgn = isClipboard
-        ? await clipboardCopyGame(props.pane ?? 'system', gameId(), {
-            gameId: gameId(),
-            initialFen: data.initial_fen,
-            initialComment: data.initial_comment,
-            annotations,
-            tags: data.tags,
-          })
-        : await copyGamePgn(props.dbPath, isPgn ? 'pgn' : 'chess_browser', newGame, {
-            gameId: gameId(),
-            initialFen: data.initial_fen,
-            initialComment: data.initial_comment,
-            annotations,
-            tags: data.tags,
-          });
-    } catch {
-      return;
-    }
-    try {
-      await writeClipboardText(pgn);
-      showSuccess('Copy game', 'Game copied to the clipboard as PGN.');
-    } catch {
-      showError('Copy game', 'Could not write to the clipboard.');
-    }
-  }
-
-  async function handlePasteGame() {
-    const data = gameData();
-    if (!data) return;
-    let pgn: string;
-    try {
-      pgn = await readClipboardText();
-    } catch {
-      return;
-    }
-    const trimmed = pgn.trim();
-    if (!trimmed) {
-      showInfo('Paste game', 'The clipboard is empty.');
-      return;
-    }
-    await applyPaste(trimmed, 'auto');
-  }
-
-  async function applyPaste(pgn: string, mode: PasteMode): Promise<void> {
-    const data = gameData();
-    if (!data) return;
-    const annotations = annotationsFromTree(data.tree);
-    let outcome;
-    try {
-      outcome = await applyPasteGame({
-        gameId: gameId(),
-        initialFen: data.initial_fen,
-        initialComment: data.initial_comment,
-        annotations,
-        tags: data.tags,
-        pgn,
-        mode,
-      });
-    } catch {
-      return;
-    }
-
-    if (outcome.kind === 'applied') {
-      pushHistory();
-      setGameData(structuredClone(outcome.data));
-      setCurrentPath([]);
-      void refreshWindowTitle(outcome.data.tags, outcome.data.game_id);
-      showSuccess('Paste game', 'Pasted game applied.');
-      return;
-    }
-
-    setPendingPaste({ pgn, conflict: outcome });
-  }
-
-  async function confirmPasteAsMainline() {
-    const pending = pendingPaste();
-    if (!pending) return;
-    setPendingPaste(null);
-    await applyPaste(pending.pgn, 'mainline');
-  }
-
-  async function confirmPasteAsVariation() {
-    const pending = pendingPaste();
-    if (!pending) return;
-    setPendingPaste(null);
-    await applyPaste(pending.pgn, 'variation');
-  }
-
-  function cancelPasteDialog() {
-    setPendingPaste(null);
-  }
-
-  function startResize(e: MouseEvent) {
-    e.preventDefault();
-    setIsResizing(true);
-  }
-
-  function handleMouseMove(e: MouseEvent) {
-    if (!isResizing()) return;
-    const newWidth = window.innerWidth - e.clientX;
-    setMovesWidth(Math.max(200, Math.min(600, newWidth)));
-  }
-
-  function endResize() {
-    setIsResizing(false);
-    setBoardResizeKey(k => k + 1);
-    saveMovesWidth(movesWidth());
-  }
-
-  function handleKeyDown(e: KeyboardEvent) {
-    if (showVariationSelector() || showInsertDialog() || showSaveDialog() || commentTarget() || annotationTarget() || pendingPaste() || showClearDialog()) return;
-
-    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-      const key = e.key.toLowerCase();
-      if (key === 'c') {
-        e.preventDefault();
-        void handleCopyGame();
-        return;
-      }
-      if (key === 'v') {
-        e.preventDefault();
-        void handlePasteGame();
-        return;
-      }
-      if (key === 'z') {
-        e.preventDefault();
-        if (e.shiftKey) {
-          redo();
-        } else {
-          undo();
-        }
-        return;
-      }
-      if (key === 'y') {
-        e.preventDefault();
-        redo();
-        return;
-      }
-    }
-
-    switch (e.key) {
-      case 'ArrowRight':
-      case 'j':
-        e.preventDefault();
-        goForward(false);
-        break;
-      case 'ArrowLeft':
-      case 'k':
-        e.preventDefault();
-        goBackward();
-        break;
-      case 'ArrowUp':
-        e.preventDefault();
-        goToStart();
-        break;
-      case 'ArrowDown':
-        e.preventDefault();
-        goToEnd();
-        break;
-      case 'Escape':
-        closeContextMenu();
-        break;
-    }
-  }
-
-  function handleWheel(e: WheelEvent) {
-    e.preventDefault();
-    if (e.deltaY > 0) {
-      goForward(true);
-    } else if (e.deltaY < 0) {
-      goBackward();
-    }
-  }
-
-  onMount(() => {
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', endResize);
-    onCleanup(() => {
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', endResize);
-      if (windowLabel) removeBoardState(windowLabel);
-    });
-  });
-
-  return (
-    <div class="game-viewer" classList={{ 'game-viewer--resizing': isResizing() }}>
-      <GameToolbar
-        onSave={() => setShowSaveDialog(true)}
-        onUndo={undo}
-        onRedo={redo}
-        canUndo={canUndo()}
-        canRedo={canRedo()}
-        onCopyGame={handleCopyGame}
-        onPasteGame={handlePasteGame}
-        onClearAnnotations={() => setShowClearDialog(true)}
-      />
-      <Show when={loading()}>
-        <div class="game-viewer__loading">Loading game...</div>
-      </Show>
-      <Show when={error()}>
-        <StatusMessage variant="danger" class="game-viewer__error">{error()}</StatusMessage>
-      </Show>
-      <Show when={gameData() && !loading()}>
-        <div class="game-viewer__content">
-          <div class="game-viewer__board-area" onWheel={handleWheel}>
-            <Chessboard
-              fen={currentFen()}
-              turnColor={currentTurnColor()}
-              isCheck={currentIsCheck()}
-              lastMove={currentLastMove()}
-              legalMoves={currentLegalMoves()}
-              onUserMove={handleUserMove}
-              boardResizeKey={boardResizeKey()}
-            />
-          </div>
-          <div class="game-viewer__divider" onMouseDown={startResize} />
-          <div class="game-viewer__moves-area" style={{ width: `${movesWidth()}px` }}>
-            <div class="game-viewer__game-info">
-              <div class="game-viewer__game-info-row1">
-                <span class="game-viewer__players">
-                  {gameData()!.tags.white} vs {gameData()!.tags.black}
-                </span>
-                <span class="game-viewer__result">{gameData()!.tags.result}</span>
-              </div>
-              <div class="game-viewer__game-info-row2">
-                {gameData()!.tags.event}{gameData()!.tags.event && gameData()!.tags.date ? ', ' : ''}{gameData()!.tags.date}
-              </div>
-            </div>
-            <Show when={gameData()!.initial_comment}>
-              <div class="game-viewer__initial-comment">
-                {gameData()!.initial_comment}
-              </div>
-            </Show>
-            <MoveList
-              tree={gameData()!.tree}
-              currentPath={currentPath()}
-              onJumpToPly={jumpToPly}
-              onContextMenu={handleContextMenu}
-            />
-          </div>
-        </div>
-        <Show when={showVariationSelector() && currentNode()}>
-          <VariationSelector
-            children={currentNode()!.children}
-            onSelect={selectVariation}
-            onCancel={cancelVariationSelector}
-          />
-        </Show>
-        <Show when={showInsertDialog() && pendingInsertUci()}>
-          <InsertMoveDialog
-            uci={pendingInsertUci()!}
-            canInsertVariation={currentVariationDepth() < MAX_VARIATION_DEPTH}
-            onInsertAsMainline={confirmInsertAsMainline}
-            onInsertAsVariation={confirmInsertAsVariation}
-            onCancel={cancelInsertDialog}
-          />
-        </Show>
-        <Show when={pendingPaste()}>
-          <PasteConflictDialog
-            ply={pendingPaste()!.conflict.ply}
-            bufferSan={pendingPaste()!.conflict.buffer_san}
-            pastedSan={pendingPaste()!.conflict.pasted_san}
-            canInsertVariation={pendingPaste()!.conflict.can_insert_variation}
-            onInsertAsMainline={confirmPasteAsMainline}
-            onInsertAsVariation={confirmPasteAsVariation}
-            onCancel={cancelPasteDialog}
-          />
-        </Show>
-        <Show when={showSaveDialog()}>
-          <SaveGameDialog
-            dbPath={saveDbLabel()}
-            gameId={props.mode === 'new' ? createdId() ?? 0 : gameId()}
-            tags={gameData()!.tags}
-            isNew={props.mode === 'new' && createdId() === null}
-            onSave={handleSave}
-            onSaved={handleSaved}
-            onCancel={() => setShowSaveDialog(false)}
-          />
-        </Show>
-        <Show when={contextMenu()}>
-          <div
-            class="game-viewer__context-menu"
-            style={{ left: `${contextMenu()!.x}px`, top: `${contextMenu()!.y}px` }}
-            onClick={closeContextMenu}
-          >
-            <div
-              class="game-viewer__context-menu-item"
-              onClick={(e) => {
-                e.stopPropagation();
-                openCommentEditor();
-              }}
-            >
-              Edit comment...
-            </div>
-            <div
-              class="game-viewer__context-menu-item"
-              classList={{ 'game-viewer__context-menu-item--disabled': contextMenu()!.entry.comment == null }}
-              title={contextMenu()!.entry.comment == null ? 'No comment on this move' : undefined}
-              onClick={(e) => {
-                if (contextMenu()!.entry.comment == null) return;
-                e.stopPropagation();
-                removeComment();
-              }}
-            >
-              Remove comment
-            </div>
-            <div
-              class="game-viewer__context-menu-item"
-              onClick={(e) => {
-                e.stopPropagation();
-                openAnnotationEditor();
-              }}
-            >
-              Add annotation...
-            </div>
-            <div
-              class="game-viewer__context-menu-item"
-              classList={{ 'game-viewer__context-menu-item--disabled': !contextMenu()!.entry.is_variation }}
-              title={contextMenu()!.entry.is_variation ? undefined : 'Not available on the main line'}
-              onClick={(e) => {
-                if (!contextMenu()!.entry.is_variation) return;
-                e.stopPropagation();
-                deleteVariation();
-              }}
-            >
-              Delete variation
-            </div>
-            <div
-              class="game-viewer__context-menu-item"
-              classList={{ 'game-viewer__context-menu-item--disabled': !contextMenu()!.entry.is_variation }}
-              title={contextMenu()!.entry.is_variation ? undefined : 'Not available on the main line'}
-              onClick={(e) => {
-                if (!contextMenu()!.entry.is_variation) return;
-                e.stopPropagation();
-                promoteVariation();
-              }}
-            >
-              Promote variation
-            </div>
-            <div
-              class="game-viewer__context-menu-item"
-              onClick={(e) => {
-                e.stopPropagation();
-                deleteFromHere();
-              }}
-            >
-              Delete from here
-            </div>
-          </div>
-        </Show>
-        <Show when={commentTarget()}>
-          <CommentDialog
-            moveLabel={getNodeAt(gameData()!.tree, commentTarget()!.path).san}
-            initialComment={commentTarget()!.initialComment}
-            onSave={saveComment}
-            onCancel={cancelCommentEditor}
-          />
-        </Show>
-        <Show when={annotationTarget()}>
-          <AnnotationDialog
-            moveLabel={getNodeAt(gameData()!.tree, annotationTarget()!.path).san}
-            initialNags={annotationTarget()!.nags}
-            onSave={saveAnnotations}
-            onCancel={cancelAnnotationEditor}
-          />
-        </Show>
-        <Show when={showClearDialog()}>
-          <ClearAnnotationsDialog
-            onConfirm={handleClearAnnotations}
-            onCancel={() => setShowClearDialog(false)}
-          />
-        </Show>
-      </Show>
-    </div>
-  );
+	// Mirrors `MAX_VARIATION_DEPTH` in chess_browser_core::annotation; the
+	// backend enforces the actual limit, this only disables the UI choice.
+	const MAX_VARIATION_DEPTH = 4;
+	const [gameData, setGameData] = createSignal<GameViewData | null>(null);
+	const [currentPath, setCurrentPath] = createSignal<number[]>([]);
+	const [loading, setLoading] = createSignal(true);
+	const [error, setError] = createSignal<string | null>(null);
+	const [showVariationSelector, setShowVariationSelector] = createSignal(false);
+	const [pendingForwardPath, setPendingForwardPath] = createSignal<
+		number[] | null
+	>(null);
+	const [showInsertDialog, setShowInsertDialog] = createSignal(false);
+	const [pendingInsertUci, setPendingInsertUci] = createSignal<string | null>(
+		null,
+	);
+	const [pendingInsertResult, setPendingInsertResult] =
+		createSignal<MoveResultDto | null>(null);
+	const [contextMenu, setContextMenu] = createSignal<{
+		x: number;
+		y: number;
+		entry: MoveEntry;
+	} | null>(null);
+	const [commentTarget, setCommentTarget] = createSignal<{
+		path: number[];
+		initialComment: string;
+	} | null>(null);
+	const [annotationTarget, setAnnotationTarget] = createSignal<{
+		path: number[];
+		nags: number[];
+	} | null>(null);
+	const [showSaveDialog, setShowSaveDialog] = createSignal(false);
+	const [createdId, setCreatedId] = createSignal<number | null>(null);
+	const [pendingPaste, setPendingPaste] = createSignal<{
+		pgn: string;
+		conflict: PasteConflict;
+	} | null>(null);
+	const [showClearDialog, setShowClearDialog] = createSignal(false);
+	const [maxHistory, setMaxHistory] = createSignal(DEFAULT_MAX_HISTORY);
+	const gameId = () => props.gameId ?? 0;
+	const [movesWidth, setMovesWidth] = createSignal(loadMovesWidth() ?? 320);
+	const [isResizing, setIsResizing] = createSignal(false);
+	const [boardResizeKey, setBoardResizeKey] = createSignal(0);
+	const [undoStack, setUndoStack] = createSignal<HistoryEntry[]>([]);
+	const [redoStack, setRedoStack] = createSignal<HistoryEntry[]>([]);
+	const canUndo = createMemo(() => undoStack().length > 0);
+	const canRedo = createMemo(() => redoStack().length > 0);
+	const saveDbLabel = () =>
+		props.format === "clipboard"
+			? `Clipboard (${props.pane === "scratch" ? "App scratch" : "System clipboard"})`
+			: props.dbPath;
+
+	let windowLabel: string | null = null;
+
+	function pushHistory() {
+		const data = gameData();
+		if (!data) return;
+		setUndoStack((prev) => [
+			...prev.slice(-(maxHistory() - 1)),
+			{ data: structuredClone(data), path: currentPath() },
+		]);
+		setRedoStack([]);
+	}
+
+	function undo() {
+		const stack = undoStack();
+		const entry = stack[stack.length - 1];
+		const current = gameData();
+		if (!entry || !current) return;
+		setUndoStack((prev) => prev.slice(0, -1));
+		setRedoStack((prev) => [
+			...prev,
+			{ data: structuredClone(current), path: currentPath() },
+		]);
+		setGameData(structuredClone(entry.data));
+		setCurrentPath(entry.path);
+	}
+
+	function redo() {
+		const stack = redoStack();
+		const entry = stack[stack.length - 1];
+		const current = gameData();
+		if (!entry || !current) return;
+		setRedoStack((prev) => prev.slice(0, -1));
+		setUndoStack((prev) => [
+			...prev.slice(-(maxHistory() - 1)),
+			{ data: structuredClone(current), path: currentPath() },
+		]);
+		setGameData(structuredClone(entry.data));
+		setCurrentPath(entry.path);
+	}
+
+	function getNodeAt(tree: GameTreeNode, path: number[]): GameTreeNode {
+		let node = tree;
+		for (const i of path) {
+			node = node.children[i];
+		}
+		return node;
+	}
+
+	function chainToAnnotated(
+		node: GameTreeNode,
+		extras: GameTreeNode[],
+	): AnnotatedMoveDto[] {
+		const moves: AnnotatedMoveDto[] = [];
+		// Blank nodes (empty UCI) carry no move and must never be persisted; skip
+		// them so an in-memory blank can't leak into the saved annotations.
+		if (node.uci !== "") {
+			moves.push({
+				san: node.san,
+				uci: node.uci,
+				nags: node.nags,
+				comment: node.comment,
+				variations: extras.map((v) => chainToAnnotated(v, [])),
+			});
+		}
+		if (node.children.length > 0) {
+			moves.push(...chainToAnnotated(node.children[0], node.children.slice(1)));
+		}
+		return moves;
+	}
+
+	function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
+		if (tree.children.length === 0) return [];
+		return chainToAnnotated(tree.children[0], tree.children.slice(1));
+	}
+
+	function clearAnnotationsRecursive(
+		node: GameTreeNode,
+		opts: { nags: boolean; variations: boolean; comments: boolean },
+	) {
+		if (opts.nags) node.nags = [];
+		if (opts.comments) node.comment = null;
+		if (opts.variations && node.children.length > 1) {
+			node.children = [node.children[0]];
+		}
+		for (const child of node.children) {
+			clearAnnotationsRecursive(child, opts);
+		}
+	}
+
+	onMount(async () => {
+		windowLabel = await getCurrentWindowLabel();
+
+		try {
+			const config = await getConfig();
+			if (config.maxHistory != null && config.maxHistory > 0) {
+				setMaxHistory(config.maxHistory);
+			}
+		} catch {
+			// use default
+		}
+
+		try {
+			const isPgn = props.format === "pgn";
+			const isClipboard = props.format === "clipboard";
+			let data: GameViewData;
+			if (props.mode === "new") {
+				data = await newGameView();
+				await setCurrentWindowTitle("New game");
+			} else {
+				data = isClipboard
+					? await clipboardLoadGame(props.pane ?? "system", gameId())
+					: isPgn
+						? await pgnLoadGame(props.dbPath, gameId())
+						: await loadGame(props.dbPath, gameId());
+				await setCurrentWindowTitle(buildGameWindowTitle(data.tags, gameId()));
+			}
+			setGameData(data);
+		} catch (e) {
+			setError(extractError(e).message);
+		} finally {
+			setLoading(false);
+		}
+	});
+
+	createEffect(() => {
+		const fen = currentFen();
+		if (windowLabel && fen) {
+			setBoardState(windowLabel, document.title, fen);
+		}
+	});
+
+	const currentNode = createMemo(() => {
+		const data = gameData();
+		if (!data) return null;
+		return getNodeAt(data.tree, currentPath());
+	});
+
+	const currentFen = createMemo(() => currentNode()?.fen ?? "");
+	const currentTurnColor = createMemo(
+		() => (currentNode()?.turn_color ?? "white") as "white" | "black",
+	);
+	const currentIsCheck = createMemo(() => currentNode()?.is_check ?? false);
+	const currentLegalMoves = createMemo(
+		() => (currentNode()?.legal_moves ?? {}) as Record<string, string[]>,
+	);
+
+	const currentLastMove = createMemo((): [string, string] | null => {
+		const uci = currentNode()?.uci;
+		if (!uci || uci.length < 4) return null;
+		return [uci.substring(0, 2), uci.substring(2, 4)];
+	});
+
+	// Number of non-mainline child steps in the current path: how deep a new
+	// variation inserted here would sit inside the variation tree.
+	const currentVariationDepth = createMemo(
+		() => currentPath().filter((i) => i > 0).length,
+	);
+
+	function goForward(mainlineOnly: boolean = false) {
+		const node = currentNode();
+		if (!node || node.children.length === 0) return;
+
+		if (!mainlineOnly && node.children.length > 1) {
+			setPendingForwardPath(currentPath());
+			setShowVariationSelector(true);
+			return;
+		}
+
+		setCurrentPath((prev) => [...prev, 0]);
+	}
+
+	function goBackward() {
+		const path = currentPath();
+		if (path.length === 0) return;
+		setCurrentPath(path.slice(0, -1));
+	}
+
+	function goToStart() {
+		setCurrentPath([]);
+	}
+
+	function goToEnd() {
+		const data = gameData();
+		if (!data) return;
+
+		const path: number[] = [];
+		let node = data.tree;
+		while (node.children.length > 0) {
+			path.push(0);
+			node = node.children[0];
+		}
+		setCurrentPath(path);
+	}
+
+	function jumpToPly(path?: number[]) {
+		if (path !== undefined) {
+			setCurrentPath(path);
+		}
+	}
+
+	async function selectVariation(childIndex: number) {
+		setShowVariationSelector(false);
+		const branchPath = pendingForwardPath();
+		if (branchPath === null) return;
+
+		setCurrentPath([...branchPath, childIndex]);
+		setPendingForwardPath(null);
+	}
+
+	function cancelVariationSelector() {
+		setShowVariationSelector(false);
+		setPendingForwardPath(null);
+	}
+
+	async function handleUserMove(from: string, to: string) {
+		const data = gameData();
+		if (!data) return;
+
+		const uci = from + to;
+		const path = currentPath();
+		const node = getNodeAt(data.tree, path);
+
+		for (let i = 0; i < node.children.length; i++) {
+			if (node.children[i].uci === uci) {
+				setCurrentPath([...path, i]);
+				return;
+			}
+		}
+
+		try {
+			const result = await validateMove(node.fen, uci);
+
+			if (node.children.length === 0) {
+				insertMoveAsMainline(uci, result);
+			} else {
+				setPendingInsertUci(uci);
+				setPendingInsertResult(result);
+				setShowInsertDialog(true);
+			}
+		} catch {
+			return;
+		}
+	}
+
+	async function confirmInsertAsMainline() {
+		const uci = pendingInsertUci();
+		const result = pendingInsertResult();
+		if (!uci || !result) return;
+		insertMoveAsMainline(uci, result);
+	}
+
+	async function confirmInsertAsVariation() {
+		const uci = pendingInsertUci();
+		const result = pendingInsertResult();
+		if (!uci || !result) return;
+		insertMoveAsVariation(uci, result);
+	}
+
+	function insertMoveAsMainline(uci: string, result: MoveResultDto) {
+		const path = currentPath();
+		pushHistory();
+		setShowInsertDialog(false);
+		setPendingInsertUci(null);
+		setPendingInsertResult(null);
+
+		setGameData((prev) => {
+			if (!prev) return prev;
+
+			const newTree = structuredClone(prev.tree);
+			const parent = getNodeAt(newTree, path);
+
+			const newNode: GameTreeNode = {
+				fen: result.fen,
+				turn_color: result.turn_color,
+				is_check: result.is_check,
+				legal_moves: result.legal_moves,
+				san: result.san,
+				uci,
+				nags: [],
+				comment: null,
+				children: [],
+			};
+
+			parent.children = [newNode, ...parent.children];
+			return { ...prev, tree: newTree };
+		});
+
+		setCurrentPath([...path, 0]);
+	}
+
+	function insertMoveAsVariation(uci: string, result: MoveResultDto) {
+		const path = currentPath();
+		const data = gameData();
+		const prevNode = data ? getNodeAt(data.tree, path) : null;
+		const varIndex = prevNode ? prevNode.children.length : 0;
+
+		pushHistory();
+		setShowInsertDialog(false);
+		setPendingInsertUci(null);
+		setPendingInsertResult(null);
+
+		setGameData((prev) => {
+			if (!prev) return prev;
+
+			const newTree = structuredClone(prev.tree);
+			const parent = getNodeAt(newTree, path);
+
+			parent.children.push({
+				fen: result.fen,
+				turn_color: result.turn_color,
+				is_check: result.is_check,
+				legal_moves: result.legal_moves,
+				san: result.san,
+				uci,
+				nags: [],
+				comment: null,
+				children: [],
+			});
+
+			return { ...prev, tree: newTree };
+		});
+
+		setCurrentPath([...path, varIndex]);
+	}
+
+	function cancelInsertDialog() {
+		setShowInsertDialog(false);
+		setPendingInsertUci(null);
+		setPendingInsertResult(null);
+	}
+
+	function handleContextMenu(e: MouseEvent, entry: MoveEntry) {
+		e.preventDefault();
+		setContextMenu({ x: e.clientX, y: e.clientY, entry });
+	}
+
+	function closeContextMenu() {
+		setContextMenu(null);
+	}
+
+	// For the clicked move, locates the top-level variation branch it belongs
+	// to: the sibling node at the first path index > 0, plus its parent path.
+	function variationBranch(
+		path: number[],
+	): { parentPath: number[]; branchIndex: number } | null {
+		for (let i = 0; i < path.length; i++) {
+			if (path[i] > 0) {
+				return { parentPath: path.slice(0, i), branchIndex: i };
+			}
+		}
+		return null;
+	}
+
+	function deleteVariation() {
+		const menu = contextMenu();
+		if (!menu) return;
+		const branch = variationBranch(menu.entry.path);
+		if (!branch) return;
+
+		const parentPath = branch.parentPath;
+		pushHistory();
+		setGameData((prev) => {
+			if (!prev) return prev;
+			const newTree = structuredClone(prev.tree);
+			const parent = getNodeAt(newTree, parentPath);
+			parent.children.splice(branch.branchIndex, 1);
+			return { ...prev, tree: newTree };
+		});
+
+		setCurrentPath(parentPath);
+		closeContextMenu();
+	}
+
+	function promoteVariation() {
+		const menu = contextMenu();
+		if (!menu) return;
+		const branch = variationBranch(menu.entry.path);
+		if (!branch) return;
+
+		const parentPath = branch.parentPath;
+		pushHistory();
+		setGameData((prev) => {
+			if (!prev) return prev;
+			const newTree = structuredClone(prev.tree);
+			const parent = getNodeAt(newTree, parentPath);
+			const [promoted] = parent.children.splice(branch.branchIndex, 1);
+			parent.children.unshift(promoted);
+			return { ...prev, tree: newTree };
+		});
+
+		setCurrentPath([...parentPath, 0]);
+		closeContextMenu();
+	}
+
+	function deleteFromHere() {
+		const menu = contextMenu();
+		if (!menu) return;
+
+		const path = menu.entry.path;
+		const parentPath = path.slice(0, -1);
+		const index = path[path.length - 1];
+		pushHistory();
+		setGameData((prev) => {
+			if (!prev) return prev;
+			const newTree = structuredClone(prev.tree);
+			const parent = getNodeAt(newTree, parentPath);
+			parent.children.splice(index, 1);
+			return { ...prev, tree: newTree };
+		});
+
+		setCurrentPath(parentPath);
+		closeContextMenu();
+	}
+
+	function openCommentEditor() {
+		const menu = contextMenu();
+		if (!menu) return;
+		const data = gameData();
+		if (!data) return;
+		const node = getNodeAt(data.tree, menu.entry.path);
+		setCommentTarget({
+			path: menu.entry.path,
+			initialComment: node.comment ?? "",
+		});
+		closeContextMenu();
+	}
+
+	function removeComment() {
+		const menu = contextMenu();
+		if (!menu || menu.entry.comment == null) return;
+
+		const path = menu.entry.path;
+		pushHistory();
+		setGameData((prev) => {
+			if (!prev) return prev;
+			const newTree = structuredClone(prev.tree);
+			getNodeAt(newTree, path).comment = null;
+			return { ...prev, tree: newTree };
+		});
+
+		closeContextMenu();
+	}
+
+	function saveComment(text: string) {
+		const target = commentTarget();
+		if (!target) return;
+
+		const trimmed = text.trim();
+		const comment = trimmed === "" ? null : trimmed;
+		pushHistory();
+		setGameData((prev) => {
+			if (!prev) return prev;
+			const newTree = structuredClone(prev.tree);
+			getNodeAt(newTree, target.path).comment = comment;
+			return { ...prev, tree: newTree };
+		});
+
+		setCurrentPath(target.path);
+		setCommentTarget(null);
+	}
+
+	function cancelCommentEditor() {
+		setCommentTarget(null);
+	}
+
+	function openAnnotationEditor() {
+		const menu = contextMenu();
+		if (!menu) return;
+		const data = gameData();
+		if (!data) return;
+		const node = getNodeAt(data.tree, menu.entry.path);
+		setAnnotationTarget({ path: menu.entry.path, nags: node.nags });
+		closeContextMenu();
+	}
+
+	function saveAnnotations(nags: number[]) {
+		const target = annotationTarget();
+		if (!target) return;
+
+		pushHistory();
+		setGameData((prev) => {
+			if (!prev) return prev;
+			const newTree = structuredClone(prev.tree);
+			getNodeAt(newTree, target.path).nags = nags;
+			return { ...prev, tree: newTree };
+		});
+
+		setCurrentPath(target.path);
+		setAnnotationTarget(null);
+	}
+
+	function cancelAnnotationEditor() {
+		setAnnotationTarget(null);
+	}
+
+	function handleClearAnnotations(selections: {
+		nags: boolean;
+		variations: boolean;
+		comments: boolean;
+	}) {
+		if (!selections.nags && !selections.variations && !selections.comments) {
+			setShowClearDialog(false);
+			return;
+		}
+		pushHistory();
+		setGameData((prev) => {
+			if (!prev) return prev;
+			const newTree = structuredClone(prev.tree);
+			clearAnnotationsRecursive(newTree, selections);
+			return { ...prev, tree: newTree };
+		});
+		setShowClearDialog(false);
+	}
+
+	async function handleSave(tags: GameTagsView): Promise<void> {
+		const data = gameData();
+		if (!data) return;
+		const isPgn = props.format === "pgn";
+		const isClipboard = props.format === "clipboard";
+		const annotations = annotationsFromTree(data.tree);
+		const existingId = createdId();
+		if (props.mode === "new" && existingId === null) {
+			const id = isClipboard
+				? await clipboardCreateGame(
+						props.pane ?? "system",
+						data.initial_fen,
+						data.initial_comment,
+						annotations,
+						tags,
+					)
+				: isPgn
+					? await pgnCreateGame(
+							props.dbPath,
+							data.initial_fen,
+							data.initial_comment,
+							annotations,
+							tags,
+						)
+					: await createGame(
+							props.dbPath,
+							data.initial_fen,
+							data.initial_comment,
+							annotations,
+							tags,
+						);
+			setCreatedId(id);
+		} else {
+			const id = existingId ?? gameId();
+			if (isClipboard) {
+				const result = await clipboardSaveGame(
+					props.pane ?? "system",
+					id,
+					data.initial_comment,
+					annotations,
+					tags,
+				);
+				if (result.writeBackFailed) {
+					showError(
+						"Saved to app scratch",
+						"The system clipboard could not be rewritten, so the game was preserved in the app scratch.",
+					);
+				}
+			} else {
+				const save = isPgn ? pgnSaveGame : saveGame;
+				await save(props.dbPath, id, data.initial_comment, annotations, tags);
+			}
+		}
+	}
+
+	function handleSaved(tags: GameTagsView) {
+		const id = createdId() ?? gameId();
+		pushHistory();
+		setGameData((prev) => (prev ? { ...prev, tags } : prev));
+		void refreshWindowTitle(tags, id);
+		showSuccess("Game saved", `Game #${id} saved successfully.`);
+	}
+
+	async function handleCopyGame() {
+		const data = gameData();
+		if (!data) return;
+		const annotations = annotationsFromTree(data.tree);
+		const isPgn = props.format === "pgn";
+		const isClipboard = props.format === "clipboard";
+		const newGame = props.mode === "new" && createdId() === null;
+		let pgn: string;
+		try {
+			pgn = isClipboard
+				? await clipboardCopyGame(props.pane ?? "system", gameId(), {
+						gameId: gameId(),
+						initialFen: data.initial_fen,
+						initialComment: data.initial_comment,
+						annotations,
+						tags: data.tags,
+					})
+				: await copyGamePgn(
+						props.dbPath,
+						isPgn ? "pgn" : "chess_browser",
+						newGame,
+						{
+							gameId: gameId(),
+							initialFen: data.initial_fen,
+							initialComment: data.initial_comment,
+							annotations,
+							tags: data.tags,
+						},
+					);
+		} catch {
+			return;
+		}
+		try {
+			await writeClipboardText(pgn);
+			showSuccess("Copy game", "Game copied to the clipboard as PGN.");
+		} catch {
+			showError("Copy game", "Could not write to the clipboard.");
+		}
+	}
+
+	async function handlePasteGame() {
+		const data = gameData();
+		if (!data) return;
+		let pgn: string;
+		try {
+			pgn = await readClipboardText();
+		} catch {
+			return;
+		}
+		const trimmed = pgn.trim();
+		if (!trimmed) {
+			showInfo("Paste game", "The clipboard is empty.");
+			return;
+		}
+		await applyPaste(trimmed, "auto");
+	}
+
+	async function applyPaste(pgn: string, mode: PasteMode): Promise<void> {
+		const data = gameData();
+		if (!data) return;
+		const annotations = annotationsFromTree(data.tree);
+		let outcome;
+		try {
+			outcome = await applyPasteGame({
+				gameId: gameId(),
+				initialFen: data.initial_fen,
+				initialComment: data.initial_comment,
+				annotations,
+				tags: data.tags,
+				pgn,
+				mode,
+			});
+		} catch {
+			return;
+		}
+
+		if (outcome.kind === "applied") {
+			pushHistory();
+			setGameData(structuredClone(outcome.data));
+			setCurrentPath([]);
+			void refreshWindowTitle(outcome.data.tags, outcome.data.game_id);
+			showSuccess("Paste game", "Pasted game applied.");
+			return;
+		}
+
+		setPendingPaste({ pgn, conflict: outcome });
+	}
+
+	async function confirmPasteAsMainline() {
+		const pending = pendingPaste();
+		if (!pending) return;
+		setPendingPaste(null);
+		await applyPaste(pending.pgn, "mainline");
+	}
+
+	async function confirmPasteAsVariation() {
+		const pending = pendingPaste();
+		if (!pending) return;
+		setPendingPaste(null);
+		await applyPaste(pending.pgn, "variation");
+	}
+
+	function cancelPasteDialog() {
+		setPendingPaste(null);
+	}
+
+	function startResize(e: MouseEvent) {
+		e.preventDefault();
+		setIsResizing(true);
+	}
+
+	function handleMouseMove(e: MouseEvent) {
+		if (!isResizing()) return;
+		const newWidth = window.innerWidth - e.clientX;
+		setMovesWidth(Math.max(200, Math.min(600, newWidth)));
+	}
+
+	function endResize() {
+		setIsResizing(false);
+		setBoardResizeKey((k) => k + 1);
+		saveMovesWidth(movesWidth());
+	}
+
+	function handleKeyDown(e: KeyboardEvent) {
+		if (
+			showVariationSelector() ||
+			showInsertDialog() ||
+			showSaveDialog() ||
+			commentTarget() ||
+			annotationTarget() ||
+			pendingPaste() ||
+			showClearDialog()
+		)
+			return;
+
+		if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+			const key = e.key.toLowerCase();
+			if (key === "c") {
+				e.preventDefault();
+				void handleCopyGame();
+				return;
+			}
+			if (key === "v") {
+				e.preventDefault();
+				void handlePasteGame();
+				return;
+			}
+			if (key === "z") {
+				e.preventDefault();
+				if (e.shiftKey) {
+					redo();
+				} else {
+					undo();
+				}
+				return;
+			}
+			if (key === "y") {
+				e.preventDefault();
+				redo();
+				return;
+			}
+		}
+
+		switch (e.key) {
+			case "ArrowRight":
+			case "j":
+				e.preventDefault();
+				goForward(false);
+				break;
+			case "ArrowLeft":
+			case "k":
+				e.preventDefault();
+				goBackward();
+				break;
+			case "ArrowUp":
+				e.preventDefault();
+				goToStart();
+				break;
+			case "ArrowDown":
+				e.preventDefault();
+				goToEnd();
+				break;
+			case "Escape":
+				closeContextMenu();
+				break;
+		}
+	}
+
+	function handleWheel(e: WheelEvent) {
+		// Shift+wheel always advances moves, taking precedence over scrolling the
+		// moves list.
+		if (!e.shiftKey) {
+			const target = e.target as HTMLElement | null;
+			const scroller = target?.closest(".move-list");
+			if (scroller) {
+				const atBottom =
+					scroller.scrollTop + scroller.clientHeight >=
+					scroller.scrollHeight - 1;
+				const atTop = scroller.scrollTop <= 1;
+				if ((e.deltaY > 0 && !atBottom) || (e.deltaY < 0 && !atTop)) {
+					return;
+				}
+			}
+		}
+		e.preventDefault();
+		if (e.deltaY > 0) {
+			goForward(true);
+		} else if (e.deltaY < 0) {
+			goBackward();
+		}
+	}
+
+	onMount(() => {
+		window.addEventListener("keydown", handleKeyDown);
+		window.addEventListener("mousemove", handleMouseMove);
+		window.addEventListener("mouseup", endResize);
+		onCleanup(() => {
+			window.removeEventListener("keydown", handleKeyDown);
+			window.removeEventListener("mousemove", handleMouseMove);
+			window.removeEventListener("mouseup", endResize);
+			if (windowLabel) removeBoardState(windowLabel);
+		});
+	});
+
+	return (
+		<div
+			class="game-viewer"
+			classList={{ "game-viewer--resizing": isResizing() }}
+		>
+			<GameToolbar
+				onSave={() => setShowSaveDialog(true)}
+				onUndo={undo}
+				onRedo={redo}
+				canUndo={canUndo()}
+				canRedo={canRedo()}
+				onCopyGame={handleCopyGame}
+				onPasteGame={handlePasteGame}
+				onClearAnnotations={() => setShowClearDialog(true)}
+			/>
+			<Show when={loading()}>
+				<div class="game-viewer__loading">Loading game...</div>
+			</Show>
+			<Show when={error()}>
+				<StatusMessage variant="danger" class="game-viewer__error">
+					{error()}
+				</StatusMessage>
+			</Show>
+			<Show when={gameData() && !loading()}>
+				<div class="game-viewer__content">
+					<div class="game-viewer__board-area" onWheel={handleWheel}>
+						<Chessboard
+							fen={currentFen()}
+							turnColor={currentTurnColor()}
+							isCheck={currentIsCheck()}
+							lastMove={currentLastMove()}
+							legalMoves={currentLegalMoves()}
+							onUserMove={handleUserMove}
+							boardResizeKey={boardResizeKey()}
+						/>
+					</div>
+					<div class="game-viewer__divider" onMouseDown={startResize} />
+					<div
+						class="game-viewer__moves-area"
+						style={{ width: `${movesWidth()}px` }}
+						onWheel={handleWheel}
+					>
+						<div class="game-viewer__game-info">
+							<div class="game-viewer__game-info-row1">
+								<span class="game-viewer__players">
+									{gameData()!.tags.white} ({gameData()!.tags.white_elo}) vs{" "}
+									{gameData()!.tags.black} ({gameData()!.tags.black_elo})
+								</span>
+								<span class="game-viewer__result">
+									{gameData()!.tags.result}
+								</span>
+							</div>
+							<div class="game-viewer__game-info-row2">
+								{gameData()!.tags.event}
+								{gameData()!.tags.event && gameData()!.tags.date ? ", " : ""}
+								{gameData()!.tags.date}
+							</div>
+						</div>
+						<Show when={gameData()!.initial_comment}>
+							<div class="game-viewer__initial-comment">
+								{gameData()!.initial_comment}
+							</div>
+						</Show>
+						<MoveList
+							tree={gameData()!.tree}
+							currentPath={currentPath()}
+							onJumpToPly={jumpToPly}
+							onContextMenu={handleContextMenu}
+						/>
+					</div>
+				</div>
+				<Show when={showVariationSelector() && currentNode()}>
+					<VariationSelector
+						children={currentNode()!.children}
+						onSelect={selectVariation}
+						onCancel={cancelVariationSelector}
+					/>
+				</Show>
+				<Show when={showInsertDialog() && pendingInsertUci()}>
+					<InsertMoveDialog
+						uci={pendingInsertUci()!}
+						canInsertVariation={currentVariationDepth() < MAX_VARIATION_DEPTH}
+						onInsertAsMainline={confirmInsertAsMainline}
+						onInsertAsVariation={confirmInsertAsVariation}
+						onCancel={cancelInsertDialog}
+					/>
+				</Show>
+				<Show when={pendingPaste()}>
+					<PasteConflictDialog
+						ply={pendingPaste()!.conflict.ply}
+						bufferSan={pendingPaste()!.conflict.buffer_san}
+						pastedSan={pendingPaste()!.conflict.pasted_san}
+						canInsertVariation={pendingPaste()!.conflict.can_insert_variation}
+						onInsertAsMainline={confirmPasteAsMainline}
+						onInsertAsVariation={confirmPasteAsVariation}
+						onCancel={cancelPasteDialog}
+					/>
+				</Show>
+				<Show when={showSaveDialog()}>
+					<SaveGameDialog
+						dbPath={saveDbLabel()}
+						gameId={props.mode === "new" ? (createdId() ?? 0) : gameId()}
+						tags={gameData()!.tags}
+						isNew={props.mode === "new" && createdId() === null}
+						onSave={handleSave}
+						onSaved={handleSaved}
+						onCancel={() => setShowSaveDialog(false)}
+					/>
+				</Show>
+				<Show when={contextMenu()}>
+					<div
+						class="game-viewer__context-menu"
+						style={{
+							left: `${contextMenu()!.x}px`,
+							top: `${contextMenu()!.y}px`,
+						}}
+						onClick={closeContextMenu}
+					>
+						<div
+							class="game-viewer__context-menu-item"
+							onClick={(e) => {
+								e.stopPropagation();
+								openCommentEditor();
+							}}
+						>
+							Edit comment...
+						</div>
+						<div
+							class="game-viewer__context-menu-item"
+							classList={{
+								"game-viewer__context-menu-item--disabled":
+									contextMenu()!.entry.comment == null,
+							}}
+							title={
+								contextMenu()!.entry.comment == null
+									? "No comment on this move"
+									: undefined
+							}
+							onClick={(e) => {
+								if (contextMenu()!.entry.comment == null) return;
+								e.stopPropagation();
+								removeComment();
+							}}
+						>
+							Remove comment
+						</div>
+						<div
+							class="game-viewer__context-menu-item"
+							onClick={(e) => {
+								e.stopPropagation();
+								openAnnotationEditor();
+							}}
+						>
+							Add annotation...
+						</div>
+						<div
+							class="game-viewer__context-menu-item"
+							classList={{
+								"game-viewer__context-menu-item--disabled":
+									!contextMenu()!.entry.is_variation,
+							}}
+							title={
+								contextMenu()!.entry.is_variation
+									? undefined
+									: "Not available on the main line"
+							}
+							onClick={(e) => {
+								if (!contextMenu()!.entry.is_variation) return;
+								e.stopPropagation();
+								deleteVariation();
+							}}
+						>
+							Delete variation
+						</div>
+						<div
+							class="game-viewer__context-menu-item"
+							classList={{
+								"game-viewer__context-menu-item--disabled":
+									!contextMenu()!.entry.is_variation,
+							}}
+							title={
+								contextMenu()!.entry.is_variation
+									? undefined
+									: "Not available on the main line"
+							}
+							onClick={(e) => {
+								if (!contextMenu()!.entry.is_variation) return;
+								e.stopPropagation();
+								promoteVariation();
+							}}
+						>
+							Promote variation
+						</div>
+						<div
+							class="game-viewer__context-menu-item"
+							onClick={(e) => {
+								e.stopPropagation();
+								deleteFromHere();
+							}}
+						>
+							Delete from here
+						</div>
+					</div>
+				</Show>
+				<Show when={commentTarget()}>
+					<CommentDialog
+						moveLabel={getNodeAt(gameData()!.tree, commentTarget()!.path).san}
+						initialComment={commentTarget()!.initialComment}
+						onSave={saveComment}
+						onCancel={cancelCommentEditor}
+					/>
+				</Show>
+				<Show when={annotationTarget()}>
+					<AnnotationDialog
+						moveLabel={
+							getNodeAt(gameData()!.tree, annotationTarget()!.path).san
+						}
+						initialNags={annotationTarget()!.nags}
+						onSave={saveAnnotations}
+						onCancel={cancelAnnotationEditor}
+					/>
+				</Show>
+				<Show when={showClearDialog()}>
+					<ClearAnnotationsDialog
+						onConfirm={handleClearAnnotations}
+						onCancel={() => setShowClearDialog(false)}
+					/>
+				</Show>
+			</Show>
+		</div>
+	);
 }

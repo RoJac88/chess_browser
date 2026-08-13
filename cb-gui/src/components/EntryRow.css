@@ -20,19 +20,19 @@
 }
 
 .entry-row--selected {
-  background: var(--color-bg-selected);
+  background: var(--color-selection-bg);
 }
 
 .entry-row--selected:hover {
-  background: var(--color-bg-selected);
+  background: var(--color-selection-bg);
 }
 
 .entry-row--multi-selected {
-  background: var(--color-bg-selected);
+  background: var(--color-selection-bg);
 }
 
 .entry-row--multi-selected:hover {
-  background: var(--color-bg-selected);
+  background: var(--color-selection-bg);
 }
 
 .entry-row--drag-over {
@@ -49,15 +49,15 @@
 }
 
 .entry-row[data-entry-type='database'] .entry-row__icon {
-  color: var(--color-icon-database);
+  color: var(--color-database);
 }
 
 .entry-row[data-entry-type='directory'] .entry-row__icon {
-  color: var(--color-icon-directory);
+  color: var(--color-directory);
 }
 
 .entry-row[data-entry-type='pgn_file'] .entry-row__icon {
-  color: var(--color-icon-pgn);
+  color: var(--color-pgn);
 }
 
 .entry-row__name {

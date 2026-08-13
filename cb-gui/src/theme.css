@@ -1,94 +1,105 @@
 :root {
-	--shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.4);
-	--shadow-md: 0 8px 24px rgba(0, 0, 0, 0.5);
-	--shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.5);
-	--shadow-dropdown: 0 6px 20px rgba(0, 0, 0, 0.55);
+  /* --- Internal/base design tokens (not part of the theme API) --- */
+  /* --font-size-base is user-controlled and set at runtime; the value here is only the fallback. */
+  --font-size-base: 0.9rem;
+  --input-height: 26px;
+  --icon-size: 24px;
 
-	--font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-	--font-size-2xs: 0.7rem;
-	--font-size-xs: 0.75rem;
-	--font-size-sm: 0.8rem;
-	--font-size-base: 0.9rem;
-	--font-size-lg: 1rem;
+  /* Stacking hierarchy (internal; not themeable via the documented API). */
+  --z-overlay: 900;
+  --z-dropdown: 1000;
+  --z-toast: 2000;
 
-	--spacing-2xs: 6px;
-	--spacing-xs: 4px;
-	--spacing-sm: 8px;
-	--spacing-md: 12px;
-	--spacing-lg: 16px;
-	--spacing-xl: 24px;
+  /* --- Theme design tokens --- */
+  --font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  /* Non-base font sizes are relative to the user-controlled base so the whole scale tracks it. */
+  --font-size-2xs: calc(var(--font-size-base) * 0.7778);
+  --font-size-xs: calc(var(--font-size-base) * 0.8333);
+  --font-size-sm: calc(var(--font-size-base) * 0.8889);
+  --font-size-lg: calc(var(--font-size-base) * 1.1111);
 
-	--border-radius: 4px;
-	--border-radius-lg: 8px;
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
 
-	--spacing-3xs: 2px;
-	--input-height: 26px;
-	--row-height: 28px;
-	--icon-size: 24px;
-	--focus-ring: 0 0 0 2px var(--color-accent);
+  --spacing-xs: 4px;
+  --spacing-sm: 8px;
+  --spacing-md: 12px;
+  --spacing-lg: 16px;
+  --spacing-xl: 24px;
 
-	--z-overlay: 900;
-	--z-dropdown: 1000;
-	--z-toast: 2000;
+  --border-radius: 4px;
+  --border-radius-lg: 8px;
+
+  --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.5);
+  --shadow-dropdown: 0 6px 20px rgba(0, 0, 0, 0.55);
+
+  --focus-ring: 0 0 0 2px var(--color-accent);
 }
 /*
   Default Light — inspired by Bluloco Light
   Signature Bluloco blue (#0098dd) as accent, on Bluloco's warm off-white bg.
 */
 [data-theme="light"] {
-	--color-bg-primary: #f9f9f9;
-	--color-bg-secondary: #f1f1f1;
-	--color-bg-surface: #ffffff;
-	--color-bg-hover: #eaeaea;
-	--color-bg-selected: #d2ecff;
-	--color-bg-error: #fdecee;
+  --color-bg-primary: #f9f9f9;
+  --color-bg-secondary: #f1f1f1;
+  --color-bg-surface: #ffffff;
+  --color-bg-hover: #eaeaea;
+  --color-selection-bg: #d2ecff;
 
-	--color-text-primary: #383a42;
-	--color-text-secondary: #6b6d76;
-	--color-text-muted: #a0a1a7;
-	--color-text-error: #d52753;
+  --color-text-primary: #383a42;
+  --color-text-secondary: #6b6d76;
+  --color-text-muted: #a0a1a7;
 
-	--color-accent: #0098dd;
-	--color-accent-hover: #0089c6;
-	--color-accent-focus: rgba(0, 152, 221, 0.25);
-	--color-accent-soft: rgba(0, 152, 221, 0.15);
-	--color-text-accent: #0077b3;
+  --color-accent: #0098dd;
+  --color-accent-hover: #0089c6;
+  --color-accent-focus: rgba(0, 152, 221, 0.25);
+  --color-accent-soft: rgba(0, 152, 221, 0.15);
+  --color-text-on-accent: #ffffff;
 
-	--color-success: #23974a;
-	--color-text-on-accent: #ffffff;
+  --color-error: #d52753;
+  --color-text-error: #d52753;
+  --color-bg-error: #f8d7da;
+  --color-warning: #c5a332;
+  --color-text-warning: #8a6d00;
+  --color-bg-warning: #fdf3d9;
+  --color-info: #275fe4;
+  --color-text-info: #275fe4;
+  --color-bg-info: #e3f2fc;
+  --color-success: #23974a;
+  --color-text-success: #1e7e3a;
+  --color-bg-success: #e6f4ea;
 
-	--color-bg-warning: #fdf3d9;
-	--color-text-warning: #8a6d00;
-	--color-bg-info: #e3f2fc;
-	--color-text-info: #275fe4;
-	--color-bg-success: #e6f4ea;
-	--color-text-success: #1e7e3a;
+  --color-database: #c5a332;
+  --color-directory: #275fe4;
+  --color-pgn: #23974a;
 
-	--color-icon-database: #c5a332;
-	--color-icon-directory: #275fe4;
-	--color-icon-pgn: #23974a;
+  --color-nag-blunder: #d52753;
+  --color-nag-mistake: #df631c;
+  --color-nag-inaccuracy: #c5a332;
+  --color-nag-interesting: #4c9e8f;
+  --color-nag-good: #23974a;
+  --color-nag-brilliant: #275fe4;
+  --color-nag-other: #a0a1a7;
 
-	--color-nag-badge: #df631c;
-	--color-nag-badge-hover: #ef7830;
+  --color-border: #e2e2e2;
+  --color-separator: #d8d8d8;
 
-	--color-border: #e2e2e2;
-	--color-separator: #d8d8d8;
+  --color-up-button-bg: #eaeaea;
+  --color-up-button-disabled: #f1f1f1;
+  --color-up-button-hover: #dcdcdc;
+  --color-up-button-text: #383a42;
 
-	--color-up-button-bg: #eaeaea;
-	--color-up-button-disabled: #f1f1f1;
-	--color-up-button-hover: #dcdcdc;
-	--color-up-button-text: #383a42;
+  --color-result-win-w: #275fe4;
+  --color-result-win-b: #d52753;
+  --color-result-draw: #a0a1a7;
 
-	--color-result-win-w: #275fe4;
-	--color-result-win-b: #d52753;
-	--color-result-draw: #a0a1a7;
-
-	--color-overlay: rgba(0, 0, 0, 0.35);
-	--color-danger-bg: #f8d7da;
-	--color-warning-border: #c5a332;
-	--color-selected-bg: rgba(0, 152, 221, 0.15);
-	--color-selected-text: #0077b3;
-	--color-black: #000000;
+  --color-overlay: rgba(0, 0, 0, 0.35);
+  --color-selection-bg-soft: rgba(0, 152, 221, 0.15);
+  --color-selection-text: #0077b3;
 }
 
 /*
@@ -97,57 +108,60 @@
   (#10b1fe) as accent so the two themes feel like true counterparts.
 */
 [data-theme="dark"] {
-	--color-bg-primary: #282c34;
-	--color-bg-secondary: #21252b;
-	--color-bg-surface: #2c313a;
-	--color-bg-hover: #323842;
-	--color-bg-selected: #3e4451;
-	--color-bg-error: #4a1620;
+  --color-bg-primary: #282c34;
+  --color-bg-secondary: #21252b;
+  --color-bg-surface: #2c313a;
+  --color-bg-hover: #323842;
+  --color-selection-bg: #3e4451;
 
-	--color-text-primary: #abb2bf;
-	--color-text-secondary: #828997;
-	--color-text-muted: #6b7280;
-	--color-text-error: #ff6480;
+  --color-text-primary: #abb2bf;
+  --color-text-secondary: #828997;
+  --color-text-muted: #6b7280;
 
-	--color-accent: #10b1fe;
-	--color-accent-hover: #3fc0ff;
-	--color-accent-focus: rgba(16, 177, 254, 0.25);
-	--color-accent-soft: rgba(16, 177, 254, 0.15);
-	--color-text-accent: #3fc0ff;
+  --color-accent: #10b1fe;
+  --color-accent-hover: #3fc0ff;
+  --color-accent-focus: rgba(16, 177, 254, 0.25);
+  --color-accent-soft: rgba(16, 177, 254, 0.15);
+  --color-text-on-accent: #ffffff;
 
-	--color-success: #3fc56b;
-	--color-text-on-accent: #ffffff;
+  --color-error: #ff6480;
+  --color-text-error: #ff6480;
+  --color-bg-error: #4a1620;
+  --color-warning: #f9c859;
+  --color-text-warning: #f9c859;
+  --color-bg-warning: #4a3b12;
+  --color-info: #3691ff;
+  --color-text-info: #3691ff;
+  --color-bg-info: #123449;
+  --color-success: #3fc56b;
+  --color-text-success: #3fc56b;
+  --color-bg-success: #123420;
 
-	--color-bg-warning: #4a3b12;
-	--color-text-warning: #f9c859;
-	--color-bg-info: #123449;
-	--color-text-info: #3691ff;
-	--color-bg-success: #123420;
-	--color-text-success: #3fc56b;
+  --color-database: #f9c859;
+  --color-directory: #3691ff;
+  --color-pgn: #3fc56b;
 
-	--color-icon-database: #f9c859;
-	--color-icon-directory: #3691ff;
-	--color-icon-pgn: #3fc56b;
+  --color-nag-blunder: #ff6480;
+  --color-nag-mistake: #ff936a;
+  --color-nag-inaccuracy: #f9c859;
+  --color-nag-interesting: #63c2a3;
+  --color-nag-good: #3fc56b;
+  --color-nag-brilliant: #3691ff;
+  --color-nag-other: #6b7280;
 
-	--color-nag-badge: #ff936a;
-	--color-nag-badge-hover: #ffab8a;
+  --color-border: #3b4048;
+  --color-separator: #454b54;
 
-	--color-border: #3b4048;
-	--color-separator: #454b54;
+  --color-up-button-bg: #323842;
+  --color-up-button-disabled: #2c313a;
+  --color-up-button-hover: #3e4451;
+  --color-up-button-text: #abb2bf;
 
-	--color-up-button-bg: #323842;
-	--color-up-button-disabled: #2c313a;
-	--color-up-button-hover: #3e4451;
-	--color-up-button-text: #abb2bf;
+  --color-result-win-w: #3691ff;
+  --color-result-win-b: #ff6480;
+  --color-result-draw: #828997;
 
-	--color-result-win-w: #3691ff;
-	--color-result-win-b: #ff6480;
-	--color-result-draw: #828997;
-
-	--color-overlay: rgba(0, 0, 0, 0.5);
-	--color-danger-bg: #4a1620;
-	--color-warning-border: #f9c859;
-	--color-selected-bg: rgba(16, 177, 254, 0.25);
-	--color-selected-text: #3fc0ff;
-	--color-black: #000000;
+  --color-overlay: rgba(0, 0, 0, 0.5);
+  --color-selection-bg-soft: rgba(16, 177, 254, 0.25);
+  --color-selection-text: #3fc0ff;
 }

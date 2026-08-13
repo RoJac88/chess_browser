@@ -35,7 +35,7 @@
 }
 
 .entity-list__search-trigger--active {
-  color: var(--color-icon-database);
+  color: var(--color-database);
 }
 
 .entity-list__search-input {
@@ -54,6 +54,7 @@
 
 .entity-list__search-input:focus {
   border-color: var(--color-accent);
+  box-shadow: var(--focus-ring);
 }
 
 .entity-list__search-input::placeholder {

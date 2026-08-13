@@ -19,16 +19,6 @@
   background: var(--color-bg-hover);
 }
 
-.move-entry--current {
-  background: var(--color-accent);
-  color: var(--color-bg-primary);
-  font-weight: 600;
-}
-
-.move-entry--current:hover {
-  background: var(--color-accent);
-}
-
 .move-entry--variation {
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
@@ -51,26 +41,70 @@
 
 .move-entry__number {
   color: var(--color-text-secondary);
-  margin-right: 2px;
-}
-
-.move-entry--current .move-entry__number {
-  color: var(--color-bg-primary);
-  opacity: 0.7;
+  padding: 1px 2px;
 }
 
 .move-entry__san {
   white-space: nowrap;
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
+  padding: 1px 2px;
+}
+
+.move-entry__nag--blunder {
+  color: var(--color-nag-blunder);
+}
+
+.move-entry__nag--mistake {
+  color: var(--color-nag-mistake);
+}
+
+.move-entry__nag--inaccuracy {
+  color: var(--color-nag-inaccuracy);
+}
+
+.move-entry__nag--interesting {
+  color: var(--color-nag-interesting);
+}
+
+.move-entry__nag--good {
+  color: var(--color-nag-good);
+}
+
+.move-entry__nag--brilliant {
+  color: var(--color-nag-brilliant);
+}
+
+.move-entry__nag--other {
+  color: var(--color-nag-other);
 }
 
 .move-entry__nags {
-  font-weight: 700;
-  color: var(--color-text-accent);
+  font-weight: var(--font-weight-bold);
+  padding: 1px 2px;
 }
 
-.move-entry--current .move-entry__nags {
-  color: var(--color-bg-primary);
+.move-entry__san--blunder {
+  color: var(--color-nag-blunder);
+}
+
+.move-entry__san--mistake {
+  color: var(--color-nag-mistake);
+}
+
+.move-entry__san--inaccuracy {
+  color: var(--color-nag-inaccuracy);
+}
+
+.move-entry__san--interesting {
+  color: var(--color-nag-interesting);
+}
+
+.move-entry__san--good {
+  color: var(--color-nag-good);
+}
+
+.move-entry__san--brilliant {
+  color: var(--color-nag-brilliant);
 }
 
 .move-entry__comment {
@@ -82,4 +116,16 @@
   color: var(--color-text-secondary);
   font-style: italic;
   font-size: var(--font-size-sm);
+}
+
+.move-entry__san--current,
+.move-entry__nags--current,
+.move-entry__number--current {
+  background: var(--color-accent);
+  color: var(--color-bg-primary);
+  border-radius: 2px;
+}
+
+.move-entry__nags--current .move-entry__nag {
+  color: var(--color-bg-primary);
 }

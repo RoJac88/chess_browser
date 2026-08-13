@@ -17,7 +17,7 @@
 
 .status-message__title {
   display: block;
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   margin-bottom: 2px;
 }
 
@@ -36,7 +36,7 @@
 .status-message--info {
   background: var(--color-bg-info);
   color: var(--color-text-info);
-  border-left-color: var(--color-text-info);
+  border-left-color: var(--color-info);
 }
 
 .status-message--success {
@@ -48,13 +48,13 @@
 .status-message--warning {
   background: var(--color-bg-warning);
   color: var(--color-text-warning);
-  border-left-color: var(--color-warning-border);
+  border-left-color: var(--color-warning);
 }
 
 .status-message--danger {
   background: var(--color-bg-error);
   color: var(--color-text-error);
-  border-left-color: var(--color-accent);
+  border-left-color: var(--color-error);
 }
 
 .status-message--standalone {

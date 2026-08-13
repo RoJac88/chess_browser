@@ -33,7 +33,7 @@
 }
 
 .select-field__trigger:focus-visible {
-  box-shadow: 0 0 0 2px var(--color-accent);
+  box-shadow: var(--focus-ring);
   border-color: var(--color-accent);
 }
 
@@ -127,14 +127,14 @@
 }
 
 .select-field__item[data-selected] {
-  background: var(--color-bg-selected);
-  font-weight: 600;
+  background: var(--color-selection-bg);
+  font-weight: var(--font-weight-semibold);
   box-shadow: inset 3px 0 0 var(--color-accent);
 }
 
 .select-field__item-indicator {
   flex-shrink: 0;
   color: var(--color-accent);
-  font-weight: 700;
+  font-weight: var(--font-weight-bold);
   font-size: var(--font-size-sm);
 }

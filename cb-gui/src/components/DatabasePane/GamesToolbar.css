@@ -39,8 +39,8 @@
 }
 
 .games-toolbar__button--active {
-  color: var(--color-icon-database);
-  border-color: var(--color-icon-database);
+  color: var(--color-database);
+  border-color: var(--color-database);
 }
 
 .games-toolbar__button--clear-active {
@@ -66,8 +66,8 @@
   border-radius: var(--border-radius-lg);
   background: var(--color-accent);
   color: var(--color-text-on-accent);
-  font-size: 0.68rem;
-  font-weight: 600;
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
   line-height: 1;
   pointer-events: none;
 }
