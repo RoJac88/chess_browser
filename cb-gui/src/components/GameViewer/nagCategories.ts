@@ -4,7 +4,6 @@ export type NagGroupKind = 'single' | 'multi';
 export interface NagOption {
   nag: number;
   label: string;
-  symbol?: string;
 }
 
 export interface NagCategory {
@@ -22,13 +21,13 @@ export const NAG_CATEGORIES: NagCategory[] = [
     conflictNoun: 'move-assessment',
     kind: 'single',
     options: [
-      { nag: 1, symbol: '!', label: 'good move' },
-      { nag: 2, symbol: '?', label: 'mistake' },
-      { nag: 3, symbol: '!!', label: 'very good move' },
-      { nag: 4, symbol: '??', label: 'blunder' },
-      { nag: 5, symbol: '!?', label: 'interesting move' },
-      { nag: 6, symbol: '?!', label: 'dubious move' },
-      { nag: 7, symbol: '\u25A1', label: 'forced move' },
+      { nag: 1, label: 'good move' },
+      { nag: 2, label: 'mistake' },
+      { nag: 3, label: 'very good move' },
+      { nag: 4, label: 'blunder' },
+      { nag: 5, label: 'interesting move' },
+      { nag: 6, label: 'dubious move' },
+      { nag: 7, label: 'forced move' },
       { nag: 8, label: 'singular move' },
       { nag: 9, label: 'worst move' },
     ],
@@ -39,16 +38,16 @@ export const NAG_CATEGORIES: NagCategory[] = [
     conflictNoun: 'position-evaluation',
     kind: 'single',
     options: [
-      { nag: 10, symbol: '=', label: 'drawish position' },
+      { nag: 10, label: 'drawish position' },
       { nag: 11, label: 'equal chances, quiet' },
       { nag: 12, label: 'equal chances, active' },
-      { nag: 13, symbol: '\u221E', label: 'unclear position' },
-      { nag: 14, symbol: '\u2A72', label: 'White slightly better' },
-      { nag: 15, symbol: '\u2A71', label: 'Black slightly better' },
-      { nag: 16, symbol: '\u00B1', label: 'White is better' },
-      { nag: 17, symbol: '\u2213', label: 'Black is better' },
-      { nag: 18, symbol: '+\u2212', label: 'White has a decisive advantage' },
-      { nag: 19, symbol: '\u2212+', label: 'Black has a decisive advantage' },
+      { nag: 13, label: 'unclear position' },
+      { nag: 14, label: 'White slightly better' },
+      { nag: 15, label: 'Black slightly better' },
+      { nag: 16, label: 'White is better' },
+      { nag: 17, label: 'Black is better' },
+      { nag: 18, label: 'White has a decisive advantage' },
+      { nag: 19, label: 'Black has a decisive advantage' },
       { nag: 20, label: 'White has a crushing advantage' },
       { nag: 21, label: 'Black has a crushing advantage' },
     ],
@@ -91,10 +90,6 @@ export function nagCategoryId(nag: number): NagCategoryId {
   if (nag >= 10 && nag <= 21) return 'positional_eval';
   if (nag >= 136 && nag <= 139) return 'time_trouble';
   return 'other';
-}
-
-export function categoryById(id: NagCategoryId): NagCategory {
-  return NAG_CATEGORIES.find((c) => c.id === id)!;
 }
 
 export function categoryMembers(

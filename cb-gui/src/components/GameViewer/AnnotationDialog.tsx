@@ -9,6 +9,8 @@ import {
   type NagCategoryId,
 } from './nagCategories';
 import { nagSymbolStr } from './nagSymbols';
+import { Modal } from '../ui/Modal';
+import { Button } from '../ui/Button';
 import './AnnotationDialog.css';
 
 interface AnnotationDialogProps {
@@ -91,10 +93,7 @@ export function AnnotationDialog(props: AnnotationDialogProps) {
   }
 
   function handleKeyDown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      props.onCancel();
-    } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       props.onSave(workingNags());
     }
@@ -106,60 +105,49 @@ export function AnnotationDialog(props: AnnotationDialogProps) {
   });
 
   return (
-    <div class="annotation-dialog__overlay" onClick={props.onCancel}>
-      <div
-        class="annotation-dialog"
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-label={`Annotations on ${props.moveLabel}`}
-      >
-        <div class="annotation-dialog__title">
-          Annotations on {props.moveLabel}
-        </div>
-        <div class="annotation-dialog__body">
-          <For each={NAG_CATEGORIES}>
-            {(category) => {
-              const members = categoryMembers(category, workingNags());
-              const conflict = category.kind === 'single' && !collapsed()[category.id];
-              const options = optionsForCategory(category, workingNags());
-              return (
-                <NagToggleGroup
-                  category={category}
-                  options={options}
-                  selected={members}
-                  conflict={conflict}
-                  conflictHint={conflict ? conflictHint(category, members) : ''}
-                  onClick={(nag) => handleOptionClick(category, nag)}
-                />
-              );
-            }}
-          </For>
-        </div>
-        <div class="annotation-dialog__hint">
-          NAGs are stored as-is; the checkbox-style groups only shape what you can edit.
-        </div>
-        <div class="annotation-dialog__actions">
-          <button
-            class="annotation-dialog__button annotation-dialog__button--danger"
-            onClick={() => setWorkingNags([])}
-          >
-            Remove all
-          </button>
-          <span class="annotation-dialog__spacer" />
-          <button
-            class="annotation-dialog__button"
-            onClick={props.onCancel}
-          >
-            Cancel
-          </button>
-          <button
-            class="annotation-dialog__button annotation-dialog__button--primary"
-            onClick={() => props.onSave(workingNags())}
-          >
-            Save
-          </button>
-        </div>
+    <Modal
+      onClose={props.onCancel}
+      wide
+      class="annotation-dialog"
+      ariaLabel={`Annotations on ${props.moveLabel}`}
+    >
+      <div class="annotation-dialog__title">
+        Annotations on {props.moveLabel}
       </div>
-    </div>
+      <div class="annotation-dialog__body">
+        <For each={NAG_CATEGORIES}>
+          {(category) => {
+            const members = categoryMembers(category, workingNags());
+            const conflict = category.kind === 'single' && !collapsed()[category.id];
+            const options = optionsForCategory(category, workingNags());
+            return (
+              <NagToggleGroup
+                category={category}
+                options={options}
+                selected={members}
+                conflict={conflict}
+                conflictHint={conflict ? conflictHint(category, members) : ''}
+                onClick={(nag) => handleOptionClick(category, nag)}
+              />
+            );
+          }}
+        </For>
+      </div>
+      <div class="annotation-dialog__hint">
+        NAGs are stored as-is; the checkbox-style groups only shape what you can edit.
+      </div>
+      <div class="annotation-dialog__actions">
+        <Button variant="danger" onClick={() => setWorkingNags([])}>
+          Remove all
+        </Button>
+        <span class="annotation-dialog__spacer" />
+        <Button variant="cancel" onClick={props.onCancel}>
+          Cancel
+        </Button>
+        <Button variant="primary" onClick={() => props.onSave(workingNags())}>
+          Save
+        </Button>
+      </div>
+    </Modal>
   );
 }

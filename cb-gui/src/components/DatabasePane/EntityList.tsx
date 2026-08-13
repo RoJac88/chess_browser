@@ -1,8 +1,9 @@
 import { createSignal, createMemo, createEffect, Show } from 'solid-js';
 import { SearchIcon, CloseIcon } from '../icons';
-import type { EntityEntry } from '../../types';
+import type { EntityEntry, SortState } from '../../types';
 import { DataTable } from './DataTable';
-import type { DataTableColumn, DataTableSortState } from './DataTable';
+import type { DataTableColumn } from './DataTable';
+import { StatusBar } from '../ui/StatusBar';
 import { loadColumnWidths, saveColumnWidths } from '../../utils';
 import { toolbarIconSize } from '../../uiPreferences';
 import './EntityList.css';
@@ -47,7 +48,7 @@ function compareEntries(a: EntityEntry, b: EntityEntry, column: string): number 
 export function EntityList(props: EntityListProps) {
   const [selection, setSelection] = createSignal<Set<string>>(new Set());
   const [lastClickedIndex, setLastClickedIndex] = createSignal<number | null>(null);
-  const [sortState, setSortState] = createSignal<DataTableSortState>({
+  const [sortState, setSortState] = createSignal<SortState<string>>({
     column: 'name',
     direction: 'asc',
   });
@@ -129,11 +130,6 @@ export function EntityList(props: EntityListProps) {
     });
   };
 
-  const footerText = () =>
-    querying()
-      ? `${filteredEntries().length.toLocaleString()} of ${props.entries.length.toLocaleString()} ${props.countLabel}`
-      : `${props.entries.length.toLocaleString()} ${props.countLabel}`;
-
   const emptyText = () =>
     querying() ? `No ${props.countLabel} match` : (props.emptyMessage ?? 'No entries');
 
@@ -195,7 +191,15 @@ export function EntityList(props: EntityListProps) {
         onSortChange={handleSortChange}
         onColumnResize={handleColumnResize}
         emptyMessage={emptyText()}
-        footerText={footerText()}
+        footer={
+          <StatusBar
+            totalCount={props.entries.length}
+            filteredCount={filteredEntries().length}
+            selectedCount={selection().size}
+            filterActive={querying()}
+            countLabel={props.countLabel}
+          />
+        }
       />
     </div>
   );

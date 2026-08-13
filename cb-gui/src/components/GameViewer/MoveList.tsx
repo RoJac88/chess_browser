@@ -6,7 +6,7 @@ import './MoveList.css';
 interface MoveListProps {
   tree: GameTreeNode;
   currentPath: number[];
-  onJumpToPly: (ply: number, path?: number[]) => void;
+  onJumpToPly: (path?: number[]) => void;
   onContextMenu: (e: MouseEvent, entry: MoveEntry) => void;
 }
 
@@ -120,7 +120,7 @@ export function MoveList(props: MoveListProps) {
                   [`move-entry--depth-${Math.min(entry.variation_depth, 3)}`]: entry.is_variation,
                 }}
                 data-ply={entry.ply}
-                onClick={() => props.onJumpToPly(entry.ply, entry.path)}
+                onClick={() => props.onJumpToPly(entry.path)}
                 onContextMenu={(e) => props.onContextMenu(e, entry)}
               >
                 <Show when={showMoveNumber}>

@@ -1,37 +1,6 @@
-.settings-modal__overlay {
-  position: fixed;
-  inset: 0;
-  background: var(--color-overlay);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-  animation: fadeIn 0.15s ease;
-}
-
 .settings-modal {
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--border-radius-lg);
-  box-shadow: var(--shadow-lg);
-  width: 90%;
-  max-width: 640px;
   height: 520px;
-  max-height: 80vh;
   overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  animation: slideUp 0.2s ease;
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes slideUp {
-  from { opacity: 0; transform: translateY(16px); }
-  to { opacity: 1; transform: translateY(0); }
 }
 
 .settings-modal__header {
@@ -42,11 +11,8 @@
   border-bottom: 1px solid var(--color-border);
 }
 
-.settings-modal__title {
+.settings-modal__header .dialog__title {
   margin: 0;
-  font-size: var(--font-size-lg);
-  font-weight: 600;
-  color: var(--color-text-primary);
 }
 
 .settings-modal__close {
@@ -65,59 +31,6 @@
 .settings-modal__close:hover {
   background: var(--color-bg-hover);
   color: var(--color-text-primary);
-}
-
-.settings-modal__body {
-  flex: 1;
-  overflow: hidden;
-  display: flex;
-}
-
-.settings-modal__loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 200px;
-  flex: 1;
-  color: var(--color-text-muted);
-}
-
-.settings-modal__nav {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2xs);
-  width: 180px;
-  flex-shrink: 0;
-  padding: var(--spacing-md);
-  border-right: 1px solid var(--color-border);
-  overflow-y: auto;
-}
-
-.settings-modal__nav-item {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm);
-  width: 100%;
-  background: none;
-  border: none;
-  padding: var(--spacing-sm) var(--spacing-md);
-  font-size: var(--font-size-sm);
-  font-weight: 500;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  border-radius: var(--border-radius);
-  text-align: left;
-  transition: color 0.15s, background 0.15s;
-}
-
-.settings-modal__nav-item:hover {
-  color: var(--color-text-primary);
-  background: var(--color-bg-hover);
-}
-
-.settings-modal__nav-item.active {
-  color: var(--color-accent);
-  background: var(--color-accent-soft);
 }
 
 .settings-modal__content {
@@ -155,6 +68,10 @@
   gap: var(--spacing-xs);
 }
 
+.settings-modal__section .settings-modal__field + .settings-modal__field {
+  margin-top: var(--spacing-md);
+}
+
 .settings-modal__field-row {
   display: flex;
   align-items: flex-end;
@@ -188,13 +105,6 @@
   background: var(--color-bg-hover);
   color: var(--color-text-primary);
   border-color: var(--color-accent);
-}
-
-.settings-modal__placeholder {
-  color: var(--color-text-muted);
-  font-style: italic;
-  text-align: center;
-  padding: var(--spacing-xl);
 }
 
 .settings-modal .select-field {

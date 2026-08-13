@@ -1,0 +1,68 @@
+import { onCleanup, onMount, Show } from 'solid-js';
+import type { JSX } from 'solid-js';
+import { Modal } from './Modal';
+import { Button } from './Button';
+import { StatusMessage } from './StatusMessage';
+
+interface ConfirmDialogProps {
+  title: string;
+  message?: JSX.Element;
+  confirmLabel: string;
+  busy?: boolean;
+  busyTitle?: string;
+  busyMessage?: JSX.Element;
+  danger?: boolean;
+  error?: string | null;
+  confirmShortcut?: boolean;
+  children?: JSX.Element;
+  onConfirm: () => void;
+  onClose: () => void;
+}
+
+export function ConfirmDialog(props: ConfirmDialogProps) {
+  onMount(() => {
+    if (!props.confirmShortcut) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        if (!props.busy) props.onConfirm();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    onCleanup(() => window.removeEventListener('keydown', handler));
+  });
+
+  return (
+    <Modal onClose={props.onClose} busy={props.busy}>
+      <Show when={props.busy}>
+        <div class="dialog__body">
+          <h2 class="dialog__title">{props.busyTitle ?? props.title}</h2>
+          <Show when={props.busyMessage}>
+            <p class="dialog__text">{props.busyMessage}</p>
+          </Show>
+          <div class="spinner" />
+        </div>
+      </Show>
+      <Show when={!props.busy}>
+        <div class="dialog__body">
+          <h2 class="dialog__title">{props.title}</h2>
+          <Show when={props.message}>
+            <p class="dialog__text">{props.message}</p>
+          </Show>
+          <Show when={props.error}>
+            <StatusMessage variant="danger" class="status-message--inline">{props.error}</StatusMessage>
+          </Show>
+          {props.children}
+        </div>
+        <div class="dialog__footer">
+          <Button variant="cancel" onClick={props.onClose}>
+            Cancel
+          </Button>
+          <Button variant={props.danger ? 'danger' : 'primary'} onClick={props.onConfirm}>
+            {props.confirmLabel}
+          </Button>
+        </div>
+      </Show>
+    </Modal>
+  );
+}

@@ -1,8 +1,12 @@
-import { createSignal, onMount, onCleanup, Show } from 'solid-js';
+import { createSignal, Show } from 'solid-js';
 import type { GameTagsView } from '../../types';
+import { GAME_RESULTS } from '../../types';
 import { extractError } from '../../commands';
 import { StatusMessage } from '../ui/StatusMessage';
 import { SelectField } from '../ui/SelectField';
+import { Modal } from '../ui/Modal';
+import { Button } from '../ui/Button';
+import { FormField } from '../ui/FormField';
 import './SaveGameDialog.css';
 
 interface SaveGameDialogProps {
@@ -45,20 +49,6 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
   const [saving, setSaving] = createSignal(false);
   const [saveError, setSaveError] = createSignal<string | null>(null);
 
-  function handleKeyDown(e: KeyboardEvent) {
-    switch (e.key) {
-      case 'Escape':
-        e.preventDefault();
-        if (!saving()) props.onCancel();
-        break;
-    }
-  }
-
-  onMount(() => {
-    window.addEventListener('keydown', handleKeyDown);
-    onCleanup(() => window.removeEventListener('keydown', handleKeyDown));
-  });
-
   function parseElo(v: string): number | null {
     const t = v.trim();
     if (t === '') return null;
@@ -93,151 +83,134 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
   }
 
   return (
-    <div class="save-game__overlay" onClick={() => { if (!saving()) props.onCancel(); }}>
-      <div class="save-game" onClick={(e) => e.stopPropagation()}>
-        <div class="save-game__header">
-          <div class="save-game__title">Save game</div>
-          <div class="save-game__info">
-            <span class="save-game__info-item" title={props.dbPath}>DB: {props.dbPath}</span>
-            {props.isNew
-              ? <span class="save-game__info-item">New game</span>
-              : <span class="save-game__info-item">Game #{props.gameId}</span>}
-          </div>
-        </div>
-        <div class="save-game__body">
-          <div class="save-game__row">
-            <div class="save-game__field">
-              <label class="save-game__label">White</label>
-              <input
-                class="save-game__input"
-                value={white()}
-                onInput={(e) => setWhite(e.currentTarget.value)}
-              />
-            </div>
-            <div class="save-game__field save-game__field--fixed">
-              <label class="save-game__label">Elo</label>
-              <input
-                class="save-game__input save-game__input--numeric"
-                type="number"
-                min="0"
-                value={whiteElo()}
-                onInput={(e) => setWhiteElo(e.currentTarget.value)}
-              />
-            </div>
-          </div>
-          <div class="save-game__row">
-            <div class="save-game__field">
-              <label class="save-game__label">Black</label>
-              <input
-                class="save-game__input"
-                value={black()}
-                onInput={(e) => setBlack(e.currentTarget.value)}
-              />
-            </div>
-            <div class="save-game__field save-game__field--fixed">
-              <label class="save-game__label">Elo</label>
-              <input
-                class="save-game__input save-game__input--numeric"
-                type="number"
-                min="0"
-                value={blackElo()}
-                onInput={(e) => setBlackElo(e.currentTarget.value)}
-              />
-            </div>
-          </div>
-          <div class="save-game__row">
-            <div class="save-game__field">
-              <label class="save-game__label">Event</label>
-              <input
-                class="save-game__input"
-                value={event()}
-                onInput={(e) => setEvent(e.currentTarget.value)}
-              />
-            </div>
-            <div class="save-game__field">
-              <label class="save-game__label">Site</label>
-              <input
-                class="save-game__input"
-                value={site()}
-                onInput={(e) => setSite(e.currentTarget.value)}
-              />
-            </div>
-          </div>
-          <div class="save-game__row">
-            <div class="save-game__field save-game__field--round">
-              <label class="save-game__label">Round</label>
-              <input
-                class="save-game__input"
-                value={round()}
-                onInput={(e) => setRound(e.currentTarget.value)}
-              />
-            </div>
-            <div class="save-game__field save-game__field--fixed">
-              <label class="save-game__label">Year</label>
-              <input
-                class="save-game__input save-game__input--date"
-                type="number"
-                min="0"
-                max="9999"
-                placeholder="????"
-                value={year()}
-                onInput={(e) => setYear(e.currentTarget.value)}
-              />
-            </div>
-            <div class="save-game__field save-game__field--fixed">
-              <label class="save-game__label">Month</label>
-              <input
-                class="save-game__input save-game__input--date"
-                type="number"
-                min="1"
-                max="12"
-                placeholder="??"
-                value={month()}
-                onInput={(e) => setMonth(e.currentTarget.value)}
-              />
-            </div>
-            <div class="save-game__field save-game__field--fixed">
-              <label class="save-game__label">Day</label>
-              <input
-                class="save-game__input save-game__input--date"
-                type="number"
-                min="1"
-                max="31"
-                placeholder="??"
-                value={day()}
-                onInput={(e) => setDay(e.currentTarget.value)}
-              />
-            </div>
-            <div class="save-game__field save-game__field--fixed">
-              <label class="save-game__label">Result</label>
-              <SelectField
-                options={['1-0', '0-1', '1/2-1/2', '*']}
-                optionValue={(o) => o}
-                optionLabel={(o) => o}
-                value={result()}
-                onChange={(v) => setResult(v ?? '')}
-                class="save-game__select"
-                ariaLabel="Result"
-              />
-            </div>
-          </div>
-          <Show when={saveError()}>
-            <StatusMessage variant="danger" class="status-message--inline">{saveError()}</StatusMessage>
-          </Show>
-        </div>
-        <div class="save-game__footer">
-          <button class="save-game__button" onClick={props.onCancel} disabled={saving()}>
-            Cancel
-          </button>
-          <button
-            class="save-game__button save-game__button--primary"
-            onClick={handleSave}
-            disabled={saving()}
-          >
-            {saving() ? 'Saving...' : 'Save'}
-          </button>
+    <Modal onClose={props.onCancel} busy={saving()} wide ariaLabel="Save game">
+      <div class="save-game__header">
+        <h2 class="dialog__title">Save game</h2>
+        <div class="save-game__info">
+          <span class="save-game__info-item" title={props.dbPath}>DB: {props.dbPath}</span>
+          {props.isNew
+            ? <span class="save-game__info-item">New game</span>
+            : <span class="save-game__info-item">Game #{props.gameId}</span>}
         </div>
       </div>
-    </div>
+      <div class="dialog__body">
+        <div class="form-row">
+          <FormField label="White">
+            <input
+              class="text-input"
+              value={white()}
+              onInput={(e) => setWhite(e.currentTarget.value)}
+            />
+          </FormField>
+          <FormField label="Elo" class="form-field--fixed">
+            <input
+              class="text-input text-input--numeric"
+              type="number"
+              min="0"
+              value={whiteElo()}
+              onInput={(e) => setWhiteElo(e.currentTarget.value)}
+            />
+          </FormField>
+        </div>
+        <div class="form-row">
+          <FormField label="Black">
+            <input
+              class="text-input"
+              value={black()}
+              onInput={(e) => setBlack(e.currentTarget.value)}
+            />
+          </FormField>
+          <FormField label="Elo" class="form-field--fixed">
+            <input
+              class="text-input text-input--numeric"
+              type="number"
+              min="0"
+              value={blackElo()}
+              onInput={(e) => setBlackElo(e.currentTarget.value)}
+            />
+          </FormField>
+        </div>
+        <div class="form-row">
+          <FormField label="Event">
+            <input
+              class="text-input"
+              value={event()}
+              onInput={(e) => setEvent(e.currentTarget.value)}
+            />
+          </FormField>
+          <FormField label="Site">
+            <input
+              class="text-input"
+              value={site()}
+              onInput={(e) => setSite(e.currentTarget.value)}
+            />
+          </FormField>
+        </div>
+        <div class="form-row">
+          <FormField label="Round" class="form-field--round">
+            <input
+              class="text-input"
+              value={round()}
+              onInput={(e) => setRound(e.currentTarget.value)}
+            />
+          </FormField>
+          <FormField label="Year" class="form-field--fixed">
+            <input
+              class="text-input text-input--date"
+              type="number"
+              min="0"
+              max="9999"
+              placeholder="????"
+              value={year()}
+              onInput={(e) => setYear(e.currentTarget.value)}
+            />
+          </FormField>
+          <FormField label="Month" class="form-field--fixed">
+            <input
+              class="text-input text-input--date"
+              type="number"
+              min="1"
+              max="12"
+              placeholder="??"
+              value={month()}
+              onInput={(e) => setMonth(e.currentTarget.value)}
+            />
+          </FormField>
+          <FormField label="Day" class="form-field--fixed">
+            <input
+              class="text-input text-input--date"
+              type="number"
+              min="1"
+              max="31"
+              placeholder="??"
+              value={day()}
+              onInput={(e) => setDay(e.currentTarget.value)}
+            />
+          </FormField>
+          <FormField label="Result" class="form-field--fixed">
+            <SelectField
+              options={[...GAME_RESULTS]}
+              optionValue={(o) => o}
+              optionLabel={(o) => o}
+              value={result()}
+              onChange={(v) => setResult(v ?? '')}
+              class="save-game__select"
+              ariaLabel="Result"
+            />
+          </FormField>
+        </div>
+        <Show when={saveError()}>
+          <StatusMessage variant="danger" class="status-message--inline">{saveError()}</StatusMessage>
+        </Show>
+      </div>
+      <div class="dialog__footer">
+        <Button variant="cancel" onClick={props.onCancel} disabled={saving()}>
+          Cancel
+        </Button>
+        <Button variant="primary" onClick={handleSave} disabled={saving()}>
+          {saving() ? 'Saving...' : 'Save'}
+        </Button>
+      </div>
+    </Modal>
   );
 }

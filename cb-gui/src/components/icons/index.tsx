@@ -102,10 +102,6 @@ export function StarIcon(props: IconProps) {
   return <FaSolidStar {...props} />;
 }
 
-export function PlusIcon(props: IconProps) {
-  return <FaSolidPlus {...props} />;
-}
-
 export function ClipboardIcon(props: IconProps) {
   return <FaSolidClipboard {...props} />;
 }

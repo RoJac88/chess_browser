@@ -1,7 +1,9 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { showError } from './notify';
-import type { FsEntry, GameRecord, GameFilter, GameViewData, GameTagsView, AnnotatedMoveDto, MoveResultDto, FileProperties, EntityEntry, PgnListResult, PasteMode, PasteOutcome, CopyGameRequest, ClipboardDb, ClipboardPane, ClipboardWriteBack, ClipboardMove } from './types';
+import type { FsEntry, GameRecord, GameFilter, GameViewData, GameTagsView, AnnotatedMoveDto, MoveResultDto, FileProperties, EntityEntry, PgnListResult, PasteMode, PasteOutcome, CopyGameRequest, ClipboardDb, ClipboardPaneKind, ClipboardWriteBack, ClipboardMove, Config } from './types';
+
+export type { Config, ColumnConfig, ThemeMode } from './types';
 
 export interface CommandError {
   code: string;
@@ -46,10 +48,6 @@ export function listDirectory(path: string): Promise<FsEntry[]> {
 
 export function getDefaultDirectory(): Promise<string> {
   return request<string>('get_default_directory', {});
-}
-
-export function openDatabase(path: string): Promise<void> {
-  return request<void>('open_database', { path }, { silent: true });
 }
 
 export function createDatabase(parentPath: string, name: string): Promise<FsEntry> {
@@ -217,30 +215,12 @@ export function listBoardStates(): Promise<BoardStateInfo[]> {
   return request<BoardStateInfo[]>('list_board_states', {});
 }
 
-export interface ColumnConfig {
-  key: string;
-  visible: boolean;
-  width: number;
-}
-
-export interface Config {
-  favorites: string[];
-  defaultDirectory: string | null;
-  maxHistory: number | null;
-  boardAnimationDuration: number | null;
-  fontSize: number | null;
-  iconSize: string | null;
-  columns: ColumnConfig[] | null;
-  theme: string | null;
-  themes: Record<string, Record<string, string>> | null;
-}
-
 export function getConfig(): Promise<Config> {
   return request<Config>('get_config', {});
 }
 
 export function saveConfig(config: Config): Promise<void> {
-  return request<void>('save_config', { config });
+  return request<void>('save_config', { config }, { silent: true });
 }
 
 export function resolveFavorites(paths: string[]): Promise<FsEntry[]> {
@@ -254,10 +234,6 @@ export interface IngestReport {
   gamesSkipped: number;
   errors: [number, string][];
   error?: string | null;
-}
-
-export function importPgns(dbPath: string, pgnPaths: string[]): Promise<IngestReport[]> {
-  return request<IngestReport[]>('import_pgns', { dbPath, pgnPaths });
 }
 
 export interface CopyGamesPgnResult {
@@ -282,7 +258,7 @@ export interface PasteResolveResult {
 }
 
 export function copyGamesPgn(path: string, format: string, ids: number[]): Promise<CopyGamesPgnResult> {
-  return request<CopyGamesPgnResult>('copy_games_pgn', { path, format, ids });
+  return request<CopyGamesPgnResult>('copy_games_pgn', { path, format, ids }, { silent: true });
 }
 
 export function pasteFromClipboard(path: string, format: string, osText: string): Promise<PasteResolveResult> {
@@ -290,15 +266,15 @@ export function pasteFromClipboard(path: string, format: string, osText: string)
 }
 
 export function pasteGamesScratch(path: string, format: string): Promise<IngestReport> {
-  return request<IngestReport>('paste_games_scratch', { path, format });
+  return request<IngestReport>('paste_games_scratch', { path, format }, { silent: true });
 }
 
 export function pasteGamesBoth(path: string, format: string, osText: string): Promise<IngestReport> {
-  return request<IngestReport>('paste_games_both', { path, format, osText });
+  return request<IngestReport>('paste_games_both', { path, format, osText }, { silent: true });
 }
 
 export function pasteGames(path: string, format: string, pgn: string): Promise<IngestReport> {
-  return request<IngestReport>('paste_games', { path, format, pgn });
+  return request<IngestReport>('paste_games', { path, format, pgn }, { silent: true });
 }
 
 export interface ImportProgressDto {
@@ -334,12 +310,12 @@ export function clipboardList(): Promise<ClipboardDb> {
   return request<ClipboardDb>('clipboard_list', {}, { silent: true });
 }
 
-export function clipboardLoadGame(pane: ClipboardPane, gameId: number): Promise<GameViewData> {
+export function clipboardLoadGame(pane: ClipboardPaneKind, gameId: number): Promise<GameViewData> {
   return request<GameViewData>('clipboard_load_game', { pane, gameId }, { silent: true });
 }
 
 export function clipboardSaveGame(
-  pane: ClipboardPane,
+  pane: ClipboardPaneKind,
   gameId: number,
   initialComment: string | null,
   annotations: AnnotatedMoveDto[],
@@ -353,7 +329,7 @@ export function clipboardSaveGame(
 }
 
 export function clipboardCreateGame(
-  pane: ClipboardPane,
+  pane: ClipboardPaneKind,
   initialFen: string,
   initialComment: string | null,
   annotations: AnnotatedMoveDto[],
@@ -366,16 +342,16 @@ export function clipboardCreateGame(
   );
 }
 
-export function clipboardDeleteGames(pane: ClipboardPane, ids: number[]): Promise<number> {
+export function clipboardDeleteGames(pane: ClipboardPaneKind, ids: number[]): Promise<number> {
   return request<number>('clipboard_delete_games', { pane, ids }, { silent: true });
 }
 
-export function clipboardMoveGames(sourcePane: ClipboardPane, ids: number[]): Promise<ClipboardMove> {
-  return request<ClipboardMove>('clipboard_move', { sourcePane, ids });
+export function clipboardMoveGames(sourcePane: ClipboardPaneKind, ids: number[]): Promise<ClipboardMove> {
+  return request<ClipboardMove>('clipboard_move', { sourcePane, ids }, { silent: true });
 }
 
 export function clipboardCopyGame(
-  pane: ClipboardPane,
+  pane: ClipboardPaneKind,
   gameId: number,
   req: CopyGameRequest,
 ): Promise<string> {

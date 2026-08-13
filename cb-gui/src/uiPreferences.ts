@@ -1,6 +1,6 @@
 import { createSignal } from 'solid-js';
-import type { Config } from './commands';
-import { applyTheme } from './utils';
+import type { Config } from './types';
+import { applyThemeConfig } from './themes';
 
 export type IconSize = 'small' | 'medium' | 'large';
 
@@ -29,9 +29,7 @@ export function setToolbarIconSize(size: IconSize): void {
 }
 
 export function applyUiPreferences(config: Config): void {
-  if (config.theme && config.themes) {
-    applyTheme(config.theme, config.themes);
-  }
+  applyThemeConfig(config);
 
   if (config.fontSize != null && config.fontSize > 0) {
     document.documentElement.style.setProperty('--font-size-base', `${config.fontSize}rem`);

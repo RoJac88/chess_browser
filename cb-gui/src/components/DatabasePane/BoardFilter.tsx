@@ -1,10 +1,10 @@
 import { createSignal, createEffect, createMemo, onMount, onCleanup } from 'solid-js';
-import { listen } from '@tauri-apps/api/event';
 import { SelectField } from '../ui/SelectField';
 import { CloseIcon } from '../icons';
 import { Chessground } from '@lichess-org/chessground';
 import type { Key } from '@lichess-org/chessground/types';
 import { listBoardStates } from '../../commands';
+import { useTauriEvent } from '../../lib/composables';
 
 const EMPTY_FEN = '8/8/8/8/8/8/8/8 w - - 0 1';
 const INITIAL_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -196,6 +196,8 @@ export function BoardFilter(props: BoardFilterProps) {
     if (!same) setBoardWindows(states);
   }
 
+  useTauriEvent('board-states-changed', () => void refreshBoardWindows());
+
   async function handleCopyBoard() {
     const sw = selectedWindow();
     if (!sw) return;
@@ -250,7 +252,6 @@ export function BoardFilter(props: BoardFilterProps) {
     window.addEventListener('keydown', handleKey);
 
     refreshBoardWindows();
-    const unlistenBoardStates = listen('board-states-changed', () => refreshBoardWindows());
 
     if (props.initialBoard) {
       restoreFromOutput(props.initialBoard);
@@ -262,7 +263,6 @@ export function BoardFilter(props: BoardFilterProps) {
       boardEl.removeEventListener('contextmenu', handleRightClick);
       boardEl.removeEventListener('click', handleBoardClick);
       window.removeEventListener('keydown', handleKey);
-      unlistenBoardStates.then(fn => fn());
       if (api) { api.destroy(); api = null; }
     });
   });

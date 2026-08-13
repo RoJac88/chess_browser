@@ -1,3 +1,5 @@
+import type { GameRecord, SortState } from './types';
+
 export function parentPath(path: string): string {
   const normalized = path.replace(/\/+$/, '') || '/';
   if (normalized === '/') return '/';
@@ -113,11 +115,6 @@ export function loadGameWindowSize(): { width: number; height: number } | null {
   return null;
 }
 
-export function saveGameWindowSize(width: number, height: number): void {
-  saveNumber('chessBrowser.gameWindowWidth', width);
-  saveNumber('chessBrowser.gameWindowHeight', height);
-}
-
 export function loadActiveTab(): string | null {
   return loadString('chessBrowser.activeTab');
 }
@@ -164,51 +161,22 @@ export function applyColumnDefaults<T extends { key: string; visible: boolean; w
   });
 }
 
-// snake_case to kebab-case
-export function toKebabCase(str: string): string {
-  return str.replace(/_/g, '-');
-}
-
-// kebab-case to snake_case
-export function toSnakeCase(str: string): string {
-  return str.replace(/-/g, '_');
-}
-
-// Apply theme CSS variables to :root
-let appliedThemeVars: string[] = [];
-
-export function applyTheme(
-  themeName: string,
-  themes: Record<string, Record<string, string>> | null
-): void {
-  const theme = themes?.[themeName];
-  if (!theme) return;
-
-  const root = document.documentElement;
-  appliedThemeVars = [];
-  for (const [key, value] of Object.entries(theme)) {
-    const cssVar = `--${toKebabCase(key)}`;
-    root.style.setProperty(cssVar, value);
-    appliedThemeVars.push(cssVar);
-  }
-}
-
-// Revert any applied theme overrides, falling back to the base theme.css values
-export function applyDefaultTheme(): void {
-  const root = document.documentElement;
-  for (const cssVar of appliedThemeVars) {
-    root.style.removeProperty(cssVar);
-  }
-  appliedThemeVars = [];
-}
-
-export function getThemeNames(
-  themes: Record<string, Record<string, string>> | null
-): string[] {
-  return themes ? Object.keys(themes) : [];
-}
-
 // Capitalize first letter for display
 export function capitalize(str: string): string {
   return str.charAt(0).toUpperCase() + str.slice(1);
+}
+
+export function sortGames(games: GameRecord[], sort: SortState): GameRecord[] {
+  return games.slice().sort((a, b) => {
+    const aVal = a[sort.column];
+    const bVal = b[sort.column];
+    let cmp = 0;
+    if (aVal == null && bVal == null) cmp = 0;
+    else if (aVal == null) cmp = 1;
+    else if (bVal == null) cmp = -1;
+    else if (typeof aVal === 'string' && typeof bVal === 'string') cmp = aVal.localeCompare(bVal);
+    else if (typeof aVal === 'number' && typeof bVal === 'number') cmp = aVal - bVal;
+    else cmp = String(aVal).localeCompare(String(bVal));
+    return sort.direction === 'asc' ? cmp : -cmp;
+  });
 }

@@ -315,7 +315,9 @@ pub struct Config {
     pub font_size: Option<f64>,
     pub icon_size: Option<String>,
     pub columns: Option<Vec<ColumnConfig>>,
-    pub theme: Option<String>,
+    pub theme_mode: Option<String>,
+    pub light_theme: Option<String>,
+    pub dark_theme: Option<String>,
     pub themes: Option<HashMap<String, HashMap<String, String>>>,
 }
 

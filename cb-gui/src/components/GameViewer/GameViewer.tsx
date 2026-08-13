@@ -6,7 +6,7 @@ import {
   Show,
   createMemo,
 } from 'solid-js';
-import type { DbKind, ClipboardPane, GameViewData, GameTreeNode, MoveResultDto, GameTagsView, AnnotatedMoveDto, MoveEntry, PasteMode, PasteConflict } from '../../types';
+import type { DbKind, ClipboardPaneKind, GameViewData, GameTreeNode, MoveResultDto, GameTagsView, AnnotatedMoveDto, MoveEntry, PasteMode, PasteConflict } from '../../types';
 import { loadGame, pgnLoadGame, clipboardLoadGame, validateMove, setBoardState, removeBoardState, extractError, saveGame, pgnSaveGame, clipboardSaveGame, clipboardCreateGame, newGameView, createGame, pgnCreateGame, copyGamePgn, clipboardCopyGame, applyPasteGame, readClipboardText, writeClipboardText, getConfig } from '../../commands';
 import { showSuccess, showInfo, showError } from '../../notify';
 import { Chessboard } from './Chessboard';
@@ -21,13 +21,14 @@ import { AnnotationDialog } from './AnnotationDialog';
 import { ClearAnnotationsDialog } from './ClearAnnotationsDialog';
 import { StatusMessage } from '../ui/StatusMessage';
 import { loadMovesWidth, saveMovesWidth } from '../../utils';
+import { getCurrentWindowLabel, setCurrentWindowTitle } from '../../webview';
 import './GameViewer.css';
 
 interface GameViewerProps {
   dbPath: string;
   gameId?: number;
   format?: DbKind | 'clipboard';
-  pane?: ClipboardPane;
+  pane?: ClipboardPaneKind;
   mode?: 'view' | 'new';
 }
 
@@ -50,14 +51,7 @@ function buildGameWindowTitle(tags: GameTagsView, gameId: number): string {
 }
 
 async function refreshWindowTitle(tags: GameTagsView, gameId: number) {
-  const title = buildGameWindowTitle(tags, gameId);
-  document.title = title;
-  try {
-    const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-    await getCurrentWebviewWindow().setTitle(title);
-  } catch {
-    // Window title updates are best-effort
-  }
+  await setCurrentWindowTitle(buildGameWindowTitle(tags, gameId));
 }
 
 export function GameViewer(props: GameViewerProps) {
@@ -169,14 +163,7 @@ function clearAnnotationsRecursive(node: GameTreeNode, opts: { nags: boolean; va
 }
 
   onMount(async () => {
-    let currentWindow: { setTitle(title: string): Promise<void>; readonly label: string } | null = null;
-    try {
-      const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-      currentWindow = getCurrentWebviewWindow();
-      windowLabel = currentWindow.label;
-    } catch {
-      // Not in a Tauri context or main window — no label
-    }
+    windowLabel = await getCurrentWindowLabel();
 
     try {
       const config = await getConfig();
@@ -193,25 +180,14 @@ function clearAnnotationsRecursive(node: GameTreeNode, opts: { nags: boolean; va
       let data: GameViewData;
       if (props.mode === 'new') {
         data = await newGameView();
-        document.title = 'New game';
-        try {
-          await currentWindow?.setTitle('New game');
-        } catch {
-          // Window title updates are best-effort
-        }
+        await setCurrentWindowTitle('New game');
       } else {
         data = isClipboard
           ? await clipboardLoadGame(props.pane ?? 'system', gameId())
           : isPgn
             ? await pgnLoadGame(props.dbPath, gameId())
             : await loadGame(props.dbPath, gameId());
-        const title = buildGameWindowTitle(data.tags, gameId());
-        document.title = title;
-        try {
-          await currentWindow?.setTitle(title);
-        } catch {
-          // Window title updates are best-effort
-        }
+        await setCurrentWindowTitle(buildGameWindowTitle(data.tags, gameId()));
       }
       setGameData(data);
     } catch (e) {
@@ -287,7 +263,7 @@ function clearAnnotationsRecursive(node: GameTreeNode, opts: { nags: boolean; va
     setCurrentPath(path);
   }
 
-  function jumpToPly(_ply: number, path?: number[]) {
+  function jumpToPly(path?: number[]) {
     if (path !== undefined) {
       setCurrentPath(path);
     }

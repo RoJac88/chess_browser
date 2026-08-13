@@ -15,8 +15,7 @@ import { FavoritesList } from './FavoritesList';
 import { ImportDialog } from './ImportDialog';
 import { PurgeDialog } from './PurgeDialog';
 import { PropertiesDialog } from './PropertiesDialog';
-import { NewDatabaseDialog } from './NewDatabaseDialog';
-import { NewFolderDialog } from './NewFolderDialog';
+import { NameInputDialog } from './NameInputDialog';
 import { SettingsModal } from './SettingsModal';
 import './FileExplorer.css';
 
@@ -110,7 +109,7 @@ export function FileExplorer(props: FileExplorerProps) {
   const saveFavorites = async (paths: string[]) => {
     getConfig().then(cfg => {
       cfg.favorites = paths;
-      saveConfig(cfg);
+      saveConfig(cfg).catch(() => {});
     }).catch(() => {});
   };
 
@@ -134,7 +133,7 @@ export function FileExplorer(props: FileExplorerProps) {
     saveLastOpenedDir(path);
     getConfig().then(cfg => {
       cfg.favorites = favoritePaths();
-      saveConfig(cfg);
+      saveConfig(cfg).catch(() => {});
     }).catch(() => {});
   };
 
@@ -590,7 +589,7 @@ export function FileExplorer(props: FileExplorerProps) {
         onRangeSelect={handleRangeSelect}
         multiSelected={isMultiSelected}
         onDragStart={handleDragStart}
-        onDragOver={handleDragStart}
+        onDragOver={handleDragEnter}
         onDragEnter={handleDragEnter}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
@@ -676,7 +675,6 @@ export function FileExplorer(props: FileExplorerProps) {
         {(entry) => (
           <PropertiesDialog
             path={entry().path}
-            name={entry().name}
             onClose={() => setPropertiesEntry(null)}
           />
         )}
@@ -723,14 +721,22 @@ export function FileExplorer(props: FileExplorerProps) {
         </div>
       </div>
       <Show when={newDbOpen()}>
-        <NewDatabaseDialog
+        <NameInputDialog
+          title="New database"
+          submitLabel="Create"
+          submittingLabel="Creating..."
+          placeholder="database name"
           path={currentPath()}
           onCreate={handleCreateDatabase}
           onClose={() => setNewDbOpen(false)}
         />
       </Show>
       <Show when={newFolderOpen()}>
-        <NewFolderDialog
+        <NameInputDialog
+          title="New folder"
+          submitLabel="Create"
+          submittingLabel="Creating..."
+          placeholder="folder name"
           path={currentPath()}
           onCreate={handleCreateFolder}
           onClose={() => setNewFolderOpen(false)}

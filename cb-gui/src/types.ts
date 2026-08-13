@@ -6,6 +6,10 @@ export interface FsEntry {
   entry_type: FsEntryType;
 }
 
+export const GAME_RESULTS = ['1-0', '0-1', '1/2-1/2', '*'] as const;
+
+export type GameResult = (typeof GAME_RESULTS)[number];
+
 export interface GameRecord {
   id: number;
   white: string;
@@ -19,7 +23,7 @@ export interface GameRecord {
   date_month: number | null;
   date_day: number | null;
   round: string;
-  result: '1-0' | '0-1' | '1/2-1/2' | '*';
+  result: GameResult;
   moves: number;
   deleted: boolean;
 }
@@ -32,8 +36,8 @@ export interface ColumnDef {
   visible: boolean;
 }
 
-export interface SortState {
-  column: keyof GameRecord;
+export interface SortState<TColumn extends string = keyof GameRecord> {
+  column: TColumn;
   direction: 'asc' | 'desc';
 }
 
@@ -63,7 +67,12 @@ export interface GameFilter {
 
 export type DbKind = 'chess_browser' | 'pgn';
 
-export type ClipboardPane = 'system' | 'scratch';
+export type ClipboardPaneKind = 'system' | 'scratch';
+
+export const CLIPBOARD_PANE_LABELS: Record<ClipboardPaneKind, string> = {
+  system: 'System clipboard',
+  scratch: 'App scratch',
+};
 
 export interface ClipboardSource {
   status: 'empty' | 'no_games' | 'ok' | 'parse_error';
@@ -84,10 +93,6 @@ export interface ClipboardWriteBack {
 export interface ClipboardMove {
   moved: number;
   writeBackFailed: boolean;
-}
-
-export interface ClipboardChanged {
-  pane: ClipboardPane;
 }
 
 export interface OpenDatabase {
@@ -220,6 +225,28 @@ export interface MoveEntry {
   variation_depth: number;
   move_number: number;
   is_white: boolean;
+}
+
+export interface ColumnConfig {
+  key: string;
+  visible: boolean;
+  width: number;
+}
+
+export type ThemeMode = 'light' | 'dark' | 'system';
+
+export interface Config {
+  favorites: string[];
+  defaultDirectory: string | null;
+  maxHistory: number | null;
+  boardAnimationDuration: number | null;
+  fontSize: number | null;
+  iconSize: string | null;
+  columns: ColumnConfig[] | null;
+  themeMode: ThemeMode | null;
+  lightTheme: string | null;
+  darkTheme: string | null;
+  themes: Record<string, Record<string, string>> | null;
 }
 
 export const DEFAULT_COLUMNS: ColumnDef[] = [

@@ -1,8 +1,9 @@
-import { createSignal, createMemo, createEffect, For, Show } from 'solid-js';
+import { createSignal, createMemo, createEffect, For } from 'solid-js';
+import type { JSX } from 'solid-js';
 import { createVirtualizer } from '@tanstack/solid-virtual';
 import { Button } from '@kobalte/core/button';
+import type { SortState } from '../../types';
 import './DataTable.css';
-import './StatusBar.css';
 
 const ROW_HEIGHT = 28;
 const OVERSCAN = 8;
@@ -18,11 +19,6 @@ export interface DataTableColumn<T> {
   render?: (row: T) => string;
 }
 
-export interface DataTableSortState {
-  column: string;
-  direction: 'asc' | 'desc';
-}
-
 interface DataTableProps<T, K extends string | number> {
   rows: T[];
   getKey: (row: T, index: number) => K;
@@ -32,11 +28,11 @@ interface DataTableProps<T, K extends string | number> {
   lastClickedIndex?: number | null;
   onSelectionChange: (keys: Set<K>, lastClickedIndex: number | null) => void;
   onActivate: (key: K) => void;
-  sortState?: DataTableSortState;
+  sortState?: SortState<string>;
   onSortChange?: (key: string) => void;
   onColumnResize?: (key: string, width: number) => void;
   emptyMessage?: string;
-  footerText?: string;
+  footer?: JSX.Element;
   getCellClass?: (row: T, column: DataTableColumn<T>) => string;
   getRowClass?: (row: T) => string;
   onDeleteKey?: () => void;
@@ -290,11 +286,7 @@ export function DataTable<T, K extends string | number>(props: DataTableProps<T,
           </div>
         )}
       </div>
-      <Show when={props.footerText != null}>
-        <div class="status-bar">
-          <span>{props.footerText}</span>
-        </div>
-      </Show>
+      {props.footer}
     </div>
   );
 }

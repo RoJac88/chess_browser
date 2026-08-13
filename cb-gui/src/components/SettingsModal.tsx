@@ -1,10 +1,14 @@
-import { createSignal, createMemo, onMount, onCleanup, Show } from 'solid-js';
+import { createSignal, createMemo, onMount, Show } from 'solid-js';
 import { SelectField } from './ui/SelectField';
 import { Button } from '@kobalte/core/button';
-import { CloseIcon, PaletteIcon, SlidersIcon, WrenchIcon } from './icons';
+import { CloseButton } from '@kobalte/core/dialog';
+import { CloseIcon } from './icons';
+import { Modal } from './ui/Modal';
 import { getConfig, saveConfig } from '../commands';
-import { applyTheme, applyDefaultTheme, getThemeNames, capitalize } from '../utils';
+import type { Config } from '../commands';
+import { applyThemeConfig, getThemeNames, isThemeMode } from '../themes';
 import { isIconSize, setToolbarIconSize } from '../uiPreferences';
+import { capitalize } from '../utils';
 import { showError } from '../notify';
 import './SettingsModal.css';
 
@@ -12,33 +16,16 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-interface Config {
-  favorites: string[];
-  defaultDirectory: string | null;
-  maxHistory: number | null;
-  boardAnimationDuration: number | null;
-  fontSize: number | null;
-  iconSize: string | null;
-  columns: { key: string; visible: boolean; width: number }[] | null;
-  theme: string | null;
-  themes: Record<string, Record<string, string>> | null;
-}
-
 const DEFAULT_FONT_SIZE = 0.9;
 const DEFAULT_ICON_SIZE = 'medium';
 
 export function SettingsModal(props: SettingsModalProps) {
-  onMount(() => {
-    const keyHandler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') props.onClose();
-    };
-    window.addEventListener('keydown', keyHandler);
-    onCleanup(() => window.removeEventListener('keydown', keyHandler));
-  });
-
-  const [activeTab, setActiveTab] = createSignal<'appearance' | 'general' | 'advanced'>('appearance');
   const [config, setConfig] = createSignal<Config | null>(null);
-  const [originalTheme, setOriginalTheme] = createSignal<string | null>(null);
+  const [originalTheme, setOriginalTheme] = createSignal<{
+    themeMode: Config['themeMode'];
+    lightTheme: string | null;
+    darkTheme: string | null;
+  }>({ themeMode: null, lightTheme: null, darkTheme: null });
   const [originalFontSize, setOriginalFontSize] = createSignal<number | null>(null);
   const [originalIconSize, setOriginalIconSize] = createSignal<string | null>(null);
   const [loading, setLoading] = createSignal(true);
@@ -47,7 +34,11 @@ export function SettingsModal(props: SettingsModalProps) {
     try {
       const cfg = await getConfig();
       setConfig(cfg);
-      setOriginalTheme(cfg.theme ?? 'default');
+      setOriginalTheme({
+        themeMode: cfg.themeMode,
+        lightTheme: cfg.lightTheme,
+        darkTheme: cfg.darkTheme,
+      });
       setOriginalFontSize(cfg.fontSize ?? DEFAULT_FONT_SIZE);
       setOriginalIconSize(isIconSize(cfg.iconSize) ? cfg.iconSize : DEFAULT_ICON_SIZE);
     } catch {
@@ -57,31 +48,33 @@ export function SettingsModal(props: SettingsModalProps) {
     }
   });
 
-  const handleThemeChange = async (themeName: string | null) => {
+  const handleThemeChange = async (patch: Partial<Pick<Config, 'themeMode' | 'lightTheme' | 'darkTheme'>>) => {
     if (!config()) return;
 
-    const normalized = themeName === null || themeName === 'default' ? null : themeName;
-    const newConfig = { ...config()!, theme: normalized };
+    const newConfig = { ...config()!, ...patch };
     setConfig(newConfig);
-
-    if (normalized && newConfig.themes) {
-      applyTheme(normalized, newConfig.themes);
-    } else {
-      applyDefaultTheme();
-    }
+    applyThemeConfig(newConfig);
 
     try {
       await saveConfig(newConfig);
     } catch (err) {
       showError('Failed to save theme', err instanceof Error ? err.message : String(err));
-      const theme = originalTheme();
-      if (theme && theme !== 'default' && config()?.themes) {
-        applyTheme(theme, config()!.themes);
-      } else {
-        applyDefaultTheme();
-      }
-      setConfig(config());
+      const rollback = { ...config()!, ...originalTheme() };
+      setConfig(rollback);
+      applyThemeConfig(rollback);
     }
+  };
+
+  const handleThemeModeChange = (mode: string | null) => {
+    handleThemeChange({ themeMode: isThemeMode(mode) ? mode : null });
+  };
+
+  const handleLightThemeChange = (theme: string | null) => {
+    handleThemeChange({ lightTheme: theme === null || theme === 'default' ? null : theme });
+  };
+
+  const handleDarkThemeChange = (theme: string | null) => {
+    handleThemeChange({ darkTheme: theme === null || theme === 'default' ? null : theme });
   };
 
   const handleFontSizeChange = async (fontSize: number | null) => {
@@ -139,7 +132,22 @@ export function SettingsModal(props: SettingsModalProps) {
     const custom = t ? getThemeNames(t).filter((name) => name !== 'default') : [];
     return ['default', ...custom];
   });
-  const currentTheme = createMemo(() => config()?.theme ?? 'default');
+  const currentThemeMode = createMemo(() => {
+    const m = config()?.themeMode;
+    return isThemeMode(m) ? m : 'system';
+  });
+  const currentLightTheme = createMemo(() => config()?.lightTheme ?? 'default');
+  const currentDarkTheme = createMemo(() => config()?.darkTheme ?? 'default');
+  const canResetTheme = createMemo(() => {
+    const t = originalTheme();
+    const c = config();
+    if (!c) return false;
+    return (
+      t.themeMode !== (c.themeMode ?? null) ||
+      t.lightTheme !== (c.lightTheme ?? null) ||
+      t.darkTheme !== (c.darkTheme ?? null)
+    );
+  });
   const currentFontSize = createMemo(() => config()?.fontSize ?? DEFAULT_FONT_SIZE);
   const currentIconSize = createMemo(() => {
     const s = config()?.iconSize;
@@ -147,98 +155,56 @@ export function SettingsModal(props: SettingsModalProps) {
   });
 
   return (
-    <>
+    <Modal onClose={props.onClose} wide class="settings-modal" ariaLabel="Settings">
       <Show when={loading()}>
-        <div class="settings-modal__overlay">
-          <div class="settings-modal">
-            <div class="settings-modal__header">
-              <h2 class="settings-modal__title">Settings</h2>
-            </div>
-            <div class="settings-modal__body">
-              <div class="settings-modal__loading">Loading...</div>
-            </div>
-          </div>
+        <div class="dialog__body">
+          <div class="spinner" />
         </div>
       </Show>
       <Show when={!loading()}>
-        <div class="settings-modal__overlay" onClick={props.onClose}>
-          <div class="settings-modal" onClick={(e) => e.stopPropagation()}>
-            <div class="settings-modal__header">
-              <h2 class="settings-modal__title">Settings</h2>
-              <button class="settings-modal__close" type="button" onClick={props.onClose} title="Close">
-                <CloseIcon size={14} />
-              </button>
-            </div>
+        <div class="settings-modal__header">
+          <h2 class="dialog__title">Settings</h2>
+          <CloseButton class="settings-modal__close" type="button" title="Close">
+            <CloseIcon size={14} />
+          </CloseButton>
+        </div>
 
-            <div class="settings-modal__body">
-              <nav class="settings-modal__nav" role="tablist" aria-orientation="vertical" aria-label="Settings sections">
-                <button
-                  type="button"
-                  class={`settings-modal__nav-item ${activeTab() === 'appearance' ? 'active' : ''}`}
-                  role="tab"
-                  aria-selected={activeTab() === 'appearance'}
-                  onClick={() => setActiveTab('appearance')}
-                >
-                  <PaletteIcon size={16} />
-                  <span>Appearance</span>
-                </button>
-                <button
-                  type="button"
-                  class={`settings-modal__nav-item ${activeTab() === 'general' ? 'active' : ''}`}
-                  role="tab"
-                  aria-selected={activeTab() === 'general'}
-                  onClick={() => setActiveTab('general')}
-                >
-                  <SlidersIcon size={16} />
-                  <span>General</span>
-                </button>
-                <button
-                  type="button"
-                  class={`settings-modal__nav-item ${activeTab() === 'advanced' ? 'active' : ''}`}
-                  role="tab"
-                  aria-selected={activeTab() === 'advanced'}
-                  onClick={() => setActiveTab('advanced')}
-                >
-                  <WrenchIcon size={16} />
-                  <span>Advanced</span>
-                </button>
-              </nav>
-
-              <div class="settings-modal__content" role="tabpanel">
-                {activeTab() === 'appearance' && (
-                  <AppearanceTab
-                    themeOptions={themeOptions()}
-                    currentTheme={currentTheme()}
-                    currentFontSize={currentFontSize()}
-                    currentIconSize={currentIconSize()}
-                    onThemeChange={handleThemeChange}
-                    onFontSizeChange={handleFontSizeChange}
-                    onIconSizeChange={handleIconSizeChange}
-                    onResetTheme={handleResetTheme}
-                    onResetFontSize={handleResetFontSize}
-                    onResetIconSize={handleResetIconSize}
-                    canResetTheme={originalTheme() !== currentTheme()}
-                    canResetFontSize={originalFontSize() !== currentFontSize()}
-                    canResetIconSize={originalIconSize() !== currentIconSize()}
-                  />
-                )}
-                {activeTab() === 'general' && <GeneralTab />}
-                {activeTab() === 'advanced' && <AdvancedTab />}
-              </div>
-            </div>
-          </div>
+        <div class="settings-modal__content">
+          <AppearanceTab
+            themeOptions={themeOptions()}
+            currentThemeMode={currentThemeMode()}
+            currentLightTheme={currentLightTheme()}
+            currentDarkTheme={currentDarkTheme()}
+            currentFontSize={currentFontSize()}
+            currentIconSize={currentIconSize()}
+            onThemeModeChange={handleThemeModeChange}
+            onLightThemeChange={handleLightThemeChange}
+            onDarkThemeChange={handleDarkThemeChange}
+            onFontSizeChange={handleFontSizeChange}
+            onIconSizeChange={handleIconSizeChange}
+            onResetTheme={handleResetTheme}
+            onResetFontSize={handleResetFontSize}
+            onResetIconSize={handleResetIconSize}
+            canResetTheme={canResetTheme()}
+            canResetFontSize={originalFontSize() !== currentFontSize()}
+            canResetIconSize={originalIconSize() !== currentIconSize()}
+          />
         </div>
       </Show>
-    </>
+    </Modal>
   );
 }
 
 function AppearanceTab(props: {
   themeOptions: string[];
-  currentTheme: string | null;
+  currentThemeMode: string;
+  currentLightTheme: string;
+  currentDarkTheme: string;
   currentFontSize: number | null;
   currentIconSize: string | null;
-  onThemeChange: (theme: string | null) => void;
+  onThemeModeChange: (mode: string | null) => void;
+  onLightThemeChange: (theme: string | null) => void;
+  onDarkThemeChange: (theme: string | null) => void;
   onFontSizeChange: (size: number | null) => void;
   onIconSizeChange: (size: string | null) => void;
   onResetTheme: () => void;
@@ -248,6 +214,7 @@ function AppearanceTab(props: {
   canResetFontSize: boolean;
   canResetIconSize: boolean;
 }) {
+  const themeModeOptions = ['light', 'dark', 'system'];
   const fontSizeOptions = [0.75, 0.8, 0.85, 0.9, 1.0, 1.1, 1.2];
   const iconSizeOptions = ['small', 'medium', 'large'];
 
@@ -256,26 +223,57 @@ function AppearanceTab(props: {
       <div class="settings-modal__section">
         <h3 class="settings-modal__section-title">Theme</h3>
         <p class="settings-modal__section-description">
-          Select a color theme. Changes apply immediately.
+          Choose whether to follow the system color scheme and which themes to use in light and dark mode.
+          Changes apply immediately.
         </p>
 
         <div class="settings-modal__field">
-          <label class="settings-modal__label">Theme</label>
+          <label class="settings-modal__label">Theme Mode</label>
           <div class="settings-modal__field-row">
             <SelectField
-              options={props.themeOptions}
+              options={themeModeOptions}
               optionValue={(opt: string) => opt}
               optionLabel={(opt: string) => capitalize(opt)}
-              placeholder="Select theme"
-              value={props.currentTheme}
-              onChange={props.onThemeChange}
-              ariaLabel="Select theme"
+              placeholder="Select theme mode"
+              value={props.currentThemeMode}
+              onChange={props.onThemeModeChange}
+              ariaLabel="Select theme mode"
             />
             {props.canResetTheme && (
               <Button class="settings-modal__reset-button" onClick={props.onResetTheme}>
                 Reset
               </Button>
             )}
+          </div>
+        </div>
+
+        <div class="settings-modal__field">
+          <label class="settings-modal__label">Light Theme</label>
+          <div class="settings-modal__field-row">
+            <SelectField
+              options={props.themeOptions}
+              optionValue={(opt: string) => opt}
+              optionLabel={(opt: string) => capitalize(opt)}
+              placeholder="Select light theme"
+              value={props.currentLightTheme}
+              onChange={props.onLightThemeChange}
+              ariaLabel="Select light theme"
+            />
+          </div>
+        </div>
+
+        <div class="settings-modal__field">
+          <label class="settings-modal__label">Dark Theme</label>
+          <div class="settings-modal__field-row">
+            <SelectField
+              options={props.themeOptions}
+              optionValue={(opt: string) => opt}
+              optionLabel={(opt: string) => capitalize(opt)}
+              placeholder="Select dark theme"
+              value={props.currentDarkTheme}
+              onChange={props.onDarkThemeChange}
+              ariaLabel="Select dark theme"
+            />
           </div>
         </div>
       </div>
@@ -331,24 +329,6 @@ function AppearanceTab(props: {
           </div>
         </div>
       </div>
-    </div>
-  );
-}
-
-function GeneralTab() {
-  return (
-    <div class="settings-modal__section">
-      <h3 class="settings-modal__section-title">General</h3>
-      <p class="settings-modal__placeholder">General settings coming soon.</p>
-    </div>
-  );
-}
-
-function AdvancedTab() {
-  return (
-    <div class="settings-modal__section">
-      <h3 class="settings-modal__section-title">Advanced</h3>
-      <p class="settings-modal__placeholder">Advanced settings coming soon.</p>
     </div>
   );
 }

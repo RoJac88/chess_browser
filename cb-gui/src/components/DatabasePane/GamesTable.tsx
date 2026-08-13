@@ -1,5 +1,5 @@
 import { createMemo } from 'solid-js';
-import type { ColumnDef, GameRecord, SortState } from '../../types';
+import type { ColumnDef, GameRecord, GameResult, SortState } from '../../types';
 import { DataTable } from './DataTable';
 import type { DataTableColumn } from './DataTable';
 
@@ -18,6 +18,12 @@ interface GamesTableProps {
   onCopyKey: () => void;
   onPasteKey: () => void;
 }
+
+const RESULT_CLASS: Partial<Record<GameResult, string>> = {
+  '1-0': 'data-table__cell--result-w',
+  '0-1': 'data-table__cell--result-b',
+  '1/2-1/2': 'data-table__cell--result-d',
+};
 
 export function GamesTable(props: GamesTableProps) {
   const gameMap = createMemo(() => new Map(props.allGames.map((g) => [g.id, g])));
@@ -40,11 +46,7 @@ export function GamesTable(props: GamesTableProps) {
 
   const getCellClass = (game: GameRecord, col: DataTableColumn<GameRecord>) => {
     if (col.key !== 'result') return '';
-    const r = game.result;
-    if (r === '1-0') return 'data-table__cell--result-w';
-    if (r === '0-1') return 'data-table__cell--result-b';
-    if (r === '1/2-1/2') return 'data-table__cell--result-d';
-    return '';
+    return RESULT_CLASS[game.result] ?? '';
   };
 
   return (

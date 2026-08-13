@@ -2,6 +2,7 @@ import { For, Show } from 'solid-js';
 import { ToggleButton } from '@kobalte/core/toggle-button';
 import { Tooltip } from '@kobalte/core/tooltip';
 import type { NagCategory, NagOption } from './nagCategories';
+import { nagSymbolStr } from './nagSymbols';
 import './NagToggleGroup.css';
 
 interface NagToggleGroupProps {
@@ -38,6 +39,7 @@ export function NagToggleGroup(props: NagToggleGroupProps) {
         <For each={props.options}>
           {(option) => {
             const pressed = props.selected.includes(option.nag);
+            const symbol = nagSymbolStr(option.nag);
             return (
               <ToggleButton
                 class="nag-group__option"
@@ -48,8 +50,8 @@ export function NagToggleGroup(props: NagToggleGroupProps) {
                 pressed={pressed}
                 onChange={() => props.onClick(option.nag)}
               >
-                <Show when={option.symbol} fallback={option.label}>
-                  <span class="nag-group__symbol">{option.symbol}</span>
+                <Show when={symbol} fallback={option.label}>
+                  <span class="nag-group__symbol">{symbol}</span>
                   <span class="nag-group__label">{option.label}</span>
                 </Show>
               </ToggleButton>

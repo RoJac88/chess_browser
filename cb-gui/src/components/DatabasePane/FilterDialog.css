@@ -1,70 +1,5 @@
-.filter-dialog__overlay {
-  position: fixed;
-  inset: 0;
-  background: var(--color-overlay);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 900;
-}
-
 .filter-dialog {
-  background: var(--color-bg-secondary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--border-radius-lg);
-  width: 640px;
-  max-height: 85vh;
   min-height: 620px;
-  display: flex;
-  flex-direction: column;
-  box-shadow: var(--shadow-lg);
-}
-
-.filter-dialog__tabs-root {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-}
-
-.filter-dialog__tab-content {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.filter-dialog__tab-list {
-  display: flex;
-  border-bottom: 1px solid var(--color-border);
-  flex-shrink: 0;
-}
-
-.filter-dialog__tab-trigger {
-  padding: 10px 20px;
-  border: none;
-  background: transparent;
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-base);
-  cursor: pointer;
-  border-bottom: 2px solid transparent;
-  transition: color 0.15s, border-color 0.15s;
-  outline: none;
-}
-
-.filter-dialog__tab-trigger:hover {
-  color: var(--color-text-primary);
-}
-
-.filter-dialog__tab-trigger[data-selected] {
-  color: var(--color-text-primary);
-  border-bottom-color: var(--color-accent);
-}
-
-.filter-dialog__body {
-  padding: var(--spacing-lg);
-  overflow-y: auto;
-  flex: 1;
 }
 
 .filter-dialog__field-group {
@@ -87,65 +22,6 @@
   margin-bottom: var(--spacing-sm);
 }
 
-.filter-dialog__field {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.filter-dialog__label {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
-}
-
-.filter-dialog__input {
-  padding: 4px var(--spacing-xs);
-  border: 1px solid var(--color-border);
-  border-radius: var(--border-radius);
-  background: var(--color-bg-primary);
-  color: var(--color-text-primary);
-  font-size: var(--font-size-sm);
-  outline: none;
-  width: 100%;
-  box-sizing: border-box;
-  height: 26px;
-}
-
-.filter-dialog__input:focus {
-  border-color: var(--color-accent);
-}
-
-.filter-dialog__input--numeric {
-  width: 80px;
-}
-
-.filter-dialog__row {
-  display: flex;
-  gap: var(--spacing-md);
-  align-items: flex-end;
-  margin-bottom: var(--spacing-xs);
-}
-
-.filter-dialog__row:last-child {
-  margin-bottom: 0;
-}
-
-.filter-dialog__row .filter-dialog__field {
-  flex: 1;
-}
-
-.filter-dialog__row .filter-dialog__field--fixed {
-  flex: none;
-}
-
-.filter-dialog__row--numeric-range {
-  display: flex;
-  gap: var(--spacing-xs);
-  align-items: flex-end;
-  margin-bottom: 0;
-}
-
 .filter-dialog__player-row {
   display: flex;
   gap: var(--spacing-lg);
@@ -157,20 +33,25 @@
   margin-bottom: 0;
 }
 
-.filter-dialog__field--player-name {
+.filter-dialog__player-row .filter-dialog__field--player-name {
   flex: 1;
   min-width: 0;
 }
 
-.filter-dialog__field--player-rating {
+.filter-dialog__player-row .filter-dialog__field--player-rating {
   flex: 0 0 auto;
   min-width: 0;
 }
 
-.filter-dialog__inline-label {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
-  padding-bottom: var(--spacing-xs);
+.filter-dialog__row {
+  display: flex;
+  gap: var(--spacing-md);
+  align-items: flex-end;
+  margin-bottom: var(--spacing-xs);
+}
+
+.filter-dialog__row:last-child {
+  margin-bottom: 0;
 }
 
 .filter-dialog__checkbox-row {
@@ -196,24 +77,38 @@
   cursor: pointer;
 }
 
-.filter-dialog__range-indicator {
+.filter-dialog__clear-btn {
+  padding: var(--spacing-xs) var(--spacing-md);
+  border: 1px solid var(--color-border);
+  border-radius: var(--border-radius);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
   font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
-  padding: 0 2px;
-  align-self: flex-end;
-  padding-bottom: var(--spacing-xs);
+  cursor: pointer;
+  transition: background 0.1s;
+  outline: none;
+  height: var(--input-height);
+  box-sizing: border-box;
 }
 
-.filter-dialog__board {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  padding: var(--spacing-xl);
+.filter-dialog__clear-btn:hover {
+  background: var(--color-bg-hover);
 }
 
-.filter-dialog__board .chessboard {
-  width: 360px;
-  height: 360px;
+.filter-dialog__button {
+  padding: var(--spacing-2xs) 20px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--border-radius);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  transition: background 0.1s;
+  outline: none;
+}
+
+.filter-dialog__button:hover {
+  background: var(--color-bg-hover);
 }
 
 .board-filter {
@@ -348,57 +243,4 @@
   display: flex;
   gap: var(--spacing-sm);
   flex-shrink: 0;
-}
-
-.filter-dialog__footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-md) var(--spacing-lg);
-  border-top: 1px solid var(--color-border);
-  flex-shrink: 0;
-}
-
-.filter-dialog__button {
-  padding: var(--spacing-2xs) 20px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--border-radius);
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  font-size: var(--font-size-sm);
-  cursor: pointer;
-  transition: background 0.1s;
-  outline: none;
-}
-
-.filter-dialog__button:hover {
-  background: var(--color-bg-hover);
-}
-
-.filter-dialog__button--primary {
-  background: var(--color-accent);
-  border-color: var(--color-accent);
-  color: var(--color-text-on-accent);
-}
-
-.filter-dialog__button--primary:hover {
-  background: var(--color-accent-hover);
-}
-
-.filter-dialog__clear-btn {
-  padding: var(--spacing-xs) var(--spacing-md);
-  border: 1px solid var(--color-border);
-  border-radius: var(--border-radius);
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  font-size: var(--font-size-sm);
-  cursor: pointer;
-  transition: background 0.1s;
-  outline: none;
-  height: 26px;
-  box-sizing: border-box;
-}
-
-.filter-dialog__clear-btn:hover {
-  background: var(--color-bg-hover);
 }

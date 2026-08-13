@@ -1,8 +1,7 @@
-import { createSignal, createMemo, createEffect, Show, onCleanup, batch } from 'solid-js';
-import { listen } from '@tauri-apps/api/event';
-import type { GameRecord, GameFilter, SortState, OpenDatabase, EntityEntry, PgnParseError } from '../../types';
+import { createSignal, createMemo, createEffect, Show, batch } from 'solid-js';
+import type { GameRecord, GameFilter, OpenDatabase, EntityEntry, PgnParseError } from '../../types';
 import { DEFAULT_COLUMNS } from '../../types';
-import { listGames, filterGames, listPlayers, listEvents, pgnListGames, deleteGames, restoreGames, pgnDeleteGames, extractError, copyGamesPgn, pasteFromClipboard, pasteGames, pasteGamesScratch, pasteGamesBoth, readClipboardText, appendGamesToScratchpad, getConfig } from '../../commands';
+import { listGames, filterGames, listPlayers, listEvents, pgnListGames, deleteGames, restoreGames, pgnDeleteGames, extractError, copyGamesPgn, pasteFromClipboard, pasteGames, pasteGamesScratch, pasteGamesBoth, readClipboardText, appendGamesToScratchpad } from '../../commands';
 import type { IngestReport } from '../../commands';
 import type { CommandError } from '../../commands';
 import { showError, showSuccess } from '../../notify';
@@ -15,9 +14,11 @@ import { ConfirmDeleteDialog } from './ConfirmDeleteDialog';
 import { ClipboardSourceDialog } from './ClipboardSourceDialog';
 import type { ClipboardSource } from './ClipboardSourceDialog';
 import { FilterDialog } from './FilterDialog';
-import { StatusBar } from './StatusBar';
+import { StatusBar } from '../ui/StatusBar';
 import { StatusMessage } from '../ui/StatusMessage';
-import { loadColumnWidths, saveColumnWidths, hashString, applyColumnDefaults, loadDefaultSortColumn, saveDefaultSortColumn, loadDefaultSortDirection, saveDefaultSortDirection, loadGameWindowSize, loadActiveTab, saveActiveTab } from '../../utils';
+import { hashString, applyColumnDefaults, loadActiveTab, saveActiveTab, sortGames } from '../../utils';
+import { useColumnDefaults, useColumnWidths, usePersistedSort, useSelectionState, useTauriEvent } from '../../lib/composables';
+import { openGameWindow } from '../../webview';
 import './DatabasePane.css';
 
 interface DatabasePaneProps {
@@ -33,21 +34,6 @@ function hasFilter(f: GameFilter): boolean {
   });
 }
 
-function applySort(games: GameRecord[], sort: SortState): GameRecord[] {
-  return games.slice().sort((a, b) => {
-    const aVal = a[sort.column];
-    const bVal = b[sort.column];
-    let cmp = 0;
-    if (aVal == null && bVal == null) cmp = 0;
-    else if (aVal == null) cmp = 1;
-    else if (bVal == null) cmp = -1;
-    else if (typeof aVal === 'string' && typeof bVal === 'string') cmp = aVal.localeCompare(bVal);
-    else if (typeof aVal === 'number' && typeof bVal === 'number') cmp = aVal - bVal;
-    else cmp = String(aVal).localeCompare(String(bVal));
-    return sort.direction === 'asc' ? cmp : -cmp;
-  }) as GameRecord[];
-}
-
 export function DatabasePane(props: DatabasePaneProps) {
   const [allGames, setAllGames] = createSignal<GameRecord[]>([]);
   const [filteredGames, setFilteredGames] = createSignal<GameRecord[]>([]);
@@ -55,14 +41,10 @@ export function DatabasePane(props: DatabasePaneProps) {
   const [activeFilter, setActiveFilter] = createSignal<GameFilter>({});
   const [loadError, setLoadError] = createSignal<CommandError | null>(null);
   const [loading, setLoading] = createSignal(true);
-  const savedSortCol = loadDefaultSortColumn() as keyof GameRecord | null;
-  const savedSortDir = loadDefaultSortDirection();
-  const [sortState, setSortState] = createSignal<SortState>({
-    column: savedSortCol && ['id', 'white', 'black', 'white_elo', 'black_elo', 'event', 'date', 'result', 'moves', 'site', 'round'].includes(savedSortCol) ? savedSortCol : 'date',
-    direction: savedSortDir ?? 'desc',
-  });
-  const [selection, setSelection] = createSignal<Set<number>>(new Set());
-  const [lastClickedIndex, setLastClickedIndex] = createSignal<number | null>(null);
+  const { selection, lastClickedIndex, handleSelectionChange, clearSelection } = useSelectionState();
+  const { sortState, handleSortChange } = usePersistedSort();
+  const { columnWidths, handleColumnResize } = useColumnWidths();
+  const { columnDefaults } = useColumnDefaults();
   const [filterOpen, setFilterOpen] = createSignal(false);
   const savedTab = loadActiveTab();
   const [activeTab, setActiveTab] = createSignal<DatabaseTab>(
@@ -72,8 +54,6 @@ export function DatabasePane(props: DatabasePaneProps) {
   const [events, setEvents] = createSignal<EntityEntry[]>([]);
   const [playersLoading, setPlayersLoading] = createSignal(false);
   const [eventsLoading, setEventsLoading] = createSignal(false);
-  const [columnWidths, setColumnWidths] = createSignal<Record<string, number>>(loadColumnWidths());
-  const [columnDefaults, setColumnDefaults] = createSignal<{ key: string; visible?: boolean; width?: number }[]>([]);
   const [pgnErrors, setPgnErrors] = createSignal<PgnParseError[]>([]);
   const [deleteTarget, setDeleteTarget] = createSignal<number[] | null>(null);
   const [deleting, setDeleting] = createSignal(false);
@@ -89,14 +69,6 @@ export function DatabasePane(props: DatabasePaneProps) {
   let loadGeneration = 0;
 
   createEffect(() => {
-    getConfig().then(config => {
-      if (config.columns) {
-        setColumnDefaults(config.columns);
-      }
-    }).catch(() => {});
-  });
-
-  createEffect(() => {
     const gen = ++loadGeneration;
     const path = props.database.path;
 
@@ -104,8 +76,7 @@ export function DatabasePane(props: DatabasePaneProps) {
     setLoadError(null);
     setAllGames([]);
     setFilteredGames([]);
-    setSelection(new Set<number>());
-    setLastClickedIndex(null);
+    clearSelection();
     setActiveFilter({});
     setActiveTab('games');
     setPlayers([]);
@@ -183,32 +154,18 @@ export function DatabasePane(props: DatabasePaneProps) {
     }
   };
 
-  createEffect(() => {
-    let unlisten: (() => void) | undefined;
-    listen('db-purged', (event) => {
-      const payload = event.payload as { path?: string };
-      if (payload.path === props.database.path) {
-        setSelection(new Set<number>());
-        setDeleteTarget(null);
-        refreshGames();
-      }
-    }).then((fn) => {
-      unlisten = fn;
-    });
-    onCleanup(() => unlisten?.());
+  useTauriEvent<{ path?: string }>('db-purged', (payload) => {
+    if (payload.path === props.database.path) {
+      clearSelection();
+      setDeleteTarget(null);
+      refreshGames();
+    }
   });
 
-  createEffect(() => {
-    let unlisten: (() => void) | undefined;
-    listen('games-changed', (event) => {
-      const payload = event.payload as { path?: string };
-      if (payload.path === props.database.path) {
-        refreshGames();
-      }
-    }).then((fn) => {
-      unlisten = fn;
-    });
-    onCleanup(() => unlisten?.());
+  useTauriEvent<{ path?: string }>('games-changed', (payload) => {
+    if (payload.path === props.database.path) {
+      refreshGames();
+    }
   });
 
   createEffect(() => {
@@ -233,7 +190,7 @@ export function DatabasePane(props: DatabasePaneProps) {
   });
 
   const derived = createMemo(() => {
-    const sorted = applySort(filteredGames(), sortState());
+    const sorted = sortGames(filteredGames(), sortState());
     return {
       filtered: filteredGames(),
       sorted,
@@ -255,29 +212,9 @@ export function DatabasePane(props: DatabasePaneProps) {
     return sel.length > 0 && sel.every((g) => g.deleted);
   });
 
-  const handleSortChange = (column: keyof GameRecord) => {
-    setSortState((prev) => {
-      if (prev.column === column) {
-        return { column, direction: prev.column === column && prev.direction === 'asc' ? 'desc' : 'asc' };
-      }
-      return { column, direction: 'asc' };
-    });
-  };
-
-  createEffect(() => {
-    const s = sortState();
-    saveDefaultSortColumn(s.column);
-    saveDefaultSortDirection(s.direction);
-  });
-
   createEffect(() => {
     saveActiveTab(activeTab());
   });
-
-  const handleSelectionChange = (keys: Set<number>, lastClicked: number | null) => {
-    setSelection(keys);
-    setLastClickedIndex(lastClicked);
-  };
 
   const handleActivate = (id: number) => {
     const game = allGames().find((g) => g.id === id);
@@ -289,16 +226,7 @@ export function DatabasePane(props: DatabasePaneProps) {
     const label = isPgn()
       ? `game-pgn-${hashString(props.database.path)}-${id}`
       : `game-${id}`;
-    const size = loadGameWindowSize();
-    import('@tauri-apps/api/webviewWindow').then(({ WebviewWindow }) => {
-      new WebviewWindow(label, {
-        url,
-        title,
-        width: size?.width ?? 1000,
-        height: size?.height ?? 700,
-        center: true,
-      });
-    });
+    openGameWindow(label, url, title);
   };
 
   const handleOpenSelectedGame = () => {
@@ -380,7 +308,7 @@ export function DatabasePane(props: DatabasePaneProps) {
     try {
       const count = await pgnDeleteGames(props.database.path, ids);
       setDeleteTarget(null);
-      setSelection(new Set<number>());
+      clearSelection();
       await refreshGames();
       showSuccess('Deleted', `${count} game${count !== 1 ? 's' : ''} deleted from the PGN file.`);
     } catch (e) {
@@ -508,16 +436,7 @@ export function DatabasePane(props: DatabasePaneProps) {
     const format = isPgn() ? '&format=pgn' : '';
     const url = `/index.html?db=${dbPath}&new=1${format}`;
     const label = `game-new-${hashString(props.database.path)}-${Date.now()}`;
-    const size = loadGameWindowSize();
-    import('@tauri-apps/api/webviewWindow').then(({ WebviewWindow }) => {
-      new WebviewWindow(label, {
-        url,
-        title: 'New game',
-        width: size?.width ?? 1000,
-        height: size?.height ?? 700,
-        center: true,
-      });
-    });
+    openGameWindow(label, url, 'New game');
   };
 
   const columns = () => {
@@ -526,14 +445,6 @@ export function DatabasePane(props: DatabasePaneProps) {
       ...c,
       width: columnWidths()[c.key] ?? c.width,
     }));
-  };
-
-  const handleColumnResize = (key: string, width: number) => {
-    setColumnWidths((prev) => {
-      const next = { ...prev, [key]: width };
-      saveColumnWidths(next);
-      return next;
-    });
   };
 
   return (

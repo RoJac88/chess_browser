@@ -1,21 +1,5 @@
-.paste-conflict__overlay {
-  position: fixed;
-  inset: 0;
-  background: var(--color-overlay);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 900;
-}
-
 .paste-conflict {
-  background: var(--color-bg-secondary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--border-radius-lg);
   padding: var(--spacing-lg) 20px;
-  min-width: 340px;
-  max-width: 460px;
-  box-shadow: var(--shadow-md);
 }
 
 .paste-conflict__title {

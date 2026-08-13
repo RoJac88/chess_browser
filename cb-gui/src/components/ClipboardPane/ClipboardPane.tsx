@@ -1,60 +1,35 @@
 import { createSignal, createMemo, createEffect, onMount, onCleanup, Show } from 'solid-js';
-import { listen } from '@tauri-apps/api/event';
 import { Button } from '@kobalte/core/button';
-import type { ClipboardDb, ClipboardPane, GameRecord, SortState, ClipboardSource } from '../../types';
-import { DEFAULT_COLUMNS } from '../../types';
-import { clipboardList, clipboardMoveGames, clipboardDeleteGames, readClipboardText, extractError, clearScratchpad, getConfig } from '../../commands';
+import type { ClipboardDb, ClipboardPaneKind, GameRecord, ClipboardSource } from '../../types';
+import { DEFAULT_COLUMNS, CLIPBOARD_PANE_LABELS } from '../../types';
+import { clipboardList, clipboardMoveGames, clipboardDeleteGames, readClipboardText, extractError, clearScratchpad } from '../../commands';
 import type { CommandError } from '../../commands';
 import { showError, showSuccess } from '../../notify';
 import { TabsBar } from '../ui/TabsBar';
 import { GamesTable } from '../DatabasePane/GamesTable';
 import { ConfirmDeleteDialog } from '../DatabasePane/ConfirmDeleteDialog';
 import { ConfirmClearDialog } from './ConfirmClearDialog';
-import { StatusBar } from '../DatabasePane/StatusBar';
+import { StatusBar } from '../ui/StatusBar';
 import { StatusMessage } from '../ui/StatusMessage';
 import { MoveIcon, NewGameIcon, OpenGameIcon, DeleteIcon, EraserIcon } from '../icons';
-import { loadColumnWidths, saveColumnWidths, applyColumnDefaults, loadDefaultSortColumn, saveDefaultSortColumn, loadDefaultSortDirection, saveDefaultSortDirection, loadGameWindowSize, loadClipboardPane, saveClipboardPane } from '../../utils';
+import { applyColumnDefaults, loadClipboardPane, saveClipboardPane, sortGames } from '../../utils';
+import { useColumnDefaults, useColumnWidths, usePersistedSort, useSelectionState, useTauriEvent } from '../../lib/composables';
+import { openGameWindow } from '../../webview';
 import { toolbarIconSize } from '../../uiPreferences';
 import './ClipboardPane.css';
-
-const PANE_LABELS: Record<ClipboardPane, string> = {
-  system: 'System clipboard',
-  scratch: 'App scratch',
-};
-
-function applySort(games: GameRecord[], sort: SortState): GameRecord[] {
-  return games.slice().sort((a, b) => {
-    const aVal = a[sort.column];
-    const bVal = b[sort.column];
-    let cmp = 0;
-    if (aVal == null && bVal == null) cmp = 0;
-    else if (aVal == null) cmp = 1;
-    else if (bVal == null) cmp = -1;
-    else if (typeof aVal === 'string' && typeof bVal === 'string') cmp = aVal.localeCompare(bVal);
-    else if (typeof aVal === 'number' && typeof bVal === 'number') cmp = aVal - bVal;
-    else cmp = String(aVal).localeCompare(String(bVal));
-    return sort.direction === 'asc' ? cmp : -cmp;
-  }) as GameRecord[];
-}
 
 export function ClipboardPane() {
   const [db, setDb] = createSignal<ClipboardDb | null>(null);
   const savedPane = loadClipboardPane();
-  const [activePane, setActivePane] = createSignal<ClipboardPane>(
+  const [activePane, setActivePane] = createSignal<ClipboardPaneKind>(
     savedPane === 'system' || savedPane === 'scratch' ? savedPane : 'system'
   );
   const [loading, setLoading] = createSignal(true);
   const [loadError, setLoadError] = createSignal<CommandError | null>(null);
-  const [selection, setSelection] = createSignal<Set<number>>(new Set());
-  const [lastClickedIndex, setLastClickedIndex] = createSignal<number | null>(null);
-  const savedSortCol = loadDefaultSortColumn() as keyof GameRecord | null;
-  const savedSortDir = loadDefaultSortDirection();
-  const [sortState, setSortState] = createSignal<SortState>({
-    column: savedSortCol && ['id', 'white', 'black', 'white_elo', 'black_elo', 'event', 'date', 'result', 'moves', 'site', 'round'].includes(savedSortCol) ? savedSortCol : 'date',
-    direction: savedSortDir ?? 'desc',
-  });
-  const [columnWidths, setColumnWidths] = createSignal<Record<string, number>>(loadColumnWidths());
-  const [columnDefaults, setColumnDefaults] = createSignal<{ key: string; visible?: boolean; width?: number }[]>([]);
+  const { selection, lastClickedIndex, handleSelectionChange, clearSelection } = useSelectionState();
+  const { sortState, handleSortChange } = usePersistedSort();
+  const { columnWidths, handleColumnResize } = useColumnWidths();
+  const { columnDefaults } = useColumnDefaults();
   const [deleteTarget, setDeleteTarget] = createSignal<number[] | null>(null);
   const [deleting, setDeleting] = createSignal(false);
   const [clearTarget, setClearTarget] = createSignal(false);
@@ -98,33 +73,12 @@ export function ClipboardPane() {
     }
   }
 
+  useTauriEvent('clipboard-changed', () => void refresh());
+
+  useTauriEvent('games-changed', () => void refresh());
+
   onMount(() => {
     void refresh();
-    getConfig().then(config => {
-      if (config.columns) {
-        setColumnDefaults(config.columns);
-      }
-    }).catch(() => {});
-  });
-
-  createEffect(() => {
-    let unlisten: (() => void) | undefined;
-    listen('clipboard-changed', () => {
-      void refresh();
-    }).then((fn) => {
-      unlisten = fn;
-    });
-    onCleanup(() => unlisten?.());
-  });
-
-  createEffect(() => {
-    let unlisten: (() => void) | undefined;
-    listen('games-changed', () => {
-      void refresh();
-    }).then((fn) => {
-      unlisten = fn;
-    });
-    onCleanup(() => unlisten?.());
   });
 
   createEffect(() => {
@@ -148,34 +102,13 @@ export function ClipboardPane() {
   const allGames = createMemo<GameRecord[]>(() => source()?.games ?? []);
   const parseErrors = createMemo(() => source()?.errors ?? []);
 
-  const sortedIds = createMemo(() => applySort(allGames(), sortState()).map((g) => g.id));
+  const sortedIds = createMemo(() => sortGames(allGames(), sortState()).map((g) => g.id));
 
   const selectedCount = () => selection().size;
 
-  const handleSortChange = (column: keyof GameRecord) => {
-    setSortState((prev) => {
-      if (prev.column === column) {
-        return { column, direction: prev.column === column && prev.direction === 'asc' ? 'desc' : 'asc' };
-      }
-      return { column, direction: 'asc' };
-    });
-  };
-
-  createEffect(() => {
-    const s = sortState();
-    saveDefaultSortColumn(s.column);
-    saveDefaultSortDirection(s.direction);
-  });
-
-  const handleSelectionChange = (keys: Set<number>, lastClicked: number | null) => {
-    setSelection(keys);
-    setLastClickedIndex(lastClicked);
-  };
-
   const handlePaneChange = (pane: string) => {
-    setActivePane(pane as ClipboardPane);
-    setSelection(new Set<number>());
-    setLastClickedIndex(null);
+    setActivePane(pane as ClipboardPaneKind);
+    clearSelection();
     setDeleteTarget(null);
   };
 
@@ -187,16 +120,7 @@ export function ClipboardPane() {
     const pane = activePane();
     const url = `/index.html?format=clipboard&pane=${pane}&game=${id}`;
     const label = `game-clipboard-${pane}-${id}`;
-    const size = loadGameWindowSize();
-    import('@tauri-apps/api/webviewWindow').then(({ WebviewWindow }) => {
-      new WebviewWindow(label, {
-        url,
-        title: `Game #${id}`,
-        width: size?.width ?? 1000,
-        height: size?.height ?? 700,
-        center: true,
-      });
-    });
+    openGameWindow(label, url, `Game #${id}`);
   };
 
   const handleOpenSelected = () => {
@@ -209,16 +133,7 @@ export function ClipboardPane() {
     const pane = activePane();
     const url = `/index.html?format=clipboard&pane=${pane}&new=1`;
     const label = `game-new-clipboard-${pane}-${Date.now()}`;
-    const size = loadGameWindowSize();
-    import('@tauri-apps/api/webviewWindow').then(({ WebviewWindow }) => {
-      new WebviewWindow(label, {
-        url,
-        title: 'New game',
-        width: size?.width ?? 1000,
-        height: size?.height ?? 700,
-        center: true,
-      });
-    });
+    openGameWindow(label, url, 'New game');
   };
 
   const handleMove = async () => {
@@ -239,10 +154,10 @@ export function ClipboardPane() {
       } else {
         showSuccess(
           'Move',
-          `${result.moved} game${result.moved !== 1 ? 's' : ''} moved to ${PANE_LABELS[target]}.`,
+          `${result.moved} game${result.moved !== 1 ? 's' : ''} moved to ${CLIPBOARD_PANE_LABELS[target]}.`,
         );
       }
-      setSelection(new Set<number>());
+      clearSelection();
       setDeleteTarget(null);
       await refresh();
     } catch (e) {
@@ -276,8 +191,8 @@ export function ClipboardPane() {
     try {
       const count = await clipboardDeleteGames(pane, ids);
       setDeleteTarget(null);
-      setSelection(new Set<number>());
-      showSuccess('Deleted', `${count} game${count !== 1 ? 's' : ''} removed from ${PANE_LABELS[pane]}.`);
+      clearSelection();
+      showSuccess('Deleted', `${count} game${count !== 1 ? 's' : ''} removed from ${CLIPBOARD_PANE_LABELS[pane]}.`);
       await refresh();
     } catch (e) {
       showError('Delete failed', extractError(e).message);
@@ -299,7 +214,7 @@ export function ClipboardPane() {
     try {
       await clearScratchpad();
       setClearTarget(false);
-      setSelection(new Set<number>());
+      clearSelection();
       showSuccess('Cleared', 'The app scratch has been cleared.');
       await refresh();
     } catch (e) {
@@ -317,14 +232,6 @@ export function ClipboardPane() {
       ...c,
       width: columnWidths()[c.key] ?? c.width,
     }));
-  };
-
-  const handleColumnResize = (key: string, width: number) => {
-    setColumnWidths((prev) => {
-      const next = { ...prev, [key]: width };
-      saveColumnWidths(next);
-      return next;
-    });
   };
 
   const statusText = () => {
@@ -347,10 +254,7 @@ export function ClipboardPane() {
       <TabsBar
         value={activePane()}
         onChange={handlePaneChange}
-        tabs={[
-          { id: 'system', label: 'System clipboard' },
-          { id: 'scratch', label: 'App scratch' },
-        ]}
+        tabs={(['system', 'scratch'] as const).map((id) => ({ id, label: CLIPBOARD_PANE_LABELS[id] }))}
       />
       <div class="clipboard-pane__toolbar">
         <Button
@@ -445,7 +349,7 @@ export function ClipboardPane() {
           <Show when={deleteTarget()}>
             <ConfirmDeleteDialog
               count={deleteTarget()!.length}
-              dbName={PANE_LABELS[activePane()]}
+              dbName={CLIPBOARD_PANE_LABELS[activePane()]}
               deleting={deleting()}
               onConfirm={handleConfirmDelete}
               onClose={() => setDeleteTarget(null)}

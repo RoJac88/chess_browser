@@ -1,33 +1,6 @@
-.save-game__overlay {
-  position: fixed;
-  inset: 0;
-  background: var(--color-overlay);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 900;
-}
-
-.save-game {
-  background: var(--color-bg-secondary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--border-radius-lg);
-  width: 560px;
-  max-height: 85vh;
-  display: flex;
-  flex-direction: column;
-  box-shadow: var(--shadow-lg);
-}
-
 .save-game__header {
   padding: var(--spacing-md) var(--spacing-lg);
   border-bottom: 1px solid var(--color-border);
-}
-
-.save-game__title {
-  font-size: var(--font-size-lg);
-  font-weight: 600;
-  margin-bottom: var(--spacing-xs);
 }
 
 .save-game__info {
@@ -44,105 +17,6 @@
   white-space: nowrap;
 }
 
-.save-game__body {
-  padding: var(--spacing-lg);
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-sm);
-}
-
-.save-game__row {
-  display: flex;
-  gap: var(--spacing-md);
-  align-items: flex-end;
-}
-
-.save-game__field {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex: 1;
-  min-width: 0;
-}
-
-.save-game__field--fixed {
-  flex: none;
-}
-
-.save-game__field--round {
-  flex: 1 1 80px;
-}
-
-.save-game__label {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
-}
-
-.save-game__input {
-  padding: 4px var(--spacing-xs);
-  border: 1px solid var(--color-border);
-  border-radius: var(--border-radius);
-  background: var(--color-bg-primary);
-  color: var(--color-text-primary);
-  font-size: var(--font-size-sm);
-  outline: none;
-  width: 100%;
-  box-sizing: border-box;
-  height: 26px;
-}
-
-.save-game__input:focus {
-  border-color: var(--color-accent);
-}
-
-.save-game__input--numeric {
-  width: 70px;
-}
-
-.save-game__input--date {
-  width: 64px;
-}
-
 .save-game__select {
   width: 90px;
-}
-
-.save-game__footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-md) var(--spacing-lg);
-  border-top: 1px solid var(--color-border);
-}
-
-.save-game__button {
-  padding: var(--spacing-2xs) 20px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--border-radius);
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  font-size: var(--font-size-sm);
-  cursor: pointer;
-  transition: background 0.1s;
-  outline: none;
-}
-
-.save-game__button:hover:not(:disabled) {
-  background: var(--color-bg-hover);
-}
-
-.save-game__button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.save-game__button--primary {
-  background: var(--color-accent);
-  border-color: var(--color-accent);
-  color: var(--color-text-on-accent);
-}
-
-.save-game__button--primary:hover:not(:disabled) {
-  background: var(--color-accent-hover);
 }

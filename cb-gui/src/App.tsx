@@ -1,10 +1,11 @@
 import { createSignal, onMount, Show } from 'solid-js';
 import { Region as ToastRegion, List as ToastList } from '@kobalte/core/toast';
 import { Button } from '@kobalte/core/button';
-import type { DbKind, ClipboardPane as ClipboardPaneKind, OpenDatabase } from './types';
+import type { DbKind, ClipboardPaneKind, OpenDatabase } from './types';
 import { getConfig } from './commands';
-import { loadSidebarWidth, saveSidebarWidth, loadGameWindowSize } from './utils';
+import { loadSidebarWidth, saveSidebarWidth } from './utils';
 import { applyUiPreferences } from './uiPreferences';
+import { closeCurrentWindow, openGameWindow } from './webview';
 import { FileExplorer } from './components/FileExplorer';
 import { DatabasePane } from './components/DatabasePane/DatabasePane';
 import { DatabaseHeader } from './components/DatabasePane/DatabaseHeader';
@@ -91,12 +92,6 @@ function getDatabaseWindowParams(): DatabaseWindowParams | null {
     return { dbPath, dbName, kind: format };
   }
   return null;
-}
-
-function closeCurrentWindow() {
-  import('@tauri-apps/api/webviewWindow').then(({ getCurrentWebviewWindow }) => {
-    getCurrentWebviewWindow().close();
-  }).catch(() => {});
 }
 
 export function App() {
@@ -192,16 +187,7 @@ export function App() {
   const handleNewGameInScratch = () => {
     const url = `/index.html?format=clipboard&pane=scratch&new=1`;
     const label = `game-new-clipboard-scratch-${Date.now()}`;
-    const size = loadGameWindowSize();
-    import('@tauri-apps/api/webviewWindow').then(({ WebviewWindow }) => {
-      new WebviewWindow(label, {
-        url,
-        title: 'New game',
-        width: size?.width ?? 1000,
-        height: size?.height ?? 700,
-        center: true,
-      });
-    });
+    openGameWindow(label, url, 'New game');
   };
 
   const handleDividerMouseDown = (e: MouseEvent) => {
