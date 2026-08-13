@@ -35,6 +35,7 @@ pub struct Database {
 }
 
 impl Database {
+    /// Creates a database at `path`, including its directory structure.
     pub fn open(path: PathBuf) -> Result<Self> {
         if path.exists() && !path.is_dir() {
             return Err(crate::ChessBrowserError::Other(
@@ -46,6 +47,75 @@ impl Database {
         let position_index = PositionIndex::open(&path, "positions", IndexKind::Exact)?;
         let mask_index = PositionIndex::open(&path, "mask", IndexKind::Mask)?;
         let metadata_db = MetadataDb::open(&path)?;
+        let ingested_files = Self::load_file_registry(&path)?;
+        Ok(Self { path, storage, position_index, mask_index, metadata_db, ingested_files })
+    }
+
+    /// Creates a new database at `path`.
+    pub fn create(path: PathBuf) -> Result<Self> {
+        if path.exists() {
+            return Err(crate::ChessBrowserError::Other(format!(
+                "Database path already exists: {}",
+                path.display()
+            )));
+        }
+        Self::open(path)
+    }
+
+    /// Opens an existing database without creating missing files or directories.
+    pub fn open_existing(path: PathBuf) -> Result<Self> {
+        let metadata = std::fs::metadata(&path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                crate::ChessBrowserError::Other(format!(
+                    "Database does not exist: {}",
+                    path.display()
+                ))
+            } else {
+                crate::ChessBrowserError::Other(format!(
+                    "Could not access database {}: {}",
+                    path.display(),
+                    e
+                ))
+            }
+        })?;
+        if !metadata.is_dir() {
+            return Err(crate::ChessBrowserError::Other(format!(
+                "Database path is not a directory: {}",
+                path.display()
+            )));
+        }
+        for name in ["games.dat", "games.idx", "metadata.db"] {
+            let file = path.join(name);
+            match std::fs::metadata(&file) {
+                Ok(metadata) if metadata.is_file() => {}
+                Ok(_) => {
+                    return Err(crate::ChessBrowserError::InvalidFormat(format!(
+                        "Database component is not a file: {}",
+                        file.display()
+                    )));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(crate::ChessBrowserError::InvalidFormat(format!(
+                        "Database is missing required file: {}",
+                        file.display()
+                    )));
+                }
+                Err(e) => {
+                    return Err(crate::ChessBrowserError::Other(format!(
+                        "Could not access database component {}: {}",
+                        file.display(),
+                        e
+                    )));
+                }
+            }
+        }
+        let storage = Storage::open_existing(&path).map_err(|e| existing_open_error(&path, e))?;
+        let position_index = PositionIndex::open_existing(&path, "positions", IndexKind::Exact)
+            .map_err(|e| existing_open_error(&path, e))?;
+        let mask_index = PositionIndex::open_existing(&path, "mask", IndexKind::Mask)
+            .map_err(|e| existing_open_error(&path, e))?;
+        let metadata_db = MetadataDb::open_existing(&path)
+            .map_err(|e| existing_open_error(&path, e))?;
         let ingested_files = Self::load_file_registry(&path)?;
         Ok(Self { path, storage, position_index, mask_index, metadata_db, ingested_files })
     }
@@ -379,6 +449,13 @@ impl Database {
             &annotations.moves,
         )?;
         Ok(Some(text))
+    }
+
+    pub fn game_pgn_texts(&self, ids: &[GameId]) -> Result<Vec<String>> {
+        ids.iter()
+            .map(|id| self.game_pgn_text(*id))
+            .collect::<Result<Vec<_>>>()
+            .map(|games| games.into_iter().flatten().collect())
     }
 
     /// Persists a fully edited annotation tree (NAGs, comments, variations)
@@ -776,9 +853,23 @@ impl Database {
         self.metadata_db.soft_delete(id.0)
     }
 
+    pub fn delete_games(&self, ids: &[GameId]) -> Result<u32> {
+        for id in ids {
+            self.delete_game(*id)?;
+        }
+        Ok(ids.len() as u32)
+    }
+
     /// Clears the soft-delete flag so a deleted game is live again.
     pub fn restore_game(&self, id: GameId) -> Result<()> {
         self.metadata_db.restore(id.0)
+    }
+
+    pub fn restore_games(&self, ids: &[GameId]) -> Result<u32> {
+        for id in ids {
+            self.restore_game(*id)?;
+        }
+        Ok(ids.len() as u32)
     }
 
     /// Physically removes all soft-deleted games: the `games.dat` /
@@ -967,6 +1058,30 @@ impl Database {
     }
 }
 
+fn existing_open_error(path: &Path, error: crate::ChessBrowserError) -> crate::ChessBrowserError {
+    match error {
+        crate::ChessBrowserError::Io(error)
+            if error.kind() == std::io::ErrorKind::NotFound => {
+                crate::ChessBrowserError::Other(format!(
+                    "Database component is missing or disappeared while opening {}: {}",
+                    path.display(), error
+                ))
+            }
+        crate::ChessBrowserError::Io(error)
+            if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                crate::ChessBrowserError::Other(format!(
+                    "Permission denied while opening database {}: {}",
+                    path.display(), error
+                ))
+            }
+        crate::ChessBrowserError::Io(error) => crate::ChessBrowserError::Other(format!(
+            "Could not access database {}: {}",
+            path.display(), error
+        )),
+        other => other,
+    }
+}
+
 fn game_deleted_error(id: GameId) -> crate::ChessBrowserError {
     crate::ChessBrowserError::Other(format!("Game {} has been deleted", id.0))
 }
@@ -1000,6 +1115,39 @@ mod tests {
 1. e4 e5 1-0
 "#);
         std::fs::write(path, content).unwrap();
+    }
+
+    #[test]
+    fn open_existing_does_not_create_missing_database() {
+        let db_path = temp_db();
+
+        let result = Database::open_existing(db_path.clone());
+
+        assert!(result.is_err());
+        assert!(!db_path.exists());
+    }
+
+    #[test]
+    fn create_then_open_existing_round_trips() {
+        let db_path = temp_db();
+
+        Database::create(db_path.clone()).unwrap();
+        let db = Database::open_existing(db_path).unwrap();
+
+        assert_eq!(db.game_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn open_existing_does_not_recreate_missing_index_directory() {
+        let db_path = temp_db();
+        Database::create(db_path.clone()).unwrap();
+        let positions = db_path.join("positions");
+        std::fs::remove_dir_all(&positions).unwrap();
+
+        let result = Database::open_existing(db_path);
+
+        assert!(result.is_err());
+        assert!(!positions.exists());
     }
 
     #[test]

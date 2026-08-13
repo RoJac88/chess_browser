@@ -13,13 +13,13 @@ import type {
 	GameTreeNode,
 	MoveResultDto,
 	GameTagsView,
-	AnnotatedMoveDto,
 	MoveEntry,
 	PasteMode,
 	PasteConflict,
 } from "../../types";
 import {
 	loadGame,
+	treeToAnnotations,
 	pgnLoadGame,
 	clipboardLoadGame,
 	validateMove,
@@ -185,33 +185,6 @@ export function GameViewer(props: GameViewerProps) {
 			node = node.children[i];
 		}
 		return node;
-	}
-
-	function chainToAnnotated(
-		node: GameTreeNode,
-		extras: GameTreeNode[],
-	): AnnotatedMoveDto[] {
-		const moves: AnnotatedMoveDto[] = [];
-		// Blank nodes (empty UCI) carry no move and must never be persisted; skip
-		// them so an in-memory blank can't leak into the saved annotations.
-		if (node.uci !== "") {
-			moves.push({
-				san: node.san,
-				uci: node.uci,
-				nags: node.nags,
-				comment: node.comment,
-				variations: extras.map((v) => chainToAnnotated(v, [])),
-			});
-		}
-		if (node.children.length > 0) {
-			moves.push(...chainToAnnotated(node.children[0], node.children.slice(1)));
-		}
-		return moves;
-	}
-
-	function annotationsFromTree(tree: GameTreeNode): AnnotatedMoveDto[] {
-		if (tree.children.length === 0) return [];
-		return chainToAnnotated(tree.children[0], tree.children.slice(1));
 	}
 
 	function clearAnnotationsRecursive(
@@ -658,7 +631,7 @@ export function GameViewer(props: GameViewerProps) {
 		if (!data) return;
 		const isPgn = props.format === "pgn";
 		const isClipboard = props.format === "clipboard";
-		const annotations = annotationsFromTree(data.tree);
+		const annotations = await treeToAnnotations(data.initial_comment, data.tree);
 		const existingId = createdId();
 		if (props.mode === "new" && existingId === null) {
 			const id = isClipboard
@@ -719,7 +692,7 @@ export function GameViewer(props: GameViewerProps) {
 	async function handleCopyGame() {
 		const data = gameData();
 		if (!data) return;
-		const annotations = annotationsFromTree(data.tree);
+		const annotations = await treeToAnnotations(data.initial_comment, data.tree);
 		const isPgn = props.format === "pgn";
 		const isClipboard = props.format === "clipboard";
 		const newGame = props.mode === "new" && createdId() === null;
@@ -776,7 +749,7 @@ export function GameViewer(props: GameViewerProps) {
 	async function applyPaste(pgn: string, mode: PasteMode): Promise<void> {
 		const data = gameData();
 		if (!data) return;
-		const annotations = annotationsFromTree(data.tree);
+		const annotations = await treeToAnnotations(data.initial_comment, data.tree);
 		let outcome;
 		try {
 			outcome = await applyPasteGame({

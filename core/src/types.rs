@@ -71,6 +71,16 @@ pub enum Color {
     Black,
 }
 
+impl Color {
+    pub fn from_pgn_char(value: u8) -> Option<Self> {
+        match value {
+            b'w' => Some(Self::White),
+            b'b' => Some(Self::Black),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GameResult {
     WhiteWins,
@@ -88,6 +98,17 @@ impl std::str::FromStr for GameResult {
             "0-1"     => Ok(GameResult::BlackWins),
             "1/2-1/2" => Ok(GameResult::Draw),
             _         => Ok(GameResult::Unknown),
+        }
+    }
+}
+
+impl GameResult {
+    pub fn as_pgn_str(self) -> &'static str {
+        match self {
+            Self::WhiteWins => "1-0",
+            Self::BlackWins => "0-1",
+            Self::Draw => "1/2-1/2",
+            Self::Unknown => "*",
         }
     }
 }
@@ -121,6 +142,27 @@ impl std::str::FromStr for GameDate {
     }
 }
 
+impl GameDate {
+    pub fn to_pgn_string(self) -> String {
+        let year = self.year.map(|v| format!("{v:04}")).unwrap_or_else(|| "????".into());
+        let month = self.month.map(|v| format!("{v:02}")).unwrap_or_else(|| "??".into());
+        let day = self.day.map(|v| format!("{v:02}")).unwrap_or_else(|| "??".into());
+        format!("{year}.{month}.{day}")
+    }
+
+    pub fn from_html_string(s: &str) -> Option<Self> {
+        let parts: Vec<&str> = s.trim().splitn(3, '-').collect();
+        let year = parts.first().and_then(|p| p.parse::<u16>().ok());
+        let month = parts.get(1).and_then(|p| p.parse::<u8>().ok());
+        let day = parts.get(2).and_then(|p| p.parse::<u8>().ok());
+        if year.is_some() || month.is_some() || day.is_some() {
+            Some(Self { year, month, day })
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct RangeFilter<T> {
     pub min: Option<T>,
@@ -150,6 +192,44 @@ pub struct MetadataQuery {
     pub moves:         Option<RangeFilter<u32>>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct FilterSpec {
+    pub player: Option<String>,
+    pub white: Option<String>,
+    pub black: Option<String>,
+    pub ignore_colors: bool,
+    pub white_elo: Option<RangeFilter<u16>>,
+    pub black_elo: Option<RangeFilter<u16>>,
+    pub rating_diff: Option<RangeFilter<i32>>,
+    pub event: Option<String>,
+    pub site: Option<String>,
+    pub round: Option<String>,
+    pub result: Option<GameResult>,
+    pub date: Option<RangeFilter<GameDate>>,
+    pub moves: Option<RangeFilter<u32>>,
+}
+
+impl FilterSpec {
+    pub fn into_metadata_query(self) -> MetadataQuery {
+        let non_empty = |value: Option<String>| value.filter(|value| !value.is_empty());
+        MetadataQuery {
+            player: non_empty(self.player).map(|name| PlayerFilter { name, color: None }),
+            white: non_empty(self.white),
+            black: non_empty(self.black),
+            ignore_colors: self.ignore_colors,
+            white_elo: self.white_elo,
+            black_elo: self.black_elo,
+            rating_diff: self.rating_diff,
+            event: non_empty(self.event),
+            site: non_empty(self.site),
+            round: non_empty(self.round),
+            result: self.result,
+            date: self.date,
+            moves: self.moves,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum BoardFilter {
     Exact(String),
@@ -177,6 +257,32 @@ pub enum PieceType {
     Bishop = 3,
     Knight = 4,
     Pawn = 5,
+}
+
+impl PieceType {
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "king" => Some(Self::King),
+            "queen" => Some(Self::Queen),
+            "rook" => Some(Self::Rook),
+            "bishop" => Some(Self::Bishop),
+            "knight" => Some(Self::Knight),
+            "pawn" | "" => Some(Self::Pawn),
+            _ => None,
+        }
+    }
+
+    pub fn from_pgn_char(value: u8) -> Option<Self> {
+        match value {
+            b'K' => Some(Self::King),
+            b'Q' => Some(Self::Queen),
+            b'R' => Some(Self::Rook),
+            b'B' => Some(Self::Bishop),
+            b'N' => Some(Self::Knight),
+            b'P' => Some(Self::Pawn),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

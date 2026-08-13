@@ -26,7 +26,27 @@ pub fn cmd_error(e: chess_browser_core::ChessBrowserError) -> CommandError {
         ChessBrowserError::InvalidFormat(msg) => {
             CommandError::new("invalid_database", msg)
         }
-        ChessBrowserError::Io(e) => CommandError::new("io_error", e.to_string()),
+        ChessBrowserError::Io(e) => match e.kind() {
+            std::io::ErrorKind::NotFound => CommandError::new(
+                "database_not_found",
+                format!("Database file was not found: {e}"),
+            ),
+            std::io::ErrorKind::PermissionDenied => CommandError::new(
+                "database_access_denied",
+                format!("Permission denied while opening the database: {e}"),
+            ),
+            _ => CommandError::new("io_error", e.to_string()),
+        },
+        ChessBrowserError::Other(message) if message.starts_with("Database does not exist:") => {
+            CommandError::new("database_not_found", message)
+        }
+        ChessBrowserError::Other(message)
+            if message.starts_with("Permission denied while opening database")
+                || message.starts_with("Could not access database") =>
+        {
+            CommandError::new("database_access_denied", message)
+        }
+        ChessBrowserError::Other(message) => CommandError::new("error", message),
         other => CommandError::new("error", other.to_string()),
     }
 }

@@ -78,13 +78,7 @@ pub fn get_default_directory() -> Result<String, String> {
 pub async fn open_database(path: String) -> Result<(), crate::error::CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let db_path = Path::new(&path).to_path_buf();
-        if !db_path.is_dir() || !db_path.join("games.dat").exists() {
-            return Err(crate::error::CommandError::new(
-                "not_a_database",
-                format!("{} is not a chess browser database", path),
-            ));
-        }
-        Database::open(db_path).map(|_| ()).map_err(cmd_error)
+        Database::open_existing(db_path).map(|_| ()).map_err(cmd_error)
     })
     .await
     .map_err(|e| crate::error::CommandError::new("task_failed", format!("Task panicked: {e}")))?
@@ -107,7 +101,7 @@ pub fn create_database(parent_path: String, name: String) -> Result<FsEntry, Str
         return Err(format!("{} already exists", name));
     }
 
-    chess_browser_core::Database::open(dir.clone())
+    chess_browser_core::Database::create(dir.clone())
         .map_err(|e| format!("Failed to create database: {}", e))?;
 
     Ok(FsEntry {

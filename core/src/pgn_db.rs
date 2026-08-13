@@ -63,6 +63,20 @@ impl PgnDatabase {
         Self::from_bytes(path, file_bytes)
     }
 
+    pub fn open_existing(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        let metadata = std::fs::metadata(path).map_err(|e| {
+            ChessBrowserError::Other(format!("Could not access PGN file {}: {}", path.display(), e))
+        })?;
+        if !metadata.is_file() {
+            return Err(ChessBrowserError::Other(format!(
+                "PGN path is not a file: {}",
+                path.display()
+            )));
+        }
+        Self::open(path)
+    }
+
     fn from_bytes(path: PathBuf, file_bytes: Vec<u8>) -> Result<Self> {
         let starts = crate::pgn::game_starts(&file_bytes);
         let (collected, errors) = crate::pgn::collect_games_bytes(&file_bytes)?;
@@ -422,6 +436,14 @@ impl PgnDatabase {
         std::str::from_utf8(&self.file_bytes[game.start..end]).ok()
     }
 
+    pub fn raw_games_text(&self, indices: &[u32]) -> Vec<String> {
+        indices
+            .iter()
+            .filter_map(|index| self.raw_game_text(*index))
+            .map(|text| text.trim_end().to_string())
+            .collect()
+    }
+
     /// Physically removes a game from the PGN file; later games shift one
     /// index down. PGN files do not support soft delete, so the game's bytes
     /// are simply spliced out via [`Self::splice_and_reload`].
@@ -437,6 +459,17 @@ impl PgnDatabase {
             .map(|g| g.start)
             .unwrap_or(self.file_bytes.len());
         self.splice_and_reload(start, end, &[])
+    }
+
+    /// Physically removes several games, handling shifting indexes centrally.
+    pub fn delete_games(&mut self, indices: &[u32]) -> Result<u32> {
+        let mut indices = indices.to_vec();
+        indices.sort_unstable_by(|a, b| b.cmp(a));
+        indices.dedup();
+        for index in &indices {
+            self.delete_game(*index)?;
+        }
+        Ok(indices.len() as u32)
     }
 
     /// Replaces the byte span `[start, end)` with `replacement` and reloads.

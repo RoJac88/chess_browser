@@ -43,6 +43,16 @@ impl Storage {
         Ok(Self { data_path, idx_path, known_hashes })
     }
 
+    pub fn open_existing(db_path: &Path) -> Result<Self> {
+        let data_path = db_path.join("games.dat");
+        let idx_path = db_path.join("games.idx");
+        let mut data = File::open(&data_path)?;
+        Self::check_header(&mut data)?;
+        let _ = File::open(&idx_path)?;
+        let known_hashes = Self::load_hashes(&idx_path)?;
+        Ok(Self { data_path, idx_path, known_hashes })
+    }
+
     fn check_header(f: &mut File) -> Result<()> {
         let mut buf = [0u8; format::HEADER_SIZE];
         f.read_exact(&mut buf)?;

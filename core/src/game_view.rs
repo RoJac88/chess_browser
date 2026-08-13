@@ -4,10 +4,10 @@ use serde::Serialize;
 
 use crate::annotation::{AnnotatedGame, AnnotatedMove};
 use crate::board::BoardState;
-use crate::types::{Color, GameId, GameTags};
+use crate::types::{Color, GameDate, GameId, GameTags};
 use crate::Result;
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GameTreeNode {
     pub fen: String,
     pub turn_color: Color,
@@ -51,19 +51,9 @@ impl GameTagsDto {
             black_elo: tags.black_elo,
             event: tags.event.clone().unwrap_or_default(),
             site: tags.site.clone().unwrap_or_default(),
-            date: tags.date.map(|d| {
-                let y = d.year.map(|v| format!("{v:04}")).unwrap_or_else(|| "????".into());
-                let m = d.month.map(|v| format!("{v:02}")).unwrap_or_else(|| "??".into());
-                let day = d.day.map(|v| format!("{v:02}")).unwrap_or_else(|| "??".into());
-                format!("{y}.{m}.{day}")
-            }).unwrap_or_else(|| "????.??.??".into()),
+            date: tags.date.map(GameDate::to_pgn_string).unwrap_or_else(|| "????.??.??".into()),
             round: tags.round.clone().unwrap_or_default(),
-            result: tags.result.map(|r| match r {
-                crate::types::GameResult::WhiteWins => "1-0".to_string(),
-                crate::types::GameResult::BlackWins => "0-1".to_string(),
-                crate::types::GameResult::Draw => "1/2-1/2".to_string(),
-                crate::types::GameResult::Unknown => "*".to_string(),
-            }).unwrap_or_else(|| "*".to_string()),
+            result: tags.result.map(|r| r.as_pgn_str().to_string()).unwrap_or_else(|| "*".to_string()),
         }
     }
 }

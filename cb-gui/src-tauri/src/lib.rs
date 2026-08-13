@@ -55,6 +55,7 @@ pub fn run() {
             game_viewer::load_game,
             game_viewer::save_game,
             game_viewer::new_game_view,
+            game_viewer::tree_to_annotations,
             paste::copy_game_pgn,
             paste::apply_paste_game,
             paste::copy_games_pgn,

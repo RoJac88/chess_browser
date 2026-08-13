@@ -16,7 +16,7 @@ pub async fn list_games(
 
     let open_path = Path::new(&path).to_path_buf();
     let games: Vec<GameRecordDto> = tauri::async_runtime::spawn_blocking(move || {
-        let db = Database::open(open_path).map_err(cmd_error)?;
+        let db = Database::open_existing(open_path).map_err(cmd_error)?;
         let games = db.list_games().map_err(cmd_error)?;
         Ok(games.into_iter().map(to_dto).collect())
     })
@@ -30,22 +30,22 @@ pub async fn list_games(
 }
 
 #[tauri::command]
-pub async fn filter_games(path: String, filter: FilterDto) -> Result<Vec<GameRecordDto>, String> {
+pub async fn filter_games(path: String, filter: FilterDto) -> Result<Vec<GameRecordDto>, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut db = Database::open(Path::new(&path).to_path_buf()).map_err(|e| e.to_string())?;
+        let mut db = Database::open_existing(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
         let query = filter_to_metadata_query(&filter);
         let board = filter_to_board_filter(&filter);
-        let games = db.filter_games(&query, board.as_ref()).map_err(|e| e.to_string())?;
+        let games = db.filter_games(&query, board.as_ref()).map_err(cmd_error)?;
         Ok(games.into_iter().map(to_dto).collect())
     })
     .await
-    .map_err(|e| format!("Task panicked: {e}"))?
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
 }
 
 #[tauri::command]
 pub async fn list_players(path: String) -> Result<Vec<chess_browser_core::PlayerEntry>, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
-        let db = Database::open(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+        let db = Database::open_existing(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
         db.list_players().map_err(cmd_error)
     })
     .await
@@ -55,7 +55,7 @@ pub async fn list_players(path: String) -> Result<Vec<chess_browser_core::Player
 #[tauri::command]
 pub async fn list_events(path: String) -> Result<Vec<chess_browser_core::EventEntry>, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
-        let db = Database::open(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+        let db = Database::open_existing(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
         db.list_events().map_err(cmd_error)
     })
     .await

@@ -431,12 +431,7 @@ pub async fn clipboard_move(
             move || {
                 let text = read_os_clipboard_blocking();
                 let (mut db, snapshot) = open_system_pane(&app, &text)?;
-                let mut captured: Vec<String> = Vec::new();
-                for &id in &ids {
-                    if let Some(raw) = db.raw_game_text(id) {
-                        captured.push(raw.trim_end().to_string());
-                    }
-                }
+                let captured = db.raw_games_text(&ids);
                 let mut desc = ids.clone();
                 desc.sort_unstable_by(|a, b| b.cmp(a));
                 desc.dedup();
@@ -466,12 +461,7 @@ pub async fn clipboard_move(
         let app = app.clone();
         move || {
             let db = open_scratch_pane(&app)?;
-            let mut captured: Vec<String> = Vec::new();
-            for &id in &ids {
-                if let Some(raw) = db.raw_game_text(id) {
-                    captured.push(raw.trim_end().to_string());
-                }
-            }
+            let captured = db.raw_games_text(&ids);
             Ok::<(String, Vec<u32>), CommandError>((captured.join("\n\n"), ids))
         }
     })

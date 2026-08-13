@@ -29,7 +29,7 @@ pub use paste::{PasteMode, PasteOutcome, PasteRequest, ParsedPgnGame, apply_past
 pub use pgn::count_games;
 pub use pgn_db::{GameEdit, PgnDatabase, PgnGame};
 pub use types::{
-    Color, EventEntry, GameDate, GameId, GameInfo, GameResult, GameTags, IngestReport, ListedGame,
-    MaskConstraint, MetadataQuery, PieceType, PlayerEntry, PlayerFilter, PositionMatch, RangeFilter,
+    Color, EventEntry, FilterSpec, GameDate, GameId, GameInfo, GameResult, GameTags, IngestReport,
+    ListedGame, MaskConstraint, MetadataQuery, PieceType, PlayerEntry, PlayerFilter, PositionMatch, RangeFilter,
     Square, BoardFilter, piece_square_key, parse_square, square_name,
 };

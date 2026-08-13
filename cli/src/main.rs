@@ -25,7 +25,11 @@ fn run_import(db_path: &Path, pgn_file: PathBuf) -> Result<()> {
         }
     }
 
-    let mut db = Database::open(db_path.to_path_buf())?;
+    let mut db = if db_path.exists() {
+        Database::open_existing(db_path.to_path_buf())?
+    } else {
+        Database::create(db_path.to_path_buf())?
+    };
     let report = db.ingest_pgn(&pgn_file)?;
 
     if report.errors.is_empty() {
@@ -47,7 +51,7 @@ fn run_import(db_path: &Path, pgn_file: PathBuf) -> Result<()> {
 }
 
 fn run_list(db_path: &Path) -> Result<()> {
-    let db = Database::open(db_path.to_path_buf())?;
+    let db = Database::open_existing(db_path.to_path_buf())?;
     let count = db.game_count()?;
 
     println!("Database: {}", db_path.display());
@@ -66,7 +70,7 @@ fn run_list(db_path: &Path) -> Result<()> {
 }
 
 fn run_show(db_path: &Path, id: u32) -> Result<()> {
-    let db = Database::open(db_path.to_path_buf())?;
+    let db = Database::open_existing(db_path.to_path_buf())?;
 
     let game = match db.get_game(GameId(id))? {
         Some(g) => g,
@@ -128,23 +132,17 @@ fn parse_constraint(s: &str) -> Result<MaskConstraint> {
             format!("Invalid constraint '{s}': expected format like wNf3 or bKg8"),
         ));
     }
-    let color = match b[0] {
-        b'w' => Color::White,
-        b'b' => Color::Black,
-        _ => {
+    let color = match Color::from_pgn_char(b[0]) {
+        Some(color) => color,
+        None => {
             return Err(chess_browser_core::ChessBrowserError::Other(
                 format!("Invalid color '{}' in '{s}': expected 'w' or 'b'", b[0] as char),
             ));
         }
     };
-    let piece = match b[1] {
-        b'K' => PieceType::King,
-        b'Q' => PieceType::Queen,
-        b'R' => PieceType::Rook,
-        b'B' => PieceType::Bishop,
-        b'N' => PieceType::Knight,
-        b'P' => PieceType::Pawn,
-        _ => {
+    let piece = match PieceType::from_pgn_char(b[1]) {
+        Some(piece) => piece,
+        None => {
             return Err(chess_browser_core::ChessBrowserError::Other(
                 format!("Invalid piece '{}' in '{s}': expected K/Q/R/B/N/P", b[1] as char),
             ));
@@ -160,7 +158,7 @@ fn parse_constraint(s: &str) -> Result<MaskConstraint> {
 }
 
 fn run_query_mask(db_path: &Path, constraints: Vec<String>) -> Result<()> {
-    let mut db = Database::open(db_path.to_path_buf())?;
+    let mut db = Database::open_existing(db_path.to_path_buf())?;
     let parsed: Vec<MaskConstraint> = constraints
         .iter()
         .map(|s| parse_constraint(s))
@@ -171,7 +169,7 @@ fn run_query_mask(db_path: &Path, constraints: Vec<String>) -> Result<()> {
 }
 
 fn run_query_position(db_path: &Path, fen: String) -> Result<()> {
-    let mut db = Database::open(db_path.to_path_buf())?;
+    let mut db = Database::open_existing(db_path.to_path_buf())?;
     let matches = db.search_by_position(&fen)?;
     println!("Position: {fen}");
     display_matches(&matches)

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 
 use crate::annotation::AnnotatedGame;
 use crate::types::*;
@@ -221,6 +221,25 @@ impl MetadataDb {
             CREATE TABLE IF NOT EXISTS annotations (
                 game_id  INTEGER PRIMARY KEY,
                 tree     TEXT NOT NULL,
+                FOREIGN KEY (game_id) REFERENCES metadata(game_id)
+            );",
+        )?;
+        Self::migrate(&conn)?;
+        Ok(Self { conn })
+    }
+
+    pub fn open_existing(db_path: &Path) -> Result<Self> {
+        let path = db_path.join("metadata.db");
+        let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS metadata (
+                game_id INTEGER PRIMARY KEY, white TEXT, black TEXT, white_elo INTEGER,
+                black_elo INTEGER, event TEXT, site TEXT, date_year INTEGER,
+                date_month INTEGER, date_day INTEGER, round TEXT, result INTEGER,
+                moves INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS annotations (
+                game_id INTEGER PRIMARY KEY, tree TEXT NOT NULL,
                 FOREIGN KEY (game_id) REFERENCES metadata(game_id)
             );",
         )?;

@@ -1,9 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-use chess_browser_core::{
-    Color, GameDate, GameResult, ListedGame, MaskConstraint, PieceType, parse_square,
-};
+use chess_browser_core::{GameDate, GameResult, ListedGame, MaskConstraint, parse_square};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,31 +40,12 @@ pub struct GameRecordDto {
 }
 
 pub fn game_result_str(r: &Option<GameResult>) -> &str {
-    match r {
-        Some(GameResult::WhiteWins) => "1-0",
-        Some(GameResult::BlackWins) => "0-1",
-        Some(GameResult::Draw) => "1/2-1/2",
-        _ => "*",
-    }
+    r.map(GameResult::as_pgn_str).unwrap_or("*")
 }
 
 pub fn format_date(d: &Option<GameDate>) -> String {
     match d {
-        Some(gd) => {
-            let y = gd
-                .year
-                .map(|v| format!("{v:04}"))
-                .unwrap_or_else(|| "????".into());
-            let m = gd
-                .month
-                .map(|v| format!("{v:02}"))
-                .unwrap_or_else(|| "??".into());
-            let day = gd
-                .day
-                .map(|v| format!("{v:02}"))
-                .unwrap_or_else(|| "??".into());
-            format!("{y}.{m}.{day}")
-        }
+        Some(gd) => gd.to_pgn_string(),
         None => "????.??.??".into(),
     }
 }
@@ -98,24 +77,11 @@ pub fn to_dto(g: ListedGame) -> GameRecordDto {
 }
 
 pub fn parse_result(s: &str) -> GameResult {
-    match s.trim() {
-        "1-0" => GameResult::WhiteWins,
-        "0-1" => GameResult::BlackWins,
-        "1/2-1/2" => GameResult::Draw,
-        _ => GameResult::Unknown,
-    }
+    s.parse().unwrap_or(GameResult::Unknown)
 }
 
 pub fn parse_date(s: &str) -> Option<GameDate> {
-    let parts: Vec<&str> = s.splitn(3, '-').collect();
-    let year = parts.first().and_then(|p| p.parse::<u16>().ok());
-    let month = parts.get(1).and_then(|p| p.parse::<u8>().ok());
-    let day = parts.get(2).and_then(|p| p.parse::<u8>().ok());
-    if year.is_some() || month.is_some() || day.is_some() {
-        Some(GameDate { year, month, day })
-    } else {
-        None
-    }
+    GameDate::from_html_string(s)
 }
 
 #[derive(Deserialize)]
@@ -154,94 +120,53 @@ pub struct BoardPieceDto {
 }
 
 pub fn filter_to_metadata_query(f: &FilterDto) -> chess_browser_core::MetadataQuery {
-    use chess_browser_core::{PlayerFilter, RangeFilter};
-    let mut q = chess_browser_core::MetadataQuery::default();
-
-    if let Some(ref p) = f.player {
-        if !p.is_empty() {
-            q.player = Some(PlayerFilter {
-                name: p.clone(),
-                color: None,
-            });
-        }
-    }
-
-    if let Some(ref w) = f.white {
-        if !w.is_empty() {
-            q.white = Some(w.clone());
-        }
-    }
-    if let Some(ref b) = f.black {
-        if !b.is_empty() {
-            q.black = Some(b.clone());
-        }
-    }
-    q.ignore_colors = f.ignore_colors;
-
-    q.white_elo = match (f.white_min_elo, f.white_max_elo) {
-        (None, None) => None,
-        (min, max) => Some(RangeFilter {
-            min: min.map(|v| v as u16),
-            max: max.map(|v| v as u16),
-        }),
-    };
-
-    q.black_elo = match (f.black_min_elo, f.black_max_elo) {
-        (None, None) => None,
-        (min, max) => Some(RangeFilter {
-            min: min.map(|v| v as u16),
-            max: max.map(|v| v as u16),
-        }),
-    };
-
-    q.rating_diff = match (f.min_rating_diff, f.max_rating_diff) {
-        (None, None) => None,
-        (min, max) => Some(RangeFilter { min, max }),
-    };
-
-    if let Some(ref e) = f.event {
-        if !e.is_empty() {
-            q.event = Some(e.clone());
-        }
-    }
-    if let Some(ref s) = f.site {
-        if !s.is_empty() {
-            q.site = Some(s.clone());
-        }
-    }
-    if let Some(ref r) = f.round {
-        if !r.is_empty() {
-            q.round = Some(r.clone());
-        }
-    }
-
-    q.moves = match (f.min_moves, f.max_moves) {
-        (None, None) => None,
-        (min, max) => Some(RangeFilter {
-            min: min.map(|v| v as u32),
-            max: max.map(|v| v as u32),
-        }),
-    };
-
-    if let Some(ref results) = f.results {
-        if results.len() == 1 {
-            q.result = Some(parse_result(&results[0]));
-        }
-    }
-
-    if let Some(ref from) = f.date_from {
-        q.date = Some(chess_browser_core::RangeFilter {
+    use chess_browser_core::{FilterSpec, RangeFilter};
+    let result = f.results.as_ref().and_then(|results| {
+        (results.len() == 1).then(|| parse_result(&results[0]))
+    });
+    let date = match (&f.date_from, &f.date_to) {
+        (Some(from), to) => Some(RangeFilter {
             min: parse_date(from),
-            max: f.date_to.as_ref().and_then(|t| parse_date(t)),
-        });
-    } else if let Some(ref to) = f.date_to {
-        q.date = Some(chess_browser_core::RangeFilter {
+            max: to.as_deref().and_then(parse_date),
+        }),
+        (None, Some(to)) => Some(RangeFilter {
             min: None,
             max: parse_date(to),
-        });
+        }),
+        (None, None) => None,
+    };
+    FilterSpec {
+        player: f.player.clone(),
+        white: f.white.clone(),
+        black: f.black.clone(),
+        ignore_colors: f.ignore_colors,
+        white_elo: numeric_range(f.white_min_elo, f.white_max_elo).map(|range| RangeFilter {
+            min: range.min.map(|value| value as u16),
+            max: range.max.map(|value| value as u16),
+        }),
+        black_elo: numeric_range(f.black_min_elo, f.black_max_elo).map(|range| RangeFilter {
+            min: range.min.map(|value| value as u16),
+            max: range.max.map(|value| value as u16),
+        }),
+        rating_diff: numeric_range(f.min_rating_diff, f.max_rating_diff),
+        event: f.event.clone(),
+        site: f.site.clone(),
+        round: f.round.clone(),
+        result,
+        date,
+        moves: numeric_range(f.min_moves, f.max_moves).map(|range| RangeFilter {
+            min: range.min.map(|value| value as u32),
+            max: range.max.map(|value| value as u32),
+        }),
     }
+    .into_metadata_query()
+}
 
-    q
+fn numeric_range<T>(min: Option<T>, max: Option<T>) -> Option<chess_browser_core::RangeFilter<T>> {
+    match (min, max) {
+        (None, None) => None,
+        (min, max) => Some(chess_browser_core::RangeFilter { min, max }),
+    }
 }
 
 pub fn filter_to_board_filter(f: &FilterDto) -> Option<chess_browser_core::BoardFilter> {
@@ -252,20 +177,12 @@ pub fn filter_to_board_filter(f: &FilterDto) -> Option<chess_browser_core::Board
                 pieces
                     .iter()
                     .filter_map(|p| {
-                        let color = match p.color.to_lowercase().as_str() {
-                            "white" => Color::White,
-                            "black" => Color::Black,
+                        let color = match p.color.to_ascii_lowercase().as_str() {
+                            "white" => chess_browser_core::Color::White,
+                            "black" => chess_browser_core::Color::Black,
                             _ => return None,
                         };
-                        let piece = match p.piece.to_lowercase().as_str() {
-                            "king" => PieceType::King,
-                            "queen" => PieceType::Queen,
-                            "rook" => PieceType::Rook,
-                            "bishop" => PieceType::Bishop,
-                            "knight" => PieceType::Knight,
-                            "pawn" | "" => PieceType::Pawn,
-                            _ => return None,
-                        };
+                        let piece = chess_browser_core::PieceType::from_name(&p.piece)?;
                         let square = parse_square(&p.square)?;
                         Some(MaskConstraint { piece, color, square })
                     })

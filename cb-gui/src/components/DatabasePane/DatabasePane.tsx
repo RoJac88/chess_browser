@@ -1,7 +1,7 @@
 import { createSignal, createMemo, createEffect, Show, batch } from 'solid-js';
 import type { GameRecord, GameFilter, OpenDatabase, EntityEntry, PgnParseError } from '../../types';
 import { DEFAULT_COLUMNS } from '../../types';
-import { listGames, filterGames, listPlayers, listEvents, pgnListGames, deleteGames, restoreGames, pgnDeleteGames, extractError, copyGamesPgn, pasteFromClipboard, pasteGames, pasteGamesScratch, pasteGamesBoth, readClipboardText, appendGamesToScratchpad } from '../../commands';
+import { openDatabase, listGames, filterGames, listPlayers, listEvents, pgnListGames, deleteGames, restoreGames, pgnDeleteGames, extractError, copyGamesPgn, pasteFromClipboard, pasteGames, pasteGamesScratch, pasteGamesBoth, readClipboardText, appendGamesToScratchpad } from '../../commands';
 import type { IngestReport } from '../../commands';
 import type { CommandError } from '../../commands';
 import { showError, showSuccess } from '../../notify';
@@ -85,9 +85,17 @@ export function DatabasePane(props: DatabasePaneProps) {
     setPlayersLoading(true);
     setEventsLoading(true);
 
-    const loadGames = isPgn() ? pgnListGames(path) : listGames(path);
-    loadGames
-      .then((result) => {
+    void (async () => {
+      try {
+        if (isPgn()) {
+          setPlayersLoading(false);
+          setEventsLoading(false);
+        } else {
+          await openDatabase(path);
+        }
+        if (gen !== loadGeneration) return;
+
+        const result = isPgn() ? await pgnListGames(path) : await listGames(path);
         if (gen !== loadGeneration) return;
         if (isPgn() && 'errors' in result) {
           batch(() => {
@@ -101,38 +109,27 @@ export function DatabasePane(props: DatabasePaneProps) {
             setFilteredGames(result as GameRecord[]);
           });
         }
-      })
-      .catch((err) => {
-        if (gen !== loadGeneration) return;
-        setLoadError(extractError(err));
-      })
-      .finally(() => {
-        if (gen === loadGeneration) setLoading(false);
-      });
 
-    if (isPgn()) {
-      setPlayersLoading(false);
-      setEventsLoading(false);
-      return;
-    }
-
-    listPlayers(path)
-      .then((entries) => {
-        if (gen === loadGeneration) setPlayers(entries);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (gen === loadGeneration) setPlayersLoading(false);
-      });
-
-    listEvents(path)
-      .then((entries) => {
-        if (gen === loadGeneration) setEvents(entries);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (gen === loadGeneration) setEventsLoading(false);
-      });
+        if (!isPgn()) {
+          await Promise.all([
+            listPlayers(path).then((entries) => {
+              if (gen === loadGeneration) setPlayers(entries);
+            }),
+            listEvents(path).then((entries) => {
+              if (gen === loadGeneration) setEvents(entries);
+            }),
+          ]);
+        }
+      } catch (err) {
+        if (gen === loadGeneration) setLoadError(extractError(err));
+      } finally {
+        if (gen === loadGeneration) {
+          setLoading(false);
+          setPlayersLoading(false);
+          setEventsLoading(false);
+        }
+      }
+    })();
   });
 
   const refreshGames = async () => {
@@ -154,6 +151,24 @@ export function DatabasePane(props: DatabasePaneProps) {
     }
   };
 
+  const refreshEntities = async () => {
+    if (isPgn()) return;
+    const gen = loadGeneration;
+    const path = props.database.path;
+    await Promise.all([
+      listPlayers(path)
+        .then((entries) => {
+          if (gen === loadGeneration) setPlayers(entries);
+        })
+        .catch(() => {}),
+      listEvents(path)
+        .then((entries) => {
+          if (gen === loadGeneration) setEvents(entries);
+        })
+        .catch(() => {}),
+    ]);
+  };
+
   useTauriEvent<{ path?: string }>('db-purged', (payload) => {
     if (payload.path === props.database.path) {
       clearSelection();
@@ -165,6 +180,7 @@ export function DatabasePane(props: DatabasePaneProps) {
   useTauriEvent<{ path?: string }>('games-changed', (payload) => {
     if (payload.path === props.database.path) {
       refreshGames();
+      refreshEntities();
     }
   });
 
@@ -181,8 +197,11 @@ export function DatabasePane(props: DatabasePaneProps) {
       .then((games) => {
         if (gen === loadGeneration) setFilteredGames(games);
       })
-      .catch(() => {
-        if (gen === loadGeneration) setFilteredGames(allGames());
+      .catch((err) => {
+        if (gen === loadGeneration) {
+          setFilteredGames(allGames());
+          setLoadError(extractError(err));
+        }
       })
       .finally(() => {
         if (gen === loadGeneration) setFilterLoading(false);
@@ -465,7 +484,7 @@ export function DatabasePane(props: DatabasePaneProps) {
           <StatusMessage
             variant="danger"
             class="status-message--standalone"
-            title={err().code === 'incompatible_version' ? 'Incompatible database' : 'Failed to load games'}
+            title={err().code === 'incompatible_version' ? 'Incompatible database' : 'Could not open database'}
             onDismiss={props.onClose}
             dismissLabel="Close"
           >

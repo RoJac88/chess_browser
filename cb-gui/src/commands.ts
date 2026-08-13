@@ -58,6 +58,10 @@ export function createFolder(parentPath: string, name: string): Promise<FsEntry>
   return request<FsEntry>('create_folder', { parentPath, name }, { silent: true });
 }
 
+export function openDatabase(path: string): Promise<void> {
+  return request<void>('open_database', { path }, { silent: true });
+}
+
 export function listGames(path: string): Promise<GameRecord[]> {
   return request<GameRecord[]>('list_games', { path }, { silent: true });
 }
@@ -76,6 +80,13 @@ export function listEvents(path: string): Promise<EntityEntry[]> {
 
 export function loadGame(dbPath: string, gameId: number): Promise<GameViewData> {
   return request<GameViewData>('load_game', { path: dbPath, gameId }, { silent: true });
+}
+
+export function treeToAnnotations(initialComment: string | null, tree: GameViewData['tree']): Promise<AnnotatedMoveDto[]> {
+  return request<{ moves: AnnotatedMoveDto[] }>('tree_to_annotations', {
+    initialComment,
+    tree,
+  }).then((result) => result.moves);
 }
 
 export function saveGame(

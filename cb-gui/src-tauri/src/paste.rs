@@ -10,6 +10,22 @@ use crate::dto::{
 };
 use crate::error::{CommandError, cmd_error, paste_error};
 
+fn extract_game_texts(path: &str, format: &str, ids: &[u32]) -> Result<Vec<String>, CommandError> {
+    if format == "pgn" {
+        let db = PgnDatabase::open_existing(Path::new(path)).map_err(cmd_error)?;
+        Ok(db.raw_games_text(ids))
+    } else {
+        let db = Database::open_existing(Path::new(path).to_path_buf()).map_err(cmd_error)?;
+        let game_ids = ids.iter().copied().map(GameId).collect::<Vec<_>>();
+        Ok(db
+            .game_pgn_texts(&game_ids)
+            .map_err(cmd_error)?
+            .into_iter()
+            .map(|text| text.trim_end().to_string())
+            .collect())
+    }
+}
+
 pub fn ingest_pgn_blocking(path: &str, format: &str, pgn: &str) -> Result<IngestReportDto, CommandError> {
     if format == "pgn" {
         let mut db = PgnDatabase::open(Path::new(path)).map_err(cmd_error)?;
@@ -23,7 +39,7 @@ pub fn ingest_pgn_blocking(path: &str, format: &str, pgn: &str) -> Result<Ingest
             error: None,
         })
     } else {
-        let mut db = Database::open(Path::new(path).to_path_buf()).map_err(cmd_error)?;
+        let mut db = Database::open_existing(Path::new(path).to_path_buf()).map_err(cmd_error)?;
         let report = db
             .ingest_pgn_text(pgn, PathBuf::from("Clipboard"))
             .map_err(cmd_error)?;
@@ -135,22 +151,7 @@ pub async fn copy_games_pgn(
 ) -> Result<CopyGamesPgnDto, CommandError> {
     let copy_path = path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let mut parts: Vec<String> = Vec::new();
-        if format == "pgn" {
-            let db = PgnDatabase::open(Path::new(&copy_path)).map_err(cmd_error)?;
-            for &id in &ids {
-                if let Some(text) = db.raw_game_text(id) {
-                    parts.push(text.trim_end().to_string());
-                }
-            }
-        } else {
-            let db = Database::open(Path::new(&copy_path).to_path_buf()).map_err(cmd_error)?;
-            for &id in &ids {
-                if let Some(text) = db.game_pgn_text(GameId(id)).map_err(cmd_error)? {
-                    parts.push(text.trim_end().to_string());
-                }
-            }
-        }
+        let parts = extract_game_texts(&copy_path, &format, &ids)?;
         Ok((parts.join("\n\n"), parts.len()))
     })
     .await
@@ -362,23 +363,7 @@ pub async fn append_games_to_scratchpad(
 ) -> Result<usize, CommandError> {
     let append_path = path.clone();
     let parts = tauri::async_runtime::spawn_blocking(move || {
-        let mut parts: Vec<String> = Vec::new();
-        if format == "pgn" {
-            let db = PgnDatabase::open(Path::new(&append_path)).map_err(cmd_error)?;
-            for &id in &ids {
-                if let Some(text) = db.raw_game_text(id) {
-                    parts.push(text.trim_end().to_string());
-                }
-            }
-        } else {
-            let db = Database::open(Path::new(&append_path).to_path_buf()).map_err(cmd_error)?;
-            for &id in &ids {
-                if let Some(text) = db.game_pgn_text(GameId(id)).map_err(cmd_error)? {
-                    parts.push(text.trim_end().to_string());
-                }
-            }
-        }
-        Ok::<Vec<String>, CommandError>(parts)
+        extract_game_texts(&append_path, &format, &ids)
     })
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;

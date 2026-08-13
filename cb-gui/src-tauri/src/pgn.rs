@@ -10,7 +10,7 @@ use crate::error::{CommandError, cmd_error};
 pub async fn pgn_list_games(path: String) -> Result<tauri::ipc::Response, CommandError> {
     let open_path = Path::new(&path).to_path_buf();
     let dto: PgnListGamesDto = tauri::async_runtime::spawn_blocking(move || {
-        let db = PgnDatabase::open(open_path).map_err(cmd_error)?;
+        let db = PgnDatabase::open_existing(open_path).map_err(cmd_error)?;
         let games: Vec<GameRecordDto> = db.list_games().into_iter().map(to_dto).collect();
         let errors: Vec<PgnErrorDto> = db
             .errors()
@@ -33,7 +33,7 @@ pub async fn pgn_list_games(path: String) -> Result<tauri::ipc::Response, Comman
 #[tauri::command]
 pub async fn pgn_load_game(path: String, game_id: u32) -> Result<chess_browser_core::GameViewData, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
-        let db = PgnDatabase::open(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+        let db = PgnDatabase::open_existing(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
         db.load_game_view(game_id).map_err(cmd_error)
     })
     .await
@@ -43,7 +43,7 @@ pub async fn pgn_load_game(path: String, game_id: u32) -> Result<chess_browser_c
 #[tauri::command]
 pub async fn pgn_save_game(path: String, req: crate::dto::SaveGameRequest) -> Result<(), CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut db = PgnDatabase::open(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+        let mut db = PgnDatabase::open_existing(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
         let mut edit = db
             .get_game_edit(req.game_id)
             .ok_or_else(|| CommandError::new("game_not_found", format!("Game {} not found", req.game_id)))?;
@@ -67,7 +67,7 @@ pub async fn pgn_create_game(
 ) -> Result<u32, CommandError> {
     let save_path = path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let mut db = PgnDatabase::open(Path::new(&save_path).to_path_buf()).map_err(cmd_error)?;
+        let mut db = PgnDatabase::open_existing(Path::new(&save_path).to_path_buf()).map_err(cmd_error)?;
         let annotations = chess_browser_core::AnnotatedGame {
             initial_comment: req.initial_comment,
             moves: req.annotations,
@@ -88,7 +88,7 @@ pub async fn pgn_create_game(
 #[tauri::command]
 pub async fn pgn_delete_game(path: String, game_id: u32) -> Result<(), CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut db = PgnDatabase::open(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+        let mut db = PgnDatabase::open_existing(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
         db.delete_game(game_id).map_err(cmd_error)
     })
     .await
@@ -98,15 +98,8 @@ pub async fn pgn_delete_game(path: String, game_id: u32) -> Result<(), CommandEr
 #[tauri::command]
 pub async fn pgn_delete_games(path: String, indices: Vec<u32>) -> Result<u32, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut db = PgnDatabase::open(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
-        let mut indices = indices;
-        indices.sort_unstable_by(|a, b| b.cmp(a));
-        indices.dedup();
-        let total = indices.len();
-        for index in &indices {
-            db.delete_game(*index).map_err(cmd_error)?;
-        }
-        Ok(total as u32)
+        let mut db = PgnDatabase::open_existing(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+        db.delete_games(&indices).map_err(cmd_error)
     })
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?

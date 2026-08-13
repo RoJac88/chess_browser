@@ -45,6 +45,18 @@ impl PositionIndex {
         Ok(Self { dir, segments, kind })
     }
 
+    pub fn open_existing(db_path: &Path, subdir: &str, kind: IndexKind) -> Result<Self> {
+        let dir = db_path.join(subdir);
+        if !dir.is_dir() {
+            return Err(crate::ChessBrowserError::InvalidFormat(format!(
+                "Database is missing required index directory: {}",
+                dir.display()
+            )));
+        }
+        let segments = Self::read_manifest(&dir)?;
+        Ok(Self { dir, segments, kind })
+    }
+
     fn manifest_path(dir: &Path) -> PathBuf {
         dir.join("manifest")
     }

@@ -8,7 +8,7 @@ use crate::error::{CommandError, cmd_error};
 #[tauri::command]
 pub async fn load_game(path: String, game_id: u32) -> Result<chess_browser_core::GameViewData, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let db = Database::open(Path::new(&path).to_path_buf()).map_err(|e| e.to_string())?;
+        let db = Database::open_existing(Path::new(&path).to_path_buf()).map_err(|e| e.to_string())?;
         chess_browser_core::load_game_view(&db, GameId(game_id)).map_err(|e| e.to_string())
     })
     .await
@@ -23,7 +23,7 @@ pub async fn save_game(
 ) -> Result<(), CommandError> {
     let save_path = path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let mut db = Database::open(Path::new(&save_path).to_path_buf()).map_err(cmd_error)?;
+        let mut db = Database::open_existing(Path::new(&save_path).to_path_buf()).map_err(cmd_error)?;
         let annotations = chess_browser_core::AnnotatedGame {
             initial_comment: req.initial_comment,
             moves: req.annotations,
@@ -50,6 +50,14 @@ pub fn new_game_view() -> Result<chess_browser_core::GameViewData, CommandError>
         &chess_browser_core::GameTags::default(),
     )
     .map_err(cmd_error)
+}
+
+#[tauri::command]
+pub fn tree_to_annotations(
+    initial_comment: Option<String>,
+    tree: chess_browser_core::GameTreeNode,
+) -> chess_browser_core::AnnotatedGame {
+    chess_browser_core::annotated_game_from_tree(initial_comment, &tree)
 }
 
 #[tauri::command]
