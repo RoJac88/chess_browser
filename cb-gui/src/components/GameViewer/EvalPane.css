@@ -1,0 +1,204 @@
+.eval-pane {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-sm);
+	padding: var(--spacing-sm) var(--spacing-md);
+	border-top: 1px solid var(--color-border);
+	background: var(--color-bg-secondary);
+	flex-shrink: 0;
+	container-type: inline-size;
+	container-name: eval-pane;
+}
+
+.eval-pane__left {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-sm);
+}
+
+.eval-pane__controls {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	align-items: center;
+	gap: var(--spacing-md);
+	position: relative;
+	min-height: 28px;
+}
+
+.eval-pane__switch {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-xs);
+	cursor: pointer;
+	-webkit-user-select: none;
+	user-select: none;
+}
+
+.eval-pane__switch-input {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	opacity: 0;
+	pointer-events: none;
+	margin: 0;
+}
+
+.eval-pane__switch-control {
+	width: 36px;
+	height: 20px;
+	border-radius: 999px;
+	background: var(--color-bg-primary);
+	border: 1px solid var(--color-border);
+	position: relative;
+	flex-shrink: 0;
+	transition:
+		background 0.15s,
+		border-color 0.15s;
+}
+
+.eval-pane__switch-control[data-checked] {
+	background: var(--color-accent);
+	border-color: var(--color-accent);
+}
+
+.eval-pane__switch-control[data-disabled] {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+
+.eval-pane__switch-thumb {
+	display: block;
+	width: 14px;
+	height: 14px;
+	border-radius: 999px;
+	background: var(--color-text-secondary);
+	position: absolute;
+	top: 50%;
+	left: 2px;
+	transform: translateY(-50%);
+	transition:
+		transform 0.15s,
+		background 0.15s;
+}
+
+.eval-pane__switch-control[data-checked] .eval-pane__switch-thumb {
+	transform: translate(16px, -50%);
+	background: var(--color-text-on-accent);
+}
+
+.eval-pane__eval {
+	font-family: "Menlo", "Consolas", "Monaco", monospace;
+	font-size: calc(var(--font-size-base) * 1.6);
+	font-weight: var(--font-weight-bold);
+	color: var(--color-text-primary);
+	min-width: 3.5ch;
+	text-align: left;
+	line-height: 1;
+}
+
+.eval-pane__eval--empty::before {
+	content: "\00a0";
+}
+
+.eval-pane__info {
+	position: absolute;
+	left: 55%;
+	top: 50%;
+	transform: translate(-50%, -50%);
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 1px;
+	line-height: 1.25;
+	pointer-events: none;
+	max-width: 60%;
+}
+
+.eval-pane__info-name {
+	font-size: var(--font-size-sm);
+	font-weight: var(--font-weight-semibold);
+	color: var(--color-text-primary);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	max-width: 100%;
+}
+
+.eval-pane__info-detail {
+	font-size: var(--font-size-2xs);
+	color: var(--color-text-muted);
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-xs);
+	white-space: nowrap;
+}
+
+.eval-pane__resume {
+	background: transparent;
+	border: 1px solid var(--color-border);
+	color: var(--color-text-secondary);
+	font-size: var(--font-size-2xs);
+	padding: 0 var(--spacing-xs);
+	border-radius: var(--border-radius);
+	cursor: pointer;
+	line-height: 1.4;
+	pointer-events: auto;
+}
+
+.eval-pane__resume:hover {
+	background: var(--color-bg-hover);
+	color: var(--color-text-primary);
+}
+
+.eval-pane__lines {
+	flex-basis: 100%;
+	border-top: 1px solid var(--color-border);
+	padding-top: var(--spacing-sm);
+	display: grid;
+	grid-template-columns: 1fr auto;
+	row-gap: 2px;
+	column-gap: var(--spacing-md);
+	font-family: "Menlo", "Consolas", "Monaco", monospace;
+	font-size: var(--font-size-xs);
+	color: var(--color-text-secondary);
+}
+
+.eval-pane__line-move {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.eval-pane__line-eval {
+	white-space: nowrap;
+}
+
+.eval-pane__gear {
+	background: transparent;
+	border: 1px solid transparent;
+	color: var(--color-text-secondary);
+	padding: var(--spacing-xs);
+	border-radius: var(--border-radius);
+	cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.eval-pane__gear:hover {
+	background: var(--color-bg-hover);
+	color: var(--color-text-primary);
+}
+
+.eval-pane__gear:focus-visible {
+	outline: none;
+	box-shadow: var(--focus-ring);
+}
+
+@container eval-pane (max-width: 300px) {
+	.eval-pane__info {
+		display: none;
+	}
+}

@@ -45,6 +45,7 @@ import { showSuccess, showInfo, showError } from "../../notify";
 import { Chessboard } from "./Chessboard";
 import { MoveList } from "./MoveList";
 import { Clocks, hasClockAnnotations } from "./Clocks";
+import { EvalPane } from "./EvalPane";
 import { VariationSelector } from "./VariationSelector";
 import { InsertMoveDialog } from "./InsertMoveDialog";
 import { PasteConflictDialog } from "./PasteConflictDialog";
@@ -1029,6 +1030,13 @@ export function GameViewer(props: GameViewerProps) {
 							currentPath={currentPath()}
 							onJumpToPly={jumpToPly}
 							onContextMenu={handleContextMenu}
+						/>
+						<EvalPane
+							tree={gameData()!.tree}
+							currentPath={currentPath()}
+							enabled={false}
+							onToggleEnabled={() => {}}
+							onOpenSettings={() => {}}
 						/>
 					</div>
 				</div>
