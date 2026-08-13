@@ -8,3 +8,4 @@ pgn-reader = "0.29"
 shakmaty = "0.30"
 thiserror = "2"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
+regex = "1"

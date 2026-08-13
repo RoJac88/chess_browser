@@ -6,6 +6,7 @@ import {
   FaSolidChessKnight,
   FaSolidClipboard,
   FaSolidCircleExclamation,
+  FaSolidCode,
   FaSolidDatabase,
   FaSolidEraser,
   FaSolidFileLines,
@@ -15,8 +16,10 @@ import {
   FaSolidFolder,
   FaSolidGear,
   FaSolidMagnifyingGlass,
+  FaSolidLock,
   FaSolidPalette,
   FaSolidPaste,
+  FaSolidPenToSquare,
   FaSolidPlus,
   FaSolidSliders,
   FaSolidStar,
@@ -61,6 +64,18 @@ export function SearchIcon(props: IconProps) {
 
 export function CloseIcon(props: IconProps) {
   return <FaSolidXmark {...props} />;
+}
+
+export function CodeIcon(props: IconProps) {
+  return <FaSolidCode {...props} />;
+}
+
+export function EditIcon(props: IconProps) {
+  return <FaSolidPenToSquare {...props} />;
+}
+
+export function LockIcon(props: IconProps) {
+  return <FaSolidLock {...props} />;
 }
 
 export function ErrorIcon(props: IconProps) {

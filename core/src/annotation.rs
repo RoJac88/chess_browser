@@ -10,7 +10,24 @@ pub struct AnnotatedMove {
     pub uci: String,
     pub nags: Vec<u8>,
     pub comment: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<CommentTag>,
     pub variations: Vec<Vec<AnnotatedMove>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CommentTag {
+    pub key: String,
+    pub value: String,
+}
+
+impl CommentTag {
+    pub fn new(key: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            value: value.into(),
+        }
+    }
 }
 
 /// Maximum allowed depth of variation-within-variation nesting.
@@ -52,7 +69,10 @@ impl AnnotatedMove {
     /// variations. Any variation is content, even if its moves are bare: the
     /// variation structure itself diverges from the mainline.
     fn is_empty(&self) -> bool {
-        self.nags.is_empty() && self.comment.is_none() && self.variations.is_empty()
+        self.nags.is_empty()
+            && self.comment.is_none()
+            && self.tags.is_empty()
+            && self.variations.is_empty()
     }
 
     /// Deep copy with the NAG array normalized to canonical storage form.
@@ -62,6 +82,7 @@ impl AnnotatedMove {
             uci: self.uci.clone(),
             nags: normalize_nags(self.nags.clone()),
             comment: self.comment.clone(),
+            tags: self.tags.clone(),
             variations: self
                 .variations
                 .iter()
@@ -102,6 +123,7 @@ pub fn annotated_from_ucis(initial_fen: &str, ucis: &[String]) -> crate::Result<
                 uci: uci.clone(),
                 nags: vec![],
                 comment: None,
+                tags: vec![],
                 variations: vec![],
             })
         })

@@ -1,0 +1,41 @@
+.ui-chip {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 10px;
+	align-self: start;
+	height: fit-content;
+	min-width: 0;
+	padding: 9px 11px 10px;
+	border: 0;
+	border-radius: var(--border-radius-lg);
+	background: var(--color-bg-primary);
+	color: var(--color-text-primary);
+	text-align: left;
+}
+
+.ui-chip__label {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	color: var(--color-text-muted);
+	font-size: var(--font-size-2xs);
+	font-weight: var(--font-weight-bold);
+	letter-spacing: 0.04em;
+	line-height: 1;
+	text-transform: uppercase;
+}
+
+.ui-chip__lock {
+	display: inline-flex;
+	color: var(--color-text-secondary);
+}
+
+.ui-chip__value {
+	display: block;
+	min-width: 0;
+	color: var(--color-text-primary);
+	font-size: var(--font-size-lg);
+	font-weight: var(--font-weight-medium);
+	line-height: 1.15;
+}

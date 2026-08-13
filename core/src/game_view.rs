@@ -2,10 +2,10 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
+use crate::Result;
 use crate::annotation::{AnnotatedGame, AnnotatedMove};
 use crate::board::BoardState;
 use crate::types::{Color, GameDate, GameId, GameTags};
-use crate::Result;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GameTreeNode {
@@ -17,6 +17,7 @@ pub struct GameTreeNode {
     pub uci: String,
     pub nags: Vec<u8>,
     pub comment: Option<String>,
+    pub tags: Vec<crate::annotation::CommentTag>,
     pub children: Vec<GameTreeNode>,
 }
 
@@ -51,23 +52,33 @@ impl GameTagsDto {
             black_elo: tags.black_elo,
             event: tags.event.clone().unwrap_or_default(),
             site: tags.site.clone().unwrap_or_default(),
-            date: tags.date.map(GameDate::to_pgn_string).unwrap_or_else(|| "????.??.??".into()),
+            date: tags
+                .date
+                .map(GameDate::to_pgn_string)
+                .unwrap_or_else(|| "????.??.??".into()),
             round: tags.round.clone().unwrap_or_default(),
-            result: tags.result.map(|r| r.as_pgn_str().to_string()).unwrap_or_else(|| "*".to_string()),
+            result: tags
+                .result
+                .map(|r| r.as_pgn_str().to_string())
+                .unwrap_or_else(|| "*".to_string()),
         }
     }
 }
 
-pub fn load_game_view(
-    db: &crate::Database,
-    id: GameId,
-) -> Result<GameViewData> {
-    let game_info = db.get_game(id)?
+pub fn load_game_view(db: &crate::Database, id: GameId) -> Result<GameViewData> {
+    let game_info = db
+        .get_game(id)?
         .ok_or_else(|| crate::ChessBrowserError::Other(format!("Game {} not found", id.0)))?;
 
     let annotations = db.get_game_annotations(id)?;
 
-    build_game_view(id.0, game_info.initial_fen.clone(), &game_info.moves, annotations.as_ref(), &game_info.tags)
+    build_game_view(
+        id.0,
+        game_info.initial_fen.clone(),
+        &game_info.moves,
+        annotations.as_ref(),
+        &game_info.tags,
+    )
 }
 
 /// Renders a game view (tree, tags, initial comment) from a game's stored
@@ -156,16 +167,14 @@ fn build_tree_from_annotations(
         uci: String::new(),
         nags: Vec::new(),
         comment: None,
+        tags: Vec::new(),
         children: build_mainline_children(&mut board, mainline_ucis, 0, annotations, 0)?,
     };
 
     Ok(root)
 }
 
-fn build_linear_tree(
-    initial_fen: &str,
-    ucis: &[String],
-) -> Result<GameTreeNode> {
+fn build_linear_tree(initial_fen: &str, ucis: &[String]) -> Result<GameTreeNode> {
     let mut board = BoardState::new(Some(initial_fen))?;
 
     let root = GameTreeNode {
@@ -177,6 +186,7 @@ fn build_linear_tree(
         uci: String::new(),
         nags: Vec::new(),
         comment: None,
+        tags: Vec::new(),
         children: build_linear_children(&mut board, ucis, 0)?,
     };
 
@@ -219,6 +229,7 @@ fn build_mainline_children(
         uci: uci.clone(),
         nags: ann.map(|a| a.nags.clone()).unwrap_or_default(),
         comment: ann.and_then(|a| a.comment.clone()),
+        tags: ann.map(|a| a.tags.clone()).unwrap_or_default(),
         children: Vec::new(),
     };
 
@@ -257,6 +268,7 @@ fn build_linear_children(
         uci: uci.clone(),
         nags: Vec::new(),
         comment: None,
+        tags: Vec::new(),
         children: build_linear_children(board, ucis, idx + 1)?,
     };
 
@@ -297,6 +309,7 @@ fn build_variation_chain(
         uci: first.uci.clone(),
         nags: first.nags.clone(),
         comment: first.comment.clone(),
+        tags: first.tags.clone(),
         children: build_variation_chain(board, &var_seq[1..])?,
     };
 
@@ -331,7 +344,10 @@ pub fn annotated_game_from_tree(
         .first()
         .map(|main| chain_to_annotated(main, &tree.children[1..]))
         .unwrap_or_default();
-    AnnotatedGame { initial_comment, moves }
+    AnnotatedGame {
+        initial_comment,
+        moves,
+    }
 }
 
 /// Walks a mainline chain starting at `node`, emitting one [`AnnotatedMove`]
@@ -343,10 +359,8 @@ fn chain_to_annotated(node: &GameTreeNode, extras: &[GameTreeNode]) -> Vec<Annot
         uci: node.uci.clone(),
         nags: node.nags.clone(),
         comment: node.comment.clone(),
-        variations: extras
-            .iter()
-            .map(|v| chain_to_annotated(v, &[]))
-            .collect(),
+        tags: node.tags.clone(),
+        variations: extras.iter().map(|v| chain_to_annotated(v, &[])).collect(),
     }];
 
     if let Some(next) = node.children.first() {

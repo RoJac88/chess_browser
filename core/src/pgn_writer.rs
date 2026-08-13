@@ -1,20 +1,12 @@
 use std::collections::HashSet;
 
+use crate::Result;
 use crate::annotation::AnnotatedMove;
 use crate::board::BoardState;
 use crate::types::{Color, GameResult, GameTags};
-use crate::Result;
 
 const STANDARD_TAGS: [&str; 9] = [
-    "Event",
-    "Site",
-    "Date",
-    "Round",
-    "White",
-    "Black",
-    "Result",
-    "WhiteElo",
-    "BlackElo",
+    "Event", "Site", "Date", "Round", "White", "Black", "Result", "WhiteElo", "BlackElo",
 ];
 
 /// Serializes an edited game into canonical PGN text.
@@ -80,9 +72,18 @@ pub fn serialize_game(
 
 fn build_tags(raw_tags: &[(String, String)], tags: &GameTags) -> Vec<(String, String)> {
     let date = tags.date.map(|d| {
-        let y = d.year.map(|v| format!("{v:04}")).unwrap_or_else(|| "????".into());
-        let m = d.month.map(|v| format!("{v:02}")).unwrap_or_else(|| "??".into());
-        let day = d.day.map(|v| format!("{v:02}")).unwrap_or_else(|| "??".into());
+        let y = d
+            .year
+            .map(|v| format!("{v:04}"))
+            .unwrap_or_else(|| "????".into());
+        let m = d
+            .month
+            .map(|v| format!("{v:02}"))
+            .unwrap_or_else(|| "??".into());
+        let day = d
+            .day
+            .map(|v| format!("{v:02}"))
+            .unwrap_or_else(|| "??".into());
         format!("{y}.{m}.{day}")
     });
 
@@ -107,7 +108,10 @@ fn build_tags(raw_tags: &[(String, String)], tags: &GameTags) -> Vec<(String, St
     let standard_names: HashSet<&str> = STANDARD_TAGS.into_iter().collect();
     for (name, value) in raw_tags {
         // `FEN` is emitted by `serialize_game` itself, never duplicated here.
-        if name != "FEN" && !standard_names.contains(name.as_str()) && !result.iter().any(|(n, _)| n == name) {
+        if name != "FEN"
+            && !standard_names.contains(name.as_str())
+            && !result.iter().any(|(n, _)| n == name)
+        {
             result.push((name.clone(), value.clone()));
         }
     }
@@ -204,12 +208,33 @@ fn emit_move(
     out.push_str(&m.san);
     emit_nags(out, &m.nags);
     if let Some(comment) = &m.comment {
-        emit_comment(out, comment);
+        emit_annotation_comment(out, comment, &m.tags);
+    } else if !m.tags.is_empty() {
+        emit_annotation_comment(out, "", &m.tags);
     }
     if !m.uci.is_empty() {
         board.apply_uci(&m.uci)?;
     }
     Ok(())
+}
+
+fn emit_annotation_comment(out: &mut String, prose: &str, tags: &[crate::annotation::CommentTag]) {
+    out.push('{');
+    let mut sorted = tags.to_vec();
+    sorted.sort_by(|a, b| a.key.cmp(&b.key));
+    for tag in sorted {
+        out.push('[');
+        out.push_str(&tag.key);
+        out.push(' ');
+        out.push_str(&tag.value);
+        out.push_str("] ");
+    }
+    for c in prose.chars() {
+        if c != '{' && c != '}' {
+            out.push(c);
+        }
+    }
+    out.push('}');
 }
 
 fn emit_movetext(
@@ -265,6 +290,7 @@ mod tests {
             uci: uci.into(),
             nags: vec![],
             comment: None,
+            tags: vec![],
             variations: vec![],
         }
     }
@@ -278,7 +304,15 @@ mod tests {
             mv("Nf3", "g1f3"),
             mv("Nc6", "b8c6"),
         ];
-        let out = serialize_game(&[], &tags, None, "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", None, &moves).unwrap();
+        let out = serialize_game(
+            &[],
+            &tags,
+            None,
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            None,
+            &moves,
+        )
+        .unwrap();
         assert_eq!(
             out,
             "[Event \"Test\"]\n[Site \"Home\"]\n[Date \"2026.08.10\"]\n[Round \"1\"]\n[White \"Alice\"]\n[Black \"Bob\"]\n[Result \"1-0\"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n"
@@ -296,7 +330,15 @@ mod tests {
         ];
         let tags = standard();
         let moves = vec![mv("e4", "e2e4"), mv("e5", "e7e5")];
-        let out = serialize_game(&raw_tags, &tags, None, "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", None, &moves).unwrap();
+        let out = serialize_game(
+            &raw_tags,
+            &tags,
+            None,
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            None,
+            &moves,
+        )
+        .unwrap();
         assert!(out.contains("[Custom \"keep me\"]\n"), "{out}");
         assert!(out.contains("[White \"Alice\"]\n"), "{out}");
     }
@@ -306,7 +348,15 @@ mod tests {
         let mut tags = standard();
         tags.white = Some("A\"\\B".into());
         let moves = vec![mv("e4", "e2e4"), mv("e5", "e7e5")];
-        let out = serialize_game(&[], &tags, None, "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", None, &moves).unwrap();
+        let out = serialize_game(
+            &[],
+            &tags,
+            None,
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            None,
+            &moves,
+        )
+        .unwrap();
         assert!(out.contains("[White \"A\\\"\\\\B\"]\n"), "{out}");
     }
 
@@ -321,7 +371,10 @@ mod tests {
         let fen960 = "rk1r3b/pppppppp/8/8/8/8/PPPPPPPP/RK1R3B w KQkq - 0 1";
         let moves2 = vec![mv("O-O", "b1d1")];
         let out2 = serialize_game(&[], &tags, None, fen960, None, &moves2).unwrap();
-        assert!(out2.contains("[FEN \"rk1r3b/pppppppp/8/8/8/8/PPPPPPPP/RK1R3B w KQkq - 0 1\"]\n"), "{out2}");
+        assert!(
+            out2.contains("[FEN \"rk1r3b/pppppppp/8/8/8/8/PPPPPPPP/RK1R3B w KQkq - 0 1\"]\n"),
+            "{out2}"
+        );
     }
 
     #[test]
@@ -351,7 +404,15 @@ mod tests {
         let mut d4 = mv("d4", "d2d4");
         d4.nags = vec![2, 42];
         let moves = vec![e4, e5, d4];
-        let out = serialize_game(&[], &tags, None, "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", None, &moves).unwrap();
+        let out = serialize_game(
+            &[],
+            &tags,
+            None,
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            None,
+            &moves,
+        )
+        .unwrap();
         assert!(out.contains("1. e4! e5 $7 2. d4 $2 $42"), "{out}");
     }
 
@@ -366,10 +427,42 @@ mod tests {
         d5.comment = Some("reply".into());
         e4.variations.push(vec![d4, d5]);
         let moves = vec![e4, mv("e5", "e7e5")];
-        let out = serialize_game(&[], &tags, None, "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", None, &moves).unwrap();
+        let out = serialize_game(
+            &[],
+            &tags,
+            None,
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            None,
+            &moves,
+        )
+        .unwrap();
         assert_eq!(
             out,
             "[Event \"Test\"]\n[Site \"Home\"]\n[Date \"2026.08.10\"]\n[Round \"1\"]\n[White \"Alice\"]\n[Black \"Bob\"]\n[Result \"1-0\"]\n\n1. e4{good brace } (1. d4{alt} d5{reply}) e5 1-0\n"
+        );
+    }
+
+    #[test]
+    fn test_serialize_comment_tags_before_prose_in_key_order() {
+        let tags = standard();
+        let mut e4 = mv("e4", "e2e4");
+        e4.comment = Some("human note".into());
+        e4.tags = vec![
+            crate::CommentTag::new("%eval", "0.42"),
+            crate::CommentTag::new("%clk", "0:05:03.3"),
+        ];
+        let out = serialize_game(
+            &[],
+            &tags,
+            None,
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            None,
+            &[e4, mv("e5", "e7e5")],
+        )
+        .unwrap();
+        assert!(
+            out.contains("e4{[%clk 0:05:03.3] [%eval 0.42] human note}"),
+            "{out}"
         );
     }
 
@@ -380,9 +473,18 @@ mod tests {
         // A variation on the black reply e5 is an alternative to it, played
         // from the position before it (black to move), so it is numbered "1...".
         let mut e5 = mv("e5", "e7e5");
-        e5.variations.push(vec![mv("c5", "c7c5"), mv("Nc3", "b1c3")]);
+        e5.variations
+            .push(vec![mv("c5", "c7c5"), mv("Nc3", "b1c3")]);
         let moves = vec![e4, e5, mv("Nf3", "g1f3")];
-        let out = serialize_game(&[], &tags, None, "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", None, &moves).unwrap();
+        let out = serialize_game(
+            &[],
+            &tags,
+            None,
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            None,
+            &moves,
+        )
+        .unwrap();
         assert_eq!(
             out,
             "[Event \"Test\"]\n[Site \"Home\"]\n[Date \"2026.08.10\"]\n[Round \"1\"]\n[White \"Alice\"]\n[Black \"Bob\"]\n[Result \"1-0\"]\n\n1. e4 e5 (1... c5 2. Nc3) 2. Nf3 1-0\n"
@@ -401,7 +503,15 @@ mod tests {
         let d5 = mv("d5", "d7d5");
         e4.variations.push(vec![d4, d5]);
         let moves = vec![e4, mv("e5", "e7e5")];
-        let out = serialize_game(&[], &tags, None, "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", None, &moves).unwrap();
+        let out = serialize_game(
+            &[],
+            &tags,
+            None,
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            None,
+            &moves,
+        )
+        .unwrap();
 
         let path = std::env::temp_dir()
             .join("chess_browser_test")

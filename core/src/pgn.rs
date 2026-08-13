@@ -1,9 +1,10 @@
+use regex::Regex;
 use std::{ops::ControlFlow, path::Path};
 
 use pgn_reader::{KnownOutcome, Nag, Outcome, RawComment, Reader, SanPlus, Skip, Visitor};
 
 use super::board::BoardState;
-use crate::annotation::{AnnotatedGame, AnnotatedMove};
+use crate::annotation::{AnnotatedGame, AnnotatedMove, CommentTag};
 use crate::types::{GameResult, GameTags};
 use crate::{ChessBrowserError, Result};
 
@@ -25,12 +26,12 @@ fn map_outcome(outcome: Outcome) -> GameResult {
     match outcome {
         Outcome::Unknown => GameResult::Unknown,
         Outcome::Known(KnownOutcome::Draw) => GameResult::Draw,
-        Outcome::Known(KnownOutcome::Decisive { winner: shakmaty::Color::White }) => {
-            GameResult::WhiteWins
-        }
-        Outcome::Known(KnownOutcome::Decisive { winner: shakmaty::Color::Black }) => {
-            GameResult::BlackWins
-        }
+        Outcome::Known(KnownOutcome::Decisive {
+            winner: shakmaty::Color::White,
+        }) => GameResult::WhiteWins,
+        Outcome::Known(KnownOutcome::Decisive {
+            winner: shakmaty::Color::Black,
+        }) => GameResult::BlackWins,
     }
 }
 
@@ -39,7 +40,23 @@ struct MoveNode {
     uci: String,
     nags: Vec<u8>,
     comment: Option<String>,
+    tags: Vec<CommentTag>,
     variations: Vec<Vec<MoveNode>>,
+}
+
+fn parse_comment(text: &str) -> (String, Vec<CommentTag>) {
+    let re = Regex::new(r"\[\s*(%[A-Za-z][A-Za-z0-9_]*)\s+([^\]]*?)\s*\]").unwrap();
+    let mut tags = Vec::new();
+    let mut prose = String::with_capacity(text.len());
+    let mut end = 0;
+    for capture in re.captures_iter(text) {
+        let m = capture.get(0).unwrap();
+        prose.push_str(&text[end..m.start()]);
+        tags.push(CommentTag::new(&capture[1], &capture[2]));
+        end = m.end();
+    }
+    prose.push_str(&text[end..]);
+    (prose.trim().to_string(), tags)
 }
 
 struct MoveCollector {
@@ -81,13 +98,14 @@ impl MoveCollector {
         }
     }
 
-    fn attach_comment(&mut self, text: String) {
+    fn attach_comment_parts(&mut self, prose: String, tags: Vec<CommentTag>) {
         self.has_annotations = true;
         if let Some(branch) = self.move_stack.last_mut() {
             if let Some(last_move) = branch.last_mut() {
-                last_move.comment = Some(text);
+                last_move.comment = (!prose.is_empty()).then_some(prose);
+                last_move.tags = tags;
             } else {
-                self.initial_comment = Some(text);
+                self.initial_comment = (!prose.is_empty()).then_some(prose);
             }
         }
     }
@@ -99,6 +117,7 @@ fn move_node_to_annotated(node: &MoveNode) -> AnnotatedMove {
         uci: node.uci.clone(),
         nags: crate::annotation::normalize_nags(node.nags.clone()),
         comment: node.comment.clone(),
+        tags: node.tags.clone(),
         variations: node
             .variations
             .iter()
@@ -139,30 +158,47 @@ impl Visitor for MoveCollector {
                 match BoardState::new(Some(&fen_str)) {
                     Ok(_) => tags.fen = Some(fen_str),
                     Err(e) => {
-                        eprintln!("Warning: invalid FEN tag '{fen_str}': {e}, using standard start position");
+                        eprintln!(
+                            "Warning: invalid FEN tag '{fen_str}': {e}, using standard start position"
+                        );
                         tags.fen = None;
                     }
                 }
             }
-            b"White"    => { tags.game_tags.white     = Some(value_str.trim().to_string()); }
-            b"Black"    => { tags.game_tags.black     = Some(value_str.trim().to_string()); }
-            b"WhiteElo" => { tags.game_tags.white_elo = value_str.trim().parse().ok(); }
-            b"BlackElo" => { tags.game_tags.black_elo = value_str.trim().parse().ok(); }
-            b"Event"    => { tags.game_tags.event     = Some(value_str.trim().to_string()); }
-            b"Site"     => { tags.game_tags.site      = Some(value_str.trim().to_string()); }
-            b"Date"     => { tags.game_tags.date      = value_str.trim().parse().ok(); }
-            b"Round"    => { tags.game_tags.round     = Some(value_str.trim().to_string()); }
-            b"Result"   => { tags.game_tags.result    = value_str.trim().parse().ok(); }
-            _           => {}
+            b"White" => {
+                tags.game_tags.white = Some(value_str.trim().to_string());
+            }
+            b"Black" => {
+                tags.game_tags.black = Some(value_str.trim().to_string());
+            }
+            b"WhiteElo" => {
+                tags.game_tags.white_elo = value_str.trim().parse().ok();
+            }
+            b"BlackElo" => {
+                tags.game_tags.black_elo = value_str.trim().parse().ok();
+            }
+            b"Event" => {
+                tags.game_tags.event = Some(value_str.trim().to_string());
+            }
+            b"Site" => {
+                tags.game_tags.site = Some(value_str.trim().to_string());
+            }
+            b"Date" => {
+                tags.game_tags.date = value_str.trim().parse().ok();
+            }
+            b"Round" => {
+                tags.game_tags.round = Some(value_str.trim().to_string());
+            }
+            b"Result" => {
+                tags.game_tags.result = value_str.trim().parse().ok();
+            }
+            _ => {}
         }
 
         ControlFlow::Continue(())
     }
 
-    fn begin_movetext(
-        &mut self,
-        tags: Self::Tags,
-    ) -> ControlFlow<Self::Output, Self::Movetext> {
+    fn begin_movetext(&mut self, tags: Self::Tags) -> ControlFlow<Self::Output, Self::Movetext> {
         let board = match BoardState::new(tags.fen.as_deref()) {
             Ok(pos) => pos,
             Err(e) => {
@@ -234,6 +270,7 @@ impl Visitor for MoveCollector {
                 uci,
                 nags: Vec::new(),
                 comment: None,
+                tags: Vec::new(),
                 variations: Vec::new(),
             });
         }
@@ -241,11 +278,7 @@ impl Visitor for MoveCollector {
         ControlFlow::Continue(())
     }
 
-    fn nag(
-        &mut self,
-        _movetext: &mut Self::Movetext,
-        nag: Nag,
-    ) -> ControlFlow<Self::Output> {
+    fn nag(&mut self, _movetext: &mut Self::Movetext, nag: Nag) -> ControlFlow<Self::Output> {
         self.has_annotations = true;
         if let Some(branch) = self.move_stack.last_mut() {
             if let Some(last_move) = branch.last_mut() {
@@ -260,7 +293,8 @@ impl Visitor for MoveCollector {
         _movetext: &mut Self::Movetext,
         comment: RawComment<'_>,
     ) -> ControlFlow<Self::Output> {
-        self.partial_comment_buffer.extend_from_slice(comment.as_bytes());
+        self.partial_comment_buffer
+            .extend_from_slice(comment.as_bytes());
         ControlFlow::Continue(())
     }
 
@@ -274,7 +308,8 @@ impl Visitor for MoveCollector {
         // Non-UTF-8 bytes are replaced with U+FFFD here, so a non-UTF-8
         // comment is written back lossily on save.
         let text = String::from_utf8_lossy(&full).into_owned();
-        self.attach_comment(text);
+        let (prose, tags) = parse_comment(&text);
+        self.attach_comment_parts(prose, tags);
         ControlFlow::Continue(())
     }
 
@@ -299,10 +334,7 @@ impl Visitor for MoveCollector {
         ControlFlow::Continue(Skip(false))
     }
 
-    fn end_variation(
-        &mut self,
-        _movetext: &mut Self::Movetext,
-    ) -> ControlFlow<Self::Output> {
+    fn end_variation(&mut self, _movetext: &mut Self::Movetext) -> ControlFlow<Self::Output> {
         if self.move_stack.len() <= 1 {
             return ControlFlow::Continue(());
         }
@@ -399,7 +431,10 @@ pub(crate) fn collect_games_bytes(
                 games.push(game_with_moves);
             }
             Ok(Some(Err(_))) => {
-                let err_msg = visitor.error.take().unwrap_or_else(|| "unknown error".to_string());
+                let err_msg = visitor
+                    .error
+                    .take()
+                    .unwrap_or_else(|| "unknown error".to_string());
                 errors.push((section, err_msg));
             }
             Err(e) => {
@@ -587,7 +622,9 @@ pub(crate) fn game_identity_from_ucis(
     feed_field(&mut hasher, black.as_bytes());
     feed_field(
         &mut hasher,
-        year.map(|y| format!("{y:04}")).unwrap_or_default().as_bytes(),
+        year.map(|y| format!("{y:04}"))
+            .unwrap_or_default()
+            .as_bytes(),
     );
     for m in moves {
         feed_field(&mut hasher, m.as_ref().as_bytes());
@@ -666,7 +703,14 @@ mod tests {
         let g = &games[0];
         assert_eq!(g.tags.event.as_deref(), Some("Test Event"));
         assert_eq!(g.tags.site.as_deref(), Some("Test Site"));
-        assert_eq!(g.tags.date, Some(GameDate { year: Some(2023), month: Some(5), day: Some(14) }));
+        assert_eq!(
+            g.tags.date,
+            Some(GameDate {
+                year: Some(2023),
+                month: Some(5),
+                day: Some(14)
+            })
+        );
         assert_eq!(g.tags.round.as_deref(), Some("1"));
         assert_eq!(g.tags.white.as_deref(), Some("Player White"));
         assert_eq!(g.tags.black.as_deref(), Some("Player Black"));
@@ -697,7 +741,14 @@ mod tests {
         assert_eq!(g.tags.black_elo, None);
         assert_eq!(g.tags.site, None);
         assert_eq!(g.tags.round, None);
-        assert_eq!(g.tags.date, Some(GameDate { year: Some(2023), month: None, day: None }));
+        assert_eq!(
+            g.tags.date,
+            Some(GameDate {
+                year: Some(2023),
+                month: None,
+                day: None
+            })
+        );
         assert_eq!(g.tags.result, Some(GameResult::Draw));
     }
 
@@ -865,6 +916,30 @@ mod tests {
         let ann = g.annotations.as_ref().unwrap();
         assert_eq!(ann.moves[0].comment.as_deref(), Some("good move"));
         assert!(ann.moves[1].comment.is_none());
+    }
+
+    #[test]
+    fn test_internal_comment_tags_are_structured() {
+        let pgn = r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 {human text [%eval #-9] [%clk 0:05:03.3] [%csl Ra3,Ga4] [%cal Gc2c3] [%clkc 1:02:03.45] [%timestamp 23]} e5 1-0
+"#;
+        let path = write_pgn(pgn);
+        let (games, errors) = collect_games(&path).unwrap();
+        assert!(errors.is_empty(), "{errors:?}");
+        let comment = games[0].annotations.as_ref().unwrap().moves[0]
+            .comment
+            .as_deref();
+        assert_eq!(comment, Some("human text"));
+        let tags = &games[0].annotations.as_ref().unwrap().moves[0].tags;
+        assert_eq!(tags.len(), 6);
+        assert_eq!(tags[0], CommentTag::new("%eval", "#-9"));
+        assert_eq!(tags[1], CommentTag::new("%clk", "0:05:03.3"));
+        assert_eq!(tags[4], CommentTag::new("%clkc", "1:02:03.45"));
+        assert_eq!(tags[5], CommentTag::new("%timestamp", "23"));
     }
 
     #[test]
@@ -1039,7 +1114,10 @@ mod tests {
         assert_eq!(games.len(), 1);
 
         let g = &games[0];
-        assert_eq!(g.initial_fen, "rkbrnnqb/pppppppp/8/8/8/8/PPPPPPPP/RKBRNNQB w KQkq - 0 1");
+        assert_eq!(
+            g.initial_fen,
+            "rkbrnnqb/pppppppp/8/8/8/8/PPPPPPPP/RKBRNNQB w KQkq - 0 1"
+        );
         assert_eq!(g.moves.len(), 3);
         assert_eq!(g.moves[0].uci, "c2c4");
         assert_eq!(g.moves[1].uci, "c7c5");
@@ -1082,21 +1160,22 @@ mod tests {
                     uci: "e2e4".into(),
                     nags: vec![1],
                     comment: Some("good".into()),
-                    variations: vec![vec![
-                        AnnotatedMove {
-                            san: "d4".into(),
-                            uci: "d2d4".into(),
-                            nags: vec![],
-                            comment: None,
-                            variations: vec![],
-                        },
-                    ]],
+                    tags: vec![],
+                    variations: vec![vec![AnnotatedMove {
+                        san: "d4".into(),
+                        uci: "d2d4".into(),
+                        nags: vec![],
+                        comment: None,
+                        tags: vec![],
+                        variations: vec![],
+                    }]],
                 },
                 AnnotatedMove {
                     san: "e5".into(),
                     uci: "e7e5".into(),
                     nags: vec![2, 42],
                     comment: None,
+                    tags: vec![],
                     variations: vec![],
                 },
             ],

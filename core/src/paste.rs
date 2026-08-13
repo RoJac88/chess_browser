@@ -39,7 +39,10 @@ pub fn parse_pgn_text(text: &str) -> Result<ParsedPgnGame> {
     };
 
     let initial_fen = g.initial_fen;
-    let initial_comment = g.annotations.as_ref().and_then(|a| a.initial_comment.clone());
+    let initial_comment = g
+        .annotations
+        .as_ref()
+        .and_then(|a| a.initial_comment.clone());
     let mut tags = g.tags;
     if tags.result.is_none() {
         tags.result = g.outcome;
@@ -299,7 +302,11 @@ fn apply_different_position(
     if mode == PasteMode::Auto {
         return Ok(PasteOutcome::Conflict {
             ply: 0,
-            buffer_san: buffer.moves.first().map(|m| m.san.clone()).unwrap_or_default(),
+            buffer_san: buffer
+                .moves
+                .first()
+                .map(|m| m.san.clone())
+                .unwrap_or_default(),
             pasted_san: pasted
                 .annotations
                 .moves
@@ -443,18 +450,36 @@ fn pick_result(preferred: Option<GameResult>, fallback: Option<GameResult>) -> O
 /// the Site tag. A `*` result is treated as absent.
 fn source_comment(tags: &GameTags) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
-    let white = tags.white.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let black = tags.black.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let white = tags
+        .white
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let black = tags
+        .black
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     match (white, black) {
         (Some(w), Some(b)) => parts.push(format!("{w} - {b}")),
         (Some(w), None) => parts.push(w.to_string()),
         (None, Some(b)) => parts.push(b.to_string()),
         (None, None) => {}
     }
-    if let Some(e) = tags.event.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(e) = tags
+        .event
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         parts.push(e.to_string());
     }
-    if let Some(s) = tags.site.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(s) = tags
+        .site
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         parts.push(s.to_string());
     }
     if let Some(y) = tags.date.and_then(|d| d.year) {
@@ -484,9 +509,9 @@ fn result_str(result: GameResult) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::AnnotatedGame;
     use crate::annotation::normalize_nags;
     use crate::types::GameDate;
-    use crate::AnnotatedGame;
 
     const STD_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -496,6 +521,7 @@ mod tests {
             uci: uci.into(),
             nags: vec![],
             comment: None,
+            tags: vec![],
             variations: vec![],
         }
     }
@@ -689,7 +715,11 @@ mod tests {
         };
         let merged = applied(data);
         assert_eq!(
-            merged.moves[1].variations[0].last().unwrap().comment.as_deref(),
+            merged.moves[1].variations[0]
+                .last()
+                .unwrap()
+                .comment
+                .as_deref(),
             Some("Only White, 1/2-1/2")
         );
     }
@@ -766,16 +796,15 @@ mod tests {
         assert!(!can_insert_variation);
 
         // And variation mode is rejected outright.
-        assert!(
-            apply_paste(request(&buffer, &buf_tags(), pasted2, PasteMode::Variation)).is_err()
-        );
+        assert!(apply_paste(request(&buffer, &buf_tags(), pasted2, PasteMode::Variation)).is_err());
     }
 
     #[test]
     fn different_fen_mainline_replaces_buffer() {
         let buffer = ann(vec![mv("e4", "e2e4"), mv("e5", "e7e5")]);
         let fen = "rnbqkbnr/ppp1pppp/8/3p4/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 2";
-        let pasted = format!("[FEN \"{fen}\"]\n[White \"New White\"]\n[Event \"New Event\"]\n\n1. c4 *\n");
+        let pasted =
+            format!("[FEN \"{fen}\"]\n[White \"New White\"]\n[Event \"New Event\"]\n\n1. c4 *\n");
         let out = apply_paste(request(&buffer, &buf_tags(), &pasted, PasteMode::Mainline)).unwrap();
         let PasteOutcome::Applied { data } = out else {
             panic!("expected applied");
@@ -816,8 +845,13 @@ mod tests {
         assert!(!can_insert_variation);
 
         // Applying variation mode anyway is refused by the depth check.
-        let err = apply_paste(request(&buffer, &buf_tags(), too_deep, PasteMode::Variation))
-            .unwrap_err();
+        let err = apply_paste(request(
+            &buffer,
+            &buf_tags(),
+            too_deep,
+            PasteMode::Variation,
+        ))
+        .unwrap_err();
         assert!(err.to_string().contains("maximum depth"), "{err}");
     }
 
@@ -833,7 +867,8 @@ mod tests {
         };
         assert_eq!(data.initial_comment.as_deref(), Some("pasted comment"));
 
-        let out2 = apply_paste(request(&buffer, &buf_tags(), pasted, PasteMode::Variation)).unwrap();
+        let out2 =
+            apply_paste(request(&buffer, &buf_tags(), pasted, PasteMode::Variation)).unwrap();
         let PasteOutcome::Applied { data } = out2 else {
             panic!("expected applied");
         };

@@ -157,7 +157,13 @@ export interface GameTreeNode {
   uci: string;
   nags: number[];
   comment: string | null;
+  tags: CommentTag[];
   children: GameTreeNode[];
+}
+
+export interface CommentTag {
+  key: string;
+  value: string;
 }
 
 export interface GameViewData {
@@ -193,6 +199,7 @@ export interface AnnotatedMoveDto {
   uci: string;
   nags: number[];
   comment: string | null;
+  tags: CommentTag[];
   variations: AnnotatedMoveDto[][];
 }
 

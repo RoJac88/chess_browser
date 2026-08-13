@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use crate::annotation::AnnotatedGame;
 use crate::types::{GameId, GameInfo, GameResult, GameTags, ListedGame};
-use crate::{build_game_view, game_view, ChessBrowserError, GameViewData, Result};
+use crate::{ChessBrowserError, GameViewData, Result, build_game_view, game_view};
 
 /// A game parsed from a PGN file, addressed by its 0-based ordinal index.
 #[derive(Debug, Clone)]
@@ -66,7 +66,11 @@ impl PgnDatabase {
     pub fn open_existing(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         let metadata = std::fs::metadata(path).map_err(|e| {
-            ChessBrowserError::Other(format!("Could not access PGN file {}: {}", path.display(), e))
+            ChessBrowserError::Other(format!(
+                "Could not access PGN file {}: {}",
+                path.display(),
+                e
+            ))
         })?;
         if !metadata.is_file() {
             return Err(ChessBrowserError::Other(format!(
@@ -490,8 +494,7 @@ impl PgnDatabase {
             ));
         }
 
-        let mut new_bytes =
-            Vec::with_capacity(self.file_bytes.len() + replacement.len());
+        let mut new_bytes = Vec::with_capacity(self.file_bytes.len() + replacement.len());
         new_bytes.extend_from_slice(&self.file_bytes[..start]);
         new_bytes.extend_from_slice(replacement);
         new_bytes.extend_from_slice(&self.file_bytes[end..]);
@@ -525,7 +528,7 @@ mod tests {
     use super::*;
     use crate::annotation::AnnotatedMove;
     use crate::types::GameDate;
-    use crate::{annotated_game_from_tree, GameResult};
+    use crate::{GameResult, annotated_game_from_tree};
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static TEST_COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -576,6 +579,7 @@ mod tests {
             uci: uci.into(),
             nags: vec![],
             comment: None,
+            tags: vec![],
             variations: vec![],
         }
     }
@@ -743,7 +747,10 @@ mod tests {
                     result: Some(GameResult::Unknown),
                     ..Default::default()
                 },
-                &crate::AnnotatedGame { initial_comment: None, moves: vec![] },
+                &crate::AnnotatedGame {
+                    initial_comment: None,
+                    moves: vec![],
+                },
             )
             .unwrap();
         assert_eq!(id, 3);
@@ -812,8 +819,14 @@ mod tests {
         let fen = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 4 3";
         db.create_game(
             fen,
-            &GameTags { white: Some("Alice".into()), ..Default::default() },
-            &crate::AnnotatedGame { initial_comment: None, moves: vec![mv("d4", "d2d4")] },
+            &GameTags {
+                white: Some("Alice".into()),
+                ..Default::default()
+            },
+            &crate::AnnotatedGame {
+                initial_comment: None,
+                moves: vec![mv("d4", "d2d4")],
+            },
         )
         .unwrap();
 
@@ -900,8 +913,8 @@ mod tests {
             moves: vec![],
         };
         let tags = db.games[0].tags.clone();
-        assert!(db
-            .save_game(
+        assert!(
+            db.save_game(
                 99,
                 &GameEdit {
                     raw_tags: vec![],
@@ -909,7 +922,8 @@ mod tests {
                     annotations
                 }
             )
-            .is_err());
+            .is_err()
+        );
     }
 
     #[test]
@@ -921,8 +935,8 @@ mod tests {
             moves: vec![mv("Qh3", "d1h3")],
         };
         let tags = db.games[0].tags.clone();
-        assert!(db
-            .save_game(
+        assert!(
+            db.save_game(
                 0,
                 &GameEdit {
                     raw_tags: vec![],
@@ -930,7 +944,8 @@ mod tests {
                     annotations
                 }
             )
-            .is_err());
+            .is_err()
+        );
     }
 
     #[test]
@@ -1469,8 +1484,14 @@ mod tests {
         db.delete_game(1).unwrap();
 
         assert_eq!(db.game_count(), 2);
-        assert_eq!(db.get_game(0).unwrap().tags.white.as_deref(), Some("Player A"));
-        assert_eq!(db.get_game(1).unwrap().tags.white.as_deref(), Some("Player E"));
+        assert_eq!(
+            db.get_game(0).unwrap().tags.white.as_deref(),
+            Some("Player A")
+        );
+        assert_eq!(
+            db.get_game(1).unwrap().tags.white.as_deref(),
+            Some("Player E")
+        );
         assert!(db.get_game(2).is_none());
 
         // The surviving games' original bytes are preserved verbatim.
@@ -1494,11 +1515,17 @@ mod tests {
 
         db.delete_game(0).unwrap();
         assert_eq!(db.game_count(), 1);
-        assert_eq!(db.get_game(0).unwrap().tags.white.as_deref(), Some("Player C"));
+        assert_eq!(
+            db.get_game(0).unwrap().tags.white.as_deref(),
+            Some("Player C")
+        );
 
         let reopened = PgnDatabase::open(&path).unwrap();
         assert_eq!(reopened.game_count(), 1);
-        assert_eq!(reopened.get_game(0).unwrap().tags.white.as_deref(), Some("Player C"));
+        assert_eq!(
+            reopened.get_game(0).unwrap().tags.white.as_deref(),
+            Some("Player C")
+        );
     }
 
     #[test]
@@ -1576,13 +1603,27 @@ mod tests {
         assert_eq!(db.game_count(), 5);
         let edit = db.get_game_edit(3).unwrap();
         assert_eq!(edit.tags.event.as_deref(), Some("Pastie"));
-        assert!(edit.raw_tags.iter().any(|(k, v)| k == "CustomTag" && v == "keep-me"));
+        assert!(
+            edit.raw_tags
+                .iter()
+                .any(|(k, v)| k == "CustomTag" && v == "keep-me")
+        );
         assert_eq!(edit.tags.white.as_deref(), Some("X"));
-        assert_eq!(db.raw_game_text(4).unwrap().starts_with("[Event \"Pastie 2\"]"), true);
+        assert_eq!(
+            db.raw_game_text(4)
+                .unwrap()
+                .starts_with("[Event \"Pastie 2\"]"),
+            true
+        );
 
         let reparsed = PgnDatabase::open(&path).unwrap();
         assert_eq!(reparsed.game_count(), 5);
-        assert!(reparsed.raw_game_text(3).unwrap().contains("[CustomTag \"keep-me\"]"));
+        assert!(
+            reparsed
+                .raw_game_text(3)
+                .unwrap()
+                .contains("[CustomTag \"keep-me\"]")
+        );
     }
 
     #[test]

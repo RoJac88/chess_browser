@@ -13,7 +13,8 @@ import type {
 	GameTreeNode,
 	MoveResultDto,
 	GameTagsView,
-	MoveEntry,
+		MoveEntry,
+		CommentTag,
 	PasteMode,
 	PasteConflict,
 } from "../../types";
@@ -43,6 +44,7 @@ import {
 import { showSuccess, showInfo, showError } from "../../notify";
 import { Chessboard } from "./Chessboard";
 import { MoveList } from "./MoveList";
+import { Clocks, hasClockAnnotations } from "./Clocks";
 import { VariationSelector } from "./VariationSelector";
 import { InsertMoveDialog } from "./InsertMoveDialog";
 import { PasteConflictDialog } from "./PasteConflictDialog";
@@ -110,9 +112,18 @@ export function GameViewer(props: GameViewerProps) {
 		y: number;
 		entry: MoveEntry;
 	} | null>(null);
+	const [clockMenu, setClockMenu] = createSignal<{
+		x: number;
+		y: number;
+	} | null>(null);
+	const [clocksHidden, setClocksHidden] = createSignal(false);
+	const [clocksShowSeconds, setClocksShowSeconds] = createSignal(true);
+	const [clocksShowFractional, setClocksShowFractional] = createSignal(true);
 	const [commentTarget, setCommentTarget] = createSignal<{
 		path: number[];
 		initialComment: string;
+		tags: CommentTag[];
+		moveLabel: string;
 	} | null>(null);
 	const [annotationTarget, setAnnotationTarget] = createSignal<{
 		path: number[];
@@ -134,6 +145,10 @@ export function GameViewer(props: GameViewerProps) {
 	const [redoStack, setRedoStack] = createSignal<HistoryEntry[]>([]);
 	const canUndo = createMemo(() => undoStack().length > 0);
 	const canRedo = createMemo(() => redoStack().length > 0);
+	const hasClocks = createMemo(() => {
+		const data = gameData();
+		return data !== null && hasClockAnnotations(data.tree);
+	});
 	const saveDbLabel = () =>
 		props.format === "clipboard"
 			? `Clipboard (${props.pane === "scratch" ? "App scratch" : "System clipboard"})`
@@ -192,7 +207,7 @@ export function GameViewer(props: GameViewerProps) {
 		opts: { nags: boolean; variations: boolean; comments: boolean },
 	) {
 		if (opts.nags) node.nags = [];
-		if (opts.comments) node.comment = null;
+		if (opts.comments) { node.comment = null; node.tags = []; }
 		if (opts.variations && node.children.length > 1) {
 			node.children = [node.children[0]];
 		}
@@ -392,6 +407,7 @@ export function GameViewer(props: GameViewerProps) {
 				uci,
 				nags: [],
 				comment: null,
+				tags: [],
 				children: [],
 			};
 
@@ -428,6 +444,7 @@ export function GameViewer(props: GameViewerProps) {
 				uci,
 				nags: [],
 				comment: null,
+				tags: [],
 				children: [],
 			});
 
@@ -450,6 +467,10 @@ export function GameViewer(props: GameViewerProps) {
 
 	function closeContextMenu() {
 		setContextMenu(null);
+	}
+
+	function closeClockMenu() {
+		setClockMenu(null);
 	}
 
 	// For the clicked move, locates the top-level variation branch it belongs
@@ -535,6 +556,8 @@ export function GameViewer(props: GameViewerProps) {
 		setCommentTarget({
 			path: menu.entry.path,
 			initialComment: node.comment ?? "",
+			tags: node.tags,
+			moveLabel: `${menu.entry.move_number}${menu.entry.is_white ? "." : "..."}${menu.entry.san}`,
 		});
 		closeContextMenu();
 	}
@@ -548,24 +571,27 @@ export function GameViewer(props: GameViewerProps) {
 		setGameData((prev) => {
 			if (!prev) return prev;
 			const newTree = structuredClone(prev.tree);
-			getNodeAt(newTree, path).comment = null;
+			const node = getNodeAt(newTree, path);
+			node.comment = null;
+			node.tags = [];
 			return { ...prev, tree: newTree };
 		});
 
 		closeContextMenu();
 	}
 
-	function saveComment(text: string) {
+	function saveComment(result: { comment: string | null; tags: CommentTag[] }) {
 		const target = commentTarget();
 		if (!target) return;
 
-		const trimmed = text.trim();
-		const comment = trimmed === "" ? null : trimmed;
+		const comment = result.comment;
 		pushHistory();
 		setGameData((prev) => {
 			if (!prev) return prev;
 			const newTree = structuredClone(prev.tree);
-			getNodeAt(newTree, target.path).comment = comment;
+			const node = getNodeAt(newTree, target.path);
+			node.comment = comment;
+			node.tags = result.tags;
 			return { ...prev, tree: newTree };
 		});
 
@@ -873,6 +899,7 @@ export function GameViewer(props: GameViewerProps) {
 				break;
 			case "Escape":
 				closeContextMenu();
+				closeClockMenu();
 				break;
 		}
 	}
@@ -905,10 +932,18 @@ export function GameViewer(props: GameViewerProps) {
 		window.addEventListener("keydown", handleKeyDown);
 		window.addEventListener("mousemove", handleMouseMove);
 		window.addEventListener("mouseup", endResize);
+		const closeClockMenuOnOutsideClick = (event: MouseEvent) => {
+			const target = event.target as Element | null;
+			if (!target?.closest(".game-viewer__clock-context-menu")) {
+				closeClockMenu();
+			}
+		};
+		document.addEventListener("mousedown", closeClockMenuOnOutsideClick);
 		onCleanup(() => {
 			window.removeEventListener("keydown", handleKeyDown);
 			window.removeEventListener("mousemove", handleMouseMove);
 			window.removeEventListener("mouseup", endResize);
+			document.removeEventListener("mousedown", closeClockMenuOnOutsideClick);
 			if (windowLabel) removeBoardState(windowLabel);
 		});
 	});
@@ -976,6 +1011,19 @@ export function GameViewer(props: GameViewerProps) {
 								{gameData()!.initial_comment}
 							</div>
 						</Show>
+						<Show when={hasClocks()}>
+							<Clocks
+								tree={gameData()!.tree}
+								path={currentPath()}
+								hidden={clocksHidden()}
+								showSeconds={clocksShowSeconds()}
+								showFractional={clocksShowFractional()}
+								onContextMenu={(event) => {
+									event.preventDefault();
+									setClockMenu({ x: event.clientX, y: event.clientY });
+								}}
+							/>
+						</Show>
 						<MoveList
 							tree={gameData()!.tree}
 							currentPath={currentPath()}
@@ -984,6 +1032,52 @@ export function GameViewer(props: GameViewerProps) {
 						/>
 					</div>
 				</div>
+				<Show when={clockMenu()}>
+					<div
+						class="game-viewer__context-menu game-viewer__clock-context-menu"
+						style={{
+							left: `${clockMenu()!.x}px`,
+							top: `${clockMenu()!.y}px`,
+						}}
+					>
+						<label class="game-viewer__context-menu-item clocks__menu-item">
+							<input
+								type="checkbox"
+								class="clocks__menu-checkbox"
+								checked={clocksHidden()}
+								onChange={(event) => {
+									setClocksHidden(event.currentTarget.checked);
+									closeClockMenu();
+								}}
+							/>
+							Hide clocks
+						</label>
+						<label class="game-viewer__context-menu-item clocks__menu-item">
+							<input
+								type="checkbox"
+								class="clocks__menu-checkbox"
+								checked={clocksShowSeconds()}
+								onChange={(event) => {
+									setClocksShowSeconds(event.currentTarget.checked);
+									closeClockMenu();
+								}}
+							/>
+							Show seconds
+						</label>
+						<label class="game-viewer__context-menu-item clocks__menu-item">
+							<input
+								type="checkbox"
+								class="clocks__menu-checkbox"
+								checked={clocksShowFractional()}
+								onChange={(event) => {
+									setClocksShowFractional(event.currentTarget.checked);
+									closeClockMenu();
+								}}
+							/>
+							Show fractional seconds
+						</label>
+					</div>
+				</Show>
 				<Show when={showVariationSelector() && currentNode()}>
 					<VariationSelector
 						children={currentNode()!.children}
@@ -1119,8 +1213,9 @@ export function GameViewer(props: GameViewerProps) {
 				</Show>
 				<Show when={commentTarget()}>
 					<CommentDialog
-						moveLabel={getNodeAt(gameData()!.tree, commentTarget()!.path).san}
+						moveLabel={commentTarget()!.moveLabel}
 						initialComment={commentTarget()!.initialComment}
+						tags={commentTarget()!.tags}
 						onSave={saveComment}
 						onCancel={cancelCommentEditor}
 					/>
