@@ -14,6 +14,25 @@ pub struct FsEntry {
 
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
+pub enum FavoriteStatus {
+    Available,
+    Missing,
+    Invalid,
+    AccessDenied,
+}
+
+#[derive(Serialize)]
+pub struct FavoriteEntry {
+    pub name: String,
+    pub path: String,
+    #[serde(rename = "entry_type")]
+    pub entry_type: FsEntryType,
+    pub status: FavoriteStatus,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FsEntryType {
     Directory,
     PgnFile,

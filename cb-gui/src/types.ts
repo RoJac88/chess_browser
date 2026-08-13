@@ -6,6 +6,13 @@ export interface FsEntry {
   entry_type: FsEntryType;
 }
 
+export type FavoriteStatus = 'available' | 'missing' | 'invalid' | 'access_denied';
+
+export interface FavoriteEntry extends FsEntry {
+  status: FavoriteStatus;
+  error: string | null;
+}
+
 export const GAME_RESULTS = ['1-0', '0-1', '1/2-1/2', '*'] as const;
 
 export type GameResult = (typeof GAME_RESULTS)[number];

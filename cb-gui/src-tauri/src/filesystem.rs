@@ -1,9 +1,9 @@
 use std::fs;
 use std::path::Path;
 
-use chess_browser_core::Database;
+use chess_browser_core::{Database, PgnDatabase};
 
-use crate::dto::{FsEntry, FsEntryType, FilePropertiesDto, ImportedFileDto, IndexDto};
+use crate::dto::{FavoriteEntry, FavoriteStatus, FsEntry, FsEntryType, FilePropertiesDto, ImportedFileDto, IndexDto};
 use crate::error::cmd_error;
 
 #[tauri::command]
@@ -139,7 +139,7 @@ pub fn create_folder(parent_path: String, name: String) -> Result<FsEntry, Strin
 }
 
 #[tauri::command]
-pub fn resolve_favorites(paths: Vec<String>) -> Vec<FsEntry> {
+pub fn resolve_favorites(paths: Vec<String>) -> Vec<FavoriteEntry> {
     let mut entries = Vec::new();
     for path_str in paths {
         let path = Path::new(&path_str);
@@ -147,21 +147,49 @@ pub fn resolve_favorites(paths: Vec<String>) -> Vec<FsEntry> {
             Some(n) => n.to_string_lossy().to_string(),
             None => continue,
         };
-        if path.is_dir() && path.join("games.idx").exists() && path.join("games.dat").exists() {
-            entries.push(FsEntry {
-                name,
-                path: path_str,
-                entry_type: FsEntryType::Database,
-            });
-        } else if path_str.ends_with(".pgn") && path.is_file() {
-            entries.push(FsEntry {
-                name,
-                path: path_str,
-                entry_type: FsEntryType::PgnFile,
-            });
-        }
+        let is_pgn = path_str.to_ascii_lowercase().ends_with(".pgn");
+        let entry_type = if is_pgn { FsEntryType::PgnFile } else { FsEntryType::Database };
+        let (status, error) = match fs::metadata(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (
+                FavoriteStatus::Missing,
+                Some(format!("Path does not exist: {}", path_str)),
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => (
+                FavoriteStatus::AccessDenied,
+                Some(format!("Permission denied while accessing {}: {}", path_str, error)),
+            ),
+            Err(error) => (
+                FavoriteStatus::AccessDenied,
+                Some(format!("Could not access {}: {}", path_str, error)),
+            ),
+            Ok(metadata) if is_pgn && metadata.is_file() => {
+                match PgnDatabase::open_existing(path) {
+                    Ok(_) => (FavoriteStatus::Available, None),
+                    Err(error) => favorite_status(error.to_string()),
+                }
+            }
+            Ok(metadata) if !is_pgn && metadata.is_dir() => {
+                match Database::open_existing(path.to_path_buf()) {
+                    Ok(_) => (FavoriteStatus::Available, None),
+                    Err(error) => favorite_status(error.to_string()),
+                }
+            }
+            Ok(_) => (
+                FavoriteStatus::Invalid,
+                Some(format!("Favorite path has the wrong type: {}", path_str)),
+            ),
+        };
+        entries.push(FavoriteEntry { name, path: path_str, entry_type, status, error });
     }
     entries
+}
+
+fn favorite_status(message: String) -> (FavoriteStatus, Option<String>) {
+    if message.contains("Permission denied") || message.contains("Could not access") {
+        (FavoriteStatus::AccessDenied, Some(message))
+    } else {
+        (FavoriteStatus::Invalid, Some(message))
+    }
 }
 
 #[tauri::command]

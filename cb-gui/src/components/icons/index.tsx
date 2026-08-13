@@ -5,6 +5,7 @@ import {
   FaSolidArrowUp,
   FaSolidChessKnight,
   FaSolidClipboard,
+  FaSolidCircleExclamation,
   FaSolidDatabase,
   FaSolidEraser,
   FaSolidFileLines,
@@ -60,6 +61,10 @@ export function SearchIcon(props: IconProps) {
 
 export function CloseIcon(props: IconProps) {
   return <FaSolidXmark {...props} />;
+}
+
+export function ErrorIcon(props: IconProps) {
+  return <FaSolidCircleExclamation {...props} />;
 }
 
 export function SaveIcon(props: IconProps) {

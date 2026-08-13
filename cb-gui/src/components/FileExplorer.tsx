@@ -3,10 +3,10 @@ import { emit } from '@tauri-apps/api/event';
 import { Separator } from '@kobalte/core/separator';
 import { StatusMessage } from './ui/StatusMessage';
 import { ClipboardIcon, DirectoryIcon, DatabaseIcon, GearIcon } from './icons';
-import { FsEntry, OpenDatabase } from '../types';
+import { FsEntry, FavoriteEntry, OpenDatabase } from '../types';
 import { listDirectory, getDefaultDirectory, getConfig, saveConfig, resolveFavorites, importPgnsWithProgress, createDatabase, createFolder, purgeDeletedGames, extractError } from '../commands';
 import { showError, showSuccess } from '../notify';
-import type { IngestReport, ImportProgressDto } from '../commands';
+import type { CommandError, IngestReport, ImportProgressDto } from '../commands';
 import { parentPath, hashString, loadLastOpenedDir, saveLastOpenedDir } from '../utils';
 import { toolbarIconSize } from '../uiPreferences';
 import { AddressBar } from './AddressBar';
@@ -17,6 +17,7 @@ import { PurgeDialog } from './PurgeDialog';
 import { PropertiesDialog } from './PropertiesDialog';
 import { NameInputDialog } from './NameInputDialog';
 import { SettingsModal } from './SettingsModal';
+import { useTauriEvent } from '../lib/composables';
 import './FileExplorer.css';
 
 const FALLBACK_PATH = '/';
@@ -127,6 +128,44 @@ export function FileExplorer(props: FileExplorerProps) {
     }
   };
 
+  const clearFavoriteStatus = (path: string) => {
+    setFavorites((current) => current.map((entry) =>
+      entry.path === path
+        ? { ...entry, status: 'available', error: null }
+        : entry,
+    ));
+  };
+
+  const handleDatabaseOpenFailed = (payload: { path?: string; code?: string; message?: string }) => {
+    if (!payload.path) return;
+    const path = payload.path;
+    const code = payload.code ?? 'error';
+    const message = payload.message ?? 'The database could not be opened.';
+    const status: FavoriteEntry['status'] = code === 'database_not_found'
+      ? 'missing'
+      : code === 'database_access_denied'
+        ? 'access_denied'
+        : 'invalid';
+
+    if (code === 'database_not_found') {
+      setEntries((current) => current.filter((entry) => entry.path !== path));
+      if (selectedDbPath() === path && !favoritePaths().includes(path)) {
+        setSelectedDbPath(null);
+        setSelectedIndex(null);
+      } else if (selectedDbPath() === path) {
+        setSelectedIndex(null);
+      }
+    }
+    setFavorites((current) => current.map((entry) =>
+      entry.path === path ? { ...entry, status, error: message } : entry,
+    ));
+  };
+
+  useTauriEvent<{ path?: string; code?: string; message?: string }>(
+    'database-open-failed',
+    handleDatabaseOpenFailed,
+  );
+
   const navigateTo = async (path: string) => {
     setCurrentPath(path);
     await loadDirectory(path);
@@ -155,6 +194,7 @@ export function FileExplorer(props: FileExplorerProps) {
 
   const handleActivate = async (entry: FsEntry) => {
     if (entry.entry_type === 'database') {
+      clearFavoriteStatus(entry.path);
       setSelectedDbPath(entry.path);
       const idx = entries().findIndex(e => e.path === entry.path);
       if (idx >= 0) setSelectedIndex(idx);
@@ -197,6 +237,7 @@ export function FileExplorer(props: FileExplorerProps) {
 
   const handleOpenInWindow = (entry: FsEntry) => {
     if (entry.entry_type !== 'database' && entry.entry_type !== 'pgn_file') return;
+    clearFavoriteStatus(entry.path);
     setSelectedDbPath(entry.path);
     const idx = entries().findIndex(e => e.path === entry.path);
     if (idx >= 0) setSelectedIndex(idx);

@@ -1,22 +1,22 @@
 import { For, Show } from 'solid-js';
 import { Button } from '@kobalte/core/button';
-import type { FsEntry } from '../types';
-import { DatabaseIcon, DirectoryIcon, PgnFileIcon, StarIcon } from './icons';
+import type { FavoriteEntry, FsEntry } from '../types';
+import { DatabaseIcon, DirectoryIcon, ErrorIcon, PgnFileIcon, StarIcon } from './icons';
 import { toolbarIconSize } from '../uiPreferences';
 import type { JSX } from 'solid-js';
 import './FavoritesList.css';
 
 interface FavoritesListProps {
-  favorites: FsEntry[];
+  favorites: FavoriteEntry[];
   selectedPath?: string | null;
   dragOverPath?: string | null;
-  onActivate: (entry: FsEntry) => void;
-  onOpenInWindow?: (entry: FsEntry) => void;
-  onContextMenu: (entry: FsEntry, e: MouseEvent) => void;
-  onDragOver?: (entry: FsEntry, e: DragEvent) => void;
-  onDragEnter?: (entry: FsEntry, e: DragEvent) => void;
-  onDragLeave?: (entry: FsEntry, e: DragEvent) => void;
-  onDrop?: (entry: FsEntry, e: DragEvent) => void;
+  onActivate: (entry: FavoriteEntry) => void;
+  onOpenInWindow?: (entry: FavoriteEntry) => void;
+  onContextMenu: (entry: FavoriteEntry, e: MouseEvent) => void;
+  onDragOver?: (entry: FavoriteEntry, e: DragEvent) => void;
+  onDragEnter?: (entry: FavoriteEntry, e: DragEvent) => void;
+  onDragLeave?: (entry: FavoriteEntry, e: DragEvent) => void;
+  onDrop?: (entry: FavoriteEntry, e: DragEvent) => void;
 }
 
 function iconFor(type: FsEntry['entry_type']): JSX.Element {
@@ -54,6 +54,7 @@ export function FavoritesList(props: FavoritesListProps) {
               classList={{
                 'favorites-list__row--selected': entry.path === props.selectedPath,
                 'favorites-list__row--drag-over': props.dragOverPath === entry.path,
+                'favorites-list__row--unavailable': entry.status !== 'available',
               }}
               data-entry-type={entry.entry_type}
               onClick={() => props.onActivate(entry)}
@@ -62,6 +63,11 @@ export function FavoritesList(props: FavoritesListProps) {
                 : undefined}
               onContextMenu={(e: MouseEvent) => props.onContextMenu(entry, e)}
             >
+              <Show when={entry.status !== 'available'}>
+                <span class="favorites-list__warning" title={entry.error ?? 'Favorite is unavailable'} aria-label={entry.error ?? 'Favorite is unavailable'}>
+                  <ErrorIcon size={12} />
+                </span>
+              </Show>
               <span class="favorites-list__icon">{iconFor(entry.entry_type)}</span>
               <span class="favorites-list__name">{entry.name}</span>
             </Button>

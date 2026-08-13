@@ -1,4 +1,5 @@
 import { createSignal, createMemo, createEffect, Show, batch } from 'solid-js';
+import { emit } from '@tauri-apps/api/event';
 import type { GameRecord, GameFilter, OpenDatabase, EntityEntry, PgnParseError } from '../../types';
 import { DEFAULT_COLUMNS } from '../../types';
 import { openDatabase, listGames, filterGames, listPlayers, listEvents, pgnListGames, deleteGames, restoreGames, pgnDeleteGames, extractError, copyGamesPgn, pasteFromClipboard, pasteGames, pasteGamesScratch, pasteGamesBoth, readClipboardText, appendGamesToScratchpad } from '../../commands';
@@ -61,6 +62,16 @@ export function DatabasePane(props: DatabasePaneProps) {
   const [clipboardOsText, setClipboardOsText] = createSignal<string>('');
   const [pastingClipboard, setPastingClipboard] = createSignal(false);
 
+  const reportOpenError = (error: unknown) => {
+    const commandError = extractError(error);
+    setLoadError(commandError);
+    void emit('database-open-failed', {
+      path: props.database.path,
+      code: commandError.code,
+      message: commandError.message,
+    }).catch(() => {});
+  };
+
   const isPgn = () => props.database.kind === 'pgn';
 
   const availableTabs = (): DatabaseTab[] =>
@@ -121,7 +132,7 @@ export function DatabasePane(props: DatabasePaneProps) {
           ]);
         }
       } catch (err) {
-        if (gen === loadGeneration) setLoadError(extractError(err));
+        if (gen === loadGeneration) reportOpenError(err);
       } finally {
         if (gen === loadGeneration) {
           setLoading(false);
@@ -147,7 +158,7 @@ export function DatabasePane(props: DatabasePaneProps) {
       }
       setLoadError(null);
     } catch (err) {
-      if (gen === loadGeneration) setLoadError(extractError(err));
+      if (gen === loadGeneration) reportOpenError(err);
     }
   };
 
@@ -200,7 +211,7 @@ export function DatabasePane(props: DatabasePaneProps) {
       .catch((err) => {
         if (gen === loadGeneration) {
           setFilteredGames(allGames());
-          setLoadError(extractError(err));
+          reportOpenError(err);
         }
       })
       .finally(() => {
