@@ -538,6 +538,14 @@ impl MetadataDb {
         result
     }
 
+    pub fn purge_all(&mut self) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM annotations", [])?;
+        tx.execute("DELETE FROM metadata", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn search(
         &mut self,
         query: &MetadataQuery,
@@ -1482,7 +1490,7 @@ mod tests {
         // Everything is live again.
         assert!(db.deleted_ids().unwrap().is_empty());
 
-        // Empty remap is a no-op.
+        // Empty remap is a no-op when there are no survivors to renumber.
         db.purge(&HashMap::new()).unwrap();
         assert_eq!(db.len().unwrap(), 2);
     }

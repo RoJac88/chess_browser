@@ -886,7 +886,11 @@ impl Database {
         }
 
         let remap = self.storage.purge_games(&deleted)?;
-        self.metadata_db.purge(&remap)?;
+        if remap.is_empty() {
+            self.metadata_db.purge_all()?;
+        } else {
+            self.metadata_db.purge(&remap)?;
+        }
         self.rebuild_indexes()?;
         let _ = std::fs::remove_file(self.dirty_marker_path());
 
@@ -2787,6 +2791,37 @@ mod tests {
         assert_eq!(db.game_count().unwrap(), 1);
         assert_eq!(db.list_games().unwrap().len(), 1);
 
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_purge_deleted_removes_all_games_and_persists_after_reopen() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+        assert_eq!(db.ingest_pgn(&pgn_path).unwrap().games_added, 2);
+
+        let annotation = AnnotatedGame {
+            initial_comment: Some("comment".to_string()),
+            moves: vec![],
+        };
+        db.metadata_db.write_annotations(0, &annotation).unwrap();
+        db.delete_games(&[GameId(0), GameId(1)]).unwrap();
+
+        assert_eq!(db.purge_deleted().unwrap(), 2);
+        assert_eq!(db.game_count().unwrap(), 0);
+        assert!(db.list_games().unwrap().is_empty());
+        assert!(db.metadata_db.deleted_ids().unwrap().is_empty());
+        assert!(db.metadata_db.get_annotations(0).unwrap().is_none());
+        assert!(db.get_game(GameId(0)).unwrap().is_none());
+
+        db.close().unwrap();
+        let db = Database::open_existing(db_path.clone()).unwrap();
+        assert_eq!(db.game_count().unwrap(), 0);
+        assert!(db.list_games().unwrap().is_empty());
+        assert!(db.get_game(GameId(0)).unwrap().is_none());
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
     }

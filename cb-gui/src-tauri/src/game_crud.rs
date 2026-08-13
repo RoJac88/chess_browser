@@ -38,6 +38,7 @@ pub async fn delete_game(
     path: String,
     game_id: u32,
     state: tauri::State<'_, crate::AppState>,
+    app: tauri::AppHandle,
 ) -> Result<(), CommandError> {
     let delete_path = path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
@@ -48,6 +49,7 @@ pub async fn delete_game(
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
     .map(|()| {
         state.games_cache.lock().unwrap().remove(&path);
+        let _ = app.emit("games-changed", GamesChangedDto { path });
     });
     result
 }
@@ -57,6 +59,7 @@ pub async fn delete_games(
     path: String,
     ids: Vec<u32>,
     state: tauri::State<'_, crate::AppState>,
+    app: tauri::AppHandle,
 ) -> Result<u32, CommandError> {
     let delete_path = path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
@@ -67,6 +70,7 @@ pub async fn delete_games(
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
     .map(|count| {
         state.games_cache.lock().unwrap().remove(&path);
+        let _ = app.emit("games-changed", GamesChangedDto { path });
         count
     });
     result
@@ -77,6 +81,7 @@ pub async fn restore_games(
     path: String,
     ids: Vec<u32>,
     state: tauri::State<'_, crate::AppState>,
+    app: tauri::AppHandle,
 ) -> Result<u32, CommandError> {
     let restore_path = path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
@@ -87,6 +92,7 @@ pub async fn restore_games(
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
     .map(|count| {
         state.games_cache.lock().unwrap().remove(&path);
+        let _ = app.emit("games-changed", GamesChangedDto { path });
         count
     });
     result
@@ -96,6 +102,7 @@ pub async fn restore_games(
 pub async fn purge_deleted_games(
     path: String,
     state: tauri::State<'_, crate::AppState>,
+    app: tauri::AppHandle,
 ) -> Result<u32, CommandError> {
     let purge_path = path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
@@ -106,6 +113,7 @@ pub async fn purge_deleted_games(
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
     .map(|count| {
         state.games_cache.lock().unwrap().remove(&path);
+        let _ = app.emit("games-changed", GamesChangedDto { path });
         count
     });
     result

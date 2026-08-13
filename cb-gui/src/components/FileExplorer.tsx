@@ -1,5 +1,4 @@
 import { createSignal, createEffect, onMount, onCleanup, Show } from 'solid-js';
-import { emit } from '@tauri-apps/api/event';
 import { Separator } from '@kobalte/core/separator';
 import { StatusMessage } from './ui/StatusMessage';
 import { ClipboardIcon, DirectoryIcon, DatabaseIcon, GearIcon } from './icons';
@@ -375,7 +374,6 @@ export function FileExplorer(props: FileExplorerProps) {
     setPurgeTarget({ ...target, state: 'purging', error: null });
     try {
       const count = await purgeDeletedGames(target.entry.path);
-      emit('db-purged', { path: target.entry.path }).catch(() => {});
       setPurgeTarget(null);
       if (count === 0) {
         showSuccess('Nothing to remove', `${target.entry.name} has no deleted games.`);

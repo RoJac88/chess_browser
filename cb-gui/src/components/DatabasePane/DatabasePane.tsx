@@ -180,16 +180,10 @@ export function DatabasePane(props: DatabasePaneProps) {
     ]);
   };
 
-  useTauriEvent<{ path?: string }>('db-purged', (payload) => {
+  useTauriEvent<{ path?: string }>('games-changed', (payload) => {
     if (payload.path === props.database.path) {
       clearSelection();
       setDeleteTarget(null);
-      refreshGames();
-    }
-  });
-
-  useTauriEvent<{ path?: string }>('games-changed', (payload) => {
-    if (payload.path === props.database.path) {
       refreshGames();
       refreshEntities();
     }
@@ -197,9 +191,10 @@ export function DatabasePane(props: DatabasePaneProps) {
 
   createEffect(() => {
     const filter = activeFilter();
+    const games = allGames();
     const gen = loadGeneration;
     if (!hasFilter(filter)) {
-      setFilteredGames(allGames());
+      setFilteredGames(games);
       setFilterLoading(false);
       return;
     }
@@ -210,7 +205,7 @@ export function DatabasePane(props: DatabasePaneProps) {
       })
       .catch((err) => {
         if (gen === loadGeneration) {
-          setFilteredGames(allGames());
+          setFilteredGames(games);
           reportOpenError(err);
         }
       })
