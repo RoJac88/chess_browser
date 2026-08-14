@@ -34,6 +34,10 @@ import {
 	formatEvalTag,
 	isWriteEvalPolicy,
 } from "../../lib/evaluation";
+import {
+	drawingShapesToTags,
+	tagsToDrawingShapes,
+} from "../../lib/drawingAnnotations";
 import { showError, showInfo, showSuccess } from "../../notify";
 import type {
 	ClipboardPaneKind,
@@ -49,6 +53,7 @@ import type {
 	PasteConflict,
 	PasteMode,
 } from "../../types";
+import type { DrawShape } from "@lichess-org/chessground/draw";
 import { loadMovesWidth, saveMovesWidth } from "../../utils";
 import {
 	destroyCurrentWindow,
@@ -136,6 +141,7 @@ export function GameViewer(props: GameViewerProps) {
 		x: number;
 		y: number;
 		entry: MoveEntry;
+		drawingsOnly: boolean;
 	} | null>(null);
 	const [clockMenu, setClockMenu] = createSignal<{
 		x: number;
@@ -340,6 +346,16 @@ export function GameViewer(props: GameViewerProps) {
 	const currentLegalMoves = createMemo(
 		() => (currentNode()?.legal_moves ?? {}) as Record<string, string[]>,
 	);
+	const currentDrawingTags = createMemo(() => {
+		const data = gameData();
+		if (!data) return [];
+		return currentPath().length === 0
+			? data.initial_tags
+			: (currentNode()?.tags ?? []);
+	});
+	const currentDrawingShapes = createMemo(() =>
+		tagsToDrawingShapes(currentDrawingTags()),
+	);
 
 	const currentLastMove = createMemo((): [string, string] | null => {
 		const uci = currentNode()?.uci;
@@ -530,6 +546,32 @@ export function GameViewer(props: GameViewerProps) {
 		}
 	}
 
+	function handleDrawingChange(shapes: DrawShape[]) {
+		const data = gameData();
+		if (!data) return;
+		const path = currentPath();
+		const previousTags = currentDrawingTags();
+		const nextTags = drawingShapesToTags(shapes, previousTags);
+		if (
+			nextTags.length === previousTags.length &&
+			nextTags.every(
+				(tag, index) =>
+					tag.key === previousTags[index]?.key &&
+					tag.value === previousTags[index]?.value,
+			)
+		)
+			return;
+
+		pushHistory();
+		setGameData((prev) => {
+			if (!prev) return prev;
+			const next = structuredClone(prev);
+			if (path.length === 0) next.initial_tags = nextTags;
+			else getNodeAt(next.tree, path).tags = nextTags;
+			return next;
+		});
+	}
+
 	async function confirmInsertAsMainline() {
 		const uci = pendingInsertUci();
 		const result = pendingInsertResult();
@@ -621,7 +663,11 @@ export function GameViewer(props: GameViewerProps) {
 
 	function handleContextMenu(e: MouseEvent, entry: MoveEntry) {
 		e.preventDefault();
-		setContextMenu({ x: e.clientX, y: e.clientY, entry });
+		setContextMenu({ x: e.clientX, y: e.clientY, entry, drawingsOnly: false });
+	}
+
+	function handleDrawingContextMenu(e: MouseEvent, entry: MoveEntry) {
+		setContextMenu({ x: e.clientX, y: e.clientY, entry, drawingsOnly: true });
 	}
 
 	function closeContextMenu() {
@@ -736,6 +782,24 @@ export function GameViewer(props: GameViewerProps) {
 			return { ...prev, tree: newTree };
 		});
 
+		closeContextMenu();
+	}
+
+	function removeDrawings() {
+		const menu = contextMenu();
+		if (!menu) return;
+
+		const path = menu.entry.path;
+		pushHistory();
+		setGameData((prev) => {
+			if (!prev) return prev;
+			const next = structuredClone(prev);
+			const node = getNodeAt(next.tree, path);
+			node.tags = node.tags.filter(
+				(tag) => tag.key !== "%csl" && tag.key !== "%cal",
+			);
+			return next;
+		});
 		closeContextMenu();
 	}
 
@@ -1276,7 +1340,9 @@ export function GameViewer(props: GameViewerProps) {
 							isCheck={currentIsCheck()}
 							lastMove={currentLastMove()}
 							legalMoves={currentLegalMoves()}
+							drawingShapes={currentDrawingShapes()}
 							onUserMove={handleUserMove}
+							onDrawingChange={handleDrawingChange}
 							boardResizeKey={boardResizeKey()}
 						/>
 					</div>
@@ -1325,6 +1391,7 @@ export function GameViewer(props: GameViewerProps) {
 							currentPath={currentPath()}
 							onJumpToPly={jumpToPly}
 							onContextMenu={handleContextMenu}
+							onDrawingContextMenu={handleDrawingContextMenu}
 						/>
 						<EvalPane
 							tree={gameData()!.tree}
@@ -1434,90 +1501,103 @@ export function GameViewer(props: GameViewerProps) {
 						}}
 						onClick={closeContextMenu}
 					>
-						<div
-							class="game-viewer__context-menu-item"
-							onClick={(e) => {
-								e.stopPropagation();
-								openCommentEditor();
-							}}
-						>
-							Edit comment...
-						</div>
-						<div
-							class="game-viewer__context-menu-item"
-							classList={{
-								"game-viewer__context-menu-item--disabled":
-									contextMenu()!.entry.comment == null,
-							}}
-							title={
-								contextMenu()!.entry.comment == null
-									? "No comment on this move"
-									: undefined
-							}
-							onClick={(e) => {
-								if (contextMenu()!.entry.comment == null) return;
-								e.stopPropagation();
-								removeComment();
-							}}
-						>
-							Remove comment
-						</div>
-						<div
-							class="game-viewer__context-menu-item"
-							onClick={(e) => {
-								e.stopPropagation();
-								openAnnotationEditor();
-							}}
-						>
-							Add annotation...
-						</div>
-						<div
-							class="game-viewer__context-menu-item"
-							classList={{
-								"game-viewer__context-menu-item--disabled":
-									!contextMenu()!.entry.is_variation,
-							}}
-							title={
-								contextMenu()!.entry.is_variation
-									? undefined
-									: "Not available on the main line"
-							}
-							onClick={(e) => {
-								if (!contextMenu()!.entry.is_variation) return;
-								e.stopPropagation();
-								deleteVariation();
-							}}
-						>
-							Delete variation
-						</div>
-						<div
-							class="game-viewer__context-menu-item"
-							classList={{
-								"game-viewer__context-menu-item--disabled":
-									!contextMenu()!.entry.is_variation,
-							}}
-							title={
-								contextMenu()!.entry.is_variation
-									? undefined
-									: "Not available on the main line"
-							}
-							onClick={(e) => {
-								if (!contextMenu()!.entry.is_variation) return;
-								e.stopPropagation();
-								promoteVariation();
-							}}
-						>
-							Promote variation
-						</div>
-						<div
-							class="game-viewer__context-menu-item"
-							onClick={(e) => {
-								e.stopPropagation();
-								deleteFromHere();
-							}}
-						>
-							Delete from here
-						</div>
+						<Show when={contextMenu()!.drawingsOnly}>
+							<div
+								class="game-viewer__context-menu-item"
+								onClick={(e) => {
+									e.stopPropagation();
+									removeDrawings();
+								}}
+							>
+								Remove all drawings
+							</div>
+						</Show>
+						<Show when={!contextMenu()!.drawingsOnly}>
+							<div
+								class="game-viewer__context-menu-item"
+								onClick={(e) => {
+									e.stopPropagation();
+									openCommentEditor();
+								}}
+							>
+								Edit comment...
+							</div>
+							<div
+								class="game-viewer__context-menu-item"
+								classList={{
+									"game-viewer__context-menu-item--disabled":
+										contextMenu()!.entry.comment == null,
+								}}
+								title={
+									contextMenu()!.entry.comment == null
+										? "No comment on this move"
+										: undefined
+								}
+								onClick={(e) => {
+									if (contextMenu()!.entry.comment == null) return;
+									e.stopPropagation();
+									removeComment();
+								}}
+							>
+								Remove comment
+							</div>
+							<div
+								class="game-viewer__context-menu-item"
+								onClick={(e) => {
+									e.stopPropagation();
+									openAnnotationEditor();
+								}}
+							>
+								Add annotation...
+							</div>
+							<div
+								class="game-viewer__context-menu-item"
+								classList={{
+									"game-viewer__context-menu-item--disabled":
+										!contextMenu()!.entry.is_variation,
+								}}
+								title={
+									contextMenu()!.entry.is_variation
+										? undefined
+										: "Not available on the main line"
+								}
+								onClick={(e) => {
+									if (!contextMenu()!.entry.is_variation) return;
+									e.stopPropagation();
+									deleteVariation();
+								}}
+							>
+								Delete variation
+							</div>
+							<div
+								class="game-viewer__context-menu-item"
+								classList={{
+									"game-viewer__context-menu-item--disabled":
+										!contextMenu()!.entry.is_variation,
+								}}
+								title={
+									contextMenu()!.entry.is_variation
+										? undefined
+										: "Not available on the main line"
+								}
+								onClick={(e) => {
+									if (!contextMenu()!.entry.is_variation) return;
+									e.stopPropagation();
+									promoteVariation();
+								}}
+							>
+								Promote variation
+							</div>
+							<div
+								class="game-viewer__context-menu-item"
+								onClick={(e) => {
+									e.stopPropagation();
+									deleteFromHere();
+								}}
+							>
+								Delete from here
+							</div>
+						</Show>
 					</div>
 				</Show>
 				<Show when={commentTarget()}>

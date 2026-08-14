@@ -1,5 +1,6 @@
 import { createMemo, For, Show } from "solid-js";
 import type { GameTreeNode, MoveEntry } from "../../types";
+import { DrawingIcon } from "../icons";
 import { nagQuality, primaryNagQuality } from "./nagQuality";
 import { nagSymbolStr } from "./nagSymbols";
 import "./MoveList.css";
@@ -9,6 +10,7 @@ interface MoveListProps {
 	currentPath: number[];
 	onJumpToPly: (path?: number[]) => void;
 	onContextMenu: (e: MouseEvent, entry: MoveEntry) => void;
+	onDrawingContextMenu: (e: MouseEvent, entry: MoveEntry) => void;
 }
 
 function flattenTree(
@@ -33,6 +35,7 @@ function flattenTree(
 		uci: mainlineChild.uci,
 		nags: mainlineChild.nags,
 		comment: mainlineChild.comment,
+		has_drawings: hasDrawingAnnotations(mainlineChild),
 		is_variation: inVariation,
 		variation_depth: depth,
 		move_number: Math.floor((startPly - 1) / 2) + 1,
@@ -51,6 +54,7 @@ function flattenTree(
 			uci: varChild.uci,
 			nags: varChild.nags,
 			comment: varChild.comment,
+			has_drawings: hasDrawingAnnotations(varChild),
 			is_variation: true,
 			variation_depth: depth + 1,
 			move_number: Math.floor((startPly - 1) / 2) + 1,
@@ -74,6 +78,12 @@ function flattenTree(
 	);
 
 	return entries;
+}
+
+function hasDrawingAnnotations(node: GameTreeNode): boolean {
+	return node.tags.some(
+		(tag) => (tag.key === "%csl" || tag.key === "%cal") && tag.value.trim(),
+	);
 }
 
 export function MoveList(props: MoveListProps) {
@@ -168,6 +178,24 @@ export function MoveList(props: MoveListProps) {
 											</span>
 										))}
 									</span>
+								</Show>
+								<Show when={entry.has_drawings}>
+									<button
+										type="button"
+										class="move-entry__drawings"
+										classList={{
+											"move-entry__drawings--current": isCurrentMove(entry),
+										}}
+										title="Drawings on this position"
+										aria-label="Drawings on this position"
+										onContextMenu={(e) => {
+											e.preventDefault();
+											e.stopPropagation();
+											props.onDrawingContextMenu(e, entry);
+										}}
+									>
+										<DrawingIcon size={12} />
+									</button>
 								</Show>
 								<Show when={entry.comment}>
 									<span class="move-entry__comment">{` ${entry.comment}`}</span>

@@ -10,6 +10,7 @@ import {
 	FaSolidClipboard,
 	FaSolidCode,
 	FaSolidDatabase,
+	FaSolidDrawPolygon,
 	FaSolidEraser,
 	FaSolidFileLines,
 	FaSolidFilter,
@@ -113,6 +114,10 @@ export function ChessIcon(props: IconProps) {
 
 export function DatabaseIcon(props: IconProps) {
 	return <FaSolidDatabase {...props} />;
+}
+
+export function DrawingIcon(props: IconProps) {
+	return <FaSolidDrawPolygon {...props} />;
 }
 
 export function DirectoryIcon(props: IconProps) {

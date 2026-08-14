@@ -247,6 +247,7 @@ export interface MoveEntry {
 	uci: string;
 	nags: number[];
 	comment: string | null;
+	has_drawings: boolean;
 	is_variation: boolean;
 	variation_depth: number;
 	move_number: number;

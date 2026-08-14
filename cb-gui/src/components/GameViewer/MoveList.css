@@ -83,6 +83,21 @@
 	padding: 1px 2px;
 }
 
+.move-entry__drawings {
+	appearance: none;
+	border: 0;
+	background: transparent;
+	color: var(--color-text-secondary);
+	padding: 1px 2px;
+	margin: 0;
+	vertical-align: -0.1em;
+	cursor: context-menu;
+}
+
+.move-entry__drawings:hover {
+	color: var(--color-accent);
+}
+
 .move-entry__san--blunder {
 	color: var(--color-nag-blunder);
 }
@@ -120,7 +135,8 @@
 
 .move-entry__san--current,
 .move-entry__nags--current,
-.move-entry__number--current {
+.move-entry__number--current,
+.move-entry__drawings--current {
 	background: var(--color-accent);
 	color: var(--color-bg-primary);
 	border-radius: 2px;

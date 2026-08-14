@@ -1,4 +1,5 @@
 import { Chessground } from "@lichess-org/chessground";
+import type { DrawShape } from "@lichess-org/chessground/draw";
 import type { Dests, Key } from "@lichess-org/chessground/types";
 import { createEffect, onCleanup, onMount } from "solid-js";
 import "@lichess-org/chessground/assets/chessground.base.css";
@@ -15,7 +16,9 @@ interface ChessboardProps {
 	isCheck: boolean;
 	lastMove: [string, string] | null;
 	legalMoves: Record<string, string[]>;
+	drawingShapes: DrawShape[];
 	onUserMove: (from: string, to: string) => void;
+	onDrawingChange: (shapes: DrawShape[]) => void;
 	boardResizeKey?: number;
 }
 
@@ -86,7 +89,16 @@ export function Chessboard(props: ChessboardProps) {
 				enabled: true,
 				showGhost: true,
 			},
+			drawable: {
+				enabled: true,
+				visible: true,
+				shapes: props.drawingShapes,
+				onChange: (shapes) => props.onDrawingChange(shapes),
+			},
 		});
+		// Chessground's asynchronous setup can race the first reactive effect.
+		// Set shapes explicitly after construction so loaded annotations render.
+		api.setShapes(props.drawingShapes);
 		prevResizeKey = props.boardResizeKey;
 
 		onCleanup(() => {
@@ -103,6 +115,7 @@ export function Chessboard(props: ChessboardProps) {
 		const isCheck = props.isCheck;
 		const lastMove = props.lastMove;
 		const legalMoves = props.legalMoves;
+		const drawingShapes = props.drawingShapes;
 		const resizeKey = props.boardResizeKey;
 
 		if (api) {
@@ -112,25 +125,27 @@ export function Chessboard(props: ChessboardProps) {
 				lastFen = fen;
 				return;
 			}
-
-			if (fen === lastFen) return;
-			api.set({
-				fen,
-				turnColor,
-				check: isCheck,
-				lastMove: lastMove
-					? [lastMove[0] as Key, lastMove[1] as Key]
-					: undefined,
-				movable: {
-					free: false,
-					color: turnColor,
-					dests: toDests(legalMoves),
-					events: {
-						after: afterCallback,
+			if (fen !== lastFen) {
+				api.set({
+					fen,
+					turnColor,
+					check: isCheck,
+					lastMove: lastMove
+						? [lastMove[0] as Key, lastMove[1] as Key]
+						: undefined,
+					movable: {
+						free: false,
+						color: turnColor,
+						dests: toDests(legalMoves),
+						events: {
+							after: afterCallback,
+						},
 					},
-				},
-			});
-			lastFen = fen;
+				});
+				lastFen = fen;
+			}
+			// api.set({ fen }) clears drawable.shapes, so this must be last.
+			api.setShapes(drawingShapes);
 		}
 	});
 
