@@ -1,11 +1,11 @@
-import { createSignal, createMemo, createEffect, Show } from "solid-js";
-import { SearchIcon, CloseIcon } from "../icons";
+import { createEffect, createMemo, createSignal, Show } from "solid-js";
 import type { EntityEntry, SortState } from "../../types";
-import { DataTable } from "./DataTable";
-import type { DataTableColumn } from "./DataTable";
-import { StatusBar } from "../ui/StatusBar";
-import { loadColumnWidths, saveColumnWidths } from "../../utils";
 import { toolbarIconSize } from "../../uiPreferences";
+import { loadColumnWidths, saveColumnWidths } from "../../utils";
+import { CloseIcon, SearchIcon } from "../icons";
+import { StatusBar } from "../ui/StatusBar";
+import type { DataTableColumn } from "./DataTable";
+import { DataTable } from "./DataTable";
 import "./EntityList.css";
 
 const MIN_QUERY_LENGTH = 2;

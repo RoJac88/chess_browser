@@ -1,6 +1,6 @@
 import { Button as KobalteButton } from "@kobalte/core/button";
-import { splitProps } from "solid-js";
 import type { JSX } from "solid-js";
+import { splitProps } from "solid-js";
 
 export type ButtonVariant = "default" | "cancel" | "primary" | "danger";
 

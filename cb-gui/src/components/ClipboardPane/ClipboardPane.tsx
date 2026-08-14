@@ -1,51 +1,24 @@
+import { Button } from "@kobalte/core/button";
 import {
-	createSignal,
-	createMemo,
 	createEffect,
-	onMount,
+	createMemo,
+	createSignal,
 	onCleanup,
+	onMount,
 	Show,
 } from "solid-js";
-import { Button } from "@kobalte/core/button";
-import type {
-	ClipboardDb,
-	ClipboardPaneKind,
-	GameRecord,
-	ClipboardSource,
-} from "../../types";
-import { DEFAULT_COLUMNS, CLIPBOARD_PANE_LABELS } from "../../types";
+import type { CommandError } from "../../commands";
 import {
+	clearScratchpad,
+	clipboardDeleteGames,
 	clipboardList,
 	clipboardMoveGames,
-	clipboardDeleteGames,
-	readClipboardText,
 	extractError,
-	clearScratchpad,
+	type GameTransferReport,
 	importGameTransfer,
 	inspectGameTransfer,
-	type GameTransferReport,
+	readClipboardText,
 } from "../../commands";
-import type { CommandError } from "../../commands";
-import { showError, showSuccess } from "../../notify";
-import { TabsBar } from "../ui/TabsBar";
-import { GamesTable } from "../DatabasePane/GamesTable";
-import { ConfirmDeleteDialog } from "../DatabasePane/ConfirmDeleteDialog";
-import { ConfirmClearDialog } from "./ConfirmClearDialog";
-import { StatusBar } from "../ui/StatusBar";
-import { StatusMessage } from "../ui/StatusMessage";
-import {
-	MoveIcon,
-	NewGameIcon,
-	OpenGameIcon,
-	DeleteIcon,
-	EraserIcon,
-} from "../icons";
-import {
-	applyColumnDefaults,
-	loadClipboardPane,
-	saveClipboardPane,
-	sortGames,
-} from "../../utils";
 import {
 	useColumnDefaults,
 	useColumnWidths,
@@ -53,13 +26,40 @@ import {
 	useSelectionState,
 	useTauriEvent,
 } from "../../lib/composables";
-import { openGameWindow } from "../../webview";
+import { showError, showSuccess } from "../../notify";
+import type {
+	ClipboardDb,
+	ClipboardPaneKind,
+	ClipboardSource,
+	GameRecord,
+} from "../../types";
+import { CLIPBOARD_PANE_LABELS, DEFAULT_COLUMNS } from "../../types";
 import { toolbarIconSize } from "../../uiPreferences";
+import {
+	applyColumnDefaults,
+	loadClipboardPane,
+	saveClipboardPane,
+	sortGames,
+} from "../../utils";
+import { openGameWindow } from "../../webview";
+import { ConfirmDeleteDialog } from "../DatabasePane/ConfirmDeleteDialog";
+import { GamesTable } from "../DatabasePane/GamesTable";
+import {
+	DeleteIcon,
+	EraserIcon,
+	MoveIcon,
+	NewGameIcon,
+	OpenGameIcon,
+} from "../icons";
+import { StatusBar } from "../ui/StatusBar";
+import { StatusMessage } from "../ui/StatusMessage";
+import { TabsBar } from "../ui/TabsBar";
+import { ConfirmClearDialog } from "./ConfirmClearDialog";
 import "./ClipboardPane.css";
 import {
-	readGameTransfer,
-	type GameTransferPayload,
 	type GameTransferDestination,
+	type GameTransferPayload,
+	readGameTransfer,
 } from "../../gameTransfer";
 import { GameTransferDialog } from "../GameTransferDialog";
 

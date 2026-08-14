@@ -1,5 +1,5 @@
-import { createSignal } from "solid-js";
 import { Checkbox } from "@kobalte/core/checkbox";
+import { createSignal } from "solid-js";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import "./ClearAnnotationsDialog.css";
 

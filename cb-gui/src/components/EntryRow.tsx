@@ -1,8 +1,8 @@
 import { Button } from "@kobalte/core/button";
-import type { FsEntry } from "../types";
-import { DatabaseIcon, DirectoryIcon, PgnFileIcon } from "./icons";
-import { toolbarIconSize } from "../uiPreferences";
 import type { JSX } from "solid-js";
+import type { FsEntry } from "../types";
+import { toolbarIconSize } from "../uiPreferences";
+import { DatabaseIcon, DirectoryIcon, PgnFileIcon } from "./icons";
 import "./EntryRow.css";
 
 interface EntryRowProps {

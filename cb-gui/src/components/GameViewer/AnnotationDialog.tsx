@@ -1,16 +1,16 @@
-import { createSignal, For, onMount, onCleanup } from "solid-js";
+import { createSignal, For, onCleanup, onMount } from "solid-js";
+import { Button } from "../ui/Button";
+import { Modal } from "../ui/Modal";
 import { NagToggleGroup } from "./NagToggleGroup";
 import {
-	NAG_CATEGORIES,
 	categoryMembers,
-	nagCategoryId,
-	optionsForCategory,
+	NAG_CATEGORIES,
 	type NagCategory,
 	type NagCategoryId,
+	nagCategoryId,
+	optionsForCategory,
 } from "./nagCategories";
 import { nagSymbolStr } from "./nagSymbols";
-import { Modal } from "../ui/Modal";
-import { Button } from "../ui/Button";
 import "./AnnotationDialog.css";
 
 interface AnnotationDialogProps {

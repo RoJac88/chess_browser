@@ -1,5 +1,5 @@
-import { Show, splitProps } from "solid-js";
 import type { JSX } from "solid-js";
+import { Show, splitProps } from "solid-js";
 import "./StatusMessage.css";
 
 export type StatusMessageVariant = "info" | "success" | "warning" | "danger";

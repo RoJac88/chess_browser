@@ -1,10 +1,10 @@
-import { createSignal, onMount, onCleanup, Show, For } from "solid-js";
-import { Modal } from "../ui/Modal";
-import { Button } from "../ui/Button";
-import { LockIcon, CodeIcon, EditIcon } from "../icons";
-import { Chip } from "../ui/Chip";
-import { NumberInput } from "../ui/NumberInput";
+import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import type { CommentTag } from "../../types";
+import { CodeIcon, EditIcon, LockIcon } from "../icons";
+import { Button } from "../ui/Button";
+import { Chip } from "../ui/Chip";
+import { Modal } from "../ui/Modal";
+import { NumberInput } from "../ui/NumberInput";
 import "./CommentDialog.css";
 
 interface CommentDialogProps {

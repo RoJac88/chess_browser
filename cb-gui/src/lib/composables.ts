@@ -1,16 +1,16 @@
-import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import { listen } from "@tauri-apps/api/event";
+import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import { getConfig } from "../commands";
+import type { GameRecord, SortState } from "../types";
+import type { ColumnDefault } from "../utils";
 import {
 	loadColumnWidths,
-	saveColumnWidths,
 	loadDefaultSortColumn,
-	saveDefaultSortColumn,
 	loadDefaultSortDirection,
+	saveColumnWidths,
+	saveDefaultSortColumn,
 	saveDefaultSortDirection,
 } from "../utils";
-import type { ColumnDefault } from "../utils";
-import type { GameRecord, SortState } from "../types";
 
 export function useTauriEvent<T = unknown>(
 	event: string,

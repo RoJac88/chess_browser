@@ -1,6 +1,8 @@
-import { For, Show } from "solid-js";
 import { Button } from "@kobalte/core/button";
+import type { JSX } from "solid-js";
+import { For, Show } from "solid-js";
 import type { FavoriteEntry, FsEntry } from "../types";
+import { toolbarIconSize } from "../uiPreferences";
 import {
 	DatabaseIcon,
 	DirectoryIcon,
@@ -8,8 +10,6 @@ import {
 	PgnFileIcon,
 	StarIcon,
 } from "./icons";
-import { toolbarIconSize } from "../uiPreferences";
-import type { JSX } from "solid-js";
 import "./FavoritesList.css";
 
 interface FavoritesListProps {

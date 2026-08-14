@@ -1,17 +1,17 @@
-import { createSignal, onMount, Show } from "solid-js";
-import { Region as ToastRegion, List as ToastList } from "@kobalte/core/toast";
 import { Button } from "@kobalte/core/button";
-import type { DbKind, ClipboardPaneKind, OpenDatabase } from "./types";
+import { List as ToastList, Region as ToastRegion } from "@kobalte/core/toast";
+import { createSignal, onMount, Show } from "solid-js";
 import { getConfig } from "./commands";
-import { loadSidebarWidth, saveSidebarWidth } from "./utils";
-import { applyUiPreferences } from "./uiPreferences";
-import { closeCurrentWindow, openGameWindow } from "./webview";
-import { FileExplorer } from "./components/FileExplorer";
-import { DatabasePane } from "./components/DatabasePane/DatabasePane";
-import { DatabaseHeader } from "./components/DatabasePane/DatabaseHeader";
 import { ClipboardPane } from "./components/ClipboardPane/ClipboardPane";
+import { DatabaseHeader } from "./components/DatabasePane/DatabaseHeader";
+import { DatabasePane } from "./components/DatabasePane/DatabasePane";
+import { FileExplorer } from "./components/FileExplorer";
 import { GameViewer } from "./components/GameViewer/GameViewer";
 import { ChessIcon, NewGameIcon } from "./components/icons";
+import type { ClipboardPaneKind, DbKind, OpenDatabase } from "./types";
+import { applyUiPreferences } from "./uiPreferences";
+import { loadSidebarWidth, saveSidebarWidth } from "./utils";
+import { closeCurrentWindow, openGameWindow } from "./webview";
 import "./App.css";
 import "./toasts.css";
 

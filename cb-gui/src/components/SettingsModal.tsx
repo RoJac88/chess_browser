@@ -1,15 +1,15 @@
-import { createSignal, createMemo, onMount, Show } from "solid-js";
-import { SelectField } from "./ui/SelectField";
 import { Button } from "@kobalte/core/button";
 import { CloseButton } from "@kobalte/core/dialog";
-import { CloseIcon } from "./icons";
-import { Modal } from "./ui/Modal";
-import { getConfig, saveConfig } from "../commands";
+import { createMemo, createSignal, onMount, Show } from "solid-js";
 import type { Config } from "../commands";
+import { getConfig, saveConfig } from "../commands";
+import { showError } from "../notify";
 import { applyThemeConfig, getThemeNames, isThemeMode } from "../themes";
 import { isIconSize, setToolbarIconSize } from "../uiPreferences";
 import { capitalize } from "../utils";
-import { showError } from "../notify";
+import { CloseIcon } from "./icons";
+import { Modal } from "./ui/Modal";
+import { SelectField } from "./ui/SelectField";
 import "./SettingsModal.css";
 
 interface SettingsModalProps {

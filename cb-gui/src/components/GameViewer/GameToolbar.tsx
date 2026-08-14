@@ -1,12 +1,12 @@
+import { toolbarIconSize } from "../../uiPreferences";
 import {
+	CopyIcon,
+	EraserIcon,
+	PasteIcon,
+	RedoIcon,
 	SaveIcon,
 	UndoIcon,
-	RedoIcon,
-	CopyIcon,
-	PasteIcon,
-	EraserIcon,
 } from "../icons";
-import { toolbarIconSize } from "../../uiPreferences";
 import "./GameToolbar.css";
 
 interface GameToolbarProps {

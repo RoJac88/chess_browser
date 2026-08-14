@@ -1,12 +1,12 @@
 import { createSignal, Show } from "solid-js";
+import { extractError } from "../../commands";
 import type { GameTagsView } from "../../types";
 import { GAME_RESULTS } from "../../types";
-import { extractError } from "../../commands";
-import { StatusMessage } from "../ui/StatusMessage";
-import { SelectField } from "../ui/SelectField";
-import { Modal } from "../ui/Modal";
 import { Button } from "../ui/Button";
 import { FormField } from "../ui/FormField";
+import { Modal } from "../ui/Modal";
+import { SelectField } from "../ui/SelectField";
+import { StatusMessage } from "../ui/StatusMessage";
 import "./SaveGameDialog.css";
 
 interface SaveGameDialogProps {

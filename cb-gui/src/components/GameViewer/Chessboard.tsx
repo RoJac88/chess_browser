@@ -1,6 +1,6 @@
-import { onMount, onCleanup, createEffect } from "solid-js";
 import { Chessground } from "@lichess-org/chessground";
-import type { Key, Dests } from "@lichess-org/chessground/types";
+import type { Dests, Key } from "@lichess-org/chessground/types";
+import { createEffect, onCleanup, onMount } from "solid-js";
 import "@lichess-org/chessground/assets/chessground.base.css";
 import "@lichess-org/chessground/assets/chessground.brown.css";
 import "@lichess-org/chessground/assets/chessground.cburnett.css";

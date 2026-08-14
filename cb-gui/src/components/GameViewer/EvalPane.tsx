@@ -1,5 +1,5 @@
-import { createMemo, createSignal, Show } from "solid-js";
 import { Switch } from "@kobalte/core/switch";
+import { createMemo, createSignal, Show } from "solid-js";
 import type { GameTreeNode } from "../../types";
 import { GearIcon } from "../icons";
 import "./EvalPane.css";

@@ -1,6 +1,6 @@
-import { For, Show } from "solid-js";
 import { ToggleButton } from "@kobalte/core/toggle-button";
 import { Tooltip } from "@kobalte/core/tooltip";
+import { For, Show } from "solid-js";
 import type { NagCategory, NagOption } from "./nagCategories";
 import { nagQuality } from "./nagQuality";
 import { nagSymbolStr } from "./nagSymbols";

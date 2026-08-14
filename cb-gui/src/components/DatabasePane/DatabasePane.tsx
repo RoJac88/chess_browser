@@ -1,53 +1,33 @@
-import { createSignal, createMemo, createEffect, Show, batch } from "solid-js";
 import { emit } from "@tauri-apps/api/event";
-import type {
-	GameRecord,
-	GameFilter,
-	OpenDatabase,
-	EntityEntry,
-	PgnParseError,
-} from "../../types";
-import { DEFAULT_COLUMNS } from "../../types";
+import { batch, createEffect, createMemo, createSignal, Show } from "solid-js";
+import type { CommandError, IngestReport } from "../../commands";
 import {
-	openDatabase,
-	listGames,
-	filterGames,
-	listPlayers,
-	listEvents,
-	pgnListGames,
-	deleteGames,
-	restoreGames,
-	pgnDeleteGames,
-	extractError,
+	appendGamesToScratchpad,
 	copyGamesPgn,
+	deleteGames,
+	extractError,
+	filterGames,
+	type GameTransferReport,
+	importGameTransfer,
+	inspectGameTransfer,
+	listEvents,
+	listGames,
+	listPlayers,
+	openDatabase,
 	pasteFromClipboard,
 	pasteGames,
-	pasteGamesScratch,
 	pasteGamesBoth,
+	pasteGamesScratch,
+	pgnDeleteGames,
+	pgnListGames,
 	readClipboardText,
-	appendGamesToScratchpad,
+	restoreGames,
 } from "../../commands";
-import type { IngestReport } from "../../commands";
-import type { CommandError } from "../../commands";
-import { showError, showSuccess } from "../../notify";
-import { DatabaseTabs } from "./DatabaseTabs";
-import type { DatabaseTab } from "./DatabaseTabs";
-import { EntityList } from "./EntityList";
-import { GamesToolbar } from "./GamesToolbar";
-import { GamesTable } from "./GamesTable";
-import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
-import { ClipboardSourceDialog } from "./ClipboardSourceDialog";
-import type { ClipboardSource } from "./ClipboardSourceDialog";
-import { FilterDialog } from "./FilterDialog";
-import { StatusBar } from "../ui/StatusBar";
-import { StatusMessage } from "../ui/StatusMessage";
 import {
-	hashString,
-	applyColumnDefaults,
-	loadActiveTab,
-	saveActiveTab,
-	sortGames,
-} from "../../utils";
+	type GameTransferDestination,
+	type GameTransferPayload,
+	readGameTransfer,
+} from "../../gameTransfer";
 import {
 	useColumnDefaults,
 	useColumnWidths,
@@ -55,18 +35,35 @@ import {
 	useSelectionState,
 	useTauriEvent,
 } from "../../lib/composables";
+import { showError, showSuccess } from "../../notify";
+import type {
+	EntityEntry,
+	GameFilter,
+	GameRecord,
+	OpenDatabase,
+	PgnParseError,
+} from "../../types";
+import { DEFAULT_COLUMNS } from "../../types";
+import {
+	applyColumnDefaults,
+	hashString,
+	loadActiveTab,
+	saveActiveTab,
+	sortGames,
+} from "../../utils";
 import { openGameWindow } from "../../webview";
-import {
-	importGameTransfer,
-	inspectGameTransfer,
-	type GameTransferReport,
-} from "../../commands";
-import {
-	readGameTransfer,
-	type GameTransferPayload,
-	type GameTransferDestination,
-} from "../../gameTransfer";
 import { GameTransferDialog } from "../GameTransferDialog";
+import { StatusBar } from "../ui/StatusBar";
+import { StatusMessage } from "../ui/StatusMessage";
+import type { ClipboardSource } from "./ClipboardSourceDialog";
+import { ClipboardSourceDialog } from "./ClipboardSourceDialog";
+import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
+import type { DatabaseTab } from "./DatabaseTabs";
+import { DatabaseTabs } from "./DatabaseTabs";
+import { EntityList } from "./EntityList";
+import { FilterDialog } from "./FilterDialog";
+import { GamesTable } from "./GamesTable";
+import { GamesToolbar } from "./GamesToolbar";
 import "./DatabasePane.css";
 
 interface DatabasePaneProps {

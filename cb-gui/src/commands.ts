@@ -2,28 +2,28 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { showError } from "./notify";
 import type {
-	FsEntry,
-	FavoriteEntry,
-	GameRecord,
-	GameFilter,
-	GameViewData,
-	GameTagsView,
 	AnnotatedMoveDto,
-	MoveResultDto,
-	FileProperties,
-	EntityEntry,
-	PgnListResult,
-	PasteMode,
-	PasteOutcome,
-	CopyGameRequest,
 	ClipboardDb,
+	ClipboardMove,
 	ClipboardPaneKind,
 	ClipboardWriteBack,
-	ClipboardMove,
 	Config,
+	CopyGameRequest,
+	EntityEntry,
+	FavoriteEntry,
+	FileProperties,
+	FsEntry,
+	GameFilter,
+	GameRecord,
+	GameTagsView,
+	GameViewData,
+	MoveResultDto,
+	PasteMode,
+	PasteOutcome,
+	PgnListResult,
 } from "./types";
 
-export type { Config, ColumnConfig, ThemeMode } from "./types";
+export type { ColumnConfig, Config, ThemeMode } from "./types";
 
 export interface CommandError {
 	code: string;

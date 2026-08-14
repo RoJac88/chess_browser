@@ -1,8 +1,8 @@
-import { splitProps } from "solid-js";
 import {
 	Select,
 	type SelectRootItemComponentProps,
 } from "@kobalte/core/select";
+import { splitProps } from "solid-js";
 import "./SelectField.css";
 
 export interface SelectFieldProps<T> {

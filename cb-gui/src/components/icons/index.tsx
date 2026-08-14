@@ -1,11 +1,13 @@
+import type { IconProps } from "solid-icons";
 import {
+	FaRegularCopy,
+	FaSolidArrowRightArrowLeft,
 	FaSolidArrowRotateLeft,
 	FaSolidArrowRotateRight,
-	FaSolidArrowRightArrowLeft,
 	FaSolidArrowUp,
 	FaSolidChessKnight,
-	FaSolidClipboard,
 	FaSolidCircleExclamation,
+	FaSolidClipboard,
 	FaSolidCode,
 	FaSolidDatabase,
 	FaSolidEraser,
@@ -15,9 +17,9 @@ import {
 	FaSolidFloppyDisk,
 	FaSolidFolder,
 	FaSolidGear,
+	FaSolidLock,
 	FaSolidMagnifyingGlass,
 	FaSolidMicrochip,
-	FaSolidLock,
 	FaSolidPalette,
 	FaSolidPaste,
 	FaSolidPenToSquare,
@@ -27,9 +29,7 @@ import {
 	FaSolidTrash,
 	FaSolidWrench,
 	FaSolidXmark,
-	FaRegularCopy,
 } from "solid-icons/fa";
-import type { IconProps } from "solid-icons";
 
 export function FilterIcon(props: IconProps) {
 	return <FaSolidFilter {...props} />;

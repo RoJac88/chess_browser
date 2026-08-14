@@ -1,6 +1,6 @@
 import { Show } from "solid-js";
-import { Modal } from "../ui/Modal";
 import { Button } from "../ui/Button";
+import { Modal } from "../ui/Modal";
 import "./ClipboardSourceDialog.css";
 
 export type ClipboardSource = "system" | "app" | "both";

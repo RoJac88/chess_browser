@@ -1,9 +1,9 @@
 import { createMemo } from "solid-js";
-import type { ColumnDef, GameRecord, GameResult, SortState } from "../../types";
-import { DataTable } from "./DataTable";
-import type { DataTableColumn } from "./DataTable";
-import { setGameTransfer } from "../../gameTransfer";
 import type { GameTransferPayload } from "../../gameTransfer";
+import { setGameTransfer } from "../../gameTransfer";
+import type { ColumnDef, GameRecord, GameResult, SortState } from "../../types";
+import type { DataTableColumn } from "./DataTable";
+import { DataTable } from "./DataTable";
 
 interface GamesTableProps {
 	allGames: GameRecord[];

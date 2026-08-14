@@ -1,6 +1,6 @@
 import { Show } from "solid-js";
-import { FilterIcon } from "../icons";
 import { toolbarIconSize } from "../../uiPreferences";
+import { FilterIcon } from "../icons";
 import "./StatusBar.css";
 
 interface StatusBarProps {

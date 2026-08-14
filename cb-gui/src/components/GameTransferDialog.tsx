@@ -1,12 +1,12 @@
 import { Show } from "solid-js";
-import type {
-	GameTransferPayload,
-	GameTransferDestination,
-} from "../gameTransfer";
 import type { GameTransferReport } from "../commands";
-import { Modal } from "./ui/Modal";
-import { Button } from "./ui/Button";
+import type {
+	GameTransferDestination,
+	GameTransferPayload,
+} from "../gameTransfer";
 import { ImportResult } from "./ImportResult";
+import { Button } from "./ui/Button";
+import { Modal } from "./ui/Modal";
 
 interface GameTransferDialogProps {
 	transfer: GameTransferPayload;

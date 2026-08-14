@@ -1,16 +1,16 @@
-import { Show } from "solid-js";
 import { Button } from "@kobalte/core/button";
+import { Show } from "solid-js";
+import { toolbarIconSize } from "../../uiPreferences";
 import {
-	FilterIcon,
 	ClearFilterIcon,
+	ClipboardPlusIcon,
+	CopyIcon,
+	DeleteIcon,
+	FilterIcon,
 	NewGameIcon,
 	OpenGameIcon,
-	CopyIcon,
 	PasteIcon,
-	DeleteIcon,
-	ClipboardPlusIcon,
 } from "../icons";
-import { toolbarIconSize } from "../../uiPreferences";
 import "./GamesToolbar.css";
 
 interface GamesToolbarProps {

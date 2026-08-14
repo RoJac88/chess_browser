@@ -1,47 +1,47 @@
-import { createSignal, createEffect, onMount, onCleanup, Show } from "solid-js";
 import { Separator } from "@kobalte/core/separator";
-import { StatusMessage } from "./ui/StatusMessage";
-import { ClipboardIcon, DirectoryIcon, DatabaseIcon, GearIcon } from "./icons";
-import type { FsEntry, FavoriteEntry, OpenDatabase } from "../types";
+import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
+import type { ImportProgressDto, IngestReport } from "../commands";
 import {
-	listDirectory,
-	getDefaultDirectory,
-	getConfig,
-	saveConfig,
-	resolveFavorites,
-	importPgnsWithProgress,
 	createDatabase,
 	createFolder,
-	purgeDeletedGames,
 	extractError,
-	inspectGameTransfer,
-	importGameTransfer,
 	type GameTransferReport,
+	getConfig,
+	getDefaultDirectory,
+	importGameTransfer,
+	importPgnsWithProgress,
+	inspectGameTransfer,
+	listDirectory,
+	purgeDeletedGames,
+	resolveFavorites,
+	saveConfig,
 } from "../commands";
+import { useTauriEvent } from "../lib/composables";
 import { showError, showSuccess } from "../notify";
-import type { IngestReport, ImportProgressDto } from "../commands";
+import type { FavoriteEntry, FsEntry, OpenDatabase } from "../types";
+import { toolbarIconSize } from "../uiPreferences";
 import {
-	parentPath,
 	hashString,
 	loadLastOpenedDir,
+	parentPath,
 	saveLastOpenedDir,
 } from "../utils";
-import { toolbarIconSize } from "../uiPreferences";
 import { AddressBar } from "./AddressBar";
 import { EntryList } from "./EntryList";
 import { FavoritesList } from "./FavoritesList";
 import { ImportDialog } from "./ImportDialog";
-import { PurgeDialog } from "./PurgeDialog";
-import { PropertiesDialog } from "./PropertiesDialog";
+import { ClipboardIcon, DatabaseIcon, DirectoryIcon, GearIcon } from "./icons";
 import { NameInputDialog } from "./NameInputDialog";
+import { PropertiesDialog } from "./PropertiesDialog";
+import { PurgeDialog } from "./PurgeDialog";
 import { SettingsModal } from "./SettingsModal";
-import { useTauriEvent } from "../lib/composables";
+import { StatusMessage } from "./ui/StatusMessage";
 import "./FileExplorer.css";
 import {
+	type GameTransferDestination,
+	type GameTransferPayload,
 	readGameTransfer,
 	setGameTransfer as setTransferPayload,
-	type GameTransferPayload,
-	type GameTransferDestination,
 } from "../gameTransfer";
 import { GameTransferDialog } from "./GameTransferDialog";
 

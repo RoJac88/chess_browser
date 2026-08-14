@@ -1,7 +1,7 @@
-import { onCleanup, onMount, Show } from "solid-js";
 import type { JSX } from "solid-js";
-import { Modal } from "./Modal";
+import { onCleanup, onMount, Show } from "solid-js";
 import { Button } from "./Button";
+import { Modal } from "./Modal";
 import { StatusMessage } from "./StatusMessage";
 
 interface ConfirmDialogProps {

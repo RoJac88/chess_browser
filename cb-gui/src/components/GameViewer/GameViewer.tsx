@@ -1,62 +1,62 @@
 import {
-	createSignal,
 	createEffect,
-	onMount,
-	onCleanup,
-	Show,
 	createMemo,
+	createSignal,
+	onCleanup,
+	onMount,
+	Show,
 } from "solid-js";
-import type {
-	DbKind,
-	ClipboardPaneKind,
-	GameViewData,
-	GameTreeNode,
-	MoveResultDto,
-	GameTagsView,
-	MoveEntry,
-	CommentTag,
-	PasteMode,
-	PasteConflict,
-} from "../../types";
 import {
-	loadGame,
-	treeToAnnotations,
-	pgnLoadGame,
-	clipboardLoadGame,
-	validateMove,
-	setBoardState,
-	removeBoardState,
-	extractError,
-	saveGame,
-	pgnSaveGame,
-	clipboardSaveGame,
-	clipboardCreateGame,
-	newGameView,
-	createGame,
-	pgnCreateGame,
-	copyGamePgn,
-	clipboardCopyGame,
 	applyPasteGame,
-	readClipboardText,
-	writeClipboardText,
+	clipboardCopyGame,
+	clipboardCreateGame,
+	clipboardLoadGame,
+	clipboardSaveGame,
+	copyGamePgn,
+	createGame,
+	extractError,
 	getConfig,
+	loadGame,
+	newGameView,
+	pgnCreateGame,
+	pgnLoadGame,
+	pgnSaveGame,
+	readClipboardText,
+	removeBoardState,
+	saveGame,
+	setBoardState,
+	treeToAnnotations,
+	validateMove,
+	writeClipboardText,
 } from "../../commands";
-import { showSuccess, showInfo, showError } from "../../notify";
-import { Chessboard } from "./Chessboard";
-import { MoveList } from "./MoveList";
-import { Clocks, hasClockAnnotations } from "./Clocks";
-import { EvalPane } from "./EvalPane";
-import { VariationSelector } from "./VariationSelector";
-import { InsertMoveDialog } from "./InsertMoveDialog";
-import { PasteConflictDialog } from "./PasteConflictDialog";
-import { GameToolbar } from "./GameToolbar";
-import { SaveGameDialog } from "./SaveGameDialog";
-import { CommentDialog } from "./CommentDialog";
-import { AnnotationDialog } from "./AnnotationDialog";
-import { ClearAnnotationsDialog } from "./ClearAnnotationsDialog";
-import { StatusMessage } from "../ui/StatusMessage";
+import { showError, showInfo, showSuccess } from "../../notify";
+import type {
+	ClipboardPaneKind,
+	CommentTag,
+	DbKind,
+	GameTagsView,
+	GameTreeNode,
+	GameViewData,
+	MoveEntry,
+	MoveResultDto,
+	PasteConflict,
+	PasteMode,
+} from "../../types";
 import { loadMovesWidth, saveMovesWidth } from "../../utils";
 import { getCurrentWindowLabel, setCurrentWindowTitle } from "../../webview";
+import { StatusMessage } from "../ui/StatusMessage";
+import { AnnotationDialog } from "./AnnotationDialog";
+import { Chessboard } from "./Chessboard";
+import { ClearAnnotationsDialog } from "./ClearAnnotationsDialog";
+import { Clocks, hasClockAnnotations } from "./Clocks";
+import { CommentDialog } from "./CommentDialog";
+import { EvalPane } from "./EvalPane";
+import { GameToolbar } from "./GameToolbar";
+import { InsertMoveDialog } from "./InsertMoveDialog";
+import { MoveList } from "./MoveList";
+import { PasteConflictDialog } from "./PasteConflictDialog";
+import { SaveGameDialog } from "./SaveGameDialog";
+import { VariationSelector } from "./VariationSelector";
 import "./GameViewer.css";
 
 interface GameViewerProps {

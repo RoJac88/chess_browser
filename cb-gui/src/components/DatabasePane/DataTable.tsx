@@ -1,7 +1,7 @@
-import { createSignal, createMemo, createEffect, For } from "solid-js";
-import type { JSX } from "solid-js";
-import { createVirtualizer } from "@tanstack/solid-virtual";
 import { Button } from "@kobalte/core/button";
+import { createVirtualizer } from "@tanstack/solid-virtual";
+import type { JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For } from "solid-js";
 import type { SortState } from "../../types";
 import "./DataTable.css";
 

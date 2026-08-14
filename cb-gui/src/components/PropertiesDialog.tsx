@@ -1,9 +1,9 @@
-import { createSignal, Show, For, onMount } from "solid-js";
+import { createSignal, For, onMount, Show } from "solid-js";
+import { extractError, getFileProperties } from "../commands";
 import type { FileProperties } from "../types";
-import { getFileProperties, extractError } from "../commands";
-import { StatusMessage } from "./ui/StatusMessage";
-import { Modal } from "./ui/Modal";
 import { Button } from "./ui/Button";
+import { Modal } from "./ui/Modal";
+import { StatusMessage } from "./ui/StatusMessage";
 import "./PropertiesDialog.css";
 
 interface PropertiesDialogProps {

@@ -1,13 +1,13 @@
-import { createSignal, createEffect, Show } from "solid-js";
-import { BoardFilter } from "./BoardFilter";
-import { Modal } from "../ui/Modal";
+import { createEffect, createSignal, Show } from "solid-js";
+import type { GameFilter } from "../../types";
+import { GAME_RESULTS } from "../../types";
 import { Button } from "../ui/Button";
 import { FormField } from "../ui/FormField";
 import { MinMaxField } from "../ui/MinMaxField";
+import { Modal } from "../ui/Modal";
 import { TabsBar } from "../ui/TabsBar";
-import type { GameFilter } from "../../types";
-import { GAME_RESULTS } from "../../types";
 import type { BoardFilterOutput } from "./BoardFilter";
+import { BoardFilter } from "./BoardFilter";
 import "./FilterDialog.css";
 
 interface FilterFormState {

@@ -1,4 +1,4 @@
-import { createSignal, Show, For, onMount, onCleanup } from "solid-js";
+import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import type { GameTreeNode } from "../../types";
 import { Modal } from "../ui/Modal";
 import "./VariationSelector.css";

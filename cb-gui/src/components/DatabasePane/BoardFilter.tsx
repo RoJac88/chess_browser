@@ -1,16 +1,16 @@
-import {
-	createSignal,
-	createEffect,
-	createMemo,
-	onMount,
-	onCleanup,
-} from "solid-js";
-import { SelectField } from "../ui/SelectField";
-import { CloseIcon } from "../icons";
 import { Chessground } from "@lichess-org/chessground";
 import type { Key } from "@lichess-org/chessground/types";
+import {
+	createEffect,
+	createMemo,
+	createSignal,
+	onCleanup,
+	onMount,
+} from "solid-js";
 import { listBoardStates } from "../../commands";
 import { useTauriEvent } from "../../lib/composables";
+import { CloseIcon } from "../icons";
+import { SelectField } from "../ui/SelectField";
 
 const EMPTY_FEN = "8/8/8/8/8/8/8/8 w - - 0 1";
 const INITIAL_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";

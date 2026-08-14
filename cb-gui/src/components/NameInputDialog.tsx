@@ -1,8 +1,8 @@
-import { createSignal, Show } from "solid-js";
 import { TextField } from "@kobalte/core/text-field";
+import { createSignal, Show } from "solid-js";
 import { extractError } from "../commands";
-import { Modal } from "./ui/Modal";
 import { Button } from "./ui/Button";
+import { Modal } from "./ui/Modal";
 import { StatusMessage } from "./ui/StatusMessage";
 
 interface NameInputDialogProps {

@@ -1,9 +1,9 @@
 import { Show } from "solid-js";
-import type { IngestReport, ImportProgressDto } from "../commands";
-import { StatusMessage } from "./ui/StatusMessage";
+import type { ImportProgressDto, IngestReport } from "../commands";
 import { ImportResult } from "./ImportResult";
-import { Modal } from "./ui/Modal";
 import { Button } from "./ui/Button";
+import { Modal } from "./ui/Modal";
+import { StatusMessage } from "./ui/StatusMessage";
 import "./ImportDialog.css";
 
 interface ImportDialogProps {

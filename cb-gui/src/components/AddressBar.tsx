@@ -1,8 +1,8 @@
-import { createSignal, createEffect } from "solid-js";
 import { TextField } from "@kobalte/core/text-field";
 import { Tooltip } from "@kobalte/core/tooltip";
-import { ArrowUpIcon } from "./icons";
+import { createEffect, createSignal } from "solid-js";
 import { toolbarIconSize } from "../uiPreferences";
+import { ArrowUpIcon } from "./icons";
 import "./AddressBar.css";
 
 interface AddressBarProps {

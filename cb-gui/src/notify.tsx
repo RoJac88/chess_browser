@@ -1,9 +1,9 @@
 import {
-	toaster,
+	CloseButton as ToastCloseButton,
+	Description as ToastDescription,
 	Root as ToastRoot,
 	Title as ToastTitle,
-	Description as ToastDescription,
-	CloseButton as ToastCloseButton,
+	toaster,
 } from "@kobalte/core/toast";
 import { CloseIcon } from "./components/icons";
 

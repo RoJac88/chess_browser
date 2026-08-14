@@ -1,4 +1,4 @@
-import { Root, Portal, Overlay, Content } from "@kobalte/core/dialog";
+import { Content, Overlay, Portal, Root } from "@kobalte/core/dialog";
 import type { JSX } from "solid-js";
 
 interface ModalProps {
