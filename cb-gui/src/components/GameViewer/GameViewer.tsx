@@ -54,7 +54,11 @@ import type {
 	PasteMode,
 } from "../../types";
 import type { DrawShape } from "@lichess-org/chessground/draw";
-import { loadMovesWidth, saveMovesWidth } from "../../utils";
+import {
+	loadMovesWidth,
+	loadMovesWidthPercent,
+	saveMovesWidthPercent,
+} from "../../utils";
 import {
 	destroyCurrentWindow,
 	getCurrentWindowLabel,
@@ -190,7 +194,17 @@ export function GameViewer(props: GameViewerProps) {
 		);
 	});
 	const gameId = () => props.gameId ?? 0;
-	const [movesWidth, setMovesWidth] = createSignal(loadMovesWidth() ?? 320);
+	let contentElement: HTMLDivElement | undefined;
+	const savedMovesWidthPercent = loadMovesWidthPercent();
+	const savedMovesWidthPixels = loadMovesWidth();
+	const initialMovesWidth =
+		savedMovesWidthPercent ??
+		(savedMovesWidthPixels == null
+			? 33
+			: (savedMovesWidthPixels / window.innerWidth) * 100);
+	const [movesWidth, setMovesWidth] = createSignal(
+		Math.max(20, Math.min(75, initialMovesWidth)),
+	);
 	const [isResizing, setIsResizing] = createSignal(false);
 	const [boardResizeKey, setBoardResizeKey] = createSignal(0);
 	const [undoStack, setUndoStack] = createSignal<HistoryEntry[]>([]);
@@ -1162,15 +1176,16 @@ export function GameViewer(props: GameViewerProps) {
 	}
 
 	function handleMouseMove(e: MouseEvent) {
-		if (!isResizing()) return;
-		const newWidth = window.innerWidth - e.clientX;
-		setMovesWidth(Math.max(200, Math.min(600, newWidth)));
+		if (!isResizing() || !contentElement) return;
+		const bounds = contentElement.getBoundingClientRect();
+		const newWidth = ((bounds.right - e.clientX) / bounds.width) * 100;
+		setMovesWidth(Math.max(20, Math.min(75, newWidth)));
 	}
 
 	function endResize() {
 		setIsResizing(false);
 		setBoardResizeKey((k) => k + 1);
-		saveMovesWidth(movesWidth());
+		saveMovesWidthPercent(movesWidth());
 	}
 
 	function handleKeyDown(e: KeyboardEvent) {
@@ -1312,7 +1327,7 @@ export function GameViewer(props: GameViewerProps) {
 				</StatusMessage>
 			</Show>
 			<Show when={gameData() && !loading()}>
-				<div class="game-viewer__content">
+				<div class="game-viewer__content" ref={contentElement}>
 					<div class="game-viewer__board-area" onWheel={handleWheel}>
 						<Chessboard
 							fen={currentFen()}
@@ -1329,7 +1344,7 @@ export function GameViewer(props: GameViewerProps) {
 					<div class="game-viewer__divider" onMouseDown={startResize} />
 					<div
 						class="game-viewer__moves-area"
-						style={{ width: `${movesWidth()}px` }}
+						style={{ width: `${movesWidth()}%` }}
 						onWheel={handleWheel}
 					>
 						<div class="game-viewer__game-info">

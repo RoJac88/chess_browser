@@ -126,7 +126,10 @@ export function MoveList(props: MoveListProps) {
 						);
 					})();
 
-					const sanQuality = primaryNagQuality(entry.nags);
+					const sanQuality =
+						entry.nags.length > 0
+							? (primaryNagQuality(entry.nags) ?? "other")
+							: undefined;
 
 					return (
 						<>

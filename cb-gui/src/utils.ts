@@ -139,6 +139,14 @@ export function saveMovesWidth(width: number): void {
 	saveNumber("chessBrowser.movesWidth", width);
 }
 
+export function loadMovesWidthPercent(): number | null {
+	return loadNumber("chessBrowser.movesWidthPercent");
+}
+
+export function saveMovesWidthPercent(width: number): void {
+	saveNumber("chessBrowser.movesWidthPercent", width);
+}
+
 export interface ColumnDefault {
 	key: string;
 	visible?: boolean;
