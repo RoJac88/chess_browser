@@ -17,6 +17,9 @@ interface FavoritesListProps {
   onDragEnter?: (entry: FavoriteEntry, e: DragEvent) => void;
   onDragLeave?: (entry: FavoriteEntry, e: DragEvent) => void;
   onDrop?: (entry: FavoriteEntry, e: DragEvent) => void;
+  onDragStart?: (entry: FavoriteEntry, e: DragEvent) => void;
+  onDragEnd?: (entry: FavoriteEntry, e: DragEvent) => void;
+  draggingPath?: string | null;
 }
 
 function iconFor(type: FsEntry['entry_type']): JSX.Element {
@@ -55,6 +58,7 @@ export function FavoritesList(props: FavoritesListProps) {
                 'favorites-list__row--selected': entry.path === props.selectedPath,
                 'favorites-list__row--drag-over': props.dragOverPath === entry.path,
                 'favorites-list__row--unavailable': entry.status !== 'available',
+                'favorites-list__row--dragging': props.draggingPath === entry.path,
               }}
               data-entry-type={entry.entry_type}
               onClick={() => props.onActivate(entry)}
@@ -62,6 +66,9 @@ export function FavoritesList(props: FavoritesListProps) {
                 ? () => props.onOpenInWindow?.(entry)
                 : undefined}
               onContextMenu={(e: MouseEvent) => props.onContextMenu(entry, e)}
+              draggable={entry.entry_type === 'database'}
+              onDragStart={entry.entry_type === 'database' ? (e: DragEvent) => props.onDragStart?.(entry, e) : undefined}
+              onDragEnd={entry.entry_type === 'database' ? (e: DragEvent) => props.onDragEnd?.(entry, e) : undefined}
             >
               <Show when={entry.status !== 'available'}>
                 <span class="favorites-list__warning" title={entry.error ?? 'Favorite is unavailable'} aria-label={entry.error ?? 'Favorite is unavailable'}>

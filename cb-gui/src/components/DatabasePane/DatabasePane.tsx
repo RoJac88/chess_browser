@@ -20,7 +20,7 @@ import { StatusMessage } from '../ui/StatusMessage';
 import { hashString, applyColumnDefaults, loadActiveTab, saveActiveTab, sortGames } from '../../utils';
 import { useColumnDefaults, useColumnWidths, usePersistedSort, useSelectionState, useTauriEvent } from '../../lib/composables';
 import { openGameWindow } from '../../webview';
-import { importGameTransfer, type GameTransferReport } from '../../commands';
+import { importGameTransfer, inspectGameTransfer, type GameTransferReport } from '../../commands';
 import { readGameTransfer, type GameTransferPayload, type GameTransferDestination } from '../../gameTransfer';
 import { GameTransferDialog } from '../GameTransferDialog';
 import './DatabasePane.css';
@@ -64,7 +64,7 @@ export function DatabasePane(props: DatabasePaneProps) {
   const [clipboardConflict, setClipboardConflict] = createSignal<{ systemCount: number; appCount: number } | null>(null);
   const [clipboardOsText, setClipboardOsText] = createSignal<string>('');
   const [pastingClipboard, setPastingClipboard] = createSignal(false);
-  const [gameTransfer, setGameTransfer] = createSignal<{ source: GameTransferPayload; destination: GameTransferDestination; state: 'confirm' | 'importing' | 'result'; report?: GameTransferReport | null; error?: string | null } | null>(null);
+  const [gameTransfer, setGameTransfer] = createSignal<{ transfer: GameTransferPayload; destination: GameTransferDestination; state: 'confirm' | 'importing' | 'result'; reports?: GameTransferReport[] | null; error?: string | null } | null>(null);
 
   const reportOpenError = (error: unknown) => {
     const commandError = extractError(error);
@@ -462,25 +462,33 @@ export function DatabasePane(props: DatabasePaneProps) {
 
   const transferSource = (): GameTransferPayload => ({
     version: 1,
-    sourceKind: isPgn() ? 'pgn' : 'chess_browser',
-    sourcePath: props.database.path,
-    sourcePane: null,
-    sourceIds: [...selection()],
-    sourceName: props.database.name,
-    count: selection().size,
+    sources: [{
+      sourceKind: isPgn() ? 'pgn' : 'chess_browser', sourcePath: props.database.path,
+      sourcePane: null, sourceIds: [...selection()], allGames: false,
+      sourceName: props.database.name, count: selection().size,
+    }],
   });
 
-  const handleGameDrop = (e: DragEvent) => {
+  const handleGameDrop = async (e: DragEvent) => {
     const source = readGameTransfer(e);
-    if (!source || source.sourcePath === props.database.path && source.sourceKind === (isPgn() ? 'pgn' : 'chess_browser')) return;
+    if (!source || source.sources.some((s) => s.sourcePath === props.database.path && s.sourceKind === (isPgn() ? 'pgn' : 'chess_browser'))) return;
     e.preventDefault();
-    setGameTransfer({
-      source,
-      destination: { kind: isPgn() ? 'pgn' : 'chess_browser', path: props.database.path, pane: null, name: props.database.name },
-      state: 'confirm',
-      report: null,
-      error: null,
-    });
+    try {
+      const inspected = await inspectGameTransfer(source.sources.map((item) => ({
+        sourceKind: item.sourceKind, sourcePath: item.sourcePath, sourcePane: item.sourcePane,
+        sourceIds: item.sourceIds, allGames: item.allGames, sourceName: item.sourceName,
+      })));
+      const transfer = { ...source, sources: source.sources.map((item, index) => ({
+        ...item, sourceIds: inspected[index].sourceIds, count: inspected[index].count,
+      })) };
+      setGameTransfer({
+        transfer,
+        destination: { kind: isPgn() ? 'pgn' : 'chess_browser', path: props.database.path, pane: null, name: props.database.name },
+        state: 'confirm', reports: null, error: null,
+      });
+    } catch (error) {
+      showError('Import unavailable', extractError(error).message);
+    }
   };
 
   const confirmGameTransfer = async () => {
@@ -488,18 +496,19 @@ export function DatabasePane(props: DatabasePaneProps) {
     if (!transfer) return;
     setGameTransfer({ ...transfer, state: 'importing', error: null });
     try {
-      const report = await importGameTransfer(
-        transfer.source.sourceKind,
-        transfer.source.sourcePath,
-        transfer.source.sourcePane,
-        transfer.source.sourceIds,
+      const reports = await importGameTransfer(
+        transfer.transfer.sources.map((source) => ({
+          sourceKind: source.sourceKind, sourcePath: source.sourcePath, sourcePane: source.sourcePane,
+          sourceIds: source.sourceIds, allGames: source.allGames,
+          sourceName: source.sourceName,
+        })),
         transfer.destination.kind,
         transfer.destination.path,
         transfer.destination.pane,
       );
       await refreshGames();
       await refreshEntities();
-      setGameTransfer({ ...transfer, state: 'result', report });
+      setGameTransfer({ ...transfer, state: 'result', reports });
     } catch (e) {
       setGameTransfer({ ...transfer, state: 'result', error: extractError(e).message });
     }
@@ -613,10 +622,10 @@ export function DatabasePane(props: DatabasePaneProps) {
              <Show when={gameTransfer()}>
                {(transfer) => (
                  <GameTransferDialog
-                   source={transfer().source}
+                   transfer={transfer().transfer}
                    destination={transfer().destination}
                    state={transfer().state}
-                   report={transfer().report}
+                   reports={transfer().reports}
                    error={transfer().error}
                    onConfirm={confirmGameTransfer}
                    onClose={() => setGameTransfer(null)}

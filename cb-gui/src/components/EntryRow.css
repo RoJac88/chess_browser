@@ -10,7 +10,8 @@
   color: var(--color-text-primary);
   font-size: var(--font-size-base);
   text-align: left;
-  cursor: pointer;
+  cursor: grab;
+  -webkit-user-drag: element;
   -webkit-user-select: none;
   user-select: none;
 }
@@ -39,6 +40,11 @@
   background: var(--color-bg-hover);
   outline: 2px dashed var(--color-accent);
   outline-offset: -1px;
+}
+
+.entry-row--dragging {
+  opacity: 0.55;
+  cursor: grabbing;
 }
 
 .entry-row__icon {

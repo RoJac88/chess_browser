@@ -74,11 +74,10 @@ export function GamesTable(props: GamesTableProps) {
       onPasteKey={props.onPasteKey}
       onDragStart={(_game, key, e) => {
         if (!props.transfer) return;
-        const ids = props.transfer.sourceIds.includes(Number(key))
-          ? props.transfer.sourceIds
-          : [Number(key)];
-        props.transfer.sourceIds = ids;
-        props.transfer.count = ids.length;
+        const source = props.transfer.sources[0];
+        const ids = source.sourceIds.includes(Number(key)) ? source.sourceIds : [Number(key)];
+        source.sourceIds = ids;
+        source.count = ids.length;
         setGameTransfer(e, props.transfer);
       }}
       onDragOver={(e) => {

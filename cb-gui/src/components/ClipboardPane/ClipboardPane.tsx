@@ -2,7 +2,7 @@ import { createSignal, createMemo, createEffect, onMount, onCleanup, Show } from
 import { Button } from '@kobalte/core/button';
 import type { ClipboardDb, ClipboardPaneKind, GameRecord, ClipboardSource } from '../../types';
 import { DEFAULT_COLUMNS, CLIPBOARD_PANE_LABELS } from '../../types';
-import { clipboardList, clipboardMoveGames, clipboardDeleteGames, readClipboardText, extractError, clearScratchpad, importGameTransfer, type GameTransferReport } from '../../commands';
+import { clipboardList, clipboardMoveGames, clipboardDeleteGames, readClipboardText, extractError, clearScratchpad, importGameTransfer, inspectGameTransfer, type GameTransferReport } from '../../commands';
 import type { CommandError } from '../../commands';
 import { showError, showSuccess } from '../../notify';
 import { TabsBar } from '../ui/TabsBar';
@@ -37,7 +37,7 @@ export function ClipboardPane() {
   const [clearTarget, setClearTarget] = createSignal(false);
   const [clearing, setClearing] = createSignal(false);
   const [moving, setMoving] = createSignal(false);
-  const [gameTransfer, setGameTransfer] = createSignal<{ source: GameTransferPayload; destination: GameTransferDestination; state: 'confirm' | 'importing' | 'result'; report?: GameTransferReport | null; error?: string | null } | null>(null);
+  const [gameTransfer, setGameTransfer] = createSignal<{ transfer: GameTransferPayload; destination: GameTransferDestination; state: 'confirm' | 'importing' | 'result'; reports?: GameTransferReport[] | null; error?: string | null } | null>(null);
 
   let refreshGen = 0;
   let lastSystemText = '';
@@ -141,25 +141,30 @@ export function ClipboardPane() {
 
   const transferSource = (): GameTransferPayload => ({
     version: 1,
-    sourceKind: 'clipboard',
-    sourcePath: '',
-    sourcePane: activePane(),
-    sourceIds: [...selection()],
-    sourceName: CLIPBOARD_PANE_LABELS[activePane()],
-    count: selection().size,
+    sources: [{ sourceKind: 'clipboard', sourcePath: '', sourcePane: activePane(),
+      sourceIds: [...selection()], allGames: false, sourceName: CLIPBOARD_PANE_LABELS[activePane()], count: selection().size }],
   });
 
-  const handleGameDrop = (e: DragEvent) => {
+  const handleGameDrop = async (e: DragEvent) => {
     const source = readGameTransfer(e);
-    if (!source || (source.sourceKind === 'clipboard' && source.sourcePane === activePane())) return;
+    if (!source || source.sources.some((s) => s.sourceKind === 'clipboard' && s.sourcePane === activePane())) return;
     e.preventDefault();
-    setGameTransfer({
-      source,
-      destination: { kind: 'clipboard', path: '', pane: activePane(), name: CLIPBOARD_PANE_LABELS[activePane()] },
-      state: 'confirm',
-      report: null,
-      error: null,
-    });
+    try {
+      const inspected = await inspectGameTransfer(source.sources.map((item) => ({
+        sourceKind: item.sourceKind, sourcePath: item.sourcePath, sourcePane: item.sourcePane,
+        sourceIds: item.sourceIds, allGames: item.allGames, sourceName: item.sourceName,
+      })));
+      const transfer = { ...source, sources: source.sources.map((item, index) => ({
+        ...item, sourceIds: inspected[index].sourceIds, count: inspected[index].count,
+      })) };
+      setGameTransfer({
+        transfer,
+        destination: { kind: 'clipboard', path: '', pane: activePane(), name: CLIPBOARD_PANE_LABELS[activePane()] },
+        state: 'confirm', reports: null, error: null,
+      });
+    } catch (error) {
+      showError('Import unavailable', extractError(error).message);
+    }
   };
 
   const confirmGameTransfer = async () => {
@@ -167,17 +172,18 @@ export function ClipboardPane() {
     if (!transfer) return;
     setGameTransfer({ ...transfer, state: 'importing', error: null });
     try {
-      const report = await importGameTransfer(
-        transfer.source.sourceKind,
-        transfer.source.sourcePath,
-        transfer.source.sourcePane,
-        transfer.source.sourceIds,
+      const reports = await importGameTransfer(
+        transfer.transfer.sources.map((source) => ({
+          sourceKind: source.sourceKind, sourcePath: source.sourcePath, sourcePane: source.sourcePane,
+          sourceIds: source.sourceIds, allGames: source.allGames,
+          sourceName: source.sourceName,
+        })),
         transfer.destination.kind,
         transfer.destination.path,
         transfer.destination.pane,
       );
       await refresh();
-      setGameTransfer({ ...transfer, state: 'result', report });
+      setGameTransfer({ ...transfer, state: 'result', reports });
     } catch (e) {
       setGameTransfer({ ...transfer, state: 'result', error: extractError(e).message });
     }
@@ -399,10 +405,10 @@ export function ClipboardPane() {
            <Show when={gameTransfer()}>
              {(transfer) => (
                <GameTransferDialog
-                 source={transfer().source}
+                 transfer={transfer().transfer}
                  destination={transfer().destination}
                  state={transfer().state}
-                 report={transfer().report}
+                 reports={transfer().reports}
                  error={transfer().error}
                  onConfirm={confirmGameTransfer}
                  onClose={() => setGameTransfer(null)}

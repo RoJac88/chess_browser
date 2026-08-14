@@ -386,20 +386,32 @@ export interface GameTransferReport {
   error?: string | null;
 }
 
+export interface TransferSourceCommand {
+  sourceKind: 'chess_browser' | 'pgn' | 'clipboard';
+  sourcePath: string;
+  sourcePane: 'system' | 'scratch' | null;
+  sourceIds: number[];
+  allGames: boolean;
+  sourceName: string;
+}
+
+export interface TransferInspection {
+  sourceIds: number[];
+  count: number;
+}
+
+export function inspectGameTransfer(sources: TransferSourceCommand[]): Promise<TransferInspection[]> {
+  return request<TransferInspection[]>('inspect_game_transfer', { sources }, { silent: true });
+}
+
 export function importGameTransfer(
-  sourceKind: string,
-  sourcePath: string,
-  sourcePane: string | null,
-  sourceIds: number[],
+  sources: TransferSourceCommand[],
   destinationKind: string,
   destinationPath: string,
   destinationPane: string | null,
-): Promise<GameTransferReport> {
-  return request<GameTransferReport>('import_game_transfer', {
-    sourceKind,
-    sourcePath,
-    sourcePane,
-    sourceIds,
+): Promise<GameTransferReport[]> {
+  return request<GameTransferReport[]>('import_game_transfer', {
+    sources,
     destinationKind,
     destinationPath,
     destinationPane,

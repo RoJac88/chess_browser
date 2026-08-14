@@ -83,6 +83,7 @@ pub fn run() {
             clipboard::clipboard_copy_game,
             paste::append_games_to_scratchpad,
             paste::import_game_transfer,
+            paste::inspect_game_transfer,
             paste::clear_scratchpad,
             game_viewer::validate_move,
             board_state::set_board_state,

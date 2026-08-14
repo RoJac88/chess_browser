@@ -279,6 +279,25 @@ pub struct ImportProgressDto {
     pub done: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[derive(Clone)]
+pub struct TransferSourceDto {
+    pub source_kind: String,
+    pub source_path: String,
+    pub source_pane: Option<String>,
+    pub source_ids: Vec<u32>,
+    pub all_games: bool,
+    pub source_name: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferInspectionDto {
+    pub source_ids: Vec<u32>,
+    pub count: u32,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IngestReportDto {

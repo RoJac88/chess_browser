@@ -10,6 +10,7 @@ interface EntryRowProps {
   selected: boolean;
   multiSelected?: boolean;
   dragOver?: boolean;
+  dragging?: boolean;
   onSelect: () => void;
   onActivate: () => void;
   onOpenInWindow?: () => void;
@@ -17,6 +18,7 @@ interface EntryRowProps {
   onMultiSelect?: () => void;
   onRangeSelect?: () => void;
   onDragStart?: (entry: FsEntry, e: DragEvent) => void;
+  onDragEnd?: (entry: FsEntry, e: DragEvent) => void;
   onDragOver?: (entry: FsEntry, e: DragEvent) => void;
   onDragEnter?: (entry: FsEntry, e: DragEvent) => void;
   onDragLeave?: (entry: FsEntry, e: DragEvent) => void;
@@ -76,6 +78,7 @@ export function EntryRow(props: EntryRowProps) {
         'entry-row--selected': props.selected,
         'entry-row--multi-selected': props.multiSelected,
         'entry-row--drag-over': props.dragOver,
+        'entry-row--dragging': props.dragging,
       }}
       data-entry-type={props.entry.entry_type}
       onClick={handleClick}
@@ -85,6 +88,9 @@ export function EntryRow(props: EntryRowProps) {
       onDragEnter={props.onDragEnter ? (e: DragEvent) => props.onDragEnter!(props.entry, e) : undefined}
       onDragLeave={props.onDragLeave ? (e: DragEvent) => props.onDragLeave!(props.entry, e) : undefined}
       onDrop={handleDrop}
+      draggable={props.entry.entry_type === 'database' ? true : undefined}
+      onDragStart={props.entry.entry_type === 'database' ? (e: DragEvent) => props.onDragStart?.(props.entry, e) : undefined}
+      onDragEnd={props.entry.entry_type === 'database' ? (e: DragEvent) => props.onDragEnd?.(props.entry, e) : undefined}
     >
       <span class="entry-row__icon">{iconFor(props.entry.entry_type)}</span>
       <span class="entry-row__name">{props.entry.name}</span>
@@ -94,17 +100,19 @@ export function EntryRow(props: EntryRowProps) {
   if (props.entry.entry_type === 'pgn_file') {
     return (
       <div
-        draggable={props.selected || props.multiSelected}
+        draggable={true}
         class="entry-row"
         classList={{
           'entry-row--selected': props.selected,
           'entry-row--multi-selected': props.multiSelected,
+          'entry-row--dragging': props.dragging,
         }}
         data-entry-type="pgn_file"
         onClick={handleClick}
         onDblClick={props.onOpenInWindow}
         onContextMenu={props.onContextMenu}
         onDragStart={(e: DragEvent) => props.onDragStart?.(props.entry, e)}
+        onDragEnd={(e: DragEvent) => props.onDragEnd?.(props.entry, e)}
       >
         <span class="entry-row__icon">{iconFor(props.entry.entry_type)}</span>
         <span class="entry-row__name">{props.entry.name}</span>

@@ -3,7 +3,7 @@ import { Separator } from '@kobalte/core/separator';
 import { StatusMessage } from './ui/StatusMessage';
 import { ClipboardIcon, DirectoryIcon, DatabaseIcon, GearIcon } from './icons';
 import { FsEntry, FavoriteEntry, OpenDatabase } from '../types';
-import { listDirectory, getDefaultDirectory, getConfig, saveConfig, resolveFavorites, importPgnsWithProgress, createDatabase, createFolder, purgeDeletedGames, extractError, importGameTransfer, type GameTransferReport } from '../commands';
+import { listDirectory, getDefaultDirectory, getConfig, saveConfig, resolveFavorites, importPgnsWithProgress, createDatabase, createFolder, purgeDeletedGames, extractError, inspectGameTransfer, importGameTransfer, type GameTransferReport } from '../commands';
 import { showError, showSuccess } from '../notify';
 import type { IngestReport, ImportProgressDto } from '../commands';
 import { parentPath, hashString, loadLastOpenedDir, saveLastOpenedDir } from '../utils';
@@ -18,7 +18,7 @@ import { NameInputDialog } from './NameInputDialog';
 import { SettingsModal } from './SettingsModal';
 import { useTauriEvent } from '../lib/composables';
 import './FileExplorer.css';
-import { readGameTransfer, type GameTransferPayload, type GameTransferDestination } from '../gameTransfer';
+import { readGameTransfer, setGameTransfer as setTransferPayload, type GameTransferPayload, type GameTransferDestination } from '../gameTransfer';
 import { GameTransferDialog } from './GameTransferDialog';
 
 const FALLBACK_PATH = '/';
@@ -47,6 +47,7 @@ export function FileExplorer(props: FileExplorerProps) {
   const [selectedIndices, setSelectedIndices] = createSignal<Set<number>>(new Set());
   const [lastClickedIndex, setLastClickedIndex] = createSignal<number | null>(null);
   const [dragOverPath, setDragOverPath] = createSignal<string | null>(null);
+  const [draggingPath, setDraggingPath] = createSignal<string | null>(null);
   const [importDialog, setImportDialog] = createSignal<{
     dbPath: string;
     dbName: string;
@@ -56,7 +57,7 @@ export function FileExplorer(props: FileExplorerProps) {
   const [importResult, setImportResult] = createSignal<IngestReport[] | null>(null);
   const [importError, setImportError] = createSignal<string | null>(null);
   const [importProgress, setImportProgress] = createSignal<ImportProgressDto | null>(null);
-  const [gameTransfer, setGameTransfer] = createSignal<{ source: GameTransferPayload; destination: GameTransferDestination; state: 'confirm' | 'importing' | 'result'; report?: GameTransferReport | null; error?: string | null } | null>(null);
+  const [gameTransfer, setGameTransfer] = createSignal<{ transfer: GameTransferPayload; destination: GameTransferDestination; state: 'confirm' | 'importing' | 'result'; reports?: GameTransferReport[] | null; error?: string | null } | null>(null);
   const [purgeTarget, setPurgeTarget] = createSignal<{
     entry: FsEntry;
     state: 'confirm' | 'purging';
@@ -301,19 +302,37 @@ export function FileExplorer(props: FileExplorerProps) {
     setSelectedIndices(new Set(allSelectableIndices));
   };
 
-  const handleDragStart = (entry: FsEntry, e: DragEvent) => {
-    const multi = selectedIndices();
-    const paths: string[] = [];
-    if (multi.size > 0) {
-      for (const idx of multi) {
-        const e = entries()[idx];
-        if (e && e.entry_type === 'pgn_file') paths.push(e.path);
-      }
-    } else {
-      paths.push(entry.path);
-    }
-    e.dataTransfer!.setData('application/json', JSON.stringify(paths));
-    e.dataTransfer!.effectAllowed = 'copy';
+  const handleWholeSourceDragStart = (entry: FsEntry, e: DragEvent) => {
+    const selected = selectedIndices();
+    const selectedEntries = [...selected]
+      .map((index) => entries()[index])
+      .filter((item): item is FsEntry =>
+        item != null && (item.entry_type === 'database' || item.entry_type === 'pgn_file'));
+    const entriesToDrag = selectedEntries.some((item) => item.path === entry.path)
+      ? selectedEntries
+      : [entry];
+    if (entriesToDrag.length === 0) return;
+    setTransferPayload(e, {
+      version: 1,
+      sources: entriesToDrag.map((item) => ({
+        sourceKind: item.entry_type === 'pgn_file' ? 'pgn' : 'chess_browser',
+        sourcePath: item.path,
+        sourcePane: null,
+        sourceIds: [],
+        allGames: true,
+        sourceName: item.name,
+        count: 0,
+      })),
+    });
+  };
+
+  const handleSourceDragStart = (entry: FsEntry, e: DragEvent) => {
+    setDraggingPath(entry.path);
+    handleWholeSourceDragStart(entry, e);
+  };
+
+  const handleDragEnd = (entry: FsEntry, _e: DragEvent) => {
+    if (draggingPath() === entry.path) setDraggingPath(null);
   };
 
   const handleDragEnter = (entry: FsEntry, _e: DragEvent) => {
@@ -326,18 +345,33 @@ export function FileExplorer(props: FileExplorerProps) {
     setDragOverPath(null);
   };
 
-  const handleDrop = (entry: FsEntry, e: DragEvent) => {
+  const handleDrop = async (entry: FsEntry, e: DragEvent) => {
     setDragOverPath(null);
     const gameSource = readGameTransfer(e);
     if (gameSource && entry.entry_type === 'database') {
       e.preventDefault();
-      setGameTransfer({
-        source: gameSource,
+      try {
+        const inspected = await inspectGameTransfer(gameSource.sources.map((source) => ({
+          sourceKind: source.sourceKind, sourcePath: source.sourcePath, sourcePane: source.sourcePane,
+          sourceIds: source.sourceIds, allGames: source.allGames,
+          sourceName: source.sourceName,
+        })));
+        const transfer = {
+          ...gameSource,
+          sources: gameSource.sources.map((source, index) => ({
+            ...source, sourceIds: inspected[index].sourceIds, count: inspected[index].count,
+          })),
+        };
+        setGameTransfer({
+        transfer,
         destination: { kind: 'chess_browser', path: entry.path, pane: null, name: entry.name },
         state: 'confirm',
-        report: null,
+        reports: null,
         error: null,
-      });
+        });
+      } catch (error) {
+        showError('Import unavailable', extractError(error).message);
+      }
       return;
     }
     const raw = e.dataTransfer?.getData('application/json');
@@ -365,16 +399,17 @@ export function FileExplorer(props: FileExplorerProps) {
     if (!transfer) return;
     setGameTransfer({ ...transfer, state: 'importing', error: null });
     try {
-      const report = await importGameTransfer(
-        transfer.source.sourceKind,
-        transfer.source.sourcePath,
-        transfer.source.sourcePane,
-        transfer.source.sourceIds,
+      const reports = await importGameTransfer(
+        transfer.transfer.sources.map((source) => ({
+          sourceKind: source.sourceKind, sourcePath: source.sourcePath, sourcePane: source.sourcePane,
+          sourceIds: source.sourceIds, allGames: source.allGames,
+          sourceName: source.sourceName,
+        })),
         transfer.destination.kind,
         transfer.destination.path,
         transfer.destination.pane,
       );
-      setGameTransfer({ ...transfer, state: 'result', report });
+      setGameTransfer({ ...transfer, state: 'result', reports });
     } catch (e) {
       setGameTransfer({ ...transfer, state: 'result', error: extractError(e).message });
     }
@@ -637,6 +672,9 @@ export function FileExplorer(props: FileExplorerProps) {
         onDragEnter={handleDragEnter}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
+        onDragStart={handleSourceDragStart}
+        onDragEnd={handleDragEnd}
+        draggingPath={draggingPath()}
       />
       <Separator class="file-explorer__separator" />
       <AddressBar
@@ -662,12 +700,14 @@ export function FileExplorer(props: FileExplorerProps) {
         onMultiSelect={handleMultiSelect}
         onRangeSelect={handleRangeSelect}
         multiSelected={isMultiSelected}
-        onDragStart={handleDragStart}
+        onDragStart={handleSourceDragStart}
+        onDragEnd={handleDragEnd}
         onDragOver={handleDragEnter}
         onDragEnter={handleDragEnter}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         dragOverPath={dragOverPath()}
+        draggingPath={draggingPath()}
       />
       <Show when={contextMenu()}>
         {(menu) => (
@@ -748,10 +788,10 @@ export function FileExplorer(props: FileExplorerProps) {
       <Show when={gameTransfer()}>
         {(transfer) => (
           <GameTransferDialog
-            source={transfer().source}
+            transfer={transfer().transfer}
             destination={transfer().destination}
             state={transfer().state}
-            report={transfer().report}
+            reports={transfer().reports}
             error={transfer().error}
             onConfirm={confirmGameTransfer}
             onClose={() => setGameTransfer(null)}

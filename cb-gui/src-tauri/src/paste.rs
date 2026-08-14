@@ -6,7 +6,7 @@ use tauri::Emitter;
 
 use crate::dto::{
     CopyGamesPgnDto, GamesChangedDto, IngestReportDto, PasteOutcomeDto, PasteResolveDto,
-    PasteSourceDto, PasteSourcesDto,
+    PasteSourceDto, PasteSourcesDto, TransferInspectionDto, TransferSourceDto,
 };
 use crate::error::{cmd_error, paste_error, CommandError};
 
@@ -51,6 +51,50 @@ fn extract_transfer_texts(
             "invalid_transfer",
             "Unsupported game transfer source",
         )),
+    }
+}
+
+fn resolve_transfer_ids(
+    app: &tauri::AppHandle,
+    source: &TransferSourceDto,
+) -> Result<Vec<u32>, CommandError> {
+    if !source.all_games {
+        return Ok(source.source_ids.clone());
+    }
+    match source.source_kind.as_str() {
+        "chess_browser" => {
+            let db = Database::open_existing(Path::new(&source.source_path).to_path_buf())
+                .map_err(cmd_error)?;
+            Ok(db
+                .list_games()
+                .map_err(cmd_error)?
+                .into_iter()
+                .filter(|g| !g.deleted)
+                .map(|g| g.id.0)
+                .collect())
+        }
+        "pgn" => Ok(PgnDatabase::open_existing(Path::new(&source.source_path))
+            .map_err(cmd_error)?
+            .list_games()
+            .into_iter()
+            .map(|g| g.id.0)
+            .collect()),
+        "clipboard" => {
+            if source.source_pane.as_deref() == Some(crate::clipboard::PANE_SCRATCH) {
+                Ok(crate::clipboard::open_scratch_pane(app)?
+                    .list_games()
+                    .into_iter()
+                    .map(|g| g.id.0)
+                    .collect())
+            } else {
+                let text = crate::clipboard::read_os_clipboard_blocking();
+                let (db, snapshot) = crate::clipboard::open_system_pane(app, &text)?;
+                let ids = db.list_games().into_iter().map(|g| g.id.0).collect();
+                let _ = std::fs::remove_file(snapshot);
+                Ok(ids)
+            }
+        }
+        _ => Err(CommandError::new("invalid_transfer", "Unsupported game transfer source")),
     }
 }
 
@@ -419,38 +463,53 @@ pub async fn append_games_to_scratchpad(
 }
 
 #[tauri::command]
+pub async fn inspect_game_transfer(
+    sources: Vec<TransferSourceDto>,
+    app: tauri::AppHandle,
+) -> Result<Vec<TransferInspectionDto>, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        sources
+            .iter()
+            .map(|source| {
+                let ids = resolve_transfer_ids(&app, source)?;
+                Ok(TransferInspectionDto {
+                    count: ids.len() as u32,
+                    source_ids: ids,
+                })
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+}
+
+#[tauri::command]
 pub async fn import_game_transfer(
-    source_kind: String,
-    source_path: String,
-    source_pane: Option<String>,
-    source_ids: Vec<u32>,
+    sources: Vec<TransferSourceDto>,
     destination_kind: String,
     destination_path: String,
     destination_pane: Option<String>,
     state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
-) -> Result<IngestReportDto, CommandError> {
-    if source_ids.is_empty() {
+) -> Result<Vec<IngestReportDto>, CommandError> {
+    if sources.is_empty() {
         return Err(CommandError::new(
             "empty_transfer",
             "No games were selected",
         ));
     }
 
-    let texts = tauri::async_runtime::spawn_blocking({
+    let source_descriptors = sources.clone();
+    let source_texts = tauri::async_runtime::spawn_blocking({
         let app = app.clone();
-        move || {
-            extract_transfer_texts(
-                &app,
-                &source_kind,
-                &source_path,
-                source_pane.as_deref(),
-                &source_ids,
-            )
-        }
+        move || source_descriptors.iter().map(|source| {
+            let ids = resolve_transfer_ids(&app, source)?;
+            extract_transfer_texts(&app, &source.source_kind, &source.source_path, source.source_pane.as_deref(), &ids)
+        }).collect::<Result<Vec<Vec<String>>, CommandError>>()
     })
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    let texts: Vec<String> = source_texts.iter().flatten().cloned().collect();
     let pgn = texts.join("\n\n");
     if pgn.trim().is_empty() {
         return Err(CommandError::new(
@@ -468,14 +527,14 @@ pub async fn import_game_transfer(
             crate::clipboard::emit_clipboard_changed(&app, pane);
             let path = crate::clipboard::scratch_path_str(&app)?;
             let _ = app.emit("games-changed", GamesChangedDto { path: path.clone() });
-            return Ok(IngestReportDto {
+            return Ok(vec![IngestReportDto {
                 file: "Game transfer".into(),
                 games_added: texts.len() as u32,
                 games_restored: 0,
                 games_skipped: 0,
                 errors: Vec::new(),
                 error: None,
-            });
+            }]);
         }
 
         let current =
@@ -494,23 +553,35 @@ pub async fn import_game_transfer(
             ));
         }
         crate::clipboard::emit_clipboard_changed(&app, pane);
-        return Ok(IngestReportDto {
+        return Ok(vec![IngestReportDto {
             file: "Game transfer".into(),
             games_added: texts.len() as u32,
             games_restored: 0,
             games_skipped: 0,
             errors: Vec::new(),
             error: None,
-        });
+        }]);
     }
 
     let destination = destination_path.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        ingest_pgn_blocking(&destination, &destination_kind, &pgn)
+    let reports = tauri::async_runtime::spawn_blocking(move || {
+        let mut reports = Vec::new();
+        for (source, texts) in sources.iter().zip(source_texts) {
+            if texts.is_empty() {
+                continue;
+            }
+            let source_pgn = texts.join("\n\n");
+            let mut report = ingest_pgn_blocking(&destination, &destination_kind, &source_pgn)?;
+            report.file = source.source_name.clone();
+            reports.push(report);
+        }
+        Ok::<Vec<IngestReportDto>, CommandError>(reports)
     })
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
-    Ok(finalize_ingest(&state, &app, &destination_path, result))
+    state.games_cache.lock().unwrap().remove(&destination_path);
+    let _ = app.emit("games-changed", GamesChangedDto { path: destination_path });
+    Ok(reports)
 }
 
 #[tauri::command]

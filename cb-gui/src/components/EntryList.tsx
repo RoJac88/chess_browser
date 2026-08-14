@@ -21,6 +21,8 @@ interface EntryListProps {
   onDragLeave?: (entry: FsEntry, e: DragEvent) => void;
   onDrop?: (entry: FsEntry, e: DragEvent) => void;
   dragOverPath?: string | null;
+  draggingPath?: string | null;
+  onDragEnd?: (entry: FsEntry, e: DragEvent) => void;
 }
 
 export function EntryList(props: EntryListProps) {
@@ -44,6 +46,7 @@ export function EntryList(props: EntryListProps) {
             selected={props.selectedIndex === index()}
             multiSelected={props.multiSelected?.(index())}
             dragOver={props.dragOverPath === entry.path}
+            dragging={props.draggingPath === entry.path}
             onSelect={() => props.onSelect(index())}
             onActivate={() => props.onActivate(entry)}
             onOpenInWindow={props.onOpenInWindow ? () => props.onOpenInWindow!(entry) : undefined}
@@ -51,6 +54,7 @@ export function EntryList(props: EntryListProps) {
             onMultiSelect={() => props.onMultiSelect?.(index())}
             onRangeSelect={() => props.onRangeSelect?.(index())}
             onDragStart={props.onDragStart}
+            onDragEnd={props.onDragEnd}
             onDragOver={props.onDragOver}
             onDragEnter={props.onDragEnter}
             onDragLeave={props.onDragLeave}
