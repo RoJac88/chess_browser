@@ -87,6 +87,7 @@ export function Chessboard(props: ChessboardProps) {
 				showGhost: true,
 			},
 		});
+		prevResizeKey = props.boardResizeKey;
 
 		onCleanup(() => {
 			if (api) {
