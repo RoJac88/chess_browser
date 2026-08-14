@@ -8,6 +8,7 @@ interface ConfirmDialogProps {
 	title: string;
 	message?: JSX.Element;
 	confirmLabel: string;
+	secondaryLabel?: string;
 	busy?: boolean;
 	busyTitle?: string;
 	busyMessage?: JSX.Element;
@@ -16,6 +17,7 @@ interface ConfirmDialogProps {
 	confirmShortcut?: boolean;
 	children?: JSX.Element;
 	onConfirm: () => void;
+	onSecondary?: () => void;
 	onClose: () => void;
 }
 
@@ -60,6 +62,11 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
 					<Button variant="cancel" onClick={props.onClose}>
 						Cancel
 					</Button>
+					<Show when={props.secondaryLabel && props.onSecondary}>
+						<Button variant="primary" onClick={props.onSecondary}>
+							{props.secondaryLabel}
+						</Button>
+					</Show>
 					<Button
 						variant={props.danger ? "danger" : "primary"}
 						onClick={props.onConfirm}

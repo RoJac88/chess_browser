@@ -1,6 +1,7 @@
 import { toolbarIconSize } from "../../uiPreferences";
 import {
 	CopyIcon,
+	EditIcon,
 	EraserIcon,
 	PasteIcon,
 	RedoIcon,
@@ -11,6 +12,8 @@ import "./GameToolbar.css";
 
 interface GameToolbarProps {
 	onSave: () => void;
+	onEditMetadata: () => void;
+	isSaving: boolean;
 	onUndo: () => void;
 	onRedo: () => void;
 	canUndo: boolean;
@@ -25,10 +28,25 @@ export function GameToolbar(props: GameToolbarProps) {
 		<div class="game-toolbar">
 			<button
 				class="game-toolbar__button"
-				title="Save game"
+				classList={{ "game-toolbar__button--disabled": props.isSaving }}
+				title={props.isSaving ? "Saving game..." : "Save game"}
 				onClick={props.onSave}
+				disabled={props.isSaving}
 			>
-				<SaveIcon size={toolbarIconSize(20)} />
+				{props.isSaving ? (
+					<span class="spinner spinner--mini" aria-label="Saving game" />
+				) : (
+					<SaveIcon size={toolbarIconSize(20)} />
+				)}
+			</button>
+			<button
+				class="game-toolbar__button"
+				classList={{ "game-toolbar__button--disabled": props.isSaving }}
+				title="Edit game metadata"
+				onClick={props.onEditMetadata}
+				disabled={props.isSaving}
+			>
+				<EditIcon size={toolbarIconSize(20)} />
 			</button>
 			<button
 				class="game-toolbar__button"

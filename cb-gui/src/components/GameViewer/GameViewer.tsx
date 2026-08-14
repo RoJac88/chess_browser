@@ -155,6 +155,7 @@ export function GameViewer(props: GameViewerProps) {
 		nags: number[];
 	} | null>(null);
 	const [showSaveDialog, setShowSaveDialog] = createSignal(false);
+	const [isSaving, setIsSaving] = createSignal(false);
 	const [createdId, setCreatedId] = createSignal<number | null>(null);
 	const [pendingPaste, setPendingPaste] = createSignal<{
 		pgn: string;
@@ -822,6 +823,10 @@ export function GameViewer(props: GameViewerProps) {
 		if (info) handleEngineInfo(info);
 	}
 
+	function isPersistedGame() {
+		return props.mode !== "new" || createdId() !== null;
+	}
+
 	async function discardAndClose() {
 		if (closingWindow()) return;
 		setClosingWindow(true);
@@ -840,7 +845,36 @@ export function GameViewer(props: GameViewerProps) {
 		}
 	}
 
-	async function handleSave(tags: GameTagsView): Promise<void> {
+	async function saveAndQuit() {
+		if (closingWindow() || isSaving()) return;
+		const data = gameData();
+		if (!data) return;
+		setClosingWindow(true);
+		try {
+			await handleSave(data.tags);
+		} catch (e) {
+			setClosingWindow(false);
+			setShowUnsavedDialog(false);
+			showError("Save failed", extractError(e).message);
+			return;
+		}
+		handleSaved(data.tags);
+		allowWindowClose = true;
+		unlistenClose?.();
+		unlistenClose = undefined;
+		setShowUnsavedDialog(false);
+		try {
+			await destroyCurrentWindow();
+		} catch (e) {
+			allowWindowClose = false;
+			setClosingWindow(false);
+			setShowUnsavedDialog(true);
+			installCloseListener();
+			showError("Failed to close window", extractError(e).message);
+		}
+	}
+
+	async function persistGame(tags: GameTagsView): Promise<void> {
 		const data = gameData();
 		if (!data) return;
 		const isPgn = props.format === "pgn";
@@ -907,6 +941,36 @@ export function GameViewer(props: GameViewerProps) {
 					tags,
 				);
 			}
+		}
+	}
+
+	async function handleSave(tags: GameTagsView): Promise<void> {
+		if (isSaving()) return;
+		setIsSaving(true);
+		try {
+			await persistGame(tags);
+		} finally {
+			setIsSaving(false);
+		}
+	}
+
+	async function handleDirectSave() {
+		if (isSaving()) return;
+		const data = gameData();
+		if (!data) return;
+		try {
+			await handleSave(data.tags);
+			handleSaved(data.tags);
+		} catch (e) {
+			showError("Save failed", extractError(e).message);
+		}
+	}
+
+	function handleToolbarSave() {
+		if (isPersistedGame()) {
+			void handleDirectSave();
+		} else {
+			openSaveDialog();
 		}
 	}
 
@@ -1184,7 +1248,9 @@ export function GameViewer(props: GameViewerProps) {
 			classList={{ "game-viewer--resizing": isResizing() }}
 		>
 			<GameToolbar
-				onSave={openSaveDialog}
+				onSave={handleToolbarSave}
+				onEditMetadata={openSaveDialog}
+				isSaving={isSaving()}
 				onUndo={undo}
 				onRedo={redo}
 				canUndo={canUndo()}
@@ -1520,7 +1586,9 @@ export function GameViewer(props: GameViewerProps) {
 				<Show when={showUnsavedDialog()}>
 					<UnsavedChangesDialog
 						busy={closingWindow()}
+						saving={isSaving()}
 						onDiscard={discardAndClose}
+						onSaveAndQuit={saveAndQuit}
 						onCancel={() => setShowUnsavedDialog(false)}
 					/>
 				</Show>
