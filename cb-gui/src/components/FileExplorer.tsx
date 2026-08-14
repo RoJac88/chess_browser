@@ -36,6 +36,7 @@ import { PropertiesDialog } from "./PropertiesDialog";
 import { PurgeDialog } from "./PurgeDialog";
 import { SettingsModal } from "./SettingsModal";
 import { StatusMessage } from "./ui/StatusMessage";
+import { ContextMenu } from "./ui/ContextMenu";
 import "./FileExplorer.css";
 import {
 	type GameTransferDestination,
@@ -708,52 +709,6 @@ export function FileExplorer(props: FileExplorerProps) {
 		}
 	});
 
-	createEffect(() => {
-		const menu = contextMenu();
-		if (!menu) return;
-
-		const clickHandler = (e: MouseEvent) => {
-			const el = document.querySelector(".context-menu");
-			if (el && !el.contains(e.target as Node)) {
-				closeContextMenu();
-			}
-		};
-		const keyHandler = (e: KeyboardEvent) => {
-			if (e.key === "Escape") closeContextMenu();
-		};
-
-		document.addEventListener("click", clickHandler);
-		document.addEventListener("keydown", keyHandler);
-
-		onCleanup(() => {
-			document.removeEventListener("click", clickHandler);
-			document.removeEventListener("keydown", keyHandler);
-		});
-	});
-
-	createEffect(() => {
-		const menu = clipboardContextMenu();
-		if (!menu) return;
-
-		const clickHandler = (e: MouseEvent) => {
-			const el = document.querySelector(".clipboard-context-menu");
-			if (el && !el.contains(e.target as Node)) {
-				closeClipboardContextMenu();
-			}
-		};
-		const keyHandler = (e: KeyboardEvent) => {
-			if (e.key === "Escape") closeClipboardContextMenu();
-		};
-
-		document.addEventListener("click", clickHandler);
-		document.addEventListener("keydown", keyHandler);
-
-		onCleanup(() => {
-			document.removeEventListener("click", clickHandler);
-			document.removeEventListener("keydown", keyHandler);
-		});
-	});
-
 	return (
 		<div class="file-explorer">
 			<button
@@ -774,12 +729,11 @@ export function FileExplorer(props: FileExplorerProps) {
 			</button>
 			<Show when={clipboardContextMenu()}>
 				{(menu) => (
-					<div
-						class="context-menu clipboard-context-menu"
-						style={{
-							left: menu().x + "px",
-							top: menu().y + "px",
-						}}
+					<ContextMenu
+						x={menu().x}
+						y={menu().y}
+						onClose={closeClipboardContextMenu}
+						class="clipboard-context-menu"
 					>
 						<button
 							type="button"
@@ -791,7 +745,7 @@ export function FileExplorer(props: FileExplorerProps) {
 						>
 							Open in new window
 						</button>
-					</div>
+					</ContextMenu>
 				)}
 			</Show>
 			<Separator class="file-explorer__separator" />
@@ -847,12 +801,10 @@ export function FileExplorer(props: FileExplorerProps) {
 			/>
 			<Show when={contextMenu()}>
 				{(menu) => (
-					<div
-						class="context-menu"
-						style={{
-							left: menu().x + "px",
-							top: menu().y + "px",
-						}}
+					<ContextMenu
+						x={menu().x}
+						y={menu().y}
+						onClose={closeContextMenu}
 					>
 						<Show
 							when={
@@ -915,7 +867,7 @@ export function FileExplorer(props: FileExplorerProps) {
 						>
 							Properties
 						</button>
-					</div>
+					</ContextMenu>
 				)}
 			</Show>
 			<Show when={importDialog()}>

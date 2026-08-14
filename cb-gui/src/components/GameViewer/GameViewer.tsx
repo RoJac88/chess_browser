@@ -62,6 +62,7 @@ import {
 	setCurrentWindowTitle,
 } from "../../webview";
 import { StatusMessage } from "../ui/StatusMessage";
+import { ContextMenu } from "../ui/ContextMenu";
 import { AnnotationDialog } from "./AnnotationDialog";
 import { Chessboard } from "./Chessboard";
 import { ClearAnnotationsDialog } from "./ClearAnnotationsDialog";
@@ -667,6 +668,7 @@ export function GameViewer(props: GameViewerProps) {
 	}
 
 	function handleDrawingContextMenu(e: MouseEvent, entry: MoveEntry) {
+		e.preventDefault();
 		setContextMenu({ x: e.clientX, y: e.clientY, entry, drawingsOnly: true });
 	}
 
@@ -1289,18 +1291,10 @@ export function GameViewer(props: GameViewerProps) {
 		window.addEventListener("keydown", handleKeyDown);
 		window.addEventListener("mousemove", handleMouseMove);
 		window.addEventListener("mouseup", endResize);
-		const closeClockMenuOnOutsideClick = (event: MouseEvent) => {
-			const target = event.target as Element | null;
-			if (!target?.closest(".game-viewer__clock-context-menu")) {
-				closeClockMenu();
-			}
-		};
-		document.addEventListener("mousedown", closeClockMenuOnOutsideClick);
 		onCleanup(() => {
 			window.removeEventListener("keydown", handleKeyDown);
 			window.removeEventListener("mousemove", handleMouseMove);
 			window.removeEventListener("mouseup", endResize);
-			document.removeEventListener("mousedown", closeClockMenuOnOutsideClick);
 			const label = windowLabel();
 			if (label) removeBoardState(label);
 		});
@@ -1409,12 +1403,11 @@ export function GameViewer(props: GameViewerProps) {
 					</div>
 				</div>
 				<Show when={clockMenu()}>
-					<div
+					<ContextMenu
+						x={clockMenu()!.x}
+						y={clockMenu()!.y}
+						onClose={closeClockMenu}
 						class="game-viewer__context-menu game-viewer__clock-context-menu"
-						style={{
-							left: `${clockMenu()!.x}px`,
-							top: `${clockMenu()!.y}px`,
-						}}
 					>
 						<label class="game-viewer__context-menu-item clocks__menu-item">
 							<input
@@ -1452,7 +1445,7 @@ export function GameViewer(props: GameViewerProps) {
 							/>
 							Show fractional seconds
 						</label>
-					</div>
+					</ContextMenu>
 				</Show>
 				<Show when={showVariationSelector() && currentNode()}>
 					<VariationSelector
@@ -1493,12 +1486,11 @@ export function GameViewer(props: GameViewerProps) {
 					/>
 				</Show>
 				<Show when={contextMenu()}>
-					<div
+					<ContextMenu
+						x={contextMenu()!.x}
+						y={contextMenu()!.y}
+						onClose={closeContextMenu}
 						class="game-viewer__context-menu"
-						style={{
-							left: `${contextMenu()!.x}px`,
-							top: `${contextMenu()!.y}px`,
-						}}
 						onClick={closeContextMenu}
 					>
 						<Show when={contextMenu()!.drawingsOnly}>
@@ -1598,7 +1590,7 @@ export function GameViewer(props: GameViewerProps) {
 								Delete from here
 							</div>
 						</Show>
-					</div>
+					</ContextMenu>
 				</Show>
 				<Show when={commentTarget()}>
 					<CommentDialog
