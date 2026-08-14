@@ -1,47 +1,61 @@
-export const GAME_TRANSFER_MIME = 'application/x-chess-browser-games';
+export const GAME_TRANSFER_MIME = "application/x-chess-browser-games";
 
 export interface GameTransferSource {
-  sourceKind: 'chess_browser' | 'pgn' | 'clipboard';
-  sourcePath: string;
-  sourcePane: 'system' | 'scratch' | null;
-  sourceIds: number[];
-  allGames: boolean;
-  sourceName: string;
-  count: number;
+	sourceKind: "chess_browser" | "pgn" | "clipboard";
+	sourcePath: string;
+	sourcePane: "system" | "scratch" | null;
+	sourceIds: number[];
+	allGames: boolean;
+	sourceName: string;
+	count: number;
 }
 
 export interface GameTransferPayload {
-  version: 1;
-  sources: GameTransferSource[];
+	version: 1;
+	sources: GameTransferSource[];
 }
 
 export interface GameTransferDestination {
-  kind: 'chess_browser' | 'pgn' | 'clipboard';
-  path: string;
-  pane: 'system' | 'scratch' | null;
-  name: string;
+	kind: "chess_browser" | "pgn" | "clipboard";
+	path: string;
+	pane: "system" | "scratch" | null;
+	name: string;
 }
 
-export function setGameTransfer(e: DragEvent, payload: GameTransferPayload): void {
-  e.dataTransfer?.setData(GAME_TRANSFER_MIME, JSON.stringify(payload));
-  e.dataTransfer?.setData('text/plain', 'Chess Browser game selection');
-  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
+export function setGameTransfer(
+	e: DragEvent,
+	payload: GameTransferPayload,
+): void {
+	e.dataTransfer?.setData(GAME_TRANSFER_MIME, JSON.stringify(payload));
+	e.dataTransfer?.setData("text/plain", "Chess Browser game selection");
+	if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
 }
 
 export function readGameTransfer(e: DragEvent): GameTransferPayload | null {
-  const raw = e.dataTransfer?.getData(GAME_TRANSFER_MIME);
-  if (!raw) return null;
-  try {
-    const value = JSON.parse(raw) as Partial<GameTransferPayload>;
-    if (value.version !== 1 || !Array.isArray(value.sources) || value.sources.length === 0) return null;
-    if (value.sources.some((source) =>
-      !source ||
-      !Array.isArray(source.sourceIds) ||
-      source.sourceIds.some((id) => !Number.isInteger(id)) ||
-      (source.sourceKind !== 'chess_browser' && source.sourceKind !== 'pgn' && source.sourceKind !== 'clipboard')
-    )) return null;
-    return value as GameTransferPayload;
-  } catch {
-    return null;
-  }
+	const raw = e.dataTransfer?.getData(GAME_TRANSFER_MIME);
+	if (!raw) return null;
+	try {
+		const value = JSON.parse(raw) as Partial<GameTransferPayload>;
+		if (
+			value.version !== 1 ||
+			!Array.isArray(value.sources) ||
+			value.sources.length === 0
+		)
+			return null;
+		if (
+			value.sources.some(
+				(source) =>
+					!source ||
+					!Array.isArray(source.sourceIds) ||
+					source.sourceIds.some((id) => !Number.isInteger(id)) ||
+					(source.sourceKind !== "chess_browser" &&
+						source.sourceKind !== "pgn" &&
+						source.sourceKind !== "clipboard"),
+			)
+		)
+			return null;
+		return value as GameTransferPayload;
+	} catch {
+		return null;
+	}
 }

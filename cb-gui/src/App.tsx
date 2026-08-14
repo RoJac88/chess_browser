@@ -1,260 +1,287 @@
-import { createSignal, onMount, Show } from 'solid-js';
-import { Region as ToastRegion, List as ToastList } from '@kobalte/core/toast';
-import { Button } from '@kobalte/core/button';
-import type { DbKind, ClipboardPaneKind, OpenDatabase } from './types';
-import { getConfig } from './commands';
-import { loadSidebarWidth, saveSidebarWidth } from './utils';
-import { applyUiPreferences } from './uiPreferences';
-import { closeCurrentWindow, openGameWindow } from './webview';
-import { FileExplorer } from './components/FileExplorer';
-import { DatabasePane } from './components/DatabasePane/DatabasePane';
-import { DatabaseHeader } from './components/DatabasePane/DatabaseHeader';
-import { ClipboardPane } from './components/ClipboardPane/ClipboardPane';
-import { GameViewer } from './components/GameViewer/GameViewer';
-import { ChessIcon, NewGameIcon } from './components/icons';
-import './App.css';
-import './toasts.css';
+import { createSignal, onMount, Show } from "solid-js";
+import { Region as ToastRegion, List as ToastList } from "@kobalte/core/toast";
+import { Button } from "@kobalte/core/button";
+import type { DbKind, ClipboardPaneKind, OpenDatabase } from "./types";
+import { getConfig } from "./commands";
+import { loadSidebarWidth, saveSidebarWidth } from "./utils";
+import { applyUiPreferences } from "./uiPreferences";
+import { closeCurrentWindow, openGameWindow } from "./webview";
+import { FileExplorer } from "./components/FileExplorer";
+import { DatabasePane } from "./components/DatabasePane/DatabasePane";
+import { DatabaseHeader } from "./components/DatabasePane/DatabaseHeader";
+import { ClipboardPane } from "./components/ClipboardPane/ClipboardPane";
+import { GameViewer } from "./components/GameViewer/GameViewer";
+import { ChessIcon, NewGameIcon } from "./components/icons";
+import "./App.css";
+import "./toasts.css";
 
 const DEFAULT_SIDEBAR_WIDTH = 260;
 const MIN_SIDEBAR_WIDTH = 180;
 const MAX_SIDEBAR_WIDTH = 500;
 
-type AppFormat = DbKind | 'clipboard';
+type AppFormat = DbKind | "clipboard";
 
 function getFormat(): AppFormat {
-  const format = new URLSearchParams(window.location.search).get('format');
-  return format === 'pgn' ? 'pgn' : format === 'clipboard' ? 'clipboard' : 'chess_browser';
+	const format = new URLSearchParams(window.location.search).get("format");
+	return format === "pgn"
+		? "pgn"
+		: format === "clipboard"
+			? "clipboard"
+			: "chess_browser";
 }
 
 interface GameViewerParams {
-  dbPath: string;
-  gameId: number;
-  format: AppFormat;
-  pane?: ClipboardPaneKind;
+	dbPath: string;
+	gameId: number;
+	format: AppFormat;
+	pane?: ClipboardPaneKind;
 }
 
 interface NewGameViewerParams {
-  dbPath: string;
-  format: AppFormat;
-  pane?: ClipboardPaneKind;
+	dbPath: string;
+	format: AppFormat;
+	pane?: ClipboardPaneKind;
 }
 
 interface DatabaseWindowParams {
-  dbPath: string;
-  dbName: string;
-  kind: AppFormat;
-  pane?: ClipboardPaneKind;
+	dbPath: string;
+	dbName: string;
+	kind: AppFormat;
+	pane?: ClipboardPaneKind;
 }
 
 function getGameViewerParams(): GameViewerParams | null {
-  const params = new URLSearchParams(window.location.search);
-  const gameId = params.get('game');
-  if (!gameId) return null;
-  const format = getFormat();
-  if (format === 'clipboard') {
-    const pane = params.get('pane') === 'scratch' ? 'scratch' : 'system';
-    return { dbPath: '', gameId: parseInt(gameId, 10), format, pane };
-  }
-  const dbPath = params.get('db');
-  if (dbPath) {
-    return { dbPath, gameId: parseInt(gameId, 10), format };
-  }
-  return null;
+	const params = new URLSearchParams(window.location.search);
+	const gameId = params.get("game");
+	if (!gameId) return null;
+	const format = getFormat();
+	if (format === "clipboard") {
+		const pane = params.get("pane") === "scratch" ? "scratch" : "system";
+		return { dbPath: "", gameId: parseInt(gameId, 10), format, pane };
+	}
+	const dbPath = params.get("db");
+	if (dbPath) {
+		return { dbPath, gameId: parseInt(gameId, 10), format };
+	}
+	return null;
 }
 
 function getNewGameViewerParams(): NewGameViewerParams | null {
-  const params = new URLSearchParams(window.location.search);
-  if (params.get('new') !== '1') return null;
-  const format = getFormat();
-  if (format === 'clipboard') {
-    const pane = params.get('pane') === 'scratch' ? 'scratch' : 'system';
-    return { dbPath: '', format, pane };
-  }
-  const dbPath = params.get('db');
-  if (dbPath) {
-    return { dbPath, format };
-  }
-  return null;
+	const params = new URLSearchParams(window.location.search);
+	if (params.get("new") !== "1") return null;
+	const format = getFormat();
+	if (format === "clipboard") {
+		const pane = params.get("pane") === "scratch" ? "scratch" : "system";
+		return { dbPath: "", format, pane };
+	}
+	const dbPath = params.get("db");
+	if (dbPath) {
+		return { dbPath, format };
+	}
+	return null;
 }
 
 function getDatabaseWindowParams(): DatabaseWindowParams | null {
-  const params = new URLSearchParams(window.location.search);
-  const format = getFormat();
-  if (format === 'clipboard') {
-    if (!params.get('game') && params.get('new') !== '1') {
-      return { dbPath: '', dbName: 'Clipboard', kind: 'clipboard' };
-    }
-    return null;
-  }
-  const dbPath = params.get('db');
-  if (dbPath && !params.get('game')) {
-    const dbName = dbPath.split(/[\\/]/).pop() ?? dbPath;
-    return { dbPath, dbName, kind: format };
-  }
-  return null;
+	const params = new URLSearchParams(window.location.search);
+	const format = getFormat();
+	if (format === "clipboard") {
+		if (!params.get("game") && params.get("new") !== "1") {
+			return { dbPath: "", dbName: "Clipboard", kind: "clipboard" };
+		}
+		return null;
+	}
+	const dbPath = params.get("db");
+	if (dbPath && !params.get("game")) {
+		const dbName = dbPath.split(/[\\/]/).pop() ?? dbPath;
+		return { dbPath, dbName, kind: format };
+	}
+	return null;
 }
 
 export function App() {
-  const [newGameParams] = createSignal(getNewGameViewerParams());
-  const [gameViewerParams] = createSignal(getGameViewerParams());
-  const [dbWindowParams] = createSignal(getDatabaseWindowParams());
+	const [newGameParams] = createSignal(getNewGameViewerParams());
+	const [gameViewerParams] = createSignal(getGameViewerParams());
+	const [dbWindowParams] = createSignal(getDatabaseWindowParams());
 
-  onMount(async () => {
-    try {
-      applyUiPreferences(await getConfig());
-    } catch {
-      // use defaults
-    }
-  });
+	onMount(async () => {
+		try {
+			applyUiPreferences(await getConfig());
+		} catch {
+			// use defaults
+		}
+	});
 
-  if (newGameParams()) {
-    const params = newGameParams()!;
-    return (
-      <>
-        <GameViewer dbPath={params.dbPath} format={params.format} pane={params.pane} mode="new" />
-        <ToastRegion class="toast-region">
-          <ToastList class="toast-list" />
-        </ToastRegion>
-      </>
-    );
-  }
+	if (newGameParams()) {
+		const params = newGameParams()!;
+		return (
+			<>
+				<GameViewer
+					dbPath={params.dbPath}
+					format={params.format}
+					pane={params.pane}
+					mode="new"
+				/>
+				<ToastRegion class="toast-region">
+					<ToastList class="toast-list" />
+				</ToastRegion>
+			</>
+		);
+	}
 
-  if (gameViewerParams()) {
-    const params = gameViewerParams()!;
-    return (
-      <>
-        <GameViewer dbPath={params.dbPath} gameId={params.gameId} format={params.format} pane={params.pane} />
-        <ToastRegion class="toast-region">
-          <ToastList class="toast-list" />
-        </ToastRegion>
-      </>
-    );
-  }
+	if (gameViewerParams()) {
+		const params = gameViewerParams()!;
+		return (
+			<>
+				<GameViewer
+					dbPath={params.dbPath}
+					gameId={params.gameId}
+					format={params.format}
+					pane={params.pane}
+				/>
+				<ToastRegion class="toast-region">
+					<ToastList class="toast-list" />
+				</ToastRegion>
+			</>
+		);
+	}
 
-  if (dbWindowParams()) {
-    const params = dbWindowParams()!;
-    onMount(async () => {
-      document.title = params.dbName;
-      try {
-        const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-        await getCurrentWebviewWindow().setTitle(params.dbName);
-      } catch {
-        // Window title updates are best-effort
-      }
-    });
-    return (
-      <>
-        {params.kind === 'clipboard' ? (
-          <ClipboardPane />
-        ) : (
-          <DatabasePane
-            database={{ path: params.dbPath, name: params.dbName, kind: params.kind }}
-            onClose={closeCurrentWindow}
-          />
-        )}
-        <ToastRegion class="toast-region">
-          <ToastList class="toast-list" />
-        </ToastRegion>
-      </>
-    );
-  }
+	if (dbWindowParams()) {
+		const params = dbWindowParams()!;
+		onMount(async () => {
+			document.title = params.dbName;
+			try {
+				const { getCurrentWebviewWindow } = await import(
+					"@tauri-apps/api/webviewWindow"
+				);
+				await getCurrentWebviewWindow().setTitle(params.dbName);
+			} catch {
+				// Window title updates are best-effort
+			}
+		});
+		return (
+			<>
+				{params.kind === "clipboard" ? (
+					<ClipboardPane />
+				) : (
+					<DatabasePane
+						database={{
+							path: params.dbPath,
+							name: params.dbName,
+							kind: params.kind,
+						}}
+						onClose={closeCurrentWindow}
+					/>
+				)}
+				<ToastRegion class="toast-region">
+					<ToastList class="toast-list" />
+				</ToastRegion>
+			</>
+		);
+	}
 
-  const [openDatabase, setOpenDatabase] = createSignal<OpenDatabase | null>(null);
-  const [clipboardOpen, setClipboardOpen] = createSignal(false);
-  const [sidebarWidth, setSidebarWidth] = createSignal(DEFAULT_SIDEBAR_WIDTH);
+	const [openDatabase, setOpenDatabase] = createSignal<OpenDatabase | null>(
+		null,
+	);
+	const [clipboardOpen, setClipboardOpen] = createSignal(false);
+	const [sidebarWidth, setSidebarWidth] = createSignal(DEFAULT_SIDEBAR_WIDTH);
 
-  onMount(() => {
-    const saved = loadSidebarWidth();
-    if (saved != null) {
-      setSidebarWidth(saved);
-    }
-  });
+	onMount(() => {
+		const saved = loadSidebarWidth();
+		if (saved != null) {
+			setSidebarWidth(saved);
+		}
+	});
 
-  const handleDatabaseOpen = (db: OpenDatabase) => {
-    setClipboardOpen(false);
-    setOpenDatabase((prev) => (prev && prev.path === db.path ? prev : db));
-  };
+	const handleDatabaseOpen = (db: OpenDatabase) => {
+		setClipboardOpen(false);
+		setOpenDatabase((prev) => (prev && prev.path === db.path ? prev : db));
+	};
 
-  const handleClipboardOpen = () => {
-    setOpenDatabase(null);
-    setClipboardOpen(true);
-  };
+	const handleClipboardOpen = () => {
+		setOpenDatabase(null);
+		setClipboardOpen(true);
+	};
 
-  const handleCloseDatabase = () => {
-    setOpenDatabase(null);
-  };
+	const handleCloseDatabase = () => {
+		setOpenDatabase(null);
+	};
 
-  const handleNewGameInScratch = () => {
-    const url = `/index.html?format=clipboard&pane=scratch&new=1`;
-    const label = `game-new-clipboard-scratch-${Date.now()}`;
-    openGameWindow(label, url, 'New game');
-  };
+	const handleNewGameInScratch = () => {
+		const url = `/index.html?format=clipboard&pane=scratch&new=1`;
+		const label = `game-new-clipboard-scratch-${Date.now()}`;
+		openGameWindow(label, url, "New game");
+	};
 
-  const handleDividerMouseDown = (e: MouseEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startWidth = sidebarWidth();
+	const handleDividerMouseDown = (e: MouseEvent) => {
+		e.preventDefault();
+		const startX = e.clientX;
+		const startWidth = sidebarWidth();
 
-    const onMouseMove = (e: MouseEvent) => {
-      const newWidth = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, startWidth + e.clientX - startX));
-      setSidebarWidth(newWidth);
-    };
+		const onMouseMove = (e: MouseEvent) => {
+			const newWidth = Math.max(
+				MIN_SIDEBAR_WIDTH,
+				Math.min(MAX_SIDEBAR_WIDTH, startWidth + e.clientX - startX),
+			);
+			setSidebarWidth(newWidth);
+		};
 
-    const onMouseUp = () => {
-      document.removeEventListener('mousemove', onMouseMove);
-      document.removeEventListener('mouseup', onMouseUp);
-      saveSidebarWidth(sidebarWidth());
-    };
+		const onMouseUp = () => {
+			document.removeEventListener("mousemove", onMouseMove);
+			document.removeEventListener("mouseup", onMouseUp);
+			saveSidebarWidth(sidebarWidth());
+		};
 
-    document.addEventListener('mousemove', onMouseMove);
-    document.addEventListener('mouseup', onMouseUp);
-  };
+		document.addEventListener("mousemove", onMouseMove);
+		document.addEventListener("mouseup", onMouseUp);
+	};
 
-  return (
-    <div class="app-layout">
-      <div class="app-layout__sidebar" style={{ width: sidebarWidth() + 'px' }}>
-        <FileExplorer
-          onDatabaseOpen={handleDatabaseOpen}
-          activeDbPath={openDatabase()?.path ?? null}
-          onClipboardOpen={handleClipboardOpen}
-          activeClipboard={clipboardOpen()}
-        />
-      </div>
-      <div class="app-layout__divider" onMouseDown={handleDividerMouseDown} />
-      <main class="app-layout__main">
-        <Show when={openDatabase()} keyed>
-          {(db) => (
-            <>
-              <DatabaseHeader name={db.name} />
-              <DatabasePane database={db} onClose={handleCloseDatabase} />
-            </>
-          )}
-        </Show>
-        <Show when={!openDatabase() && clipboardOpen()}>
-          <>
-            <DatabaseHeader name="Clipboard" />
-            <ClipboardPane />
-          </>
-        </Show>
-        <Show when={!openDatabase() && !clipboardOpen()}>
-          <div class="app-layout__welcome">
-            <span class="app-layout__welcome-icon"><ChessIcon size={48} /></span>
-            <p>Open a chess database to browse games</p>
-            <Button
-              class="app-layout__welcome-button"
-              onClick={handleNewGameInScratch}
-              title="Open a new game in the app scratch"
-              aria-label="Open a new game in the app scratch"
-            >
-              <NewGameIcon size={18} />
-              <span>New game</span>
-            </Button>
-          </div>
-        </Show>
-      </main>
-      <ToastRegion class="toast-region">
-        <ToastList class="toast-list" />
-      </ToastRegion>
-    </div>
-  );
+	return (
+		<div class="app-layout">
+			<div class="app-layout__sidebar" style={{ width: sidebarWidth() + "px" }}>
+				<FileExplorer
+					onDatabaseOpen={handleDatabaseOpen}
+					activeDbPath={openDatabase()?.path ?? null}
+					onClipboardOpen={handleClipboardOpen}
+					activeClipboard={clipboardOpen()}
+				/>
+			</div>
+			<div class="app-layout__divider" onMouseDown={handleDividerMouseDown} />
+			<main class="app-layout__main">
+				<Show when={openDatabase()} keyed>
+					{(db) => (
+						<>
+							<DatabaseHeader name={db.name} />
+							<DatabasePane database={db} onClose={handleCloseDatabase} />
+						</>
+					)}
+				</Show>
+				<Show when={!openDatabase() && clipboardOpen()}>
+					<>
+						<DatabaseHeader name="Clipboard" />
+						<ClipboardPane />
+					</>
+				</Show>
+				<Show when={!openDatabase() && !clipboardOpen()}>
+					<div class="app-layout__welcome">
+						<span class="app-layout__welcome-icon">
+							<ChessIcon size={48} />
+						</span>
+						<p>Open a chess database to browse games</p>
+						<Button
+							class="app-layout__welcome-button"
+							onClick={handleNewGameInScratch}
+							title="Open a new game in the app scratch"
+							aria-label="Open a new game in the app scratch"
+						>
+							<NewGameIcon size={18} />
+							<span>New game</span>
+						</Button>
+					</div>
+				</Show>
+			</main>
+			<ToastRegion class="toast-region">
+				<ToastList class="toast-list" />
+			</ToastRegion>
+		</div>
+	);
 }

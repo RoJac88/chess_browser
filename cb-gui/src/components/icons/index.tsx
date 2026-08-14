@@ -1,164 +1,178 @@
 import {
-  FaSolidArrowRotateLeft,
-  FaSolidArrowRotateRight,
-  FaSolidArrowRightArrowLeft,
-  FaSolidArrowUp,
-  FaSolidChessKnight,
-  FaSolidClipboard,
-  FaSolidCircleExclamation,
-  FaSolidCode,
-  FaSolidDatabase,
-  FaSolidEraser,
-  FaSolidFileLines,
-  FaSolidFilter,
-  FaSolidFilterCircleXmark,
-  FaSolidFloppyDisk,
-  FaSolidFolder,
-  FaSolidGear,
-  FaSolidMagnifyingGlass,
-  FaSolidMicrochip,
-  FaSolidLock,
-  FaSolidPalette,
-  FaSolidPaste,
-  FaSolidPenToSquare,
-  FaSolidPlus,
-  FaSolidSliders,
-  FaSolidStar,
-  FaSolidTrash,
-  FaSolidWrench,
-  FaSolidXmark,
-  FaRegularCopy,
-} from 'solid-icons/fa';
-import type { IconProps } from 'solid-icons';
+	FaSolidArrowRotateLeft,
+	FaSolidArrowRotateRight,
+	FaSolidArrowRightArrowLeft,
+	FaSolidArrowUp,
+	FaSolidChessKnight,
+	FaSolidClipboard,
+	FaSolidCircleExclamation,
+	FaSolidCode,
+	FaSolidDatabase,
+	FaSolidEraser,
+	FaSolidFileLines,
+	FaSolidFilter,
+	FaSolidFilterCircleXmark,
+	FaSolidFloppyDisk,
+	FaSolidFolder,
+	FaSolidGear,
+	FaSolidMagnifyingGlass,
+	FaSolidMicrochip,
+	FaSolidLock,
+	FaSolidPalette,
+	FaSolidPaste,
+	FaSolidPenToSquare,
+	FaSolidPlus,
+	FaSolidSliders,
+	FaSolidStar,
+	FaSolidTrash,
+	FaSolidWrench,
+	FaSolidXmark,
+	FaRegularCopy,
+} from "solid-icons/fa";
+import type { IconProps } from "solid-icons";
 
 export function FilterIcon(props: IconProps) {
-  return <FaSolidFilter {...props} />;
+	return <FaSolidFilter {...props} />;
 }
 
 export function ClearFilterIcon(props: IconProps) {
-  return <FaSolidFilterCircleXmark {...props} />;
+	return <FaSolidFilterCircleXmark {...props} />;
 }
 
 export function NewGameIcon(props: IconProps) {
-  return <FaSolidPlus {...props} />;
+	return <FaSolidPlus {...props} />;
 }
 
 export function OpenGameIcon(props: IconProps) {
-  return <FaSolidChessKnight {...props} />;
+	return <FaSolidChessKnight {...props} />;
 }
 
 export function CopyIcon(props: IconProps) {
-  return <FaRegularCopy {...props} />;
+	return <FaRegularCopy {...props} />;
 }
 
 export function PasteIcon(props: IconProps) {
-  return <FaSolidPaste {...props} />;
+	return <FaSolidPaste {...props} />;
 }
 
 export function DeleteIcon(props: IconProps) {
-  return <FaSolidTrash {...props} />;
+	return <FaSolidTrash {...props} />;
 }
 
 export function SearchIcon(props: IconProps) {
-  return <FaSolidMagnifyingGlass {...props} />;
+	return <FaSolidMagnifyingGlass {...props} />;
 }
 
 export function CloseIcon(props: IconProps) {
-  return <FaSolidXmark {...props} />;
+	return <FaSolidXmark {...props} />;
 }
 
 export function CodeIcon(props: IconProps) {
-  return <FaSolidCode {...props} />;
+	return <FaSolidCode {...props} />;
 }
 
 export function EditIcon(props: IconProps) {
-  return <FaSolidPenToSquare {...props} />;
+	return <FaSolidPenToSquare {...props} />;
 }
 
 export function LockIcon(props: IconProps) {
-  return <FaSolidLock {...props} />;
+	return <FaSolidLock {...props} />;
 }
 
 export function ErrorIcon(props: IconProps) {
-  return <FaSolidCircleExclamation {...props} />;
+	return <FaSolidCircleExclamation {...props} />;
 }
 
 export function SaveIcon(props: IconProps) {
-  return <FaSolidFloppyDisk {...props} />;
+	return <FaSolidFloppyDisk {...props} />;
 }
 
 export function UndoIcon(props: IconProps) {
-  return <FaSolidArrowRotateLeft {...props} />;
+	return <FaSolidArrowRotateLeft {...props} />;
 }
 
 export function RedoIcon(props: IconProps) {
-  return <FaSolidArrowRotateRight {...props} />;
+	return <FaSolidArrowRotateRight {...props} />;
 }
 
 export function EraserIcon(props: IconProps) {
-  return <FaSolidEraser {...props} />;
+	return <FaSolidEraser {...props} />;
 }
 
 export function ArrowUpIcon(props: IconProps) {
-  return <FaSolidArrowUp {...props} />;
+	return <FaSolidArrowUp {...props} />;
 }
 
 export function ChessIcon(props: IconProps) {
-  return <FaSolidChessKnight {...props} />;
+	return <FaSolidChessKnight {...props} />;
 }
 
 export function DatabaseIcon(props: IconProps) {
-  return <FaSolidDatabase {...props} />;
+	return <FaSolidDatabase {...props} />;
 }
 
 export function DirectoryIcon(props: IconProps) {
-  return <FaSolidFolder {...props} />;
+	return <FaSolidFolder {...props} />;
 }
 
 export function PgnFileIcon(props: IconProps) {
-  return <FaSolidFileLines {...props} />;
+	return <FaSolidFileLines {...props} />;
 }
 
 export function StarIcon(props: IconProps) {
-  return <FaSolidStar {...props} />;
+	return <FaSolidStar {...props} />;
 }
 
 export function ClipboardIcon(props: IconProps) {
-  return <FaSolidClipboard {...props} />;
+	return <FaSolidClipboard {...props} />;
 }
 
 export function ClipboardPlusIcon(props: IconProps) {
-  const size = () => typeof props.size === 'number' ? props.size : 16;
-  return (
-    <span style={{ position: 'relative', display: 'inline-flex', width: `${size()}px`, height: `${size()}px` }}>
-      <FaSolidClipboard {...props} />
-      <span style={{ position: 'absolute', right: '-2px', bottom: '-2px', display: 'inline-flex' }}>
-        <FaSolidPlus size={Math.max(8, size() * 0.5)} color="currentColor" />
-      </span>
-    </span>
-  );
+	const size = () => (typeof props.size === "number" ? props.size : 16);
+	return (
+		<span
+			style={{
+				position: "relative",
+				display: "inline-flex",
+				width: `${size()}px`,
+				height: `${size()}px`,
+			}}
+		>
+			<FaSolidClipboard {...props} />
+			<span
+				style={{
+					position: "absolute",
+					right: "-2px",
+					bottom: "-2px",
+					display: "inline-flex",
+				}}
+			>
+				<FaSolidPlus size={Math.max(8, size() * 0.5)} color="currentColor" />
+			</span>
+		</span>
+	);
 }
 
 export function GearIcon(props: IconProps) {
-  return <FaSolidGear {...props} />;
+	return <FaSolidGear {...props} />;
 }
 
 export function PaletteIcon(props: IconProps) {
-  return <FaSolidPalette {...props} />;
+	return <FaSolidPalette {...props} />;
 }
 
 export function SlidersIcon(props: IconProps) {
-  return <FaSolidSliders {...props} />;
+	return <FaSolidSliders {...props} />;
 }
 
 export function WrenchIcon(props: IconProps) {
-  return <FaSolidWrench {...props} />;
+	return <FaSolidWrench {...props} />;
 }
 
 export function MoveIcon(props: IconProps) {
-  return <FaSolidArrowRightArrowLeft {...props} />;
+	return <FaSolidArrowRightArrowLeft {...props} />;
 }
 
 export function EngineIcon(props: IconProps) {
-  return <FaSolidMicrochip {...props} />;
+	return <FaSolidMicrochip {...props} />;
 }

@@ -1,182 +1,183 @@
-import type { GameRecord, SortState } from './types';
+import type { GameRecord, SortState } from "./types";
 
 export function parentPath(path: string): string {
-  const normalized = path.replace(/\/+$/, '') || '/';
-  if (normalized === '/') return '/';
-  const parts = normalized.split('/');
-  parts.pop();
-  return parts.join('/') || '/';
+	const normalized = path.replace(/\/+$/, "") || "/";
+	if (normalized === "/") return "/";
+	const parts = normalized.split("/");
+	parts.pop();
+	return parts.join("/") || "/";
 }
 
 export function hashString(s: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return (h >>> 0).toString(36);
+	let h = 0x811c9dc5;
+	for (let i = 0; i < s.length; i++) {
+		h ^= s.charCodeAt(i);
+		h = Math.imul(h, 0x01000193);
+	}
+	return (h >>> 0).toString(36);
 }
 
-const COLUMN_WIDTHS_KEY = 'chessBrowser.columnWidths';
+const COLUMN_WIDTHS_KEY = "chessBrowser.columnWidths";
 
 export function loadColumnWidths(): Record<string, number> {
-  try {
-    const raw = localStorage.getItem(COLUMN_WIDTHS_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const result: Record<string, number> = {};
-    for (const [key, value] of Object.entries(parsed)) {
-      if (typeof value === 'number' && isFinite(value)) result[key] = value;
-    }
-    return result;
-  } catch {
-    return {};
-  }
+	try {
+		const raw = localStorage.getItem(COLUMN_WIDTHS_KEY);
+		if (!raw) return {};
+		const parsed = JSON.parse(raw) as Record<string, unknown>;
+		const result: Record<string, number> = {};
+		for (const [key, value] of Object.entries(parsed)) {
+			if (typeof value === "number" && isFinite(value)) result[key] = value;
+		}
+		return result;
+	} catch {
+		return {};
+	}
 }
 
 export function saveColumnWidths(widths: Record<string, number>): void {
-  try {
-    localStorage.setItem(COLUMN_WIDTHS_KEY, JSON.stringify(widths));
-  } catch {
-    // ignore storage failures
-  }
+	try {
+		localStorage.setItem(COLUMN_WIDTHS_KEY, JSON.stringify(widths));
+	} catch {
+		// ignore storage failures
+	}
 }
 
 function loadNumber(key: string): number | null {
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw == null) return null;
-    const n = Number(raw);
-    return isFinite(n) ? n : null;
-  } catch {
-    return null;
-  }
+	try {
+		const raw = localStorage.getItem(key);
+		if (raw == null) return null;
+		const n = Number(raw);
+		return isFinite(n) ? n : null;
+	} catch {
+		return null;
+	}
 }
 
 function saveNumber(key: string, value: number | null): void {
-  try {
-    if (value == null) localStorage.removeItem(key);
-    else localStorage.setItem(key, String(value));
-  } catch {}
+	try {
+		if (value == null) localStorage.removeItem(key);
+		else localStorage.setItem(key, String(value));
+	} catch {}
 }
 
 function loadString(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
+	try {
+		return localStorage.getItem(key);
+	} catch {
+		return null;
+	}
 }
 
 function saveString(key: string, value: string | null): void {
-  try {
-    if (value == null) localStorage.removeItem(key);
-    else localStorage.setItem(key, value);
-  } catch {}
+	try {
+		if (value == null) localStorage.removeItem(key);
+		else localStorage.setItem(key, value);
+	} catch {}
 }
 
 export function loadSidebarWidth(): number | null {
-  return loadNumber('chessBrowser.sidebarWidth');
+	return loadNumber("chessBrowser.sidebarWidth");
 }
 
 export function saveSidebarWidth(width: number): void {
-  saveNumber('chessBrowser.sidebarWidth', width);
+	saveNumber("chessBrowser.sidebarWidth", width);
 }
 
 export function loadLastOpenedDir(): string | null {
-  return loadString('chessBrowser.lastOpenedDir');
+	return loadString("chessBrowser.lastOpenedDir");
 }
 
 export function saveLastOpenedDir(dir: string): void {
-  saveString('chessBrowser.lastOpenedDir', dir);
+	saveString("chessBrowser.lastOpenedDir", dir);
 }
 
 export function loadDefaultSortColumn(): string | null {
-  return loadString('chessBrowser.defaultSortColumn');
+	return loadString("chessBrowser.defaultSortColumn");
 }
 
 export function saveDefaultSortColumn(column: string): void {
-  saveString('chessBrowser.defaultSortColumn', column);
+	saveString("chessBrowser.defaultSortColumn", column);
 }
 
-export function loadDefaultSortDirection(): 'asc' | 'desc' | null {
-  const v = loadString('chessBrowser.defaultSortDirection');
-  return v === 'asc' || v === 'desc' ? v : null;
+export function loadDefaultSortDirection(): "asc" | "desc" | null {
+	const v = loadString("chessBrowser.defaultSortDirection");
+	return v === "asc" || v === "desc" ? v : null;
 }
 
-export function saveDefaultSortDirection(direction: 'asc' | 'desc'): void {
-  saveString('chessBrowser.defaultSortDirection', direction);
+export function saveDefaultSortDirection(direction: "asc" | "desc"): void {
+	saveString("chessBrowser.defaultSortDirection", direction);
 }
 
 export function loadGameWindowSize(): { width: number; height: number } | null {
-  const w = loadNumber('chessBrowser.gameWindowWidth');
-  const h = loadNumber('chessBrowser.gameWindowHeight');
-  if (w != null && h != null) return { width: w, height: h };
-  return null;
+	const w = loadNumber("chessBrowser.gameWindowWidth");
+	const h = loadNumber("chessBrowser.gameWindowHeight");
+	if (w != null && h != null) return { width: w, height: h };
+	return null;
 }
 
 export function loadActiveTab(): string | null {
-  return loadString('chessBrowser.activeTab');
+	return loadString("chessBrowser.activeTab");
 }
 
 export function saveActiveTab(tab: string): void {
-  saveString('chessBrowser.activeTab', tab);
+	saveString("chessBrowser.activeTab", tab);
 }
 
 export function loadClipboardPane(): string | null {
-  return loadString('chessBrowser.clipboardPane');
+	return loadString("chessBrowser.clipboardPane");
 }
 
 export function saveClipboardPane(pane: string): void {
-  saveString('chessBrowser.clipboardPane', pane);
+	saveString("chessBrowser.clipboardPane", pane);
 }
 
 export function loadMovesWidth(): number | null {
-  return loadNumber('chessBrowser.movesWidth');
+	return loadNumber("chessBrowser.movesWidth");
 }
 
 export function saveMovesWidth(width: number): void {
-  saveNumber('chessBrowser.movesWidth', width);
+	saveNumber("chessBrowser.movesWidth", width);
 }
 
 export interface ColumnDefault {
-  key: string;
-  visible?: boolean;
-  width?: number;
+	key: string;
+	visible?: boolean;
+	width?: number;
 }
 
-export function applyColumnDefaults<T extends { key: string; visible: boolean; width: number }>(
-  columns: T[],
-  overrides: ColumnDefault[],
-): T[] {
-  const byKey = new Map(overrides.map(o => [o.key, o]));
-  return columns.map(col => {
-    const override = byKey.get(col.key);
-    if (!override) return col;
-    return {
-      ...col,
-      visible: override.visible ?? col.visible,
-      width: override.width ?? col.width,
-    };
-  });
+export function applyColumnDefaults<
+	T extends { key: string; visible: boolean; width: number },
+>(columns: T[], overrides: ColumnDefault[]): T[] {
+	const byKey = new Map(overrides.map((o) => [o.key, o]));
+	return columns.map((col) => {
+		const override = byKey.get(col.key);
+		if (!override) return col;
+		return {
+			...col,
+			visible: override.visible ?? col.visible,
+			width: override.width ?? col.width,
+		};
+	});
 }
 
 // Capitalize first letter for display
 export function capitalize(str: string): string {
-  return str.charAt(0).toUpperCase() + str.slice(1);
+	return str.charAt(0).toUpperCase() + str.slice(1);
 }
 
 export function sortGames(games: GameRecord[], sort: SortState): GameRecord[] {
-  return games.slice().sort((a, b) => {
-    const aVal = a[sort.column];
-    const bVal = b[sort.column];
-    let cmp = 0;
-    if (aVal == null && bVal == null) cmp = 0;
-    else if (aVal == null) cmp = 1;
-    else if (bVal == null) cmp = -1;
-    else if (typeof aVal === 'string' && typeof bVal === 'string') cmp = aVal.localeCompare(bVal);
-    else if (typeof aVal === 'number' && typeof bVal === 'number') cmp = aVal - bVal;
-    else cmp = String(aVal).localeCompare(String(bVal));
-    return sort.direction === 'asc' ? cmp : -cmp;
-  });
+	return games.slice().sort((a, b) => {
+		const aVal = a[sort.column];
+		const bVal = b[sort.column];
+		let cmp = 0;
+		if (aVal == null && bVal == null) cmp = 0;
+		else if (aVal == null) cmp = 1;
+		else if (bVal == null) cmp = -1;
+		else if (typeof aVal === "string" && typeof bVal === "string")
+			cmp = aVal.localeCompare(bVal);
+		else if (typeof aVal === "number" && typeof bVal === "number")
+			cmp = aVal - bVal;
+		else cmp = String(aVal).localeCompare(String(bVal));
+		return sort.direction === "asc" ? cmp : -cmp;
+	});
 }

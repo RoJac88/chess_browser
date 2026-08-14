@@ -10,25 +10,25 @@
 .ui-number-input input {
 	appearance: none;
 	display: block;
-  width: 100%;
-  min-width: 0;
-  padding: 4px 2px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--border-radius);
-  background: var(--color-bg-primary);
-  color: var(--color-text-primary);
-  font: inherit;
-  font-size: var(--font-size-sm);
-  text-align: center;
-  box-sizing: border-box;
+	width: 100%;
+	min-width: 0;
+	padding: 4px 2px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--border-radius);
+	background: var(--color-bg-primary);
+	color: var(--color-text-primary);
+	font: inherit;
+	font-size: var(--font-size-sm);
+	text-align: center;
+	box-sizing: border-box;
 }
 
 .ui-number-input input:focus {
-  outline: 2px solid color-mix(in srgb, var(--color-accent) 65%, transparent);
-  outline-offset: 1px;
-  border-color: var(--color-accent);
+	outline: 2px solid color-mix(in srgb, var(--color-accent) 65%, transparent);
+	outline-offset: 1px;
+	border-color: var(--color-accent);
 }
 
 .ui-number-input input::placeholder {
-  color: var(--color-text-muted);
+	color: var(--color-text-muted);
 }

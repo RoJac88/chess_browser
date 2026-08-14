@@ -1,15 +1,15 @@
 .entry-list {
-  flex: 1;
-  overflow-y: auto;
-  background: var(--color-bg-surface);
-  outline: none;
+	flex: 1;
+	overflow-y: auto;
+	background: var(--color-bg-surface);
+	outline: none;
 }
 
 .entry-list__empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	height: 100%;
+	color: var(--color-text-secondary);
+	font-size: var(--font-size-sm);
 }

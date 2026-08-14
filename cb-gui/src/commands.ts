@@ -1,423 +1,593 @@
-import { Channel, invoke } from '@tauri-apps/api/core';
-import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
-import { showError } from './notify';
-import type { FsEntry, FavoriteEntry, GameRecord, GameFilter, GameViewData, GameTagsView, AnnotatedMoveDto, MoveResultDto, FileProperties, EntityEntry, PgnListResult, PasteMode, PasteOutcome, CopyGameRequest, ClipboardDb, ClipboardPaneKind, ClipboardWriteBack, ClipboardMove, Config } from './types';
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { showError } from "./notify";
+import type {
+	FsEntry,
+	FavoriteEntry,
+	GameRecord,
+	GameFilter,
+	GameViewData,
+	GameTagsView,
+	AnnotatedMoveDto,
+	MoveResultDto,
+	FileProperties,
+	EntityEntry,
+	PgnListResult,
+	PasteMode,
+	PasteOutcome,
+	CopyGameRequest,
+	ClipboardDb,
+	ClipboardPaneKind,
+	ClipboardWriteBack,
+	ClipboardMove,
+	Config,
+} from "./types";
 
-export type { Config, ColumnConfig, ThemeMode } from './types';
+export type { Config, ColumnConfig, ThemeMode } from "./types";
 
 export interface CommandError {
-  code: string;
-  message: string;
+	code: string;
+	message: string;
 }
 
 export function extractError(e: unknown): CommandError {
-  if (e != null && typeof e === 'object') {
-    const obj = e as Record<string, unknown>;
-    if (typeof obj.message === 'string') {
-      return {
-        code: typeof obj.code === 'string' ? obj.code : 'error',
-        message: obj.message,
-      };
-    }
-  }
-  return {
-    code: 'error',
-    message: typeof e === 'string' ? e : String(e ?? 'Unknown error'),
-  };
+	if (e != null && typeof e === "object") {
+		const obj = e as Record<string, unknown>;
+		if (typeof obj.message === "string") {
+			return {
+				code: typeof obj.code === "string" ? obj.code : "error",
+				message: obj.message,
+			};
+		}
+	}
+	return {
+		code: "error",
+		message: typeof e === "string" ? e : String(e ?? "Unknown error"),
+	};
 }
 
 interface RequestOptions {
-  silent?: boolean;
+	silent?: boolean;
 }
 
-async function request<T>(cmd: string, args: Record<string, unknown>, opts?: RequestOptions): Promise<T> {
-  try {
-    return await invoke<T>(cmd, args);
-  } catch (e) {
-    const err = extractError(e);
-    if (!opts?.silent) {
-      showError('Error', err.message);
-    }
-    throw err;
-  }
+async function request<T>(
+	cmd: string,
+	args: Record<string, unknown>,
+	opts?: RequestOptions,
+): Promise<T> {
+	try {
+		return await invoke<T>(cmd, args);
+	} catch (e) {
+		const err = extractError(e);
+		if (!opts?.silent) {
+			showError("Error", err.message);
+		}
+		throw err;
+	}
 }
 
 export function listDirectory(path: string): Promise<FsEntry[]> {
-  return request<FsEntry[]>('list_directory', { path }, { silent: true });
+	return request<FsEntry[]>("list_directory", { path }, { silent: true });
 }
 
 export function getDefaultDirectory(): Promise<string> {
-  return request<string>('get_default_directory', {});
+	return request<string>("get_default_directory", {});
 }
 
-export function createDatabase(parentPath: string, name: string): Promise<FsEntry> {
-  return request<FsEntry>('create_database', { parentPath, name }, { silent: true });
+export function createDatabase(
+	parentPath: string,
+	name: string,
+): Promise<FsEntry> {
+	return request<FsEntry>(
+		"create_database",
+		{ parentPath, name },
+		{ silent: true },
+	);
 }
 
-export function createFolder(parentPath: string, name: string): Promise<FsEntry> {
-  return request<FsEntry>('create_folder', { parentPath, name }, { silent: true });
+export function createFolder(
+	parentPath: string,
+	name: string,
+): Promise<FsEntry> {
+	return request<FsEntry>(
+		"create_folder",
+		{ parentPath, name },
+		{ silent: true },
+	);
 }
 
 export function openDatabase(path: string): Promise<void> {
-  return request<void>('open_database', { path }, { silent: true });
+	return request<void>("open_database", { path }, { silent: true });
 }
 
 export function listGames(path: string): Promise<GameRecord[]> {
-  return request<GameRecord[]>('list_games', { path }, { silent: true });
+	return request<GameRecord[]>("list_games", { path }, { silent: true });
 }
 
-export function filterGames(path: string, filter: GameFilter): Promise<GameRecord[]> {
-  return request<GameRecord[]>('filter_games', { path, filter });
+export function filterGames(
+	path: string,
+	filter: GameFilter,
+): Promise<GameRecord[]> {
+	return request<GameRecord[]>("filter_games", { path, filter });
 }
 
 export function listPlayers(path: string): Promise<EntityEntry[]> {
-  return request<EntityEntry[]>('list_players', { path }, { silent: true });
+	return request<EntityEntry[]>("list_players", { path }, { silent: true });
 }
 
 export function listEvents(path: string): Promise<EntityEntry[]> {
-  return request<EntityEntry[]>('list_events', { path }, { silent: true });
+	return request<EntityEntry[]>("list_events", { path }, { silent: true });
 }
 
-export function loadGame(dbPath: string, gameId: number): Promise<GameViewData> {
-  return request<GameViewData>('load_game', { path: dbPath, gameId }, { silent: true });
+export function loadGame(
+	dbPath: string,
+	gameId: number,
+): Promise<GameViewData> {
+	return request<GameViewData>(
+		"load_game",
+		{ path: dbPath, gameId },
+		{ silent: true },
+	);
 }
 
-export function treeToAnnotations(initialComment: string | null, tree: GameViewData['tree']): Promise<AnnotatedMoveDto[]> {
-  return request<{ moves: AnnotatedMoveDto[] }>('tree_to_annotations', {
-    initialComment,
-    tree,
-  }).then((result) => result.moves);
+export function treeToAnnotations(
+	initialComment: string | null,
+	tree: GameViewData["tree"],
+): Promise<AnnotatedMoveDto[]> {
+	return request<{ moves: AnnotatedMoveDto[] }>("tree_to_annotations", {
+		initialComment,
+		tree,
+	}).then((result) => result.moves);
 }
 
 export function saveGame(
-  dbPath: string,
-  gameId: number,
-  initialComment: string | null,
-  annotations: AnnotatedMoveDto[],
-  tags: GameTagsView,
+	dbPath: string,
+	gameId: number,
+	initialComment: string | null,
+	annotations: AnnotatedMoveDto[],
+	tags: GameTagsView,
 ): Promise<void> {
-  return request<void>(
-    'save_game',
-    { path: dbPath, req: { gameId, initialComment, annotations, tags } },
-    { silent: true },
-  );
+	return request<void>(
+		"save_game",
+		{ path: dbPath, req: { gameId, initialComment, annotations, tags } },
+		{ silent: true },
+	);
 }
 
 export function newGameView(): Promise<GameViewData> {
-  return request<GameViewData>('new_game_view', {}, { silent: true });
+	return request<GameViewData>("new_game_view", {}, { silent: true });
 }
 
 export function copyGamePgn(
-  dbPath: string,
-  format: 'chess_browser' | 'pgn',
-  newGame: boolean,
-  req: CopyGameRequest,
+	dbPath: string,
+	format: "chess_browser" | "pgn",
+	newGame: boolean,
+	req: CopyGameRequest,
 ): Promise<string> {
-  return request<string>('copy_game_pgn', { path: dbPath, format, newGame, req });
+	return request<string>("copy_game_pgn", {
+		path: dbPath,
+		format,
+		newGame,
+		req,
+	});
 }
 
-export function applyPasteGame(
-  req: {
-    gameId: number;
-    initialFen: string;
-    initialComment: string | null;
-    annotations: AnnotatedMoveDto[];
-    tags: GameTagsView;
-    pgn: string;
-    mode?: PasteMode;
-  },
-): Promise<PasteOutcome> {
-  return request<PasteOutcome>('apply_paste_game', { req });
+export function applyPasteGame(req: {
+	gameId: number;
+	initialFen: string;
+	initialComment: string | null;
+	annotations: AnnotatedMoveDto[];
+	tags: GameTagsView;
+	pgn: string;
+	mode?: PasteMode;
+}): Promise<PasteOutcome> {
+	return request<PasteOutcome>("apply_paste_game", { req });
 }
 
 export function readClipboardText(): Promise<string> {
-  return readText();
+	return readText();
 }
 
 export function writeClipboardText(text: string): Promise<void> {
-  return writeText(text);
+	return writeText(text);
 }
 
 export function createGame(
-  dbPath: string,
-  initialFen: string,
-  initialComment: string | null,
-  annotations: AnnotatedMoveDto[],
-  tags: GameTagsView,
+	dbPath: string,
+	initialFen: string,
+	initialComment: string | null,
+	annotations: AnnotatedMoveDto[],
+	tags: GameTagsView,
 ): Promise<number> {
-  return request<number>(
-    'create_game',
-    { path: dbPath, req: { initialFen, initialComment, annotations, tags } },
-    { silent: true },
-  );
+	return request<number>(
+		"create_game",
+		{ path: dbPath, req: { initialFen, initialComment, annotations, tags } },
+		{ silent: true },
+	);
 }
 
 export function deleteGames(dbPath: string, ids: number[]): Promise<number> {
-  return request<number>('delete_games', { path: dbPath, ids }, { silent: true });
+	return request<number>(
+		"delete_games",
+		{ path: dbPath, ids },
+		{ silent: true },
+	);
 }
 
 export function restoreGames(dbPath: string, ids: number[]): Promise<number> {
-  return request<number>('restore_games', { path: dbPath, ids }, { silent: true });
+	return request<number>(
+		"restore_games",
+		{ path: dbPath, ids },
+		{ silent: true },
+	);
 }
 
 export function purgeDeletedGames(dbPath: string): Promise<number> {
-  return request<number>('purge_deleted_games', { path: dbPath }, { silent: true });
+	return request<number>(
+		"purge_deleted_games",
+		{ path: dbPath },
+		{ silent: true },
+	);
 }
 
-export function pgnDeleteGames(dbPath: string, indices: number[]): Promise<number> {
-  return request<number>('pgn_delete_games', { path: dbPath, indices }, { silent: true });
+export function pgnDeleteGames(
+	dbPath: string,
+	indices: number[],
+): Promise<number> {
+	return request<number>(
+		"pgn_delete_games",
+		{ path: dbPath, indices },
+		{ silent: true },
+	);
 }
 
 export function pgnListGames(path: string): Promise<PgnListResult> {
-  return request<PgnListResult>('pgn_list_games', { path }, { silent: true });
+	return request<PgnListResult>("pgn_list_games", { path }, { silent: true });
 }
 
-export function pgnLoadGame(dbPath: string, gameId: number): Promise<GameViewData> {
-  return request<GameViewData>('pgn_load_game', { path: dbPath, gameId }, { silent: true });
+export function pgnLoadGame(
+	dbPath: string,
+	gameId: number,
+): Promise<GameViewData> {
+	return request<GameViewData>(
+		"pgn_load_game",
+		{ path: dbPath, gameId },
+		{ silent: true },
+	);
 }
 
 export function pgnSaveGame(
-  dbPath: string,
-  gameId: number,
-  initialComment: string | null,
-  annotations: AnnotatedMoveDto[],
-  tags: GameTagsView,
+	dbPath: string,
+	gameId: number,
+	initialComment: string | null,
+	annotations: AnnotatedMoveDto[],
+	tags: GameTagsView,
 ): Promise<void> {
-  return request<void>(
-    'pgn_save_game',
-    { path: dbPath, req: { gameId, initialComment, annotations, tags } },
-    { silent: true },
-  );
+	return request<void>(
+		"pgn_save_game",
+		{ path: dbPath, req: { gameId, initialComment, annotations, tags } },
+		{ silent: true },
+	);
 }
 
 export function pgnCreateGame(
-  dbPath: string,
-  initialFen: string,
-  initialComment: string | null,
-  annotations: AnnotatedMoveDto[],
-  tags: GameTagsView,
+	dbPath: string,
+	initialFen: string,
+	initialComment: string | null,
+	annotations: AnnotatedMoveDto[],
+	tags: GameTagsView,
 ): Promise<number> {
-  return request<number>(
-    'pgn_create_game',
-    { path: dbPath, req: { initialFen, initialComment, annotations, tags } },
-    { silent: true },
-  );
+	return request<number>(
+		"pgn_create_game",
+		{ path: dbPath, req: { initialFen, initialComment, annotations, tags } },
+		{ silent: true },
+	);
 }
 
 export function validateMove(fen: string, uci: string): Promise<MoveResultDto> {
-  return request<MoveResultDto>('validate_move', { fen, uci }, { silent: true });
+	return request<MoveResultDto>(
+		"validate_move",
+		{ fen, uci },
+		{ silent: true },
+	);
 }
 
 export interface BoardStateInfo {
-  label: string;
-  title: string;
-  fen: string;
+	label: string;
+	title: string;
+	fen: string;
 }
 
-export function setBoardState(label: string, title: string, fen: string): Promise<void> {
-  return request<void>('set_board_state', { label, title, fen });
+export function setBoardState(
+	label: string,
+	title: string,
+	fen: string,
+): Promise<void> {
+	return request<void>("set_board_state", { label, title, fen });
 }
 
 export function removeBoardState(label: string): Promise<void> {
-  return request<void>('remove_board_state', { label });
+	return request<void>("remove_board_state", { label });
 }
 
 export function listBoardStates(): Promise<BoardStateInfo[]> {
-  return request<BoardStateInfo[]>('list_board_states', {});
+	return request<BoardStateInfo[]>("list_board_states", {});
 }
 
 export function getConfig(): Promise<Config> {
-  return request<Config>('get_config', {});
+	return request<Config>("get_config", {});
 }
 
 export function saveConfig(config: Config): Promise<void> {
-  return request<void>('save_config', { config }, { silent: true });
+	return request<void>("save_config", { config }, { silent: true });
 }
 
 export function resolveFavorites(paths: string[]): Promise<FavoriteEntry[]> {
-  return request<FavoriteEntry[]>('resolve_favorites', { paths });
+	return request<FavoriteEntry[]>("resolve_favorites", { paths });
 }
 
 export interface IngestReport {
-  file: string;
-  gamesAdded: number;
-  gamesRestored: number;
-  gamesSkipped: number;
-  errors: [number, string][];
-  error?: string | null;
+	file: string;
+	gamesAdded: number;
+	gamesRestored: number;
+	gamesSkipped: number;
+	errors: [number, string][];
+	error?: string | null;
 }
 
 export interface CopyGamesPgnResult {
-  bytes: number;
-  count: number;
-  destination: 'system' | 'scratch';
+	bytes: number;
+	count: number;
+	destination: "system" | "scratch";
 }
 
 export interface PasteSourceCount {
-  count: number;
+	count: number;
 }
 
 export interface PasteSources {
-  system: PasteSourceCount;
-  app: PasteSourceCount;
+	system: PasteSourceCount;
+	app: PasteSourceCount;
 }
 
 export interface PasteResolveResult {
-  status: 'empty' | 'pasted' | 'conflict';
-  report?: IngestReport | null;
-  sources?: PasteSources | null;
+	status: "empty" | "pasted" | "conflict";
+	report?: IngestReport | null;
+	sources?: PasteSources | null;
 }
 
-export function copyGamesPgn(path: string, format: string, ids: number[]): Promise<CopyGamesPgnResult> {
-  return request<CopyGamesPgnResult>('copy_games_pgn', { path, format, ids }, { silent: true });
+export function copyGamesPgn(
+	path: string,
+	format: string,
+	ids: number[],
+): Promise<CopyGamesPgnResult> {
+	return request<CopyGamesPgnResult>(
+		"copy_games_pgn",
+		{ path, format, ids },
+		{ silent: true },
+	);
 }
 
-export function pasteFromClipboard(path: string, format: string, osText: string): Promise<PasteResolveResult> {
-  return request<PasteResolveResult>('paste_from_clipboard', { path, format, osText }, { silent: true });
+export function pasteFromClipboard(
+	path: string,
+	format: string,
+	osText: string,
+): Promise<PasteResolveResult> {
+	return request<PasteResolveResult>(
+		"paste_from_clipboard",
+		{ path, format, osText },
+		{ silent: true },
+	);
 }
 
-export function pasteGamesScratch(path: string, format: string): Promise<IngestReport> {
-  return request<IngestReport>('paste_games_scratch', { path, format }, { silent: true });
+export function pasteGamesScratch(
+	path: string,
+	format: string,
+): Promise<IngestReport> {
+	return request<IngestReport>(
+		"paste_games_scratch",
+		{ path, format },
+		{ silent: true },
+	);
 }
 
-export function pasteGamesBoth(path: string, format: string, osText: string): Promise<IngestReport> {
-  return request<IngestReport>('paste_games_both', { path, format, osText }, { silent: true });
+export function pasteGamesBoth(
+	path: string,
+	format: string,
+	osText: string,
+): Promise<IngestReport> {
+	return request<IngestReport>(
+		"paste_games_both",
+		{ path, format, osText },
+		{ silent: true },
+	);
 }
 
-export function pasteGames(path: string, format: string, pgn: string): Promise<IngestReport> {
-  return request<IngestReport>('paste_games', { path, format, pgn }, { silent: true });
+export function pasteGames(
+	path: string,
+	format: string,
+	pgn: string,
+): Promise<IngestReport> {
+	return request<IngestReport>(
+		"paste_games",
+		{ path, format, pgn },
+		{ silent: true },
+	);
 }
 
 export interface ImportProgressDto {
-  index: number;
-  total: number;
-  file: string;
-  gamesAdded: number;
-  gamesSkipped: number;
-  errors: [number, string][];
-  error?: string | null;
-  done: boolean;
+	index: number;
+	total: number;
+	file: string;
+	gamesAdded: number;
+	gamesSkipped: number;
+	errors: [number, string][];
+	error?: string | null;
+	done: boolean;
 }
 
 export function importPgnsWithProgress(
-  dbPath: string,
-  pgnPaths: string[],
-  onProgress: (p: ImportProgressDto) => void,
+	dbPath: string,
+	pgnPaths: string[],
+	onProgress: (p: ImportProgressDto) => void,
 ): Promise<IngestReport[]> {
-  const channel = new Channel<ImportProgressDto>();
-  channel.onmessage = (p) => onProgress(p);
-  return request<IngestReport[]>(
-    'import_pgns_with_progress',
-    { dbPath, pgnPaths, onProgress: channel },
-    { silent: true },
-  );
+	const channel = new Channel<ImportProgressDto>();
+	channel.onmessage = (p) => onProgress(p);
+	return request<IngestReport[]>(
+		"import_pgns_with_progress",
+		{ dbPath, pgnPaths, onProgress: channel },
+		{ silent: true },
+	);
 }
 
 export function getFileProperties(path: string): Promise<FileProperties> {
-  return request<FileProperties>('get_file_properties', { path }, { silent: true });
+	return request<FileProperties>(
+		"get_file_properties",
+		{ path },
+		{ silent: true },
+	);
 }
 
 export function clipboardList(): Promise<ClipboardDb> {
-  return request<ClipboardDb>('clipboard_list', {}, { silent: true });
+	return request<ClipboardDb>("clipboard_list", {}, { silent: true });
 }
 
-export function clipboardLoadGame(pane: ClipboardPaneKind, gameId: number): Promise<GameViewData> {
-  return request<GameViewData>('clipboard_load_game', { pane, gameId }, { silent: true });
+export function clipboardLoadGame(
+	pane: ClipboardPaneKind,
+	gameId: number,
+): Promise<GameViewData> {
+	return request<GameViewData>(
+		"clipboard_load_game",
+		{ pane, gameId },
+		{ silent: true },
+	);
 }
 
 export function clipboardSaveGame(
-  pane: ClipboardPaneKind,
-  gameId: number,
-  initialComment: string | null,
-  annotations: AnnotatedMoveDto[],
-  tags: GameTagsView,
+	pane: ClipboardPaneKind,
+	gameId: number,
+	initialComment: string | null,
+	annotations: AnnotatedMoveDto[],
+	tags: GameTagsView,
 ): Promise<ClipboardWriteBack> {
-  return request<ClipboardWriteBack>(
-    'clipboard_save_game',
-    { pane, gameId, req: { gameId, initialComment, annotations, tags } },
-    { silent: true },
-  );
+	return request<ClipboardWriteBack>(
+		"clipboard_save_game",
+		{ pane, gameId, req: { gameId, initialComment, annotations, tags } },
+		{ silent: true },
+	);
 }
 
 export function clipboardCreateGame(
-  pane: ClipboardPaneKind,
-  initialFen: string,
-  initialComment: string | null,
-  annotations: AnnotatedMoveDto[],
-  tags: GameTagsView,
+	pane: ClipboardPaneKind,
+	initialFen: string,
+	initialComment: string | null,
+	annotations: AnnotatedMoveDto[],
+	tags: GameTagsView,
 ): Promise<number> {
-  return request<number>(
-    'clipboard_create_game',
-    { pane, req: { initialFen, initialComment, annotations, tags } },
-    { silent: true },
-  );
+	return request<number>(
+		"clipboard_create_game",
+		{ pane, req: { initialFen, initialComment, annotations, tags } },
+		{ silent: true },
+	);
 }
 
-export function clipboardDeleteGames(pane: ClipboardPaneKind, ids: number[]): Promise<number> {
-  return request<number>('clipboard_delete_games', { pane, ids }, { silent: true });
+export function clipboardDeleteGames(
+	pane: ClipboardPaneKind,
+	ids: number[],
+): Promise<number> {
+	return request<number>(
+		"clipboard_delete_games",
+		{ pane, ids },
+		{ silent: true },
+	);
 }
 
-export function clipboardMoveGames(sourcePane: ClipboardPaneKind, ids: number[]): Promise<ClipboardMove> {
-  return request<ClipboardMove>('clipboard_move', { sourcePane, ids }, { silent: true });
+export function clipboardMoveGames(
+	sourcePane: ClipboardPaneKind,
+	ids: number[],
+): Promise<ClipboardMove> {
+	return request<ClipboardMove>(
+		"clipboard_move",
+		{ sourcePane, ids },
+		{ silent: true },
+	);
 }
 
 export function clipboardCopyGame(
-  pane: ClipboardPaneKind,
-  gameId: number,
-  req: CopyGameRequest,
+	pane: ClipboardPaneKind,
+	gameId: number,
+	req: CopyGameRequest,
 ): Promise<string> {
-  return request<string>('clipboard_copy_game', { pane, gameId, req }, { silent: true });
+	return request<string>(
+		"clipboard_copy_game",
+		{ pane, gameId, req },
+		{ silent: true },
+	);
 }
 
 export function appendGamesToScratchpad(
-  path: string,
-  format: 'chess_browser' | 'pgn',
-  ids: number[],
+	path: string,
+	format: "chess_browser" | "pgn",
+	ids: number[],
 ): Promise<number> {
-  return request<number>('append_games_to_scratchpad', { path, format, ids }, { silent: true });
+	return request<number>(
+		"append_games_to_scratchpad",
+		{ path, format, ids },
+		{ silent: true },
+	);
 }
 
 export interface GameTransferReport {
-  file: string;
-  gamesAdded: number;
-  gamesRestored: number;
-  gamesSkipped: number;
-  errors: [number, string][];
-  error?: string | null;
+	file: string;
+	gamesAdded: number;
+	gamesRestored: number;
+	gamesSkipped: number;
+	errors: [number, string][];
+	error?: string | null;
 }
 
 export interface TransferSourceCommand {
-  sourceKind: 'chess_browser' | 'pgn' | 'clipboard';
-  sourcePath: string;
-  sourcePane: 'system' | 'scratch' | null;
-  sourceIds: number[];
-  allGames: boolean;
-  sourceName: string;
+	sourceKind: "chess_browser" | "pgn" | "clipboard";
+	sourcePath: string;
+	sourcePane: "system" | "scratch" | null;
+	sourceIds: number[];
+	allGames: boolean;
+	sourceName: string;
 }
 
 export interface TransferInspection {
-  sourceIds: number[];
-  count: number;
+	sourceIds: number[];
+	count: number;
 }
 
-export function inspectGameTransfer(sources: TransferSourceCommand[]): Promise<TransferInspection[]> {
-  return request<TransferInspection[]>('inspect_game_transfer', { sources }, { silent: true });
+export function inspectGameTransfer(
+	sources: TransferSourceCommand[],
+): Promise<TransferInspection[]> {
+	return request<TransferInspection[]>(
+		"inspect_game_transfer",
+		{ sources },
+		{ silent: true },
+	);
 }
 
 export function importGameTransfer(
-  sources: TransferSourceCommand[],
-  destinationKind: string,
-  destinationPath: string,
-  destinationPane: string | null,
+	sources: TransferSourceCommand[],
+	destinationKind: string,
+	destinationPath: string,
+	destinationPane: string | null,
 ): Promise<GameTransferReport[]> {
-  return request<GameTransferReport[]>('import_game_transfer', {
-    sources,
-    destinationKind,
-    destinationPath,
-    destinationPane,
-  }, { silent: true });
+	return request<GameTransferReport[]>(
+		"import_game_transfer",
+		{
+			sources,
+			destinationKind,
+			destinationPath,
+			destinationPane,
+		},
+		{ silent: true },
+	);
 }
 
 export function clearScratchpad(): Promise<void> {
-  return request<void>('clear_scratchpad', {}, { silent: true });
+	return request<void>("clear_scratchpad", {}, { silent: true });
 }

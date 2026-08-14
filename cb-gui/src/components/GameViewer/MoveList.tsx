@@ -1,166 +1,182 @@
-import { createMemo, For, Show } from 'solid-js';
-import type { GameTreeNode, MoveEntry } from '../../types';
-import { nagQuality, primaryNagQuality } from './nagQuality';
-import { nagSymbolStr } from './nagSymbols';
-import './MoveList.css';
+import { createMemo, For, Show } from "solid-js";
+import type { GameTreeNode, MoveEntry } from "../../types";
+import { nagQuality, primaryNagQuality } from "./nagQuality";
+import { nagSymbolStr } from "./nagSymbols";
+import "./MoveList.css";
 
 interface MoveListProps {
-  tree: GameTreeNode;
-  currentPath: number[];
-  onJumpToPly: (path?: number[]) => void;
-  onContextMenu: (e: MouseEvent, entry: MoveEntry) => void;
+	tree: GameTreeNode;
+	currentPath: number[];
+	onJumpToPly: (path?: number[]) => void;
+	onContextMenu: (e: MouseEvent, entry: MoveEntry) => void;
 }
 
 function flattenTree(
-  node: GameTreeNode,
-  basePath: number[],
-  depth: number,
-  startPly: number,
-  inVariation: boolean,
+	node: GameTreeNode,
+	basePath: number[],
+	depth: number,
+	startPly: number,
+	inVariation: boolean,
 ): MoveEntry[] {
-  const entries: MoveEntry[] = [];
+	const entries: MoveEntry[] = [];
 
-  if (node.children.length === 0) return entries;
+	if (node.children.length === 0) return entries;
 
-  // Process mainline child (children[0]) — emit one entry
-  const mainlineChild = node.children[0];
-  const mainlinePath = [...basePath, 0];
+	// Process mainline child (children[0]) — emit one entry
+	const mainlineChild = node.children[0];
+	const mainlinePath = [...basePath, 0];
 
-  entries.push({
-    path: mainlinePath,
-    ply: startPly,
-    san: mainlineChild.san,
-    uci: mainlineChild.uci,
-    nags: mainlineChild.nags,
-    comment: mainlineChild.comment,
-    is_variation: inVariation,
-    variation_depth: depth,
-    move_number: Math.floor((startPly - 1) / 2) + 1,
-    is_white: startPly % 2 !== 0,
-  });
+	entries.push({
+		path: mainlinePath,
+		ply: startPly,
+		san: mainlineChild.san,
+		uci: mainlineChild.uci,
+		nags: mainlineChild.nags,
+		comment: mainlineChild.comment,
+		is_variation: inVariation,
+		variation_depth: depth,
+		move_number: Math.floor((startPly - 1) / 2) + 1,
+		is_white: startPly % 2 !== 0,
+	});
 
-  // Process variation children (children[1..]) — emit entry + descendants
-  for (let i = 1; i < node.children.length; i++) {
-    const varChild = node.children[i];
-    const varPath = [...basePath, i];
+	// Process variation children (children[1..]) — emit entry + descendants
+	for (let i = 1; i < node.children.length; i++) {
+		const varChild = node.children[i];
+		const varPath = [...basePath, i];
 
-    entries.push({
-      path: varPath,
-      ply: startPly,
-      san: varChild.san,
-      uci: varChild.uci,
-      nags: varChild.nags,
-      comment: varChild.comment,
-      is_variation: true,
-      variation_depth: depth + 1,
-      move_number: Math.floor((startPly - 1) / 2) + 1,
-      is_white: startPly % 2 !== 0,
-    });
+		entries.push({
+			path: varPath,
+			ply: startPly,
+			san: varChild.san,
+			uci: varChild.uci,
+			nags: varChild.nags,
+			comment: varChild.comment,
+			is_variation: true,
+			variation_depth: depth + 1,
+			move_number: Math.floor((startPly - 1) / 2) + 1,
+			is_white: startPly % 2 !== 0,
+		});
 
-    entries.push(...flattenTree(
-      varChild, varPath,
-      depth + 1,
-      startPly + 1,
-      true,
-    ));
-  }
+		entries.push(
+			...flattenTree(varChild, varPath, depth + 1, startPly + 1, true),
+		);
+	}
 
-  // Recursively process mainline child's children
-  entries.push(...flattenTree(
-    mainlineChild, mainlinePath,
-    depth,
-    startPly + 1,
-    inVariation,
-  ));
+	// Recursively process mainline child's children
+	entries.push(
+		...flattenTree(
+			mainlineChild,
+			mainlinePath,
+			depth,
+			startPly + 1,
+			inVariation,
+		),
+	);
 
-  return entries;
+	return entries;
 }
 
 export function MoveList(props: MoveListProps) {
-  const moveEntries = createMemo(() =>
-    flattenTree(props.tree, [], 0, 1, false)
-  );
+	const moveEntries = createMemo(() =>
+		flattenTree(props.tree, [], 0, 1, false),
+	);
 
-  const isCurrentMove = (entry: MoveEntry): boolean => {
-    return pathsMatch(entry.path, props.currentPath);
-  };
+	const isCurrentMove = (entry: MoveEntry): boolean => {
+		return pathsMatch(entry.path, props.currentPath);
+	};
 
-  const pathsMatch = (a: number[], b: number[]): boolean => {
-    if (a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) {
-      if (a[i] !== b[i]) return false;
-    }
-    return true;
-  };
+	const pathsMatch = (a: number[], b: number[]): boolean => {
+		if (a.length !== b.length) return false;
+		for (let i = 0; i < a.length; i++) {
+			if (a[i] !== b[i]) return false;
+		}
+		return true;
+	};
 
-  return (
-    <div class="move-list">
-      <For each={moveEntries()}>
-        {(entry, index) => {
-          const showMoveNumber = entry.is_white || index() === 0 ||
-            (index() > 0 && moveEntries()[index() - 1].is_variation !== entry.is_variation) ||
-            (index() > 0 && moveEntries()[index() - 1].variation_depth !== entry.variation_depth);
+	return (
+		<div class="move-list">
+			<For each={moveEntries()}>
+				{(entry, index) => {
+					const showMoveNumber =
+						entry.is_white ||
+						index() === 0 ||
+						(index() > 0 &&
+							moveEntries()[index() - 1].is_variation !== entry.is_variation) ||
+						(index() > 0 &&
+							moveEntries()[index() - 1].variation_depth !==
+								entry.variation_depth);
 
-          const breakBefore = (() => {
-            if (index() === 0) return false;
-            const prev = moveEntries()[index() - 1];
-            return (
-              prev.variation_depth !== entry.variation_depth ||
-              (prev.is_variation && !entry.is_variation)
-            );
-          })();
+					const breakBefore = (() => {
+						if (index() === 0) return false;
+						const prev = moveEntries()[index() - 1];
+						return (
+							prev.variation_depth !== entry.variation_depth ||
+							(prev.is_variation && !entry.is_variation)
+						);
+					})();
 
-          const sanQuality = primaryNagQuality(entry.nags);
+					const sanQuality = primaryNagQuality(entry.nags);
 
-          return (
-            <>
-              {breakBefore && <br />}
-              <span
-                class="move-entry"
-                classList={{
-                  'move-entry--variation': entry.is_variation,
-                  [`move-entry--depth-${Math.min(entry.variation_depth, 3)}`]: entry.is_variation,
-                }}
-                data-ply={entry.ply}
-                onClick={() => props.onJumpToPly(entry.path)}
-                onContextMenu={(e) => props.onContextMenu(e, entry)}
-              >
-                <Show when={showMoveNumber}>
-                  <span
-                    class="move-entry__number"
-                    classList={{ 'move-entry__number--current': isCurrentMove(entry) }}
-                  >
-                    {entry.is_white ? `${entry.move_number}.` : `${entry.move_number}...`}
-                  </span>
-                </Show>
-                <span
-                  class="move-entry__san"
-                  classList={{
-                    [`move-entry__san--${sanQuality}`]: sanQuality !== undefined,
-                    'move-entry__san--current': isCurrentMove(entry),
-                  }}
-                >
-                  {entry.san}
-                </span>
-                <Show when={entry.nags.length > 0}>
-                  <span
-                    class="move-entry__nags"
-                    classList={{ 'move-entry__nags--current': isCurrentMove(entry) }}
-                  >
-                    {entry.nags.map(n => (
-                      <span class={`move-entry__nag move-entry__nag--${nagQuality(n)}`}>{nagSymbolStr(n)}</span>
-                    ))}
-                  </span>
-                </Show>
-                <Show when={entry.comment}>
-                  <span class="move-entry__comment">{` ${entry.comment}`}</span>
-                </Show>
-              </span>
-              {' '}
-            </>
-          );
-        }}
-      </For>
-    </div>
-  );
+					return (
+						<>
+							{breakBefore && <br />}
+							<span
+								class="move-entry"
+								classList={{
+									"move-entry--variation": entry.is_variation,
+									[`move-entry--depth-${Math.min(entry.variation_depth, 3)}`]:
+										entry.is_variation,
+								}}
+								data-ply={entry.ply}
+								onClick={() => props.onJumpToPly(entry.path)}
+								onContextMenu={(e) => props.onContextMenu(e, entry)}
+							>
+								<Show when={showMoveNumber}>
+									<span
+										class="move-entry__number"
+										classList={{
+											"move-entry__number--current": isCurrentMove(entry),
+										}}
+									>
+										{entry.is_white
+											? `${entry.move_number}.`
+											: `${entry.move_number}...`}
+									</span>
+								</Show>
+								<span
+									class="move-entry__san"
+									classList={{
+										[`move-entry__san--${sanQuality}`]:
+											sanQuality !== undefined,
+										"move-entry__san--current": isCurrentMove(entry),
+									}}
+								>
+									{entry.san}
+								</span>
+								<Show when={entry.nags.length > 0}>
+									<span
+										class="move-entry__nags"
+										classList={{
+											"move-entry__nags--current": isCurrentMove(entry),
+										}}
+									>
+										{entry.nags.map((n) => (
+											<span
+												class={`move-entry__nag move-entry__nag--${nagQuality(n)}`}
+											>
+												{nagSymbolStr(n)}
+											</span>
+										))}
+									</span>
+								</Show>
+								<Show when={entry.comment}>
+									<span class="move-entry__comment">{` ${entry.comment}`}</span>
+								</Show>
+							</span>{" "}
+						</>
+					);
+				}}
+			</For>
+		</div>
+	);
 }

@@ -1,79 +1,81 @@
-html, body, #root {
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  font-family: var(--font-family);
-  font-size: var(--font-size-base);
-  background: var(--color-bg-primary);
-  color: var(--color-text-primary);
+html,
+body,
+#root {
+	height: 100%;
+	margin: 0;
+	padding: 0;
+	font-family: var(--font-family);
+	font-size: var(--font-size-base);
+	background: var(--color-bg-primary);
+	color: var(--color-text-primary);
 }
 
 .app-layout {
-  display: flex;
-  height: 100%;
+	display: flex;
+	height: 100%;
 }
 
 .app-layout__sidebar {
-  height: 100%;
-  min-width: 180px;
-  flex-shrink: 0;
-  overflow: hidden;
+	height: 100%;
+	min-width: 180px;
+	flex-shrink: 0;
+	overflow: hidden;
 }
 
 .app-layout__divider {
-  width: 4px;
-  cursor: col-resize;
-  background: var(--color-separator);
-  flex-shrink: 0;
-  transition: background 0.15s;
+	width: 4px;
+	cursor: col-resize;
+	background: var(--color-separator);
+	flex-shrink: 0;
+	transition: background 0.15s;
 }
 
 .app-layout__divider:hover {
-  background: var(--color-accent);
+	background: var(--color-accent);
 }
 
 .app-layout__main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
 }
 
 .app-layout__main > .database-pane {
-  height: auto;
-  flex: 1;
-  min-height: 0;
+	height: auto;
+	flex: 1;
+	min-height: 0;
 }
 
 .app-layout__welcome {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  color: var(--color-text-secondary);
-  gap: var(--spacing-md);
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	color: var(--color-text-secondary);
+	gap: var(--spacing-md);
 }
 
 .app-layout__welcome-icon {
-  font-size: 48px;
+	font-size: 48px;
 }
 
 .app-layout__welcome-button {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  padding: var(--spacing-sm) var(--spacing-md);
-  border: none;
-  border-radius: var(--border-radius);
-  background: var(--color-accent);
-  color: var(--color-text-on-accent);
-  font-size: var(--font-size-sm);
-  cursor: pointer;
-  margin-top: var(--spacing-sm);
+	display: inline-flex;
+	align-items: center;
+	gap: var(--spacing-xs);
+	padding: var(--spacing-sm) var(--spacing-md);
+	border: none;
+	border-radius: var(--border-radius);
+	background: var(--color-accent);
+	color: var(--color-text-on-accent);
+	font-size: var(--font-size-sm);
+	cursor: pointer;
+	margin-top: var(--spacing-sm);
 }
 
 .app-layout__welcome-button:hover {
-  background: var(--color-accent-hover);
+	background: var(--color-accent-hover);
 }

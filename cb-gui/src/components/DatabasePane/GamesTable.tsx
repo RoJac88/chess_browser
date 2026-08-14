@@ -1,92 +1,99 @@
-import { createMemo } from 'solid-js';
-import type { ColumnDef, GameRecord, GameResult, SortState } from '../../types';
-import { DataTable } from './DataTable';
-import type { DataTableColumn } from './DataTable';
-import { setGameTransfer } from '../../gameTransfer';
-import type { GameTransferPayload } from '../../gameTransfer';
+import { createMemo } from "solid-js";
+import type { ColumnDef, GameRecord, GameResult, SortState } from "../../types";
+import { DataTable } from "./DataTable";
+import type { DataTableColumn } from "./DataTable";
+import { setGameTransfer } from "../../gameTransfer";
+import type { GameTransferPayload } from "../../gameTransfer";
 
 interface GamesTableProps {
-  allGames: GameRecord[];
-  displayIds: number[];
-  selection: Set<number>;
-  lastClickedIndex: number | null;
-  columns: ColumnDef[];
-  sortState: SortState;
-  onSortChange: (column: keyof GameRecord) => void;
-  onSelectionChange: (keys: Set<number>, lastClickedIndex: number | null) => void;
-  onColumnResize: (key: string, width: number) => void;
-  onActivate: (id: number) => void;
-  onDeleteKey: () => void;
-  onCopyKey: () => void;
-  onPasteKey: () => void;
-  transfer?: GameTransferPayload;
-  onDrop?: (e: DragEvent) => void;
-  onDragOver?: (e: DragEvent) => void;
+	allGames: GameRecord[];
+	displayIds: number[];
+	selection: Set<number>;
+	lastClickedIndex: number | null;
+	columns: ColumnDef[];
+	sortState: SortState;
+	onSortChange: (column: keyof GameRecord) => void;
+	onSelectionChange: (
+		keys: Set<number>,
+		lastClickedIndex: number | null,
+	) => void;
+	onColumnResize: (key: string, width: number) => void;
+	onActivate: (id: number) => void;
+	onDeleteKey: () => void;
+	onCopyKey: () => void;
+	onPasteKey: () => void;
+	transfer?: GameTransferPayload;
+	onDrop?: (e: DragEvent) => void;
+	onDragOver?: (e: DragEvent) => void;
 }
 
 const RESULT_CLASS: Partial<Record<GameResult, string>> = {
-  '1-0': 'data-table__cell--result-w',
-  '0-1': 'data-table__cell--result-b',
-  '1/2-1/2': 'data-table__cell--result-d',
+	"1-0": "data-table__cell--result-w",
+	"0-1": "data-table__cell--result-b",
+	"1/2-1/2": "data-table__cell--result-d",
 };
 
 export function GamesTable(props: GamesTableProps) {
-  const gameMap = createMemo(() => new Map(props.allGames.map((g) => [g.id, g])));
+	const gameMap = createMemo(
+		() => new Map(props.allGames.map((g) => [g.id, g])),
+	);
 
-  const rows = createMemo(() =>
-    props.displayIds
-      .map((id) => gameMap().get(id))
-      .filter((g): g is GameRecord => g != null)
-  );
+	const rows = createMemo(() =>
+		props.displayIds
+			.map((id) => gameMap().get(id))
+			.filter((g): g is GameRecord => g != null),
+	);
 
-  const columns = createMemo<DataTableColumn<GameRecord>[]>(() =>
-    props.columns.map((c) => ({
-      key: c.key,
-      label: c.label,
-      width: c.width,
-      sortable: c.sortable,
-      render: (g) => (g[c.key] != null ? String(g[c.key]) : ''),
-    }))
-  );
+	const columns = createMemo<DataTableColumn<GameRecord>[]>(() =>
+		props.columns.map((c) => ({
+			key: c.key,
+			label: c.label,
+			width: c.width,
+			sortable: c.sortable,
+			render: (g) => (g[c.key] != null ? String(g[c.key]) : ""),
+		})),
+	);
 
-  const getCellClass = (game: GameRecord, col: DataTableColumn<GameRecord>) => {
-    if (col.key !== 'result') return '';
-    return RESULT_CLASS[game.result] ?? '';
-  };
+	const getCellClass = (game: GameRecord, col: DataTableColumn<GameRecord>) => {
+		if (col.key !== "result") return "";
+		return RESULT_CLASS[game.result] ?? "";
+	};
 
-  return (
-    <DataTable<GameRecord, number>
-      rows={rows()}
-      getKey={(g) => g.id}
-      columns={columns()}
-      multiSelect
-      selectedKeys={props.selection}
-      lastClickedIndex={props.lastClickedIndex}
-      onSelectionChange={props.onSelectionChange}
-      onActivate={props.onActivate}
-      sortState={props.sortState}
-      onSortChange={(key) => props.onSortChange(key as keyof GameRecord)}
-      onColumnResize={props.onColumnResize}
-      getCellClass={getCellClass}
-      getRowClass={(g) => (g.deleted ? 'data-table__row--deleted' : '')}
-      onDeleteKey={props.onDeleteKey}
-      onCopyKey={props.onCopyKey}
-      onPasteKey={props.onPasteKey}
-      onDragStart={(_game, key, e) => {
-        if (!props.transfer) return;
-        const source = props.transfer.sources[0];
-        const ids = source.sourceIds.includes(Number(key)) ? source.sourceIds : [Number(key)];
-        source.sourceIds = ids;
-        source.count = ids.length;
-        setGameTransfer(e, props.transfer);
-      }}
-      onDragOver={(e) => {
-        if (props.onDragOver) {
-          e.preventDefault();
-          props.onDragOver(e);
-        }
-      }}
-      onDrop={props.onDrop}
-    />
-  );
+	return (
+		<DataTable<GameRecord, number>
+			rows={rows()}
+			getKey={(g) => g.id}
+			columns={columns()}
+			multiSelect
+			selectedKeys={props.selection}
+			lastClickedIndex={props.lastClickedIndex}
+			onSelectionChange={props.onSelectionChange}
+			onActivate={props.onActivate}
+			sortState={props.sortState}
+			onSortChange={(key) => props.onSortChange(key as keyof GameRecord)}
+			onColumnResize={props.onColumnResize}
+			getCellClass={getCellClass}
+			getRowClass={(g) => (g.deleted ? "data-table__row--deleted" : "")}
+			onDeleteKey={props.onDeleteKey}
+			onCopyKey={props.onCopyKey}
+			onPasteKey={props.onPasteKey}
+			onDragStart={(_game, key, e) => {
+				if (!props.transfer) return;
+				const source = props.transfer.sources[0];
+				const ids = source.sourceIds.includes(Number(key))
+					? source.sourceIds
+					: [Number(key)];
+				source.sourceIds = ids;
+				source.count = ids.length;
+				setGameTransfer(e, props.transfer);
+			}}
+			onDragOver={(e) => {
+				if (props.onDragOver) {
+					e.preventDefault();
+					props.onDragOver(e);
+				}
+			}}
+			onDrop={props.onDrop}
+		/>
+	);
 }

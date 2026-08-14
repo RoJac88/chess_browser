@@ -13,8 +13,8 @@ import type {
 	GameTreeNode,
 	MoveResultDto,
 	GameTagsView,
-		MoveEntry,
-		CommentTag,
+	MoveEntry,
+	CommentTag,
 	PasteMode,
 	PasteConflict,
 } from "../../types";
@@ -208,7 +208,10 @@ export function GameViewer(props: GameViewerProps) {
 		opts: { nags: boolean; variations: boolean; comments: boolean },
 	) {
 		if (opts.nags) node.nags = [];
-		if (opts.comments) { node.comment = null; node.tags = []; }
+		if (opts.comments) {
+			node.comment = null;
+			node.tags = [];
+		}
 		if (opts.variations && node.children.length > 1) {
 			node.children = [node.children[0]];
 		}
@@ -658,7 +661,10 @@ export function GameViewer(props: GameViewerProps) {
 		if (!data) return;
 		const isPgn = props.format === "pgn";
 		const isClipboard = props.format === "clipboard";
-		const annotations = await treeToAnnotations(data.initial_comment, data.tree);
+		const annotations = await treeToAnnotations(
+			data.initial_comment,
+			data.tree,
+		);
 		const existingId = createdId();
 		if (props.mode === "new" && existingId === null) {
 			const id = isClipboard
@@ -719,7 +725,10 @@ export function GameViewer(props: GameViewerProps) {
 	async function handleCopyGame() {
 		const data = gameData();
 		if (!data) return;
-		const annotations = await treeToAnnotations(data.initial_comment, data.tree);
+		const annotations = await treeToAnnotations(
+			data.initial_comment,
+			data.tree,
+		);
 		const isPgn = props.format === "pgn";
 		const isClipboard = props.format === "clipboard";
 		const newGame = props.mode === "new" && createdId() === null;
@@ -776,7 +785,10 @@ export function GameViewer(props: GameViewerProps) {
 	async function applyPaste(pgn: string, mode: PasteMode): Promise<void> {
 		const data = gameData();
 		if (!data) return;
-		const annotations = await treeToAnnotations(data.initial_comment, data.tree);
+		const annotations = await treeToAnnotations(
+			data.initial_comment,
+			data.tree,
+		);
 		let outcome;
 		try {
 			outcome = await applyPasteGame({

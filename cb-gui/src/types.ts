@@ -1,278 +1,294 @@
-export type FsEntryType = 'directory' | 'pgn_file' | 'database';
+export type FsEntryType = "directory" | "pgn_file" | "database";
 
 export interface FsEntry {
-  name: string;
-  path: string;
-  entry_type: FsEntryType;
+	name: string;
+	path: string;
+	entry_type: FsEntryType;
 }
 
-export type FavoriteStatus = 'available' | 'missing' | 'invalid' | 'access_denied';
+export type FavoriteStatus =
+	| "available"
+	| "missing"
+	| "invalid"
+	| "access_denied";
 
 export interface FavoriteEntry extends FsEntry {
-  status: FavoriteStatus;
-  error: string | null;
+	status: FavoriteStatus;
+	error: string | null;
 }
 
-export const GAME_RESULTS = ['1-0', '0-1', '1/2-1/2', '*'] as const;
+export const GAME_RESULTS = ["1-0", "0-1", "1/2-1/2", "*"] as const;
 
 export type GameResult = (typeof GAME_RESULTS)[number];
 
 export interface GameRecord {
-  id: number;
-  white: string;
-  black: string;
-  white_elo: number | null;
-  black_elo: number | null;
-  event: string;
-  site: string;
-  date: string;
-  date_year: number | null;
-  date_month: number | null;
-  date_day: number | null;
-  round: string;
-  result: GameResult;
-  moves: number;
-  deleted: boolean;
+	id: number;
+	white: string;
+	black: string;
+	white_elo: number | null;
+	black_elo: number | null;
+	event: string;
+	site: string;
+	date: string;
+	date_year: number | null;
+	date_month: number | null;
+	date_day: number | null;
+	round: string;
+	result: GameResult;
+	moves: number;
+	deleted: boolean;
 }
 
 export interface ColumnDef {
-  key: keyof GameRecord;
-  label: string;
-  width: number;
-  sortable: boolean;
-  visible: boolean;
+	key: keyof GameRecord;
+	label: string;
+	width: number;
+	sortable: boolean;
+	visible: boolean;
 }
 
 export interface SortState<TColumn extends string = keyof GameRecord> {
-  column: TColumn;
-  direction: 'asc' | 'desc';
+	column: TColumn;
+	direction: "asc" | "desc";
 }
 
 export interface GameFilter {
-  player?: string;
-  white?: string;
-  black?: string;
-  ignoreColors?: boolean;
-  whiteMinElo?: number;
-  whiteMaxElo?: number;
-  blackMinElo?: number;
-  blackMaxElo?: number;
-  minRatingDiff?: number;
-  maxRatingDiff?: number;
-  event?: string;
-  site?: string;
-  round?: string;
-  results?: string[];
-  dateFrom?: string;
-  dateTo?: string;
-  minMoves?: number;
-  maxMoves?: number;
-  boardMode?: 'exact' | 'mask';
-  boardFen?: string;
-  boardPieces?: { piece: string; color: string; square: string }[];
+	player?: string;
+	white?: string;
+	black?: string;
+	ignoreColors?: boolean;
+	whiteMinElo?: number;
+	whiteMaxElo?: number;
+	blackMinElo?: number;
+	blackMaxElo?: number;
+	minRatingDiff?: number;
+	maxRatingDiff?: number;
+	event?: string;
+	site?: string;
+	round?: string;
+	results?: string[];
+	dateFrom?: string;
+	dateTo?: string;
+	minMoves?: number;
+	maxMoves?: number;
+	boardMode?: "exact" | "mask";
+	boardFen?: string;
+	boardPieces?: { piece: string; color: string; square: string }[];
 }
 
-export type DbKind = 'chess_browser' | 'pgn';
+export type DbKind = "chess_browser" | "pgn";
 
-export type ClipboardPaneKind = 'system' | 'scratch';
+export type ClipboardPaneKind = "system" | "scratch";
 
 export const CLIPBOARD_PANE_LABELS: Record<ClipboardPaneKind, string> = {
-  system: 'System clipboard',
-  scratch: 'App scratch',
+	system: "System clipboard",
+	scratch: "App scratch",
 };
 
 export interface ClipboardSource {
-  status: 'empty' | 'no_games' | 'ok' | 'parse_error';
-  games: GameRecord[];
-  errors: PgnParseError[];
-  error: string | null;
+	status: "empty" | "no_games" | "ok" | "parse_error";
+	games: GameRecord[];
+	errors: PgnParseError[];
+	error: string | null;
 }
 
 export interface ClipboardDb {
-  system: ClipboardSource;
-  scratch: ClipboardSource;
+	system: ClipboardSource;
+	scratch: ClipboardSource;
 }
 
 export interface ClipboardWriteBack {
-  writeBackFailed: boolean;
+	writeBackFailed: boolean;
 }
 
 export interface ClipboardMove {
-  moved: number;
-  writeBackFailed: boolean;
+	moved: number;
+	writeBackFailed: boolean;
 }
 
 export interface OpenDatabase {
-  path: string;
-  name: string;
-  kind: DbKind;
+	path: string;
+	name: string;
+	kind: DbKind;
 }
 
 export interface PgnParseError {
-  section: number;
-  message: string;
+	section: number;
+	message: string;
 }
 
 export interface PgnListResult {
-  games: GameRecord[];
-  errors: PgnParseError[];
+	games: GameRecord[];
+	errors: PgnParseError[];
 }
 
 export interface IndexInfo {
-  name: string;
-  sizeBytes: number;
+	name: string;
+	sizeBytes: number;
 }
 
 export interface ImportedFileInfo {
-  name: string;
-  path: string;
-  exists: boolean;
-  sizeBytes: number | null;
+	name: string;
+	path: string;
+	exists: boolean;
+	sizeBytes: number | null;
 }
 
 export interface FileProperties {
-  name: string;
-  path: string;
-  entryType: 'pgn_file' | 'database';
-  sizeBytes: number;
-  createdAt: number | null;
-  gameCount: number;
-  importedFiles: ImportedFileInfo[];
-  indexes: IndexInfo[];
+	name: string;
+	path: string;
+	entryType: "pgn_file" | "database";
+	sizeBytes: number;
+	createdAt: number | null;
+	gameCount: number;
+	importedFiles: ImportedFileInfo[];
+	indexes: IndexInfo[];
 }
 
 export interface EntityEntry {
-  name: string;
-  games: number;
-  yearFrom?: number | null;
-  yearTo?: number | null;
+	name: string;
+	games: number;
+	yearFrom?: number | null;
+	yearTo?: number | null;
 }
 
 export interface GameTreeNode {
-  fen: string;
-  turn_color: 'white' | 'black';
-  is_check: boolean;
-  legal_moves: Record<string, string[]>;
-  san: string;
-  uci: string;
-  nags: number[];
-  comment: string | null;
-  tags: CommentTag[];
-  children: GameTreeNode[];
+	fen: string;
+	turn_color: "white" | "black";
+	is_check: boolean;
+	legal_moves: Record<string, string[]>;
+	san: string;
+	uci: string;
+	nags: number[];
+	comment: string | null;
+	tags: CommentTag[];
+	children: GameTreeNode[];
 }
 
 export interface CommentTag {
-  key: string;
-  value: string;
+	key: string;
+	value: string;
 }
 
 export interface GameViewData {
-  game_id: number;
-  initial_fen: string;
-  initial_comment: string | null;
-  tree: GameTreeNode;
-  tags: GameTagsView;
+	game_id: number;
+	initial_fen: string;
+	initial_comment: string | null;
+	tree: GameTreeNode;
+	tags: GameTagsView;
 }
 
 export interface GameTagsView {
-  white: string;
-  black: string;
-  white_elo: number | null;
-  black_elo: number | null;
-  event: string;
-  site: string;
-  date: string;
-  round: string;
-  result: string;
+	white: string;
+	black: string;
+	white_elo: number | null;
+	black_elo: number | null;
+	event: string;
+	site: string;
+	date: string;
+	round: string;
+	result: string;
 }
 
 export interface MoveResultDto {
-  fen: string;
-  turn_color: 'white' | 'black';
-  is_check: boolean;
-  legal_moves: Record<string, string[]>;
-  san: string;
+	fen: string;
+	turn_color: "white" | "black";
+	is_check: boolean;
+	legal_moves: Record<string, string[]>;
+	san: string;
 }
 
 export interface AnnotatedMoveDto {
-  san: string;
-  uci: string;
-  nags: number[];
-  comment: string | null;
-  tags: CommentTag[];
-  variations: AnnotatedMoveDto[][];
+	san: string;
+	uci: string;
+	nags: number[];
+	comment: string | null;
+	tags: CommentTag[];
+	variations: AnnotatedMoveDto[][];
 }
 
-export type PasteMode = 'auto' | 'mainline' | 'variation';
+export type PasteMode = "auto" | "mainline" | "variation";
 
 export interface PasteConflict {
-  kind: 'conflict';
-  ply: number;
-  buffer_san: string;
-  pasted_san: string;
-  can_insert_variation: boolean;
+	kind: "conflict";
+	ply: number;
+	buffer_san: string;
+	pasted_san: string;
+	can_insert_variation: boolean;
 }
 
 export interface PasteApplied {
-  kind: 'applied';
-  data: GameViewData;
+	kind: "applied";
+	data: GameViewData;
 }
 
 export type PasteOutcome = PasteApplied | PasteConflict;
 
 export interface CopyGameRequest {
-  gameId: number;
-  initialFen: string;
-  initialComment: string | null;
-  annotations: AnnotatedMoveDto[];
-  tags: GameTagsView;
+	gameId: number;
+	initialFen: string;
+	initialComment: string | null;
+	annotations: AnnotatedMoveDto[];
+	tags: GameTagsView;
 }
 
 export interface MoveEntry {
-  path: number[];
-  ply: number;
-  san: string;
-  uci: string;
-  nags: number[];
-  comment: string | null;
-  is_variation: boolean;
-  variation_depth: number;
-  move_number: number;
-  is_white: boolean;
+	path: number[];
+	ply: number;
+	san: string;
+	uci: string;
+	nags: number[];
+	comment: string | null;
+	is_variation: boolean;
+	variation_depth: number;
+	move_number: number;
+	is_white: boolean;
 }
 
 export interface ColumnConfig {
-  key: string;
-  visible: boolean;
-  width: number;
+	key: string;
+	visible: boolean;
+	width: number;
 }
 
-export type ThemeMode = 'light' | 'dark' | 'system';
+export type ThemeMode = "light" | "dark" | "system";
 
 export interface Config {
-  favorites: string[];
-  defaultDirectory: string | null;
-  maxHistory: number | null;
-  boardAnimationDuration: number | null;
-  fontSize: number | null;
-  iconSize: string | null;
-  columns: ColumnConfig[] | null;
-  themeMode: ThemeMode | null;
-  lightTheme: string | null;
-  darkTheme: string | null;
-  themes: Record<string, Record<string, string>> | null;
+	favorites: string[];
+	defaultDirectory: string | null;
+	maxHistory: number | null;
+	boardAnimationDuration: number | null;
+	fontSize: number | null;
+	iconSize: string | null;
+	columns: ColumnConfig[] | null;
+	themeMode: ThemeMode | null;
+	lightTheme: string | null;
+	darkTheme: string | null;
+	themes: Record<string, Record<string, string>> | null;
 }
 
 export const DEFAULT_COLUMNS: ColumnDef[] = [
-  { key: 'id',        label: '#',       width: 56,  sortable: true,  visible: true  },
-  { key: 'white',     label: 'White',   width: 140, sortable: true,  visible: true  },
-  { key: 'black',     label: 'Black',   width: 140, sortable: true,  visible: true  },
-  { key: 'white_elo', label: 'W Elo',   width: 64,  sortable: true,  visible: true  },
-  { key: 'black_elo', label: 'B Elo',   width: 64,  sortable: true,  visible: true  },
-  { key: 'event',     label: 'Event',   width: 180, sortable: true,  visible: true  },
-  { key: 'date',      label: 'Date',    width: 96,  sortable: true,  visible: true  },
-  { key: 'result',    label: 'Result',  width: 72,  sortable: true,  visible: true  },
-  { key: 'moves',     label: 'Moves',   width: 64,  sortable: true,  visible: true  },
-  { key: 'site',      label: 'Site',    width: 140, sortable: true,  visible: false },
-  { key: 'round',     label: 'Round',   width: 64,  sortable: true,  visible: false },
+	{ key: "id", label: "#", width: 56, sortable: true, visible: true },
+	{ key: "white", label: "White", width: 140, sortable: true, visible: true },
+	{ key: "black", label: "Black", width: 140, sortable: true, visible: true },
+	{
+		key: "white_elo",
+		label: "W Elo",
+		width: 64,
+		sortable: true,
+		visible: true,
+	},
+	{
+		key: "black_elo",
+		label: "B Elo",
+		width: 64,
+		sortable: true,
+		visible: true,
+	},
+	{ key: "event", label: "Event", width: 180, sortable: true, visible: true },
+	{ key: "date", label: "Date", width: 96, sortable: true, visible: true },
+	{ key: "result", label: "Result", width: 72, sortable: true, visible: true },
+	{ key: "moves", label: "Moves", width: 64, sortable: true, visible: true },
+	{ key: "site", label: "Site", width: 140, sortable: true, visible: false },
+	{ key: "round", label: "Round", width: 64, sortable: true, visible: false },
 ];

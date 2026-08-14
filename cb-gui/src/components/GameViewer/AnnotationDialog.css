@@ -1,31 +1,31 @@
 .annotation-dialog {
-  padding: var(--spacing-lg) 20px;
-  gap: var(--spacing-md);
+	padding: var(--spacing-lg) 20px;
+	gap: var(--spacing-md);
 }
 
 .annotation-dialog__title {
-  font-size: var(--font-size-lg);
-  font-family: monospace;
+	font-size: var(--font-size-lg);
+	font-family: monospace;
 }
 
 .annotation-dialog__body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-lg);
-  overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-lg);
+	overflow-y: auto;
 }
 
 .annotation-dialog__hint {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-secondary);
+	font-size: var(--font-size-xs);
+	color: var(--color-text-secondary);
 }
 
 .annotation-dialog__actions {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm);
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-sm);
 }
 
 .annotation-dialog__spacer {
-  flex: 1;
+	flex: 1;
 }

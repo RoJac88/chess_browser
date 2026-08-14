@@ -23,7 +23,9 @@ function clockValue(node: GameTreeNode): string | null {
 }
 
 function hasClockAnnotationsInTree(node: GameTreeNode): boolean {
-	return clockValue(node) !== null || node.children.some(hasClockAnnotationsInTree);
+	return (
+		clockValue(node) !== null || node.children.some(hasClockAnnotationsInTree)
+	);
 }
 
 function clocksAtPath(
@@ -68,7 +70,8 @@ function formatClock(
 	if (!seconds || !showSeconds) return `${hours}:${minuteText}`;
 
 	const secondText = seconds.padStart(2, "0");
-	if (!fraction || !showFractional) return `${hours}:${minuteText}:${secondText}`;
+	if (!fraction || !showFractional)
+		return `${hours}:${minuteText}:${secondText}`;
 	return `${hours}:${minuteText}:${secondText}.${fraction}`;
 }
 
@@ -88,15 +91,29 @@ export function Clocks(props: ClocksProps) {
 				aria-label="Player clocks"
 			>
 				<div class="clocks__cell clocks__cell--white">
-					<span class="clocks__indicator clocks__indicator--white" aria-hidden="true" />
+					<span
+						class="clocks__indicator clocks__indicator--white"
+						aria-hidden="true"
+					/>
 					<span class="clocks__time">
-						{formatClock(clocks().white, props.showSeconds, props.showFractional)}
+						{formatClock(
+							clocks().white,
+							props.showSeconds,
+							props.showFractional,
+						)}
 					</span>
 				</div>
 				<div class="clocks__cell clocks__cell--black">
-					<span class="clocks__indicator clocks__indicator--black" aria-hidden="true" />
+					<span
+						class="clocks__indicator clocks__indicator--black"
+						aria-hidden="true"
+					/>
 					<span class="clocks__time">
-						{formatClock(clocks().black, props.showSeconds, props.showFractional)}
+						{formatClock(
+							clocks().black,
+							props.showSeconds,
+							props.showFractional,
+						)}
 					</span>
 				</div>
 			</div>
