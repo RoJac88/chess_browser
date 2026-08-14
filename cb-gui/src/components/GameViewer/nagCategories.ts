@@ -1,3 +1,5 @@
+import { hasNagSymbol } from "./nagSymbols";
+
 export type NagCategoryId =
 	| "move_assessment"
 	| "positional_eval"
@@ -102,22 +104,15 @@ export function categoryMembers(
 ): number[] {
 	const result: number[] = [];
 	for (const nag of nags) {
-		if (nagCategoryId(nag) === category.id) result.push(nag);
+		if (nagCategoryId(nag) === category.id && hasNagSymbol(nag)) {
+			result.push(nag);
+		}
 	}
 	return result;
 }
 
 export function optionsForCategory(
 	category: NagCategory,
-	presentNags: number[],
 ): NagOption[] {
-	if (category.id !== "other") return category.options;
-	const curated = new Set(category.options.map((o) => o.nag));
-	const extras: NagOption[] = [];
-	for (const nag of presentNags) {
-		if (nagCategoryId(nag) !== "other") continue;
-		if (curated.has(nag)) continue;
-		extras.push({ nag, label: `NAG ${nag}` });
-	}
-	return [...category.options, ...extras];
+	return category.options.filter((option) => hasNagSymbol(option.nag));
 }

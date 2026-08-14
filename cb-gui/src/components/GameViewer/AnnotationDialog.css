@@ -4,6 +4,7 @@
 }
 
 .annotation-dialog__title {
+	margin: 0;
 	font-size: var(--font-size-lg);
 	font-family: monospace;
 }

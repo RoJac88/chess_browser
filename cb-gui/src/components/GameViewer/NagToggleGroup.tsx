@@ -35,10 +35,13 @@ export function NagToggleGroup(props: NagToggleGroupProps) {
 							<Tooltip.Content class="nag-group__tooltip">
 								{props.conflictHint}
 							</Tooltip.Content>
-						</Tooltip.Portal>
-					</Tooltip>
-				</Show>
+							</Tooltip.Portal>
+						</Tooltip>
+					</Show>
 			</div>
+			<Show when={props.conflict}>
+				<div class="nag-group__conflict-hint">{props.conflictHint}</div>
+			</Show>
 			<div
 				class="nag-group__options"
 				role="group"
@@ -46,27 +49,34 @@ export function NagToggleGroup(props: NagToggleGroupProps) {
 			>
 				<For each={props.options}>
 					{(option) => {
-						const pressed = props.selected.includes(option.nag);
+						const pressed = () => props.selected.includes(option.nag);
 						const symbol = nagSymbolStr(option.nag);
 						return (
-							<ToggleButton
-								class="nag-group__option"
-								classList={{
-									"nag-group__option--pressed": pressed,
-									"nag-group__option--conflict": pressed && props.conflict,
-								}}
-								pressed={pressed}
-								onChange={() => props.onClick(option.nag)}
-							>
-								<Show when={symbol} fallback={option.label}>
+							<Tooltip>
+								<Tooltip.Trigger
+									as={ToggleButton}
+									class="nag-group__option"
+									classList={{
+										"nag-group__option--pressed": pressed(),
+										"nag-group__option--conflict":
+											pressed() && props.conflict,
+									}}
+									pressed={pressed()}
+									aria-label={option.label}
+									onChange={() => props.onClick(option.nag)}
+								>
 									<span
 										class={`nag-group__symbol nag-group__symbol--${nagQuality(option.nag)}`}
 									>
 										{symbol}
 									</span>
-									<span class="nag-group__label">{option.label}</span>
-								</Show>
-							</ToggleButton>
+								</Tooltip.Trigger>
+								<Tooltip.Portal>
+									<Tooltip.Content class="nag-group__tooltip">
+										{option.label}
+									</Tooltip.Content>
+								</Tooltip.Portal>
+							</Tooltip>
 						);
 					}}
 				</For>

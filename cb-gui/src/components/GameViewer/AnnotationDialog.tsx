@@ -10,7 +10,7 @@ import {
 	nagCategoryId,
 	optionsForCategory,
 } from "./nagCategories";
-import { nagSymbolStr } from "./nagSymbols";
+import { hasNagSymbol, nagSymbolStr } from "./nagSymbols";
 import "./AnnotationDialog.css";
 
 interface AnnotationDialogProps {
@@ -49,6 +49,10 @@ function conflictHint(category: NagCategory, members: number[]): string {
 	return `Imported game has multiple ${category.conflictNoun} NAGs (${glyphs}). Click one to keep only it.`;
 }
 
+const visibleCategories = NAG_CATEGORIES.filter(
+	(category) => category.options.some((option) => hasNagSymbol(option.nag)),
+);
+
 export function AnnotationDialog(props: AnnotationDialogProps) {
 	const [workingNags, setWorkingNags] = createSignal<number[]>(
 		sortedUnique(props.initialNags),
@@ -75,7 +79,10 @@ export function AnnotationDialog(props: AnnotationDialogProps) {
 		if (!collapsed()[category.id]) {
 			setWorkingNags(
 				sortedUnique([
-					...current.filter((n) => nagCategoryId(n) !== category.id),
+					...current.filter(
+						(n) =>
+							!hasNagSymbol(n) || nagCategoryId(n) !== category.id,
+					),
 					nag,
 				]),
 			);
@@ -90,7 +97,10 @@ export function AnnotationDialog(props: AnnotationDialogProps) {
 		} else {
 			setWorkingNags(
 				sortedUnique([
-					...current.filter((n) => nagCategoryId(n) !== category.id),
+					...current.filter(
+						(n) =>
+							!hasNagSymbol(n) || nagCategoryId(n) !== category.id,
+					),
 					nag,
 				]),
 			);
@@ -114,25 +124,26 @@ export function AnnotationDialog(props: AnnotationDialogProps) {
 			onClose={props.onCancel}
 			wide
 			class="annotation-dialog"
-			ariaLabel={`Annotations on ${props.moveLabel}`}
+			ariaLabel={`Edit annotations on ${props.moveLabel}`}
 		>
-			<div class="annotation-dialog__title">
-				Annotations on {props.moveLabel}
-			</div>
+			<h2 class="annotation-dialog__title">
+				Edit annotations - {props.moveLabel}
+			</h2>
 			<div class="annotation-dialog__body">
-				<For each={NAG_CATEGORIES}>
+				<For each={visibleCategories}>
 					{(category) => {
-						const members = categoryMembers(category, workingNags());
-						const conflict =
-							category.kind === "single" && !collapsed()[category.id];
-						const options = optionsForCategory(category, workingNags());
 						return (
 							<NagToggleGroup
 								category={category}
-								options={options}
-								selected={members}
-								conflict={conflict}
-								conflictHint={conflict ? conflictHint(category, members) : ""}
+								options={optionsForCategory(category)}
+								selected={categoryMembers(category, workingNags())}
+								conflict={
+									category.kind === "single" && !collapsed()[category.id]
+								}
+								conflictHint={conflictHint(
+									category,
+									categoryMembers(category, workingNags()),
+								)}
 								onClick={(nag) => handleOptionClick(category, nag)}
 							/>
 						);
@@ -140,11 +151,15 @@ export function AnnotationDialog(props: AnnotationDialogProps) {
 				</For>
 			</div>
 			<div class="annotation-dialog__hint">
-				NAGs are stored as-is; the checkbox-style groups only shape what you can
-				edit.
+				Only annotations with visible symbols can be added here. Other imported
+				NAGs are preserved and are removed only by clearing annotations.
 			</div>
 			<div class="annotation-dialog__actions">
-				<Button variant="danger" onClick={() => setWorkingNags([])}>
+				<Button
+					variant="danger"
+					disabled={workingNags().length === 0}
+					onClick={() => setWorkingNags([])}
+				>
 					Remove all
 				</Button>
 				<span class="annotation-dialog__spacer" />

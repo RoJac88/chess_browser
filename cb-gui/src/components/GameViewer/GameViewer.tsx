@@ -160,6 +160,7 @@ export function GameViewer(props: GameViewerProps) {
 	const [annotationTarget, setAnnotationTarget] = createSignal<{
 		path: number[];
 		nags: number[];
+		moveLabel: string;
 	} | null>(null);
 	const [showSaveDialog, setShowSaveDialog] = createSignal(false);
 	const [isSaving, setIsSaving] = createSignal(false);
@@ -754,6 +755,10 @@ export function GameViewer(props: GameViewerProps) {
 		closeContextMenu();
 	}
 
+	function formatMoveLabel(entry: MoveEntry): string {
+		return `${entry.move_number}${entry.is_white ? "." : "..."}${entry.san}`;
+	}
+
 	function openCommentEditor() {
 		const menu = contextMenu();
 		if (!menu) return;
@@ -764,7 +769,7 @@ export function GameViewer(props: GameViewerProps) {
 			path: menu.entry.path,
 			initialComment: node.comment ?? "",
 			tags: node.tags,
-			moveLabel: `${menu.entry.move_number}${menu.entry.is_white ? "." : "..."}${menu.entry.san}`,
+			moveLabel: formatMoveLabel(menu.entry),
 		});
 		closeContextMenu();
 	}
@@ -834,7 +839,11 @@ export function GameViewer(props: GameViewerProps) {
 		const data = gameData();
 		if (!data) return;
 		const node = getNodeAt(data.tree, menu.entry.path);
-		setAnnotationTarget({ path: menu.entry.path, nags: node.nags });
+		setAnnotationTarget({
+			path: menu.entry.path,
+			nags: node.nags,
+			moveLabel: formatMoveLabel(menu.entry),
+		});
 		closeContextMenu();
 	}
 
@@ -1540,7 +1549,7 @@ export function GameViewer(props: GameViewerProps) {
 									openAnnotationEditor();
 								}}
 							>
-								Add annotation...
+								Edit annotations...
 							</div>
 							<div
 								class="game-viewer__context-menu-item"
@@ -1603,9 +1612,7 @@ export function GameViewer(props: GameViewerProps) {
 				</Show>
 				<Show when={annotationTarget()}>
 					<AnnotationDialog
-						moveLabel={
-							getNodeAt(gameData()!.tree, annotationTarget()!.path).san
-						}
+						moveLabel={annotationTarget()!.moveLabel}
 						initialNags={annotationTarget()!.nags}
 						onSave={saveAnnotations}
 						onCancel={cancelAnnotationEditor}

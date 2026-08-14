@@ -19,3 +19,7 @@ const NAG_SYMBOLS: Record<number, string> = {
 export function nagSymbolStr(nag: number): string {
 	return NAG_SYMBOLS[nag] ?? "";
 }
+
+export function hasNagSymbol(nag: number): boolean {
+	return nagSymbolStr(nag) !== "";
+}
