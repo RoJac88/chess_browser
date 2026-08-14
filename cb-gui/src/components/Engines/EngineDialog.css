@@ -61,6 +61,21 @@
 	border-color: var(--color-accent);
 }
 
+.engine-dialog__retry:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.engine-dialog__retry--spinning svg {
+	animation: engine-dialog-spin 0.9s linear infinite;
+}
+
+@keyframes engine-dialog-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
 .engine-dialog__section {
 	margin-top: var(--spacing-lg);
 }

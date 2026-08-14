@@ -267,6 +267,21 @@ export interface Config {
 	themes: Record<string, Record<string, string>> | null;
 }
 
+export interface UciOption {
+	name: string;
+	type: string;
+	default: string | number | boolean | null;
+	min: number | null;
+	max: number | null;
+	vars: string[] | null;
+}
+
+export interface EngineHandshake {
+	name: string;
+	author: string | null;
+	options: UciOption[];
+}
+
 export const DEFAULT_COLUMNS: ColumnDef[] = [
 	{ key: "id", label: "#", width: 56, sortable: true, visible: true },
 	{ key: "white", label: "White", width: 140, sortable: true, visible: true },

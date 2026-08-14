@@ -1,6 +1,8 @@
 import { Checkbox } from "@kobalte/core/checkbox";
 import { TextField } from "@kobalte/core/text-field";
-import { createSignal, Show } from "solid-js";
+import { createSignal, onMount, Show } from "solid-js";
+import { engineHandshake, extractError } from "../../commands";
+import type { UciOption } from "../../types";
 import { RefreshIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { FormField } from "../ui/FormField";
@@ -10,7 +12,7 @@ import { StatusMessage } from "../ui/StatusMessage";
 import { DEFAULT_ENGINE_SETTINGS, type Engine } from "./types";
 import "./EngineDialog.css";
 
-type HandshakeStatus = "idle" | "success" | "error";
+type HandshakeStatus = "idle" | "checking" | "success" | "error";
 
 interface EngineDialogProps {
 	mode: "add" | "edit";
@@ -32,12 +34,33 @@ export function EngineDialog(props: EngineDialogProps) {
 	const [ownBook, setOwnBook] = createSignal(initial.ownBook);
 	const [limitStrength, setLimitStrength] = createSignal(initial.limitStrength);
 	const [handshake, setHandshake] = createSignal<HandshakeStatus>("idle");
+	const [handshakeError, setHandshakeError] = createSignal("");
+	const [identifiedName, setIdentifiedName] = createSignal("");
+	const [detectedOptions, setDetectedOptions] = createSignal<UciOption[]>([]);
 
 	const canSave = () => name().trim() !== "" && path().trim() !== "";
 
-	const retryHandshake = () => {
-		setHandshake((prev) => (prev === "success" ? "error" : "success"));
+	const retryHandshake = async () => {
+		const executable = path().trim();
+		if (executable === "" || handshake() === "checking") return;
+		setHandshake("checking");
+		setHandshakeError("");
+		try {
+			const result = await engineHandshake(executable);
+			setIdentifiedName(result.name);
+			setDetectedOptions(result.options);
+			setHandshake("success");
+		} catch (e) {
+			setHandshakeError(extractError(e).message);
+			setHandshake("error");
+		}
 	};
+
+	onMount(() => {
+		if (props.engine?.path) {
+			retryHandshake();
+		}
+	});
 
 	const save = () => {
 		props.onSave({
@@ -95,13 +118,21 @@ export function EngineDialog(props: EngineDialogProps) {
 				<div class="engine-dialog__status">
 					<div class="engine-dialog__status-message">
 						<Show when={handshake() === "success"}>
-							<StatusMessage variant="success" class="status-message--inline">
-								Handshake ok - identified as Stockfish 17 x64
-							</StatusMessage>
+							<div data-options-count={detectedOptions().length}>
+								<StatusMessage variant="success" class="status-message--inline">
+									Handshake ok - identified as {identifiedName()}
+								</StatusMessage>
+							</div>
 						</Show>
 						<Show when={handshake() === "error"}>
 							<StatusMessage variant="danger" class="status-message--inline">
-								Handshake failed - the engine did not respond to "uci".
+								{handshakeError() ||
+									'Handshake failed - the engine did not respond to "uci".'}
+							</StatusMessage>
+						</Show>
+						<Show when={handshake() === "checking"}>
+							<StatusMessage variant="info" class="status-message--inline">
+								Contacting engine...
 							</StatusMessage>
 						</Show>
 						<Show when={handshake() === "idle"}>
@@ -113,8 +144,12 @@ export function EngineDialog(props: EngineDialogProps) {
 					<button
 						type="button"
 						class="engine-dialog__retry"
+						classList={{
+							"engine-dialog__retry--spinning": handshake() === "checking",
+						}}
 						title="Retry engine handshake"
 						aria-label="Retry engine handshake"
+						disabled={handshake() === "checking"}
 						onClick={retryHandshake}
 					>
 						<RefreshIcon size={14} />

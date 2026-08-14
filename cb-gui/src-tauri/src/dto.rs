@@ -484,3 +484,71 @@ pub struct IndexDto {
     pub name: String,
     pub size_bytes: u64,
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UciOptionDto {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub option_type: String,
+    pub default: Option<serde_json::Value>,
+    pub min: Option<i64>,
+    pub max: Option<i64>,
+    pub vars: Option<Vec<String>>,
+}
+
+impl From<&vampirc_uci::UciOptionConfig> for UciOptionDto {
+    fn from(option: &vampirc_uci::UciOptionConfig) -> Self {
+        use vampirc_uci::UciOptionConfig;
+        match option {
+            UciOptionConfig::Check { name, default } => UciOptionDto {
+                name: name.clone(),
+                option_type: "check".into(),
+                default: default.map(serde_json::Value::Bool),
+                min: None,
+                max: None,
+                vars: None,
+            },
+            UciOptionConfig::Spin { name, default, min, max } => UciOptionDto {
+                name: name.clone(),
+                option_type: "spin".into(),
+                default: default.map(serde_json::Value::from),
+                min: *min,
+                max: *max,
+                vars: None,
+            },
+            UciOptionConfig::Combo { name, default, var } => UciOptionDto {
+                name: name.clone(),
+                option_type: "combo".into(),
+                default: default.clone().map(serde_json::Value::String),
+                min: None,
+                max: None,
+                vars: Some(var.clone()),
+            },
+            UciOptionConfig::Button { name } => UciOptionDto {
+                name: name.clone(),
+                option_type: "button".into(),
+                default: None,
+                min: None,
+                max: None,
+                vars: None,
+            },
+            UciOptionConfig::String { name, default } => UciOptionDto {
+                name: name.clone(),
+                option_type: "string".into(),
+                default: default.clone().map(serde_json::Value::String),
+                min: None,
+                max: None,
+                vars: None,
+            },
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineHandshakeDto {
+    pub name: String,
+    pub author: Option<String>,
+    pub options: Vec<UciOptionDto>,
+}

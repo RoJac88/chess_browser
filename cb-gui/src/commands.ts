@@ -9,6 +9,7 @@ import type {
 	ClipboardWriteBack,
 	Config,
 	CopyGameRequest,
+	EngineHandshake,
 	EntityEntry,
 	FavoriteEntry,
 	FileProperties,
@@ -443,6 +444,14 @@ export function importPgnsWithProgress(
 export function getFileProperties(path: string): Promise<FileProperties> {
 	return request<FileProperties>(
 		"get_file_properties",
+		{ path },
+		{ silent: true },
+	);
+}
+
+export function engineHandshake(path: string): Promise<EngineHandshake> {
+	return request<EngineHandshake>(
+		"engine_handshake",
 		{ path },
 		{ silent: true },
 	);

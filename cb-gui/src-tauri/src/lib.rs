@@ -7,6 +7,7 @@ mod board_state;
 mod clipboard;
 mod config;
 mod dto;
+mod engine;
 mod error;
 mod filesystem;
 mod game_crud;
@@ -95,6 +96,7 @@ pub fn run() {
             import::import_pgns,
             import::import_pgns_with_progress,
             filesystem::get_file_properties,
+            engine::engine_handshake,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -194,5 +196,49 @@ mod tests {
         assert_eq!(json["status"], "conflict");
         assert_eq!(json["sources"]["system"]["count"], 190);
         assert_eq!(json["sources"]["app"]["count"], 5);
+    }
+
+    #[test]
+    fn engine_handshake_dto_serde_shape() {
+        let dto = EngineHandshakeDto {
+            name: "Stockfish 18".into(),
+            author: Some("the Stockfish developers".into()),
+            options: vec![
+                UciOptionDto {
+                    name: "Threads".into(),
+                    option_type: "spin".into(),
+                    default: Some(serde_json::json!(1)),
+                    min: Some(1),
+                    max: Some(1024),
+                    vars: None,
+                },
+                UciOptionDto {
+                    name: "Ponder".into(),
+                    option_type: "check".into(),
+                    default: Some(serde_json::json!(false)),
+                    min: None,
+                    max: None,
+                    vars: None,
+                },
+                UciOptionDto {
+                    name: "Style".into(),
+                    option_type: "combo".into(),
+                    default: Some(serde_json::json!("Solid")),
+                    min: None,
+                    max: None,
+                    vars: Some(vec!["Solid".into(), "Risky".into()]),
+                },
+            ],
+        };
+        let json = serde_json::to_value(dto).unwrap();
+        assert_eq!(json["name"], "Stockfish 18");
+        assert_eq!(json["options"][0]["type"], "spin");
+        assert_eq!(json["options"][0]["min"], 1);
+        assert_eq!(json["options"][0]["max"], 1024);
+        assert_eq!(json["options"][1]["type"], "check");
+        assert_eq!(json["options"][1]["default"], false);
+        assert_eq!(json["options"][2]["type"], "combo");
+        assert_eq!(json["options"][2]["vars"][1], "Risky");
+        assert!(json["options"][2]["min"].is_null());
     }
 }
