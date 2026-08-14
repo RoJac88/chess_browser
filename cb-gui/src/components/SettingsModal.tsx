@@ -1,13 +1,14 @@
 import { Button } from "@kobalte/core/button";
 import { CloseButton } from "@kobalte/core/dialog";
-import { createMemo, createSignal, onMount, Show } from "solid-js";
+import { createMemo, createSignal, For, onMount, Show } from "solid-js";
 import type { Config } from "../commands";
 import { getConfig, saveConfig } from "../commands";
 import { showError } from "../notify";
 import { applyThemeConfig, getThemeNames, isThemeMode } from "../themes";
 import { isIconSize, setToolbarIconSize } from "../uiPreferences";
 import { capitalize } from "../utils";
-import { CloseIcon } from "./icons";
+import { EnginesSection } from "./Engines/EnginesSection";
+import { CloseIcon, EngineIcon, PaletteIcon, WrenchIcon } from "./icons";
 import { Modal } from "./ui/Modal";
 import { SelectField } from "./ui/SelectField";
 import "./SettingsModal.css";
@@ -18,6 +19,14 @@ interface SettingsModalProps {
 
 const DEFAULT_FONT_SIZE = 0.9;
 const DEFAULT_ICON_SIZE = "medium";
+
+type SettingsTab = "appearance" | "engines" | "advanced";
+
+const SETTINGS_TABS = [
+	{ id: "appearance", label: "Appearance", Icon: PaletteIcon },
+	{ id: "engines", label: "Engines", Icon: EngineIcon },
+	{ id: "advanced", label: "Advanced", Icon: WrenchIcon },
+] as const;
 
 export function SettingsModal(props: SettingsModalProps) {
 	const [config, setConfig] = createSignal<Config | null>(null);
@@ -33,6 +42,7 @@ export function SettingsModal(props: SettingsModalProps) {
 		null,
 	);
 	const [loading, setLoading] = createSignal(true);
+	const [activeTab, setActiveTab] = createSignal<SettingsTab>("appearance");
 
 	onMount(async () => {
 		try {
@@ -211,26 +221,64 @@ export function SettingsModal(props: SettingsModalProps) {
 					</CloseButton>
 				</div>
 
-				<div class="settings-modal__content">
-					<AppearanceTab
-						themeOptions={themeOptions()}
-						currentThemeMode={currentThemeMode()}
-						currentLightTheme={currentLightTheme()}
-						currentDarkTheme={currentDarkTheme()}
-						currentFontSize={currentFontSize()}
-						currentIconSize={currentIconSize()}
-						onThemeModeChange={handleThemeModeChange}
-						onLightThemeChange={handleLightThemeChange}
-						onDarkThemeChange={handleDarkThemeChange}
-						onFontSizeChange={handleFontSizeChange}
-						onIconSizeChange={handleIconSizeChange}
-						onResetTheme={handleResetTheme}
-						onResetFontSize={handleResetFontSize}
-						onResetIconSize={handleResetIconSize}
-						canResetTheme={canResetTheme()}
-						canResetFontSize={originalFontSize() !== currentFontSize()}
-						canResetIconSize={originalIconSize() !== currentIconSize()}
-					/>
+				<div class="settings-modal__body">
+					<div
+						class="settings-modal__nav"
+						role="tablist"
+						aria-label="Settings sections"
+					>
+						<For each={SETTINGS_TABS}>
+							{(tab) => (
+								<button
+									type="button"
+									role="tab"
+									class="settings-modal__tab"
+									classList={{
+										"settings-modal__tab--active": activeTab() === tab.id,
+									}}
+									aria-selected={activeTab() === tab.id}
+									onClick={() => setActiveTab(tab.id)}
+								>
+									<span class="settings-modal__tab-icon">
+										<tab.Icon size={16} />
+									</span>
+									<span>{tab.label}</span>
+								</button>
+							)}
+						</For>
+					</div>
+
+					<div class="settings-modal__content" role="tabpanel">
+						<Show when={activeTab() === "appearance"}>
+							<AppearanceTab
+								themeOptions={themeOptions()}
+								currentThemeMode={currentThemeMode()}
+								currentLightTheme={currentLightTheme()}
+								currentDarkTheme={currentDarkTheme()}
+								currentFontSize={currentFontSize()}
+								currentIconSize={currentIconSize()}
+								onThemeModeChange={handleThemeModeChange}
+								onLightThemeChange={handleLightThemeChange}
+								onDarkThemeChange={handleDarkThemeChange}
+								onFontSizeChange={handleFontSizeChange}
+								onIconSizeChange={handleIconSizeChange}
+								onResetTheme={handleResetTheme}
+								onResetFontSize={handleResetFontSize}
+								onResetIconSize={handleResetIconSize}
+								canResetTheme={canResetTheme()}
+								canResetFontSize={originalFontSize() !== currentFontSize()}
+								canResetIconSize={originalIconSize() !== currentIconSize()}
+							/>
+						</Show>
+						<Show when={activeTab() === "engines"}>
+							<EnginesSection />
+						</Show>
+						<Show when={activeTab() === "advanced"}>
+							<div class="settings-modal__placeholder">
+								<p>Advanced settings are not available yet.</p>
+							</div>
+						</Show>
+					</div>
 				</div>
 			</Show>
 		</Modal>

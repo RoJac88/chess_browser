@@ -95,6 +95,10 @@ export function RedoIcon(props: IconProps) {
 	return <FaSolidArrowRotateRight {...props} />;
 }
 
+export function RefreshIcon(props: IconProps) {
+	return <FaSolidArrowRotateRight {...props} />;
+}
+
 export function EraserIcon(props: IconProps) {
 	return <FaSolidEraser {...props} />;
 }
