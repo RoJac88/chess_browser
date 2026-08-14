@@ -118,7 +118,7 @@
 	--color-text-primary: #abb2bf;
 	--color-text-secondary: #828997;
 	--color-text-muted: #6b7280;
-	--color-text-comment: #b084c4;
+	--color-text-comment: #e283fc;
 
 	--color-accent: #10b1fe;
 	--color-accent-hover: #3fc0ff;
@@ -163,7 +163,7 @@
 	--color-result-win-b: #ff6480;
 	--color-result-draw: #828997;
 
-	--color-overlay: rgba(0, 0, 0, 0.5);
+	--color-overlay: rgba(#e283fc, 0.5);
 	--color-selection-bg-soft: rgba(16, 177, 254, 0.25);
 	--color-selection-text: #3fc0ff;
 }

@@ -129,6 +129,7 @@
 .move-entry__comment {
 	color: var(--color-text-comment);
 	font-style: italic;
+	font-size: var(--font-size-base);
 }
 
 .move-entry__comment-text {
