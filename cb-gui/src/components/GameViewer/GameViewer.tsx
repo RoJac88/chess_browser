@@ -63,11 +63,10 @@ import {
 } from "../../webview";
 import { StatusMessage } from "../ui/StatusMessage";
 import { ContextMenu } from "../ui/ContextMenu";
-import { AnnotationDialog } from "./AnnotationDialog";
 import { Chessboard } from "./Chessboard";
 import { ClearAnnotationsDialog } from "./ClearAnnotationsDialog";
 import { Clocks, hasClockAnnotations } from "./Clocks";
-import { CommentDialog } from "./CommentDialog";
+import { EditMoveDialog, type EditMovePane } from "./EditMoveDialog";
 import { EngineSettingsModal } from "./EngineSettingsModal";
 import { EvalPane } from "./EvalPane";
 import { GameToolbar } from "./GameToolbar";
@@ -151,16 +150,13 @@ export function GameViewer(props: GameViewerProps) {
 	const [clocksHidden, setClocksHidden] = createSignal(false);
 	const [clocksShowSeconds, setClocksShowSeconds] = createSignal(true);
 	const [clocksShowFractional, setClocksShowFractional] = createSignal(true);
-	const [commentTarget, setCommentTarget] = createSignal<{
+	const [editTarget, setEditTarget] = createSignal<{
 		path: number[];
-		initialComment: string;
+		comment: string;
 		tags: CommentTag[];
-		moveLabel: string;
-	} | null>(null);
-	const [annotationTarget, setAnnotationTarget] = createSignal<{
-		path: number[];
 		nags: number[];
 		moveLabel: string;
+		activePane: EditMovePane;
 	} | null>(null);
 	const [showSaveDialog, setShowSaveDialog] = createSignal(false);
 	const [isSaving, setIsSaving] = createSignal(false);
@@ -759,19 +755,25 @@ export function GameViewer(props: GameViewerProps) {
 		return `${entry.move_number}${entry.is_white ? "." : "..."}${entry.san}`;
 	}
 
+	function openMoveEditor(entry: MoveEntry, activePane: EditMovePane) {
+		const data = gameData();
+		if (!data) return;
+		const node = getNodeAt(data.tree, entry.path);
+		setEditTarget({
+			path: entry.path,
+			comment: node.comment ?? "",
+			tags: node.tags,
+			nags: node.nags,
+			moveLabel: formatMoveLabel(entry),
+			activePane,
+		});
+		closeContextMenu();
+	}
+
 	function openCommentEditor() {
 		const menu = contextMenu();
 		if (!menu) return;
-		const data = gameData();
-		if (!data) return;
-		const node = getNodeAt(data.tree, menu.entry.path);
-		setCommentTarget({
-			path: menu.entry.path,
-			initialComment: node.comment ?? "",
-			tags: node.tags,
-			moveLabel: formatMoveLabel(menu.entry),
-		});
-		closeContextMenu();
+		openMoveEditor(menu.entry, "comment");
 	}
 
 	function removeComment() {
@@ -810,61 +812,37 @@ export function GameViewer(props: GameViewerProps) {
 		closeContextMenu();
 	}
 
-	function saveComment(result: { comment: string | null; tags: CommentTag[] }) {
-		const target = commentTarget();
+	function openAnnotationEditor() {
+		const menu = contextMenu();
+		if (!menu) return;
+		openMoveEditor(menu.entry, "annotations");
+	}
+
+	function saveEdit(result: {
+		comment: string | null;
+		tags: CommentTag[];
+		nags: number[];
+	}) {
+		const target = editTarget();
 		if (!target) return;
 
-		const comment = result.comment;
 		pushHistory();
 		setGameData((prev) => {
 			if (!prev) return prev;
 			const newTree = structuredClone(prev.tree);
 			const node = getNodeAt(newTree, target.path);
-			node.comment = comment;
+			node.comment = result.comment;
 			node.tags = result.tags;
+			node.nags = result.nags;
 			return { ...prev, tree: newTree };
 		});
 
 		setCurrentPath(target.path);
-		setCommentTarget(null);
+		setEditTarget(null);
 	}
 
-	function cancelCommentEditor() {
-		setCommentTarget(null);
-	}
-
-	function openAnnotationEditor() {
-		const menu = contextMenu();
-		if (!menu) return;
-		const data = gameData();
-		if (!data) return;
-		const node = getNodeAt(data.tree, menu.entry.path);
-		setAnnotationTarget({
-			path: menu.entry.path,
-			nags: node.nags,
-			moveLabel: formatMoveLabel(menu.entry),
-		});
-		closeContextMenu();
-	}
-
-	function saveAnnotations(nags: number[]) {
-		const target = annotationTarget();
-		if (!target) return;
-
-		pushHistory();
-		setGameData((prev) => {
-			if (!prev) return prev;
-			const newTree = structuredClone(prev.tree);
-			getNodeAt(newTree, target.path).nags = nags;
-			return { ...prev, tree: newTree };
-		});
-
-		setCurrentPath(target.path);
-		setAnnotationTarget(null);
-	}
-
-	function cancelAnnotationEditor() {
-		setAnnotationTarget(null);
+	function cancelEdit() {
+		setEditTarget(null);
 	}
 
 	function handleClearAnnotations(selections: {
@@ -1200,8 +1178,7 @@ export function GameViewer(props: GameViewerProps) {
 			showVariationSelector() ||
 			showInsertDialog() ||
 			showSaveDialog() ||
-			commentTarget() ||
-			annotationTarget() ||
+			editTarget() ||
 			pendingPaste() ||
 			showClearDialog() ||
 			showEngineSettings() ||
@@ -1393,6 +1370,10 @@ export function GameViewer(props: GameViewerProps) {
 							tree={gameData()!.tree}
 							currentPath={currentPath()}
 							onJumpToPly={jumpToPly}
+							onDoubleClick={(entry) => {
+								setCurrentPath(entry.path);
+								openMoveEditor(entry, "comment");
+							}}
 							onContextMenu={handleContextMenu}
 							onDrawingContextMenu={handleDrawingContextMenu}
 						/>
@@ -1601,21 +1582,15 @@ export function GameViewer(props: GameViewerProps) {
 						</Show>
 					</ContextMenu>
 				</Show>
-				<Show when={commentTarget()}>
-					<CommentDialog
-						moveLabel={commentTarget()!.moveLabel}
-						initialComment={commentTarget()!.initialComment}
-						tags={commentTarget()!.tags}
-						onSave={saveComment}
-						onCancel={cancelCommentEditor}
-					/>
-				</Show>
-				<Show when={annotationTarget()}>
-					<AnnotationDialog
-						moveLabel={annotationTarget()!.moveLabel}
-						initialNags={annotationTarget()!.nags}
-						onSave={saveAnnotations}
-						onCancel={cancelAnnotationEditor}
+				<Show when={editTarget()}>
+					<EditMoveDialog
+						moveLabel={editTarget()!.moveLabel}
+						initialComment={editTarget()!.comment}
+						tags={editTarget()!.tags}
+						initialNags={editTarget()!.nags}
+						activePane={editTarget()!.activePane}
+						onSave={saveEdit}
+						onCancel={cancelEdit}
 					/>
 				</Show>
 				<Show when={showClearDialog()}>

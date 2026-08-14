@@ -1,0 +1,55 @@
+.edit-move-dialog {
+	width: min(640px, calc(100vw - 32px));
+	height: min(640px, calc(100vh - 32px));
+	padding: var(--spacing-lg) 20px;
+	box-sizing: border-box;
+}
+
+.edit-move-dialog__title {
+	margin: 0 0 var(--spacing-md);
+	font-size: var(--font-size-lg);
+	font-family: monospace;
+}
+
+.edit-move-dialog__body {
+	min-height: 0;
+	flex: 1;
+	overflow: hidden;
+	padding-top: var(--spacing-md);
+}
+
+.edit-move-dialog__panel {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+}
+
+.edit-move-dialog__panel--hidden {
+	display: none;
+}
+
+.edit-move-dialog__panel > .comment-dialog__content,
+.edit-move-dialog__panel > .annotation-dialog__body {
+	min-height: 0;
+}
+
+.edit-move-dialog__panel > .annotation-dialog__body {
+	flex: 1;
+}
+
+.edit-move-dialog__actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--spacing-sm);
+	margin-top: var(--spacing-md);
+	padding-top: var(--spacing-md);
+	border-top: 1px solid var(--color-border);
+}
+
+@media (max-width: 560px) {
+	.edit-move-dialog {
+		width: calc(100vw - 16px);
+		height: calc(100vh - 16px);
+	}
+}

@@ -27,15 +27,15 @@ export const NAG_CATEGORIES: NagCategory[] = [
 		conflictNoun: "move-assessment",
 		kind: "single",
 		options: [
-			{ nag: 1, label: "good move" },
-			{ nag: 2, label: "mistake" },
 			{ nag: 3, label: "very good move" },
-			{ nag: 4, label: "blunder" },
+			{ nag: 1, label: "good move" },
 			{ nag: 5, label: "interesting move" },
 			{ nag: 6, label: "dubious move" },
+			{ nag: 2, label: "mistake" },
+			{ nag: 4, label: "blunder" },
+			{ nag: 9, label: "worst move" },
 			{ nag: 7, label: "forced move" },
 			{ nag: 8, label: "singular move" },
-			{ nag: 9, label: "worst move" },
 		],
 	},
 	{
@@ -44,17 +44,17 @@ export const NAG_CATEGORIES: NagCategory[] = [
 		conflictNoun: "position-evaluation",
 		kind: "single",
 		options: [
+			{ nag: 20, label: "White has a crushing advantage" },
+			{ nag: 18, label: "White has a decisive advantage" },
+			{ nag: 16, label: "White is better" },
+			{ nag: 14, label: "White slightly better" },
 			{ nag: 10, label: "drawish position" },
 			{ nag: 11, label: "equal chances, quiet" },
 			{ nag: 12, label: "equal chances, active" },
 			{ nag: 13, label: "unclear position" },
-			{ nag: 14, label: "White slightly better" },
 			{ nag: 15, label: "Black slightly better" },
-			{ nag: 16, label: "White is better" },
 			{ nag: 17, label: "Black is better" },
-			{ nag: 18, label: "White has a decisive advantage" },
 			{ nag: 19, label: "Black has a decisive advantage" },
-			{ nag: 20, label: "White has a crushing advantage" },
 			{ nag: 21, label: "Black has a crushing advantage" },
 		],
 	},
@@ -111,8 +111,6 @@ export function categoryMembers(
 	return result;
 }
 
-export function optionsForCategory(
-	category: NagCategory,
-): NagOption[] {
+export function optionsForCategory(category: NagCategory): NagOption[] {
 	return category.options.filter((option) => hasNagSymbol(option.nag));
 }

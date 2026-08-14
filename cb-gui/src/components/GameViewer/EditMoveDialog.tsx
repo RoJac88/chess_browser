@@ -1,0 +1,366 @@
+import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import type { CommentTag } from "../../types";
+import { CodeIcon, EditIcon, LockIcon } from "../icons";
+import { Button } from "../ui/Button";
+import { Chip } from "../ui/Chip";
+import { Modal } from "../ui/Modal";
+import { NumberInput } from "../ui/NumberInput";
+import { TabsBar } from "../ui/TabsBar";
+import type { NagCategory, NagCategoryId } from "./nagCategories";
+import {
+	categoryMembers,
+	NAG_CATEGORIES,
+	nagCategoryId,
+	optionsForCategory,
+} from "./nagCategories";
+import { hasNagSymbol, nagSymbolStr } from "./nagSymbols";
+import { NagToggleGroup } from "./NagToggleGroup";
+import "./CommentDialog.css";
+import "./AnnotationDialog.css";
+import "./EditMoveDialog.css";
+
+export type EditMovePane = "comment" | "annotations";
+
+interface EditMoveDialogProps {
+	moveLabel: string;
+	initialComment: string;
+	tags: CommentTag[];
+	initialNags: number[];
+	activePane: EditMovePane;
+	onSave: (result: {
+		comment: string | null;
+		tags: CommentTag[];
+		nags: number[];
+	}) => void;
+	onCancel: () => void;
+}
+
+const CLOCK_RE = /^(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/;
+const READONLY_TAGS = new Set(["%eval", "%csl", "%cal"]);
+const CLOCK_COMPONENTS = [0, 1, 2];
+
+const visibleCategories = NAG_CATEGORIES.filter((category) =>
+	category.options.some((option) => hasNagSymbol(option.nag)),
+);
+
+function sortedUnique(nags: Iterable<number>): number[] {
+	return [...new Set(nags)].sort((a, b) => a - b);
+}
+
+function initialCollapsedState(
+	initialNags: number[],
+): Record<NagCategoryId, boolean> {
+	const state: Record<NagCategoryId, boolean> = {
+		move_assessment: true,
+		positional_eval: true,
+		time_trouble: true,
+		other: true,
+	};
+	for (const category of NAG_CATEGORIES) {
+		if (
+			category.kind === "single" &&
+			categoryMembers(category, initialNags).length > 1
+		) {
+			state[category.id] = false;
+		}
+	}
+	return state;
+}
+
+function conflictHint(category: NagCategory, members: number[]): string {
+	const glyphs = members.map((n) => nagSymbolStr(n) || `$${n}`).join(", ");
+	return `Imported game has multiple ${category.conflictNoun} NAGs (${glyphs}). Click one to keep only it.`;
+}
+
+function rawComment(comment: string, tags: CommentTag[]) {
+	const ordered = [...tags].sort((a, b) => a.key.localeCompare(b.key));
+	const prefix = ordered.map((tag) => `[${tag.key} ${tag.value}]`).join(" ");
+	return [prefix, comment.trim()].filter(Boolean).join(" ");
+}
+
+function clockParts(value: string) {
+	const match = CLOCK_RE.exec(value.trim());
+	if (match) return [match[1], match[2], match[3]];
+
+	const parts = value.trim().split(":");
+	return [parts[0] ?? "", parts[1] ?? "", parts[2] ?? ""];
+}
+
+export function EditMoveDialog(props: EditMoveDialogProps) {
+	const [activePane, setActivePane] = createSignal<EditMovePane>(
+		props.activePane,
+	);
+	const [text, setText] = createSignal(props.initialComment);
+	const [tags, setTags] = createSignal(props.tags.map((tag) => ({ ...tag })));
+	const [clockDrafts, setClockDrafts] = createSignal<Record<number, string[]>>(
+		Object.fromEntries(
+			props.tags
+				.map((tag, index) => [tag, index] as const)
+				.filter(([tag]) => tag.key === "%clk" || tag.key === "%clkc")
+				.map(([tag, index]) => [index, clockParts(tag.value)]),
+		),
+	);
+	const [rawMode, setRawMode] = createSignal(false);
+	const [workingNags, setWorkingNags] = createSignal<number[]>(
+		sortedUnique(props.initialNags),
+	);
+	const [collapsed, setCollapsed] = createSignal<
+		Record<NagCategoryId, boolean>
+	>(initialCollapsedState(props.initialNags));
+
+	function updateTag(index: number, value: string) {
+		setTags((current) =>
+			current.map((tag, i) => (i === index ? { ...tag, value } : tag)),
+		);
+	}
+
+	function updateClock(index: number, component: number, value: string) {
+		setClockDrafts((current) => {
+			const parts = [...(current[index] ?? clockParts(tags()[index].value))];
+			parts[component] = value;
+			return { ...current, [index]: parts };
+		});
+	}
+
+	function clockDraft(index: number, value: string) {
+		return clockDrafts()[index] ?? clockParts(value);
+	}
+
+	function formatClock(parts: string[]) {
+		const hours = parts[0] || "0";
+		const minutes = (parts[1] || "0").padStart(2, "0");
+		const seconds = (parts[2] || "0").padStart(2, "0");
+		return `${hours}:${minutes}:${seconds}`;
+	}
+
+	function currentTags() {
+		return tags().map((tag, index) => {
+			if (tag.key !== "%clk" && tag.key !== "%clkc") return tag;
+			return { ...tag, value: clockDraft(index, tag.value).join(":") };
+		});
+	}
+
+	function handleOptionClick(category: NagCategory, nag: number) {
+		const current = workingNags();
+
+		if (category.kind === "multi") {
+			setWorkingNags(
+				current.includes(nag)
+					? current.filter((n) => n !== nag)
+					: sortedUnique([...current, nag]),
+			);
+			return;
+		}
+
+		if (!collapsed()[category.id]) {
+			setWorkingNags(
+				sortedUnique([
+					...current.filter(
+						(n) => !hasNagSymbol(n) || nagCategoryId(n) !== category.id,
+					),
+					nag,
+				]),
+			);
+			setCollapsed((prev) => ({ ...prev, [category.id]: true }));
+			return;
+		}
+
+		if (current.includes(nag)) {
+			setWorkingNags(current.filter((n) => n !== nag));
+		} else {
+			setWorkingNags(
+				sortedUnique([
+					...current.filter(
+						(n) => !hasNagSymbol(n) || nagCategoryId(n) !== category.id,
+					),
+					nag,
+				]),
+			);
+		}
+	}
+
+	function save() {
+		const orderedTags = currentTags()
+			.map((tag, index) =>
+				tag.key === "%clk" || tag.key === "%clkc"
+					? { ...tag, value: formatClock(clockDraft(index, tag.value)) }
+					: tag,
+			)
+			.sort((a, b) => a.key.localeCompare(b.key));
+		props.onSave({
+			comment: text().trim() || null,
+			tags: orderedTags,
+			nags: workingNags(),
+		});
+	}
+
+	function handleKeyDown(e: KeyboardEvent) {
+		if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+			e.preventDefault();
+			save();
+		}
+	}
+
+	onMount(() => {
+		window.addEventListener("keydown", handleKeyDown);
+		onCleanup(() => window.removeEventListener("keydown", handleKeyDown));
+	});
+
+	return (
+		<Modal
+			onClose={props.onCancel}
+			class="edit-move-dialog"
+			ariaLabel={`Edit move ${props.moveLabel}`}
+		>
+			<h2 class="edit-move-dialog__title">Edit move - {props.moveLabel}</h2>
+			<TabsBar
+				value={activePane()}
+				onChange={(pane) => setActivePane(pane as EditMovePane)}
+				tabs={[
+					{ id: "comment", label: "Comment" },
+					{ id: "annotations", label: "Annotations" },
+				]}
+			/>
+			<div class="edit-move-dialog__body">
+				<div
+					class="edit-move-dialog__panel"
+					classList={{
+						"edit-move-dialog__panel--hidden": activePane() !== "comment",
+					}}
+					role="tabpanel"
+					aria-label="Comment"
+				>
+					<div class="comment-dialog__content">
+						<Show
+							when={!rawMode()}
+							fallback={
+								<div class="comment-dialog__raw-wrap">
+									<textarea
+										class="comment-dialog__input comment-dialog__input--raw"
+										value={rawComment(text(), currentTags())}
+										readonly
+									/>
+									<div class="comment-dialog__raw-overlay" aria-hidden="true">
+										<For each={[...tags()].sort((a, b) => a.key.localeCompare(b.key))}>
+											{(tag) => (
+												<span class="comment-dialog__raw-tag">
+													[{tag.key} {tag.value}] {" "}
+												</span>
+											)}
+										</For>
+										<span>{text().trim()}</span>
+									</div>
+								</div>
+							}
+						>
+							<textarea
+								class="comment-dialog__input"
+								value={text()}
+								onInput={(e) => setText(e.currentTarget.value)}
+								autofocus={activePane() === "comment"}
+								placeholder="Add a comment..."
+							/>
+							<Show when={tags().length > 0}>
+								<div class="comment-dialog__chips">
+									<For each={tags().map((_, tagIndex) => tagIndex)}>
+										{(tagIndex) => {
+											const tag = tags()[tagIndex];
+											const clock = tag.key === "%clk" || tag.key === "%clkc";
+											const readonly = READONLY_TAGS.has(tag.key);
+											const chipClass = clock
+												? "comment-dialog__annotation-chip--clock"
+												: tag.key === "%eval"
+													? "comment-dialog__annotation-chip--eval"
+													: undefined;
+											return (
+												<Chip
+													class={chipClass}
+													label={tag.key}
+													locked={readonly}
+													lockIcon={<LockIcon size={12} title="Read-only annotation" />}
+												>
+													<Show
+														when={clock}
+														fallback={
+															<Show when={readonly} fallback={<input
+																class="comment-dialog__generic-input"
+																value={tag.value}
+																onInput={(e) => updateTag(tagIndex, e.currentTarget.value)}
+															/>}>
+															<span>{tag.value}</span>
+															</Show>
+														}
+													>
+														<div class="comment-dialog__clock-fields">
+															<For each={CLOCK_COMPONENTS}>
+																{(component) => (
+																	<div class="comment-dialog__clock-field">
+																		<span class="comment-dialog__clock-label">
+																			{["hh", "mm", "ss"][component]}
+																		</span>
+																		<NumberInput
+																			ariaLabel={`${tag.key} ${["hours", "minutes", "seconds"][component]}`}
+																			defaultValue={clockDraft(tagIndex, tag.value)[component]}
+																			min={0}
+																			step={component === 2 ? 0.1 : 1}
+																			onInput={(value) => updateClock(tagIndex, component, value)}
+																		/>
+																	</div>
+																)}
+															</For>
+														</div>
+													</Show>
+												</Chip>
+											);
+										}}
+									</For>
+								</div>
+							</Show>
+						</Show>
+						<Show when={text().trim() === "" && (props.initialComment !== "" || props.tags.length > 0)}>
+							<div class="comment-dialog__hint">Clearing the text and tags removes the comment.</div>
+						</Show>
+					</div>
+					<Button class="comment-dialog__mode-button" variant="cancel" onClick={() => setRawMode(!rawMode())}>
+						<Show when={rawMode()} fallback={<><CodeIcon size={14} /> Show raw comment</>}>
+							<EditIcon size={14} /> Edit comment
+						</Show>
+					</Button>
+				</div>
+				<div
+					class="edit-move-dialog__panel"
+					classList={{
+						"edit-move-dialog__panel--hidden": activePane() !== "annotations",
+					}}
+					role="tabpanel"
+					aria-label="Annotations"
+				>
+					<div class="annotation-dialog__body">
+						<For each={visibleCategories}>
+							{(category) => (
+								<NagToggleGroup
+									category={category}
+									options={optionsForCategory(category)}
+									selected={categoryMembers(category, workingNags())}
+									conflict={category.kind === "single" && !collapsed()[category.id]}
+									conflictHint={conflictHint(category, categoryMembers(category, workingNags()))}
+									onClick={(nag) => handleOptionClick(category, nag)}
+								/>
+							)}
+						</For>
+					</div>
+					<div class="annotation-dialog__hint">
+						Only annotations with visible symbols can be added here. Other imported NAGs are preserved and are removed only by clearing annotations.
+					</div>
+					<Button variant="danger" disabled={workingNags().length === 0} onClick={() => setWorkingNags([])}>
+						Remove all
+					</Button>
+				</div>
+			</div>
+			<div class="edit-move-dialog__actions">
+				<Button variant="cancel" onClick={props.onCancel}>Cancel</Button>
+				<Button variant="primary" onClick={save}>Save</Button>
+			</div>
+		</Modal>
+	);
+}

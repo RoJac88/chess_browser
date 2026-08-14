@@ -9,6 +9,7 @@ interface MoveListProps {
 	tree: GameTreeNode;
 	currentPath: number[];
 	onJumpToPly: (path?: number[]) => void;
+	onDoubleClick: (entry: MoveEntry) => void;
 	onContextMenu: (e: MouseEvent, entry: MoveEntry) => void;
 	onDrawingContextMenu: (e: MouseEvent, entry: MoveEntry) => void;
 }
@@ -139,6 +140,7 @@ export function MoveList(props: MoveListProps) {
 								}}
 								data-ply={entry.ply}
 								onClick={() => props.onJumpToPly(entry.path)}
+								onDblClick={() => props.onDoubleClick(entry)}
 								onContextMenu={(e) => props.onContextMenu(e, entry)}
 							>
 								<Show when={showMoveNumber}>
