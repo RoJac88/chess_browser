@@ -1472,6 +1472,7 @@ mod tests {
         db.append(2, &sample_tags(), 30).unwrap();
         let ann = AnnotatedGame {
             initial_comment: None,
+            initial_tags: Vec::new(),
             moves: vec![],
         };
         db.write_annotations(0, &ann).unwrap();

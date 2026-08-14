@@ -50,6 +50,7 @@ pub async fn pgn_save_game(path: String, req: crate::dto::SaveGameRequest) -> Re
         edit.tags = req.tags.into_tags();
         edit.annotations = chess_browser_core::AnnotatedGame {
             initial_comment: req.initial_comment,
+            initial_tags: req.initial_tags,
             moves: req.annotations,
         };
         db.save_game(req.game_id, &edit).map_err(cmd_error)
@@ -70,6 +71,7 @@ pub async fn pgn_create_game(
         let mut db = PgnDatabase::open_existing(Path::new(&save_path).to_path_buf()).map_err(cmd_error)?;
         let annotations = chess_browser_core::AnnotatedGame {
             initial_comment: req.initial_comment,
+            initial_tags: req.initial_tags,
             moves: req.annotations,
         };
         db.create_game(&req.initial_fen, &req.tags.into_tags(), &annotations)
@@ -113,6 +115,7 @@ pub fn apply_pgn_save(db: &mut PgnDatabase, game_id: u32, req: crate::dto::SaveG
     edit.tags = req.tags.into_tags();
     edit.annotations = chess_browser_core::AnnotatedGame {
         initial_comment: req.initial_comment,
+        initial_tags: req.initial_tags,
         moves: req.annotations,
     };
     db.save_game(game_id, &edit).map_err(cmd_error)

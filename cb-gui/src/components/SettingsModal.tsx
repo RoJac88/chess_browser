@@ -183,6 +183,35 @@ export function SettingsModal(props: SettingsModalProps) {
 		}
 	};
 
+	const saveCommonPatch = async (
+		patch: Partial<Pick<Config, "maxDepth" | "writeEvalPolicy">>,
+		errorTitle: string,
+	) => {
+		const previous = config();
+		if (!previous) return;
+
+		const newConfig = { ...previous, ...patch };
+		setConfig(newConfig);
+
+		try {
+			await saveConfig(newConfig);
+		} catch (err) {
+			showError(errorTitle, err instanceof Error ? err.message : String(err));
+			setConfig(previous);
+		}
+	};
+
+	const handleMaxDepthChange = (depth: number | null) => {
+		saveCommonPatch({ maxDepth: depth }, "Failed to save max depth");
+	};
+
+	const handleWriteEvalPolicyChange = (policy: string | null) => {
+		saveCommonPatch(
+			{ writeEvalPolicy: policy },
+			"Failed to save write eval policy",
+		);
+	};
+
 	const themes = createMemo(() => config()?.themes ?? null);
 	const themeOptions = createMemo(() => {
 		const t = themes();
@@ -292,6 +321,10 @@ export function SettingsModal(props: SettingsModalProps) {
 							<EnginesSection
 								engines={config()?.engines ?? []}
 								onEnginesChange={handleEnginesChange}
+								maxDepth={config()?.maxDepth ?? null}
+								writeEvalPolicy={config()?.writeEvalPolicy ?? null}
+								onMaxDepthChange={handleMaxDepthChange}
+								onWriteEvalPolicyChange={handleWriteEvalPolicyChange}
 							/>
 						</Show>
 						<Show when={activeTab() === "advanced"}>

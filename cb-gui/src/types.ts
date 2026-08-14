@@ -174,6 +174,7 @@ export interface GameViewData {
 	game_id: number;
 	initial_fen: string;
 	initial_comment: string | null;
+	initial_tags: CommentTag[];
 	tree: GameTreeNode;
 	tags: GameTagsView;
 }
@@ -207,6 +208,12 @@ export interface AnnotatedMoveDto {
 	variations: AnnotatedMoveDto[][];
 }
 
+export interface AnnotatedGameDto {
+	initial_comment: string | null;
+	initial_tags: CommentTag[];
+	moves: AnnotatedMoveDto[];
+}
+
 export type PasteMode = "auto" | "mainline" | "variation";
 
 export interface PasteConflict {
@@ -228,6 +235,7 @@ export interface CopyGameRequest {
 	gameId: number;
 	initialFen: string;
 	initialComment: string | null;
+	initialTags: CommentTag[];
 	annotations: AnnotatedMoveDto[];
 	tags: GameTagsView;
 }
@@ -266,6 +274,8 @@ export interface Config {
 	darkTheme: string | null;
 	themes: Record<string, Record<string, string>> | null;
 	engines: EngineConfig[] | null;
+	maxDepth: number | null;
+	writeEvalPolicy: string | null;
 }
 
 export interface UciOption {
@@ -300,6 +310,31 @@ export interface EngineConfig {
 	path: string;
 	settings: EngineSettings;
 	advanced: Record<string, AdvancedOptionValue>;
+}
+
+export const WRITE_EVAL_POLICIES = [
+	{ value: "overwrite", label: "Write/Overwrite evals" },
+	{ value: "write_missing", label: "Write when missing" },
+	{ value: "never", label: "Never write" },
+] as const;
+
+export type WriteEvalPolicy = (typeof WRITE_EVAL_POLICIES)[number]["value"];
+
+export interface EngineLine {
+	pv: string[];
+	scoreCp: number | null;
+	scoreMate: number | null;
+}
+
+export type EngineStatus = "searching" | "paused" | "stopped";
+
+export interface EngineInfo {
+	fen: string;
+	depth: number;
+	maxDepthReached: boolean;
+	nps: number;
+	lines: EngineLine[];
+	status: EngineStatus;
 }
 
 export const DEFAULT_COLUMNS: ColumnDef[] = [

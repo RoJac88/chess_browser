@@ -1,8 +1,11 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import type { EngineConfig } from "../../types";
+import { WRITE_EVAL_POLICIES } from "../../types";
 import { EngineIcon, NewGameIcon, StarIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
+import { NumberInput } from "../ui/NumberInput";
+import { SelectField } from "../ui/SelectField";
 import { EngineDialog } from "./EngineDialog";
 import type { Engine } from "./types";
 import "./EnginesSection.css";
@@ -12,9 +15,15 @@ interface DialogState {
 	engine?: Engine;
 }
 
+const DEFAULT_MAX_DEPTH = 18;
+
 interface EnginesSectionProps {
 	engines: EngineConfig[];
 	onEnginesChange: (engines: EngineConfig[]) => void;
+	maxDepth: number | null;
+	writeEvalPolicy: string | null;
+	onMaxDepthChange: (depth: number | null) => void;
+	onWriteEvalPolicyChange: (policy: string | null) => void;
 }
 
 export function EnginesSection(props: EnginesSectionProps) {
@@ -115,9 +124,7 @@ export function EnginesSection(props: EnginesSectionProps) {
 				<div>
 					<h3 class="engines-section__title">Engines</h3>
 					<p class="engines-section__description">
-						Manage UCI engines used for analysis and play. Select an engine to
-						configure or remove it, and drag rows to reorder them. The first
-						engine is the primary engine.
+						Manage UCI engines used for analysis.
 					</p>
 				</div>
 				<Button
@@ -199,6 +206,60 @@ export function EnginesSection(props: EnginesSectionProps) {
 				>
 					Delete
 				</Button>
+			</div>
+
+			<div class="settings-modal__section">
+				<h3 class="settings-modal__section-title">Common</h3>
+				<p class="settings-modal__section-description">
+					Settings shared by all engines.
+				</p>
+
+				<div class="settings-modal__field">
+					<label class="settings-modal__label">Max depth</label>
+					<div class="settings-modal__field-row">
+						<NumberInput
+							defaultValue={String(
+								props.maxDepth != null && props.maxDepth > 0
+									? props.maxDepth
+									: DEFAULT_MAX_DEPTH,
+							)}
+							min={1}
+							onInput={(value) => {
+								const parsed = Number.parseInt(value, 10);
+								props.onMaxDepthChange(
+									Number.isNaN(parsed) || parsed < 1
+										? DEFAULT_MAX_DEPTH
+										: parsed,
+								);
+							}}
+							ariaLabel="Max depth"
+						/>
+					</div>
+				</div>
+
+				<div class="settings-modal__field">
+					<label class="settings-modal__label">Write eval policy</label>
+					<div class="settings-modal__field-row">
+						<SelectField
+							options={[...WRITE_EVAL_POLICIES]}
+							optionValue={(policy) => policy.value}
+							optionLabel={(policy) => policy.label}
+							value={
+								WRITE_EVAL_POLICIES.find(
+									(policy) => policy.value === props.writeEvalPolicy,
+								) ?? WRITE_EVAL_POLICIES[2]
+							}
+							onChange={(policy) =>
+								props.onWriteEvalPolicyChange(policy?.value ?? null)
+							}
+							ariaLabel="Write eval policy"
+						/>
+					</div>
+					<p class="engines-section__tip">
+						Controls whether the engine evaluation is written to the move
+						comments once the analysis reaches the max depth.
+					</p>
+				</div>
 			</div>
 
 			<Show when={dialog()}>

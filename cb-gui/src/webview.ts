@@ -1,3 +1,5 @@
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import type { CloseRequestedEvent } from "@tauri-apps/api/window";
 import { loadGameWindowSize } from "./utils";
 
 export function openGameWindow(
@@ -40,10 +42,29 @@ export async function getCurrentWindowLabel(): Promise<string | null> {
 	}
 }
 
+export async function listenCurrentWindowCloseRequested(
+	handler: (event: CloseRequestedEvent) => void | Promise<void>,
+): Promise<UnlistenFn> {
+	const { getCurrentWebviewWindow } = await import(
+		"@tauri-apps/api/webviewWindow"
+	);
+	return getCurrentWebviewWindow().onCloseRequested(handler);
+}
+
 export function closeCurrentWindow(): void {
-	import("@tauri-apps/api/webviewWindow")
-		.then(({ getCurrentWebviewWindow }) => {
-			getCurrentWebviewWindow().close();
-		})
-		.catch(() => {});
+	void requestCurrentWindowClose().catch(() => {});
+}
+
+export async function requestCurrentWindowClose(): Promise<void> {
+	const { getCurrentWebviewWindow } = await import(
+		"@tauri-apps/api/webviewWindow"
+	);
+	await getCurrentWebviewWindow().close();
+}
+
+export async function destroyCurrentWindow(): Promise<void> {
+	const { getCurrentWebviewWindow } = await import(
+		"@tauri-apps/api/webviewWindow"
+	);
+	await getCurrentWebviewWindow().destroy();
 }

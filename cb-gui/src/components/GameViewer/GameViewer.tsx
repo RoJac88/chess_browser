@@ -29,11 +29,18 @@ import {
 	validateMove,
 	writeClipboardText,
 } from "../../commands";
+import {
+	applyEvalPolicy,
+	formatEvalTag,
+	isWriteEvalPolicy,
+} from "../../lib/evaluation";
 import { showError, showInfo, showSuccess } from "../../notify";
 import type {
 	ClipboardPaneKind,
 	CommentTag,
 	DbKind,
+	EngineConfig,
+	EngineInfo,
 	GameTagsView,
 	GameTreeNode,
 	GameViewData,
@@ -43,19 +50,26 @@ import type {
 	PasteMode,
 } from "../../types";
 import { loadMovesWidth, saveMovesWidth } from "../../utils";
-import { getCurrentWindowLabel, setCurrentWindowTitle } from "../../webview";
+import {
+	destroyCurrentWindow,
+	getCurrentWindowLabel,
+	listenCurrentWindowCloseRequested,
+	setCurrentWindowTitle,
+} from "../../webview";
 import { StatusMessage } from "../ui/StatusMessage";
 import { AnnotationDialog } from "./AnnotationDialog";
 import { Chessboard } from "./Chessboard";
 import { ClearAnnotationsDialog } from "./ClearAnnotationsDialog";
 import { Clocks, hasClockAnnotations } from "./Clocks";
 import { CommentDialog } from "./CommentDialog";
+import { EngineSettingsModal } from "./EngineSettingsModal";
 import { EvalPane } from "./EvalPane";
 import { GameToolbar } from "./GameToolbar";
 import { InsertMoveDialog } from "./InsertMoveDialog";
 import { MoveList } from "./MoveList";
 import { PasteConflictDialog } from "./PasteConflictDialog";
 import { SaveGameDialog } from "./SaveGameDialog";
+import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
 import { VariationSelector } from "./VariationSelector";
 import "./GameViewer.css";
 
@@ -90,11 +104,21 @@ async function refreshWindowTitle(tags: GameTagsView, gameId: number) {
 	await setCurrentWindowTitle(buildGameWindowTitle(tags, gameId));
 }
 
+function editableGameSnapshot(data: GameViewData): string {
+	return JSON.stringify({
+		initial_comment: data.initial_comment,
+		initial_tags: data.initial_tags,
+		tree: data.tree,
+		tags: data.tags,
+	});
+}
+
 export function GameViewer(props: GameViewerProps) {
 	// Mirrors `MAX_VARIATION_DEPTH` in chess_browser_core::annotation; the
 	// backend enforces the actual limit, this only disables the UI choice.
 	const MAX_VARIATION_DEPTH = 4;
 	const [gameData, setGameData] = createSignal<GameViewData | null>(null);
+	const [savedSnapshot, setSavedSnapshot] = createSignal<string | null>(null);
 	const [currentPath, setCurrentPath] = createSignal<number[]>([]);
 	const [loading, setLoading] = createSignal(true);
 	const [error, setError] = createSignal<string | null>(null);
@@ -137,7 +161,29 @@ export function GameViewer(props: GameViewerProps) {
 		conflict: PasteConflict;
 	} | null>(null);
 	const [showClearDialog, setShowClearDialog] = createSignal(false);
+	const [showUnsavedDialog, setShowUnsavedDialog] = createSignal(false);
+	const [closingWindow, setClosingWindow] = createSignal(false);
+	const [latestEngineInfo, setLatestEngineInfo] =
+		createSignal<EngineInfo | null>(null);
 	const [maxHistory, setMaxHistory] = createSignal(DEFAULT_MAX_HISTORY);
+	const [maxDepth, setMaxDepth] = createSignal(18);
+	const [enginesList, setEnginesList] = createSignal<EngineConfig[]>([]);
+	const [selectedEngineIndex, setSelectedEngineIndex] = createSignal<
+		number | null
+	>(null);
+	const [stopAtMaxDepth, setStopAtMaxDepth] = createSignal(true);
+	const [writeEvalPolicy, setWriteEvalPolicy] = createSignal<string | null>(
+		null,
+	);
+	const [lines, setLines] = createSignal(1);
+	const [showEngineSettings, setShowEngineSettings] = createSignal(false);
+	const isDirty = createMemo(() => {
+		const data = gameData();
+		const saved = savedSnapshot();
+		return (
+			data !== null && saved !== null && editableGameSnapshot(data) !== saved
+		);
+	});
 	const gameId = () => props.gameId ?? 0;
 	const [movesWidth, setMovesWidth] = createSignal(loadMovesWidth() ?? 320);
 	const [isResizing, setIsResizing] = createSignal(false);
@@ -155,7 +201,13 @@ export function GameViewer(props: GameViewerProps) {
 			? `Clipboard (${props.pane === "scratch" ? "App scratch" : "System clipboard"})`
 			: props.dbPath;
 
-	let windowLabel: string | null = null;
+	const selectedEngine = createMemo(() => {
+		const index = selectedEngineIndex();
+		if (index == null) return null;
+		return enginesList()[index] ?? null;
+	});
+
+	const [windowLabel, setWindowLabel] = createSignal<string | null>(null);
 
 	function pushHistory() {
 		const data = gameData();
@@ -221,13 +273,22 @@ export function GameViewer(props: GameViewerProps) {
 	}
 
 	onMount(async () => {
-		windowLabel = await getCurrentWindowLabel();
+		setWindowLabel(await getCurrentWindowLabel());
 
 		try {
 			const config = await getConfig();
 			if (config.maxHistory != null && config.maxHistory > 0) {
 				setMaxHistory(config.maxHistory);
 			}
+			if (config.maxDepth != null && config.maxDepth > 0) {
+				setMaxDepth(config.maxDepth);
+			}
+			const engines = config.engines ?? [];
+			setEnginesList(engines);
+			setSelectedEngineIndex(engines.length > 0 ? 0 : null);
+			setWriteEvalPolicy(config.writeEvalPolicy ?? "never");
+			const primaryMultiPv = engines[0]?.settings.multiPv ?? 1;
+			setLines(Math.max(1, Math.min(12, primaryMultiPv)));
 		} catch {
 			// use default
 		}
@@ -248,6 +309,7 @@ export function GameViewer(props: GameViewerProps) {
 				await setCurrentWindowTitle(buildGameWindowTitle(data.tags, gameId()));
 			}
 			setGameData(data);
+			setSavedSnapshot(editableGameSnapshot(data));
 		} catch (e) {
 			setError(extractError(e).message);
 		} finally {
@@ -256,9 +318,10 @@ export function GameViewer(props: GameViewerProps) {
 	});
 
 	createEffect(() => {
+		const label = windowLabel();
 		const fen = currentFen();
-		if (windowLabel && fen) {
-			setBoardState(windowLabel, document.title, fen);
+		if (label && fen) {
+			setBoardState(label, document.title, fen);
 		}
 	});
 
@@ -288,6 +351,97 @@ export function GameViewer(props: GameViewerProps) {
 	const currentVariationDepth = createMemo(
 		() => currentPath().filter((i) => i > 0).length,
 	);
+
+	let evalWritePositionKey: string | null = null;
+	let lastEvalDepth = 0;
+	let evalHistoryKey: string | null = null;
+	let suppressAutoEvalWrites = false;
+	let allowWindowClose = false;
+	let unlistenClose: (() => void) | undefined;
+	let closeListenerDisposed = false;
+
+	const installCloseListener = () => {
+		void listenCurrentWindowCloseRequested((event) => {
+			if (allowWindowClose || !isDirty()) return;
+			event.preventDefault();
+			if (!showUnsavedDialog()) setShowUnsavedDialog(true);
+		})
+			.then((dispose) => {
+				if (closeListenerDisposed) {
+					dispose();
+				} else {
+					unlistenClose = dispose;
+				}
+			})
+			.catch(() => {});
+	};
+
+	const resetEvalWriteCursor = () => {
+		evalWritePositionKey = null;
+		lastEvalDepth = 0;
+		evalHistoryKey = null;
+	};
+
+	createEffect(() => {
+		const positionKey = `${currentPath().join("/")}|${currentFen()}`;
+		if (positionKey === evalWritePositionKey) return;
+		resetEvalWriteCursor();
+		evalWritePositionKey = positionKey;
+		setLatestEngineInfo(null);
+	});
+
+	function handleEngineInfo(info: EngineInfo) {
+		setLatestEngineInfo(info);
+		if (!info.fen || info.fen !== currentFen()) return;
+
+		const positionKey = `${currentPath().join("/")}|${info.fen}`;
+		if (positionKey !== evalWritePositionKey) {
+			resetEvalWriteCursor();
+			evalWritePositionKey = positionKey;
+		}
+		if (!info.maxDepthReached) {
+			lastEvalDepth = 0;
+			evalHistoryKey = null;
+			return;
+		}
+
+		const depth = Math.max(1, info.depth);
+		if (depth <= lastEvalDepth) return;
+		const policy = writeEvalPolicy();
+		if (!isWriteEvalPolicy(policy)) return;
+		const value = formatEvalTag(info.lines[0], depth);
+		if (value == null) return;
+
+		const data = gameData();
+		if (!data || suppressAutoEvalWrites) return;
+		lastEvalDepth = depth;
+		const path = currentPath();
+		const currentTags =
+			path.length === 0 ? data.initial_tags : getNodeAt(data.tree, path).tags;
+		const result = applyEvalPolicy(
+			currentTags,
+			value,
+			depth,
+			Math.max(1, maxDepth()),
+			policy,
+		);
+		if (!result.changed) return;
+
+		if (evalHistoryKey !== positionKey) {
+			pushHistory();
+			evalHistoryKey = positionKey;
+		}
+		setGameData((prev) => {
+			if (!prev) return prev;
+			const next = structuredClone(prev);
+			if (path.length === 0) {
+				next.initial_tags = result.tags;
+			} else {
+				getNodeAt(next.tree, path).tags = result.tags;
+			}
+			return next;
+		});
+	}
 
 	function goForward(mainlineOnly: boolean = false) {
 		const node = currentNode();
@@ -656,6 +810,36 @@ export function GameViewer(props: GameViewerProps) {
 		setShowClearDialog(false);
 	}
 
+	function openSaveDialog() {
+		suppressAutoEvalWrites = true;
+		setShowSaveDialog(true);
+	}
+
+	function closeSaveDialog() {
+		suppressAutoEvalWrites = false;
+		setShowSaveDialog(false);
+		const info = latestEngineInfo();
+		if (info) handleEngineInfo(info);
+	}
+
+	async function discardAndClose() {
+		if (closingWindow()) return;
+		setClosingWindow(true);
+		allowWindowClose = true;
+		unlistenClose?.();
+		unlistenClose = undefined;
+		setShowUnsavedDialog(false);
+		try {
+			await destroyCurrentWindow();
+		} catch (error) {
+			allowWindowClose = false;
+			setClosingWindow(false);
+			setShowUnsavedDialog(true);
+			installCloseListener();
+			showError("Failed to close window", extractError(error).message);
+		}
+	}
+
 	async function handleSave(tags: GameTagsView): Promise<void> {
 		const data = gameData();
 		if (!data) return;
@@ -663,6 +847,7 @@ export function GameViewer(props: GameViewerProps) {
 		const isClipboard = props.format === "clipboard";
 		const annotations = await treeToAnnotations(
 			data.initial_comment,
+			data.initial_tags,
 			data.tree,
 		);
 		const existingId = createdId();
@@ -672,7 +857,8 @@ export function GameViewer(props: GameViewerProps) {
 						props.pane ?? "system",
 						data.initial_fen,
 						data.initial_comment,
-						annotations,
+						data.initial_tags,
+						annotations.moves,
 						tags,
 					)
 				: isPgn
@@ -680,14 +866,16 @@ export function GameViewer(props: GameViewerProps) {
 							props.dbPath,
 							data.initial_fen,
 							data.initial_comment,
-							annotations,
+							data.initial_tags,
+							annotations.moves,
 							tags,
 						)
 					: await createGame(
 							props.dbPath,
 							data.initial_fen,
 							data.initial_comment,
-							annotations,
+							data.initial_tags,
+							annotations.moves,
 							tags,
 						);
 			setCreatedId(id);
@@ -698,7 +886,8 @@ export function GameViewer(props: GameViewerProps) {
 					props.pane ?? "system",
 					id,
 					data.initial_comment,
-					annotations,
+					data.initial_tags,
+					annotations.moves,
 					tags,
 				);
 				if (result.writeBackFailed) {
@@ -709,15 +898,26 @@ export function GameViewer(props: GameViewerProps) {
 				}
 			} else {
 				const save = isPgn ? pgnSaveGame : saveGame;
-				await save(props.dbPath, id, data.initial_comment, annotations, tags);
+				await save(
+					props.dbPath,
+					id,
+					data.initial_comment,
+					data.initial_tags,
+					annotations.moves,
+					tags,
+				);
 			}
 		}
 	}
 
 	function handleSaved(tags: GameTagsView) {
 		const id = createdId() ?? gameId();
+		const current = gameData();
+		if (!current) return;
 		pushHistory();
-		setGameData((prev) => (prev ? { ...prev, tags } : prev));
+		const saved = { ...current, tags };
+		setGameData(saved);
+		setSavedSnapshot(editableGameSnapshot(saved));
 		void refreshWindowTitle(tags, id);
 		showSuccess("Game saved", `Game #${id} saved successfully.`);
 	}
@@ -727,6 +927,7 @@ export function GameViewer(props: GameViewerProps) {
 		if (!data) return;
 		const annotations = await treeToAnnotations(
 			data.initial_comment,
+			data.initial_tags,
 			data.tree,
 		);
 		const isPgn = props.format === "pgn";
@@ -739,7 +940,8 @@ export function GameViewer(props: GameViewerProps) {
 						gameId: gameId(),
 						initialFen: data.initial_fen,
 						initialComment: data.initial_comment,
-						annotations,
+						initialTags: data.initial_tags,
+						annotations: annotations.moves,
 						tags: data.tags,
 					})
 				: await copyGamePgn(
@@ -750,7 +952,8 @@ export function GameViewer(props: GameViewerProps) {
 							gameId: gameId(),
 							initialFen: data.initial_fen,
 							initialComment: data.initial_comment,
-							annotations,
+							initialTags: data.initial_tags,
+							annotations: annotations.moves,
 							tags: data.tags,
 						},
 					);
@@ -787,6 +990,7 @@ export function GameViewer(props: GameViewerProps) {
 		if (!data) return;
 		const annotations = await treeToAnnotations(
 			data.initial_comment,
+			data.initial_tags,
 			data.tree,
 		);
 		let outcome;
@@ -795,7 +999,8 @@ export function GameViewer(props: GameViewerProps) {
 				gameId: gameId(),
 				initialFen: data.initial_fen,
 				initialComment: data.initial_comment,
-				annotations,
+				initialTags: data.initial_tags,
+				annotations: annotations.moves,
 				tags: data.tags,
 				pgn,
 				mode,
@@ -859,7 +1064,9 @@ export function GameViewer(props: GameViewerProps) {
 			commentTarget() ||
 			annotationTarget() ||
 			pendingPaste() ||
-			showClearDialog()
+			showClearDialog() ||
+			showEngineSettings() ||
+			showUnsavedDialog()
 		)
 			return;
 
@@ -942,6 +1149,15 @@ export function GameViewer(props: GameViewerProps) {
 	}
 
 	onMount(() => {
+		installCloseListener();
+		onCleanup(() => {
+			closeListenerDisposed = true;
+			unlistenClose?.();
+			unlistenClose = undefined;
+		});
+	});
+
+	onMount(() => {
 		window.addEventListener("keydown", handleKeyDown);
 		window.addEventListener("mousemove", handleMouseMove);
 		window.addEventListener("mouseup", endResize);
@@ -957,7 +1173,8 @@ export function GameViewer(props: GameViewerProps) {
 			window.removeEventListener("mousemove", handleMouseMove);
 			window.removeEventListener("mouseup", endResize);
 			document.removeEventListener("mousedown", closeClockMenuOnOutsideClick);
-			if (windowLabel) removeBoardState(windowLabel);
+			const label = windowLabel();
+			if (label) removeBoardState(label);
 		});
 	});
 
@@ -967,7 +1184,7 @@ export function GameViewer(props: GameViewerProps) {
 			classList={{ "game-viewer--resizing": isResizing() }}
 		>
 			<GameToolbar
-				onSave={() => setShowSaveDialog(true)}
+				onSave={openSaveDialog}
 				onUndo={undo}
 				onRedo={redo}
 				canUndo={canUndo()}
@@ -1046,9 +1263,15 @@ export function GameViewer(props: GameViewerProps) {
 						<EvalPane
 							tree={gameData()!.tree}
 							currentPath={currentPath()}
-							enabled={false}
-							onToggleEnabled={() => {}}
-							onOpenSettings={() => {}}
+							windowLabel={windowLabel()}
+							fen={currentFen()}
+							initialTags={gameData()!.initial_tags}
+							engine={selectedEngine()}
+							maxDepth={maxDepth()}
+							stopAtMaxDepth={stopAtMaxDepth()}
+							lines={lines()}
+							onInfo={handleEngineInfo}
+							onOpenSettings={() => setShowEngineSettings(true)}
 						/>
 					</div>
 				</div>
@@ -1133,7 +1356,7 @@ export function GameViewer(props: GameViewerProps) {
 						isNew={props.mode === "new" && createdId() === null}
 						onSave={handleSave}
 						onSaved={handleSaved}
-						onCancel={() => setShowSaveDialog(false)}
+						onCancel={closeSaveDialog}
 					/>
 				</Show>
 				<Show when={contextMenu()}>
@@ -1254,6 +1477,51 @@ export function GameViewer(props: GameViewerProps) {
 					<ClearAnnotationsDialog
 						onConfirm={handleClearAnnotations}
 						onCancel={() => setShowClearDialog(false)}
+					/>
+				</Show>
+				<Show when={showEngineSettings()}>
+					<EngineSettingsModal
+						engines={enginesList()}
+						selectedIndex={selectedEngineIndex()}
+						maxDepth={maxDepth()}
+						stopAtMaxDepth={stopAtMaxDepth()}
+						writeEvalPolicy={writeEvalPolicy()}
+						lines={lines()}
+						onSave={(payload) => {
+							const restartAnalysis =
+								payload.selectedIndex !== selectedEngineIndex() ||
+								payload.maxDepth !== maxDepth() ||
+								payload.stopAtMaxDepth !== stopAtMaxDepth() ||
+								payload.lines !== lines();
+							const policyChanged =
+								payload.writeEvalPolicy !== writeEvalPolicy();
+							const currentInfo = latestEngineInfo();
+							resetEvalWriteCursor();
+							setSelectedEngineIndex(payload.selectedIndex);
+							setMaxDepth(payload.maxDepth);
+							setStopAtMaxDepth(payload.stopAtMaxDepth);
+							setWriteEvalPolicy(payload.writeEvalPolicy);
+							setLines(payload.lines);
+							if (!restartAnalysis && policyChanged && currentInfo) {
+								handleEngineInfo(currentInfo);
+							}
+						}}
+						onEngineConfigSaved={(engine, index) => {
+							resetEvalWriteCursor();
+							setEnginesList((prev) => {
+								const next = [...prev];
+								if (index >= 0 && index < next.length) next[index] = engine;
+								return next;
+							});
+						}}
+						onClose={() => setShowEngineSettings(false)}
+					/>
+				</Show>
+				<Show when={showUnsavedDialog()}>
+					<UnsavedChangesDialog
+						busy={closingWindow()}
+						onDiscard={discardAndClose}
+						onCancel={() => setShowUnsavedDialog(false)}
 					/>
 				</Show>
 			</Show>

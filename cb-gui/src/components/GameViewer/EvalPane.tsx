@@ -1,14 +1,28 @@
 import { Switch } from "@kobalte/core/switch";
-import { createMemo, createSignal, Show } from "solid-js";
-import type { GameTreeNode } from "../../types";
-import { GearIcon } from "../icons";
+import { createMemo, For, Show } from "solid-js";
+import { useEngineAnalysis } from "../../lib/engine";
+import { parseEvalTag } from "../../lib/evaluation";
+import type {
+	CommentTag,
+	EngineConfig,
+	EngineInfo,
+	EngineLine,
+	GameTreeNode,
+} from "../../types";
+import { GearIcon, NewGameIcon } from "../icons";
 import "./EvalPane.css";
 
 interface EvalPaneProps {
 	tree: GameTreeNode;
 	currentPath: number[];
-	enabled: boolean;
-	onToggleEnabled: (next: boolean) => void;
+	windowLabel: string | null;
+	fen: string;
+	initialTags: CommentTag[];
+	engine: EngineConfig | null;
+	maxDepth: number;
+	stopAtMaxDepth: boolean;
+	lines: number;
+	onInfo: (info: EngineInfo) => void;
 	onOpenSettings: () => void;
 }
 
@@ -22,15 +36,102 @@ function nodeAtPath(tree: GameTreeNode, path: number[]): GameTreeNode | null {
 	return node;
 }
 
-function evalAtPath(tree: GameTreeNode, path: number[]): string | null {
+function evalAtPath(
+	tree: GameTreeNode,
+	path: number[],
+	initialTags: CommentTag[],
+): string | null {
 	const node = nodeAtPath(tree, path);
 	if (!node) return null;
-	return node.tags.find((t) => t.key === "%eval")?.value ?? null;
+	const tags = path.length === 0 ? initialTags : node.tags;
+	const value = tags.find((t) => t.key === "%eval")?.value;
+	return value == null ? null : parseEvalTag(value).score;
+}
+
+function formatScore(line: EngineLine | undefined): string | null {
+	if (!line) return null;
+	if (line.scoreMate != null) {
+		return line.scoreMate > 0 ? `#+${line.scoreMate}` : `#${line.scoreMate}`;
+	}
+	if (line.scoreCp == null) return null;
+	const pawns = line.scoreCp / 100;
+	return pawns >= 0 ? `+${pawns.toFixed(2)}` : pawns.toFixed(2);
+}
+
+function formatSymbol(line: EngineLine | undefined): string {
+	if (!line) return "=";
+	if (line.scoreMate != null) {
+		return line.scoreMate > 0 ? "+-" : "-+";
+	}
+	if (line.scoreCp == null) return "=";
+	const cp = line.scoreCp;
+	if (cp >= 150) return "+-";
+	if (cp >= 50) return "±";
+	if (cp >= 15) return "+=";
+	if (cp > -15) return "=";
+	if (cp > -50) return "=+";
+	if (cp > -150) return "∓";
+	return "-+";
+}
+
+function formatPv(pv: string[], fen: string): string {
+	const fields = fen.split(" ");
+	let start = 0;
+	if (fields.length >= 6) {
+		const fullmove = Number.parseInt(fields[5], 10) || 1;
+		const ply = (fullmove - 1) * 2 + (fields[1] === "w" ? 0 : 1);
+		start = Math.floor(ply / 2);
+	}
+	const out: string[] = [];
+	let ply = start;
+	for (const san of pv) {
+		if (ply % 2 === 0) {
+			out.push(`${ply / 2 + 1}.${san}`);
+		} else {
+			out.push(san);
+		}
+		ply += 1;
+	}
+	return out.join(" ");
 }
 
 export function EvalPane(props: EvalPaneProps) {
-	const [enabled, setEnabled] = createSignal(props.enabled);
-	const evalValue = createMemo(() => evalAtPath(props.tree, props.currentPath));
+	const engine = useEngineAnalysis({
+		label: () => props.windowLabel,
+		fen: () => props.fen,
+		engine: () => props.engine,
+		maxDepth: () => props.maxDepth,
+		stopAtMaxDepth: () => props.stopAtMaxDepth,
+		lines: () => props.lines,
+		onInfo: props.onInfo,
+	});
+
+	const pctEval = createMemo(() =>
+		evalAtPath(props.tree, props.currentPath, props.initialTags),
+	);
+	const info = createMemo(() => engine.info() as EngineInfo | null);
+
+	const active = createMemo(
+		() => engine.enabled() && (info()?.status ?? null) !== "stopped",
+	);
+
+	const evalText = createMemo(() => {
+		if (active()) {
+			const first = info()?.lines[0];
+			if (first) return formatScore(first);
+		}
+		return pctEval();
+	});
+
+	const depthText = createMemo(() => {
+		if (!engine.enabled()) return "depth — · — Mn/s";
+		const current = info();
+		if (!current) return "depth — · — Mn/s";
+		const mnps = (current.nps / 1_000_000).toFixed(1);
+		return `depth ${current.depth} · ${mnps} Mn/s`;
+	});
+
+	const stopped = createMemo(() => info()?.status === "stopped");
 
 	return (
 		<div class="eval-pane" aria-label="Engine evaluation">
@@ -38,11 +139,9 @@ export function EvalPane(props: EvalPaneProps) {
 				<div class="eval-pane__left">
 					<Switch
 						class="eval-pane__switch"
-						checked={enabled()}
-						onChange={(next) => {
-							setEnabled(next);
-							props.onToggleEnabled(next);
-						}}
+						checked={engine.enabled()}
+						disabled={!props.engine || stopped()}
+						onChange={(next) => engine.toggleEnabled(next)}
 					>
 						<Switch.Input class="eval-pane__switch-input" />
 						<Switch.Control class="eval-pane__switch-control">
@@ -52,15 +151,28 @@ export function EvalPane(props: EvalPaneProps) {
 
 					<span
 						class="eval-pane__eval"
-						classList={{ "eval-pane__eval--empty": !evalValue() }}
+						classList={{ "eval-pane__eval--empty": !evalText() }}
 					>
-						{evalValue() ?? ""}
+						{evalText() ?? ""}
 					</span>
 				</div>
 				<div class="eval-pane__info">
-					<span class="eval-pane__info-name">No engine configured</span>
+					<span class="eval-pane__info-name">
+						{props.engine?.name ?? "No engine configured"}
+					</span>
 					<span class="eval-pane__info-detail">
-						<span>depth — · — Mn/s</span>
+						<span>{stopped() ? "engine stopped" : depthText()}</span>
+						<Show when={info()?.status === "paused"}>
+							<button
+								type="button"
+								class="eval-pane__resume"
+								title="Continue analyzing indefinitely"
+								aria-label="Continue analyzing indefinitely"
+								onClick={engine.continueAnalysis}
+							>
+								<NewGameIcon size={10} />
+							</button>
+						</Show>
 					</span>
 				</div>
 
@@ -75,13 +187,22 @@ export function EvalPane(props: EvalPaneProps) {
 				</button>
 			</div>
 
-			<Show when={enabled()}>
-				<div class="eval-pane__lines" aria-label="Engine analysis lines">
-					<div class="eval-pane__line-move">1. e4 c5</div>
-					<div class="eval-pane__line-eval">+0.32 / -0.28</div>
-					<div class="eval-pane__line-move">2. Nf3 d6</div>
-					<div class="eval-pane__line-eval">+0.35 / -0.25</div>
-				</div>
+			<Show when={engine.enabled()}>
+				<ol class="eval-pane__lines">
+					<For each={info()?.lines ?? []}>
+						{(line) => (
+							<li class="eval-pane__line">
+								<span class="eval-pane__line-symbol">{formatSymbol(line)}</span>
+								<span class="eval-pane__line-eval">
+									({formatScore(line) ?? ""})
+								</span>
+								<span class="eval-pane__line-moves">
+									{formatPv(line.pv, props.fen)}
+								</span>
+							</li>
+						)}
+					</For>
+				</ol>
 			</Show>
 		</div>
 	);

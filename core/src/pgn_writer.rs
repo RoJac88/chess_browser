@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use crate::Result;
-use crate::annotation::AnnotatedMove;
+use crate::annotation::{AnnotatedMove, CommentTag};
 use crate::board::BoardState;
 use crate::types::{Color, GameResult, GameTags};
 
@@ -33,6 +33,26 @@ pub fn serialize_game(
     initial_comment: Option<&str>,
     moves: &[AnnotatedMove],
 ) -> Result<String> {
+    serialize_game_with_initial_tags(
+        raw_tags,
+        tags,
+        outcome,
+        initial_fen,
+        initial_comment,
+        &[],
+        moves,
+    )
+}
+
+pub fn serialize_game_with_initial_tags(
+    raw_tags: &[(String, String)],
+    tags: &GameTags,
+    outcome: Option<GameResult>,
+    initial_fen: &str,
+    initial_comment: Option<&str>,
+    initial_tags: &[CommentTag],
+    moves: &[AnnotatedMove],
+) -> Result<String> {
     let mut out = String::new();
 
     for (name, value) in build_tags(raw_tags, tags) {
@@ -46,8 +66,12 @@ pub fn serialize_game(
 
     out.push('\n');
 
-    if let Some(comment) = initial_comment {
-        emit_comment(&mut out, comment);
+    if initial_comment.is_some() || !initial_tags.is_empty() {
+        emit_annotation_comment(
+            &mut out,
+            initial_comment.unwrap_or_default(),
+            initial_tags,
+        );
         out.push('\n');
     }
 
@@ -140,17 +164,6 @@ fn result_str(result: GameResult) -> &'static str {
         GameResult::Draw => "1/2-1/2",
         GameResult::Unknown => "*",
     }
-}
-
-fn emit_comment(out: &mut String, comment: &str) {
-    out.push_str("{");
-    // `{` and `}` would terminate the comment early and corrupt the file.
-    for c in comment.chars() {
-        if c != '{' && c != '}' {
-            out.push(c);
-        }
-    }
-    out.push('}');
 }
 
 /// Only the ASCII glyphs that `pgn-reader` can parse back into NAGs are
@@ -464,6 +477,22 @@ mod tests {
             out.contains("e4{[%clk 0:05:03.3] [%eval 0.42] human note}"),
             "{out}"
         );
+    }
+
+    #[test]
+    fn test_serialize_initial_comment_tags_before_prose() {
+        let tags = standard();
+        let out = serialize_game_with_initial_tags(
+            &[],
+            &tags,
+            None,
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            Some("opening"),
+            &[crate::CommentTag::new("%eval", "0.32,18")],
+            &[mv("e4", "e2e4")],
+        )
+        .unwrap();
+        assert!(out.contains("{[%eval 0.32,18] opening}"), "{out}");
     }
 
     #[test]

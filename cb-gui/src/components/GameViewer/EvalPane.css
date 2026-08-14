@@ -139,11 +139,13 @@
 	background: transparent;
 	border: 1px solid var(--color-border);
 	color: var(--color-text-secondary);
-	font-size: var(--font-size-2xs);
-	padding: 0 var(--spacing-xs);
+	padding: 2px;
 	border-radius: var(--border-radius);
 	cursor: pointer;
-	line-height: 1.4;
+	line-height: 1;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
 	pointer-events: auto;
 }
 
@@ -156,23 +158,41 @@
 	flex-basis: 100%;
 	border-top: 1px solid var(--color-border);
 	padding-top: var(--spacing-sm);
-	display: grid;
-	grid-template-columns: 1fr auto;
-	row-gap: 2px;
-	column-gap: var(--spacing-md);
+	margin: 0;
+	padding-left: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	list-style: decimal;
 	font-family: "Menlo", "Consolas", "Monaco", monospace;
 	font-size: var(--font-size-xs);
 	color: var(--color-text-secondary);
 }
 
-.eval-pane__line-move {
+.eval-pane__line {
+	display: flex;
+	align-items: baseline;
+	gap: var(--spacing-sm);
 	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
+}
+
+.eval-pane__line-symbol {
+	font-weight: var(--font-weight-bold);
+	color: var(--color-text-primary);
+	min-width: 2ch;
+	text-align: center;
 }
 
 .eval-pane__line-eval {
+	min-width: 7ch;
 	white-space: nowrap;
+}
+
+.eval-pane__line-moves {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .eval-pane__gear {

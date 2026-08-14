@@ -256,6 +256,8 @@ pub struct Config {
     pub dark_theme: Option<String>,
     pub themes: Option<HashMap<String, HashMap<String, String>>>,
     pub engines: Option<Vec<EngineConfig>>,
+    pub max_depth: Option<u32>,
+    pub write_eval_policy: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -380,6 +382,8 @@ impl SaveGameTagsDto {
 pub struct SaveGameRequest {
     pub game_id: u32,
     pub initial_comment: Option<String>,
+    #[serde(default)]
+    pub initial_tags: Vec<chess_browser_core::CommentTag>,
     pub annotations: Vec<chess_browser_core::AnnotatedMove>,
     pub tags: SaveGameTagsDto,
 }
@@ -390,6 +394,8 @@ pub struct CopyGameRequest {
     pub game_id: u32,
     pub initial_fen: String,
     pub initial_comment: Option<String>,
+    #[serde(default)]
+    pub initial_tags: Vec<chess_browser_core::CommentTag>,
     pub annotations: Vec<chess_browser_core::AnnotatedMove>,
     pub tags: SaveGameTagsDto,
 }
@@ -400,6 +406,8 @@ pub struct PasteGameRequest {
     pub game_id: u32,
     pub initial_fen: String,
     pub initial_comment: Option<String>,
+    #[serde(default)]
+    pub initial_tags: Vec<chess_browser_core::CommentTag>,
     pub annotations: Vec<chess_browser_core::AnnotatedMove>,
     pub tags: SaveGameTagsDto,
     pub pgn: String,
@@ -423,6 +431,8 @@ pub enum PasteOutcomeDto {
 pub struct CreateGameRequest {
     pub initial_fen: String,
     pub initial_comment: Option<String>,
+    #[serde(default)]
+    pub initial_tags: Vec<chess_browser_core::CommentTag>,
     pub annotations: Vec<chess_browser_core::AnnotatedMove>,
     pub tags: SaveGameTagsDto,
 }
@@ -574,4 +584,23 @@ pub struct EngineHandshakeDto {
     pub name: String,
     pub author: Option<String>,
     pub options: Vec<UciOptionDto>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineLineDto {
+    pub pv: Vec<String>,
+    pub score_cp: Option<i32>,
+    pub score_mate: Option<i32>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineInfoDto {
+    pub fen: String,
+    pub depth: u32,
+    pub max_depth_reached: bool,
+    pub nps: u64,
+    pub lines: Vec<EngineLineDto>,
+    pub status: String,
 }

@@ -469,12 +469,13 @@ impl Database {
             Some(a) => a,
             None => crate::annotation::annotated_from_ucis(&info.initial_fen, &info.moves)?,
         };
-        let text = crate::pgn_writer::serialize_game(
+        let text = crate::pgn_writer::serialize_game_with_initial_tags(
             &[],
             &info.tags,
             None,
             &info.initial_fen,
             annotations.initial_comment.as_deref(),
+            &annotations.initial_tags,
             &annotations.moves,
         )?;
         Ok(Some(text))
@@ -1612,6 +1613,7 @@ mod tests {
     fn plain_ann() -> AnnotatedGame {
         AnnotatedGame {
             initial_comment: Some("sharp".into()),
+            initial_tags: Vec::new(),
             moves: vec![
                 AnnotatedMove {
                     san: "e4".into(),
@@ -1780,6 +1782,7 @@ mod tests {
 
         let empty = AnnotatedGame {
             initial_comment: None,
+            initial_tags: Vec::new(),
             moves: vec![empty_move(), empty_move()],
         };
         db.save_game_annotations(GameId(0), &empty).unwrap();
@@ -1901,6 +1904,7 @@ mod tests {
             &mut db,
             &AnnotatedGame {
                 initial_comment: None,
+                initial_tags: Vec::new(),
                 moves: vec![],
             },
         );
@@ -2106,6 +2110,7 @@ mod tests {
     fn bare_mainline() -> AnnotatedGame {
         AnnotatedGame {
             initial_comment: None,
+            initial_tags: Vec::new(),
             moves: vec![
                 AnnotatedMove {
                     san: "e4".into(),
@@ -2229,6 +2234,7 @@ mod tests {
 
         let edited = AnnotatedGame {
             initial_comment: None,
+            initial_tags: Vec::new(),
             moves: vec![
                 AnnotatedMove {
                     san: "Nf3".into(),
@@ -2366,6 +2372,7 @@ mod tests {
     fn nf3_mainline() -> AnnotatedGame {
         AnnotatedGame {
             initial_comment: None,
+            initial_tags: Vec::new(),
             moves: vec![
                 AnnotatedMove {
                     san: "Nf3".into(),
@@ -2399,6 +2406,7 @@ mod tests {
 
         let bad = AnnotatedGame {
             initial_comment: None,
+            initial_tags: Vec::new(),
             moves: vec![AnnotatedMove {
                 san: "a5".into(),
                 uci: "a2a5".into(),
@@ -2542,6 +2550,7 @@ mod tests {
             &tags,
             &AnnotatedGame {
                 initial_comment: None,
+                initial_tags: Vec::new(),
                 moves,
             },
         )
@@ -2588,6 +2597,7 @@ mod tests {
         let moves = knight_shuffle_mainline(400);
         let ann = AnnotatedGame {
             initial_comment: None,
+            initial_tags: Vec::new(),
             moves,
         };
         let value = serde_json::to_value(&ann).unwrap();
@@ -2663,6 +2673,7 @@ mod tests {
         // the position before Nf6, i.e. after 1.d4).
         let ann = AnnotatedGame {
             initial_comment: None,
+            initial_tags: Vec::new(),
             moves: vec![
                 AnnotatedMove {
                     san: "d4".into(),
@@ -2906,6 +2917,7 @@ mod tests {
 
         let annotation = AnnotatedGame {
             initial_comment: Some("comment".to_string()),
+            initial_tags: Vec::new(),
             moves: vec![],
         };
         db.metadata_db.write_annotations(0, &annotation).unwrap();

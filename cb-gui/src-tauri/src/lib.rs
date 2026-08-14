@@ -1,7 +1,9 @@
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use tauri::{Emitter, Manager};
+
+use crate::engine::EngineTasks;
 
 mod board_state;
 mod clipboard;
@@ -21,11 +23,12 @@ pub struct AppState {
     pub board_states: Mutex<HashMap<String, board_state::BoardStateEntry>>,
     pub games_cache: Mutex<HashMap<String, String>>,
     pub pgn_clipboard: Mutex<Option<clipboard::PgnClipboardSlot>>,
+    pub engine_tasks: EngineTasks,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .on_window_event(|window, event| {
@@ -34,6 +37,7 @@ pub fn run() {
                 if label.starts_with("game-") {
                     let app = window.app_handle();
                     app.state::<AppState>().board_states.lock().unwrap().remove(label);
+                    engine::kill_engine(&app.state::<AppState>().engine_tasks, label);
                     let _ = app.emit("board-states-changed", ());
                 }
             }
@@ -42,6 +46,7 @@ pub fn run() {
             board_states: Mutex::new(HashMap::new()),
             games_cache: Mutex::new(HashMap::new()),
             pgn_clipboard: Mutex::new(None),
+            engine_tasks: Arc::new(Mutex::new(HashMap::new())),
         })
         .invoke_handler(tauri::generate_handler![
             filesystem::list_directory,
@@ -56,7 +61,6 @@ pub fn run() {
             game_viewer::load_game,
             game_viewer::save_game,
             game_viewer::new_game_view,
-            game_viewer::tree_to_annotations,
             paste::copy_game_pgn,
             paste::apply_paste_game,
             paste::copy_games_pgn,
@@ -97,9 +101,19 @@ pub fn run() {
             import::import_pgns_with_progress,
             filesystem::get_file_properties,
             engine::engine_handshake,
+            engine::engine_start,
+            engine::engine_set_position,
+            engine::engine_continue,
+            engine::engine_stop,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            engine::kill_all_engines(&app_handle.state::<AppState>().engine_tasks);
+        }
+    });
 }
 
 #[cfg(test)]

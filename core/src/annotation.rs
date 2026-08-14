@@ -1,6 +1,8 @@
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AnnotatedGame {
     pub initial_comment: Option<String>,
+    #[serde(default)]
+    pub initial_tags: Vec<CommentTag>,
     pub moves: Vec<AnnotatedMove>,
 }
 
@@ -52,13 +54,16 @@ pub const TRANSPORT_DEPTH_LIMIT: usize = 128;
 
 impl AnnotatedGame {
     pub fn is_empty(&self) -> bool {
-        self.initial_comment.is_none() && self.moves.iter().all(AnnotatedMove::is_empty)
+        self.initial_comment.is_none()
+            && self.initial_tags.is_empty()
+            && self.moves.iter().all(AnnotatedMove::is_empty)
     }
 
     /// Deep copy with every NAG array normalized to canonical storage form.
     pub fn normalized(&self) -> AnnotatedGame {
         AnnotatedGame {
             initial_comment: self.initial_comment.clone(),
+            initial_tags: self.initial_tags.clone(),
             moves: self.moves.iter().map(AnnotatedMove::normalized).collect(),
         }
     }
@@ -130,6 +135,7 @@ pub fn annotated_from_ucis(initial_fen: &str, ucis: &[String]) -> crate::Result<
         .collect();
     Ok(AnnotatedGame {
         initial_comment: None,
+        initial_tags: Vec::new(),
         moves,
     })
 }

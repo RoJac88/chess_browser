@@ -26,6 +26,7 @@ pub struct GameViewData {
     pub game_id: u32,
     pub initial_fen: String,
     pub initial_comment: Option<String>,
+    pub initial_tags: Vec<crate::annotation::CommentTag>,
     pub tree: GameTreeNode,
     pub tags: GameTagsDto,
 }
@@ -92,6 +93,9 @@ pub fn build_game_view(
     tags: &GameTags,
 ) -> Result<GameViewData> {
     let initial_comment = annotations.and_then(|a| a.initial_comment.clone());
+    let initial_tags = annotations
+        .map(|a| a.initial_tags.clone())
+        .unwrap_or_default();
 
     let tree = if let Some(ann) = annotations {
         build_tree_from_annotations(&initial_fen, moves, &ann.moves)?
@@ -103,6 +107,7 @@ pub fn build_game_view(
         game_id,
         initial_fen,
         initial_comment,
+        initial_tags,
         tree,
         tags: GameTagsDto::from_tags(tags),
     })
@@ -339,6 +344,14 @@ pub fn annotated_game_from_tree(
     initial_comment: Option<String>,
     tree: &GameTreeNode,
 ) -> AnnotatedGame {
+    annotated_game_from_tree_with_initial_tags(initial_comment, Vec::new(), tree)
+}
+
+pub fn annotated_game_from_tree_with_initial_tags(
+    initial_comment: Option<String>,
+    initial_tags: Vec<crate::annotation::CommentTag>,
+    tree: &GameTreeNode,
+) -> AnnotatedGame {
     let moves = tree
         .children
         .first()
@@ -346,6 +359,7 @@ pub fn annotated_game_from_tree(
         .unwrap_or_default();
     AnnotatedGame {
         initial_comment,
+        initial_tags,
         moves,
     }
 }

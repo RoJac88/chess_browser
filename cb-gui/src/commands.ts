@@ -1,7 +1,9 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { annotatedGameFromTree } from "./lib/annotations";
 import { showError } from "./notify";
 import type {
+	AnnotatedGameDto,
 	AnnotatedMoveDto,
 	ClipboardDb,
 	ClipboardMove,
@@ -9,7 +11,9 @@ import type {
 	ClipboardWriteBack,
 	Config,
 	CopyGameRequest,
+	EngineConfig,
 	EngineHandshake,
+	EngineInfo,
 	EntityEntry,
 	FavoriteEntry,
 	FileProperties,
@@ -133,24 +137,26 @@ export function loadGame(
 
 export function treeToAnnotations(
 	initialComment: string | null,
+	initialTags: GameViewData["initial_tags"],
 	tree: GameViewData["tree"],
-): Promise<AnnotatedMoveDto[]> {
-	return request<{ moves: AnnotatedMoveDto[] }>("tree_to_annotations", {
-		initialComment,
-		tree,
-	}).then((result) => result.moves);
+): AnnotatedGameDto {
+	return annotatedGameFromTree(initialComment, initialTags, tree);
 }
 
 export function saveGame(
 	dbPath: string,
 	gameId: number,
 	initialComment: string | null,
+	initialTags: GameViewData["initial_tags"],
 	annotations: AnnotatedMoveDto[],
 	tags: GameTagsView,
 ): Promise<void> {
 	return request<void>(
 		"save_game",
-		{ path: dbPath, req: { gameId, initialComment, annotations, tags } },
+		{
+			path: dbPath,
+			req: { gameId, initialComment, initialTags, annotations, tags },
+		},
 		{ silent: true },
 	);
 }
@@ -177,6 +183,7 @@ export function applyPasteGame(req: {
 	gameId: number;
 	initialFen: string;
 	initialComment: string | null;
+	initialTags: GameViewData["initial_tags"];
 	annotations: AnnotatedMoveDto[];
 	tags: GameTagsView;
 	pgn: string;
@@ -197,12 +204,16 @@ export function createGame(
 	dbPath: string,
 	initialFen: string,
 	initialComment: string | null,
+	initialTags: GameViewData["initial_tags"],
 	annotations: AnnotatedMoveDto[],
 	tags: GameTagsView,
 ): Promise<number> {
 	return request<number>(
 		"create_game",
-		{ path: dbPath, req: { initialFen, initialComment, annotations, tags } },
+		{
+			path: dbPath,
+			req: { initialFen, initialComment, initialTags, annotations, tags },
+		},
 		{ silent: true },
 	);
 }
@@ -261,12 +272,16 @@ export function pgnSaveGame(
 	dbPath: string,
 	gameId: number,
 	initialComment: string | null,
+	initialTags: GameViewData["initial_tags"],
 	annotations: AnnotatedMoveDto[],
 	tags: GameTagsView,
 ): Promise<void> {
 	return request<void>(
 		"pgn_save_game",
-		{ path: dbPath, req: { gameId, initialComment, annotations, tags } },
+		{
+			path: dbPath,
+			req: { gameId, initialComment, initialTags, annotations, tags },
+		},
 		{ silent: true },
 	);
 }
@@ -275,12 +290,16 @@ export function pgnCreateGame(
 	dbPath: string,
 	initialFen: string,
 	initialComment: string | null,
+	initialTags: GameViewData["initial_tags"],
 	annotations: AnnotatedMoveDto[],
 	tags: GameTagsView,
 ): Promise<number> {
 	return request<number>(
 		"pgn_create_game",
-		{ path: dbPath, req: { initialFen, initialComment, annotations, tags } },
+		{
+			path: dbPath,
+			req: { initialFen, initialComment, initialTags, annotations, tags },
+		},
 		{ silent: true },
 	);
 }
@@ -457,6 +476,35 @@ export function engineHandshake(path: string): Promise<EngineHandshake> {
 	);
 }
 
+export function engineStart(
+	label: string,
+	config: EngineConfig,
+	fen: string,
+	maxDepth: number,
+	stopAtMaxDepth: boolean,
+	onInfo: (info: EngineInfo) => void,
+): Promise<void> {
+	const channel = new Channel<EngineInfo>();
+	channel.onmessage = (info) => onInfo(info);
+	return request<void>(
+		"engine_start",
+		{ label, config, fen, maxDepth, stopAtMaxDepth, onInfo: channel },
+		{ silent: true },
+	);
+}
+
+export function engineSetPosition(label: string, fen: string): Promise<void> {
+	return request<void>("engine_set_position", { label, fen }, { silent: true });
+}
+
+export function engineContinue(label: string): Promise<void> {
+	return request<void>("engine_continue", { label }, { silent: true });
+}
+
+export function engineStop(label: string): Promise<void> {
+	return request<void>("engine_stop", { label }, { silent: true });
+}
+
 export function clipboardList(): Promise<ClipboardDb> {
 	return request<ClipboardDb>("clipboard_list", {}, { silent: true });
 }
@@ -476,12 +524,17 @@ export function clipboardSaveGame(
 	pane: ClipboardPaneKind,
 	gameId: number,
 	initialComment: string | null,
+	initialTags: GameViewData["initial_tags"],
 	annotations: AnnotatedMoveDto[],
 	tags: GameTagsView,
 ): Promise<ClipboardWriteBack> {
 	return request<ClipboardWriteBack>(
 		"clipboard_save_game",
-		{ pane, gameId, req: { gameId, initialComment, annotations, tags } },
+		{
+			pane,
+			gameId,
+			req: { gameId, initialComment, initialTags, annotations, tags },
+		},
 		{ silent: true },
 	);
 }
@@ -490,12 +543,16 @@ export function clipboardCreateGame(
 	pane: ClipboardPaneKind,
 	initialFen: string,
 	initialComment: string | null,
+	initialTags: GameViewData["initial_tags"],
 	annotations: AnnotatedMoveDto[],
 	tags: GameTagsView,
 ): Promise<number> {
 	return request<number>(
 		"clipboard_create_game",
-		{ pane, req: { initialFen, initialComment, annotations, tags } },
+		{
+			pane,
+			req: { initialFen, initialComment, initialTags, annotations, tags },
+		},
 		{ silent: true },
 	);
 }

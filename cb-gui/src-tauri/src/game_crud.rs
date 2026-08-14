@@ -18,6 +18,7 @@ pub async fn create_game(
         let mut db = Database::open_existing(Path::new(&save_path).to_path_buf()).map_err(cmd_error)?;
         let annotations = chess_browser_core::AnnotatedGame {
             initial_comment: req.initial_comment,
+            initial_tags: req.initial_tags,
             moves: req.annotations,
         };
         db.create_game(&req.initial_fen, &req.tags.into_tags(), &annotations)

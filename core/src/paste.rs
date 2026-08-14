@@ -107,12 +107,13 @@ pub fn serialize_buffer_to_pgn(
     initial_comment: Option<&str>,
     annotations: &AnnotatedGame,
 ) -> Result<String> {
-    crate::pgn_writer::serialize_game(
+    crate::pgn_writer::serialize_game_with_initial_tags(
         raw_tags,
         tags,
         None,
         initial_fen,
         initial_comment,
+        &annotations.initial_tags,
         &annotations.moves,
     )
 }
@@ -202,6 +203,7 @@ pub fn apply_paste(req: PasteRequest<'_>) -> Result<PasteOutcome> {
             tags,
             AnnotatedGame {
                 initial_comment: buffer.initial_comment.clone(),
+                initial_tags: buffer.initial_tags.clone(),
                 moves,
             },
         )
@@ -236,10 +238,18 @@ pub fn apply_paste(req: PasteRequest<'_>) -> Result<PasteOutcome> {
                 pasted_tail[0].variations.push(buffer_suffix);
             }
             moves.extend(pasted_tail);
-            let initial_comment = pasted
-                .initial_comment
-                .clone()
-                .or_else(|| buffer.initial_comment.clone());
+            let pasted_has_initial_comment =
+                pasted.initial_comment.is_some() || !pasted.annotations.initial_tags.is_empty();
+            let initial_comment = if pasted_has_initial_comment {
+                pasted.initial_comment.clone()
+            } else {
+                buffer.initial_comment.clone()
+            };
+            let initial_tags = if pasted_has_initial_comment {
+                pasted.annotations.initial_tags.clone()
+            } else {
+                buffer.initial_tags.clone()
+            };
             let tags = overwrite_tags(buffer_tags, &pasted.tags);
             build_view(
                 req.game_id,
@@ -247,6 +257,7 @@ pub fn apply_paste(req: PasteRequest<'_>) -> Result<PasteOutcome> {
                 tags,
                 AnnotatedGame {
                     initial_comment,
+                    initial_tags,
                     moves,
                 },
             )
@@ -274,6 +285,7 @@ pub fn apply_paste(req: PasteRequest<'_>) -> Result<PasteOutcome> {
                 buffer_tags.clone(),
                 AnnotatedGame {
                     initial_comment: buffer.initial_comment.clone(),
+                    initial_tags: buffer.initial_tags.clone(),
                     moves,
                 },
             )
@@ -316,12 +328,18 @@ fn apply_different_position(
             can_insert_variation: false,
         });
     }
-    let initial_comment = pasted
-        .initial_comment
-        .clone()
-        .or_else(|| buffer.initial_comment.clone());
+    let pasted_has_initial_comment =
+        pasted.initial_comment.is_some() || !pasted.annotations.initial_tags.is_empty();
+    let initial_comment = if pasted_has_initial_comment {
+        pasted.initial_comment.clone()
+    } else {
+        buffer.initial_comment.clone()
+    };
     let mut annotations = pasted.annotations;
     annotations.initial_comment = initial_comment;
+    if !pasted_has_initial_comment {
+        annotations.initial_tags = buffer.initial_tags.clone();
+    }
     let tags = overwrite_tags(buffer_tags, &pasted.tags);
     build_view(game_id, pasted.initial_fen, tags, annotations)
         .map(|data| PasteOutcome::Applied { data })
@@ -529,6 +547,7 @@ mod tests {
     fn ann(moves: Vec<AnnotatedMove>) -> AnnotatedGame {
         AnnotatedGame {
             initial_comment: None,
+            initial_tags: Vec::new(),
             moves,
         }
     }
@@ -565,7 +584,11 @@ mod tests {
     }
 
     fn applied(data: GameViewData) -> AnnotatedGame {
-        crate::annotated_game_from_tree(data.initial_comment.clone(), &data.tree)
+        crate::annotated_game_from_tree_with_initial_tags(
+            data.initial_comment.clone(),
+            data.initial_tags.clone(),
+            &data.tree,
+        )
     }
 
     #[test]

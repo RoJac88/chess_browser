@@ -1,0 +1,30 @@
+.engine-settings-modal {
+	width: 560px;
+	max-width: 90vw;
+}
+
+.engine-settings-modal .dialog__body {
+	padding: var(--spacing-md) var(--spacing-lg) var(--spacing-lg);
+}
+
+.engine-settings-modal__tip {
+	margin: var(--spacing-xs) 0 0;
+	max-width: 420px;
+	font-size: var(--font-size-xs);
+	color: var(--color-text-muted);
+}
+
+.engine-settings-modal__checkbox-row {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-sm);
+	font-size: var(--font-size-sm);
+	color: var(--color-text-secondary);
+	cursor: pointer;
+}
+
+.settings-modal__config-inner {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-sm);
+}

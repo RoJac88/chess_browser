@@ -168,6 +168,7 @@ pub async fn copy_game_pgn(
         let initial_comment = req.initial_comment.clone();
         let annotations = chess_browser_core::AnnotatedGame {
             initial_comment: initial_comment.clone(),
+            initial_tags: req.initial_tags,
             moves: req.annotations,
         };
         chess_browser_core::serialize_buffer_to_pgn(
@@ -190,6 +191,7 @@ pub async fn apply_paste_game(
     tauri::async_runtime::spawn_blocking(move || {
         let buffer = chess_browser_core::AnnotatedGame {
             initial_comment: req.initial_comment,
+            initial_tags: req.initial_tags,
             moves: req.annotations,
         };
         let tags = req.tags.into_tags();

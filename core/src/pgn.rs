@@ -70,6 +70,7 @@ struct MoveCollector {
     error: Option<String>,
     move_stack: Vec<Vec<MoveNode>>,
     initial_comment: Option<String>,
+    initial_tags: Vec<CommentTag>,
     partial_comment_buffer: Vec<u8>,
     has_annotations: bool,
 }
@@ -93,6 +94,7 @@ impl MoveCollector {
             error: None,
             move_stack: Vec::new(),
             initial_comment: None,
+            initial_tags: Vec::new(),
             partial_comment_buffer: Vec::new(),
             has_annotations: false,
         }
@@ -106,6 +108,7 @@ impl MoveCollector {
                 last_move.tags = tags;
             } else {
                 self.initial_comment = (!prose.is_empty()).then_some(prose);
+                self.initial_tags = tags;
             }
         }
     }
@@ -217,6 +220,7 @@ impl Visitor for MoveCollector {
         self.tags = tags.game_tags;
         self.move_stack = vec![Vec::new()];
         self.initial_comment = None;
+        self.initial_tags = Vec::new();
         self.partial_comment_buffer = Vec::new();
         self.has_annotations = false;
 
@@ -378,6 +382,7 @@ impl Visitor for MoveCollector {
                 };
                 Some(AnnotatedGame {
                     initial_comment: self.initial_comment.take(),
+                    initial_tags: std::mem::take(&mut self.initial_tags),
                     moves: tree_moves,
                 })
             } else {
@@ -960,6 +965,26 @@ mod tests {
     }
 
     #[test]
+    fn test_pre_game_comment_tags_are_structured() {
+        let pgn = r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+{opening [%eval 0.32,18]} 1. e4 e5 1-0
+"#;
+        let path = write_pgn(pgn);
+        let (games, errors) = collect_games(&path).unwrap();
+        assert!(errors.is_empty(), "{errors:?}");
+        let annotations = games[0].annotations.as_ref().unwrap();
+        assert_eq!(annotations.initial_comment.as_deref(), Some("opening"));
+        assert_eq!(
+            annotations.initial_tags,
+            vec![CommentTag::new("%eval", "0.32,18")]
+        );
+    }
+
+    #[test]
     fn test_simple_variation() {
         let pgn = r#"[Event "Test"]
 [White "A"]
@@ -1154,6 +1179,7 @@ mod tests {
     fn test_annotation_serde_roundtrip() {
         let game = AnnotatedGame {
             initial_comment: Some("start".into()),
+            initial_tags: Vec::new(),
             moves: vec![
                 AnnotatedMove {
                     san: "e4".into(),
@@ -1183,12 +1209,18 @@ mod tests {
         let json = serde_json::to_string(&game).unwrap();
         let decoded: AnnotatedGame = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded.initial_comment.as_deref(), Some("start"));
+        assert!(decoded.initial_tags.is_empty());
         assert_eq!(decoded.moves.len(), 2);
         assert_eq!(decoded.moves[0].nags, vec![1]);
         assert_eq!(decoded.moves[0].comment.as_deref(), Some("good"));
         assert_eq!(decoded.moves[0].variations.len(), 1);
         assert_eq!(decoded.moves[0].variations[0][0].san, "d4");
         assert_eq!(decoded.moves[1].nags, vec![2, 42]);
+
+        let old_json = r#"{"initial_comment":"legacy","moves":[]}"#;
+        let legacy: AnnotatedGame = serde_json::from_str(old_json).unwrap();
+        assert_eq!(legacy.initial_comment.as_deref(), Some("legacy"));
+        assert!(legacy.initial_tags.is_empty());
     }
 
     #[test]

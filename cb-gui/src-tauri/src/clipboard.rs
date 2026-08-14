@@ -313,6 +313,7 @@ pub async fn clipboard_create_game(
                 let mut db = open_scratch_pane(&app)?;
                 let annotations = chess_browser_core::AnnotatedGame {
                     initial_comment: req.initial_comment,
+                    initial_tags: req.initial_tags,
                     moves: req.annotations,
                 };
                 db.create_game(&req.initial_fen, &req.tags.into_tags(), &annotations)
@@ -334,6 +335,7 @@ pub async fn clipboard_create_game(
             let (mut db, snapshot) = open_system_pane(&app, &text)?;
             let annotations = chess_browser_core::AnnotatedGame {
                 initial_comment: req.initial_comment,
+                initial_tags: req.initial_tags,
                 moves: req.annotations,
             };
             let id = db.create_game(&req.initial_fen, &req.tags.into_tags(), &annotations).map_err(cmd_error)?;
@@ -530,6 +532,7 @@ pub async fn clipboard_copy_game(
         let initial_comment = req.initial_comment.clone();
         let annotations = chess_browser_core::AnnotatedGame {
             initial_comment: initial_comment.clone(),
+            initial_tags: req.initial_tags,
             moves: req.annotations,
         };
         chess_browser_core::serialize_buffer_to_pgn(

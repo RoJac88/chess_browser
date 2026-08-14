@@ -26,6 +26,7 @@ pub async fn save_game(
         let mut db = Database::open_existing(Path::new(&save_path).to_path_buf()).map_err(cmd_error)?;
         let annotations = chess_browser_core::AnnotatedGame {
             initial_comment: req.initial_comment,
+            initial_tags: req.initial_tags,
             moves: req.annotations,
         };
         db.save_game(GameId(req.game_id), &req.tags.into_tags(), &annotations)
@@ -50,14 +51,6 @@ pub fn new_game_view() -> Result<chess_browser_core::GameViewData, CommandError>
         &chess_browser_core::GameTags::default(),
     )
     .map_err(cmd_error)
-}
-
-#[tauri::command]
-pub fn tree_to_annotations(
-    initial_comment: Option<String>,
-    tree: chess_browser_core::GameTreeNode,
-) -> chess_browser_core::AnnotatedGame {
-    chess_browser_core::annotated_game_from_tree(initial_comment, &tree)
 }
 
 #[tauri::command]

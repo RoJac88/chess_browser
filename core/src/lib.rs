@@ -22,8 +22,9 @@ pub use board::{BoardState, MoveResult};
 pub use database::{Database, DatabaseProperties, ImportedFileInfo, IndexInfo};
 pub use error::{ChessBrowserError, Result};
 pub use game_view::{
-    GameTagsDto, GameTreeNode, GameViewData, annotated_game_from_tree, build_game_view,
-    load_game_view, validate_annotated_move, validate_annotated_sequence,
+    GameTagsDto, GameTreeNode, GameViewData, annotated_game_from_tree,
+    annotated_game_from_tree_with_initial_tags, build_game_view, load_game_view,
+    validate_annotated_move, validate_annotated_sequence,
 };
 pub use paste::{
     ParsedPgnGame, PasteMode, PasteOutcome, PasteRequest, apply_paste, parse_pgn_text,

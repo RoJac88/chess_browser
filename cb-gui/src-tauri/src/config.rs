@@ -3,6 +3,10 @@ use std::path::PathBuf;
 
 use crate::dto::Config;
 
+const DEFAULT_MAX_DEPTH: u32 = 18;
+const DEFAULT_WRITE_EVAL_POLICY: &str = "never";
+const VALID_WRITE_EVAL_POLICIES: [&str; 3] = ["overwrite", "write_missing", "never"];
+
 fn config_path() -> PathBuf {
     dirs::config_dir()
         .expect("Could not determine config directory")
@@ -10,12 +14,33 @@ fn config_path() -> PathBuf {
         .join("config.toml")
 }
 
+fn sanitize_config(config: &mut Config) -> bool {
+    let mut changed = false;
+    if config.max_depth.map_or(true, |depth| depth < 1) {
+        config.max_depth = Some(DEFAULT_MAX_DEPTH);
+        changed = true;
+    }
+    let policy_is_valid = config
+        .write_eval_policy
+        .as_deref()
+        .map_or(false, |policy| VALID_WRITE_EVAL_POLICIES.contains(&policy));
+    if !policy_is_valid {
+        config.write_eval_policy = Some(DEFAULT_WRITE_EVAL_POLICY.into());
+        changed = true;
+    }
+    changed
+}
+
 fn load_config() -> Config {
     let path = config_path();
-    fs::read_to_string(&path)
+    let mut config = fs::read_to_string(&path)
         .ok()
         .and_then(|content| toml::from_str(&content).ok())
-        .unwrap_or_else(default_config)
+        .unwrap_or_else(default_config);
+    if sanitize_config(&mut config) {
+        let _ = write_config_file(&config);
+    }
+    config
 }
 
 fn default_config() -> Config {
@@ -32,6 +57,8 @@ fn default_config() -> Config {
         dark_theme: None,
         themes: None,
         engines: None,
+        max_depth: Some(DEFAULT_MAX_DEPTH),
+        write_eval_policy: Some(DEFAULT_WRITE_EVAL_POLICY.into()),
     }
 }
 
@@ -94,6 +121,8 @@ mod tests {
                 },
                 advanced,
             }]),
+            max_depth: Some(18),
+            write_eval_policy: Some("never".into()),
         }
     }
 
@@ -110,8 +139,12 @@ mod tests {
         assert!(toml_str.contains("\"Skill Level\" = 5"));
         assert!(toml_str.contains("UCI_ShowWDL = true"));
         assert!(toml_str.contains("SyzygyPath = \"/root/syzygy\""));
+        assert!(toml_str.contains("maxDepth = 18"));
+        assert!(toml_str.contains("writeEvalPolicy = \"never\""));
 
         let parsed: Config = toml::from_str(&toml_str).expect("parse config");
+        assert_eq!(parsed.max_depth, Some(18));
+        assert_eq!(parsed.write_eval_policy.as_deref(), Some("never"));
         let engines = parsed.engines.expect("engines present");
         assert_eq!(engines.len(), 1);
         let engine = &engines[0];
@@ -168,5 +201,68 @@ mod tests {
         let config = Config { engines: None, ..Default::default() };
         let toml_str = toml::to_string(&config).expect("serialize config");
         assert!(!toml_str.contains("engines"));
+    }
+
+    #[test]
+    fn config_defaults_max_depth_to_18() {
+        let config = default_config();
+        assert_eq!(config.max_depth, Some(18));
+    }
+
+    #[test]
+    fn config_defaults_write_eval_policy_to_never() {
+        let config = default_config();
+        assert_eq!(config.write_eval_policy.as_deref(), Some("never"));
+    }
+
+    #[test]
+    fn sanitize_config_defaults_missing_max_depth() {
+        let mut config = Config { max_depth: None, ..Default::default() };
+        assert!(sanitize_config(&mut config));
+        assert_eq!(config.max_depth, Some(DEFAULT_MAX_DEPTH));
+    }
+
+    #[test]
+    fn sanitize_config_defaults_invalid_max_depth() {
+        let mut config = Config { max_depth: Some(0), ..Default::default() };
+        assert!(sanitize_config(&mut config));
+        assert_eq!(config.max_depth, Some(DEFAULT_MAX_DEPTH));
+    }
+
+    #[test]
+    fn sanitize_config_keeps_valid_max_depth() {
+        let mut config = Config {
+            max_depth: Some(22),
+            write_eval_policy: Some("never".into()),
+            ..Default::default()
+        };
+        assert!(!sanitize_config(&mut config));
+        assert_eq!(config.max_depth, Some(22));
+    }
+
+    #[test]
+    fn sanitize_config_defaults_missing_policy() {
+        let mut config = Config { write_eval_policy: None, ..Default::default() };
+        assert!(sanitize_config(&mut config));
+        assert_eq!(config.write_eval_policy.as_deref(), Some("never"));
+    }
+
+    #[test]
+    fn sanitize_config_defaults_invalid_policy() {
+        let mut config =
+            Config { write_eval_policy: Some("sometimes".into()), ..Default::default() };
+        assert!(sanitize_config(&mut config));
+        assert_eq!(config.write_eval_policy.as_deref(), Some("never"));
+    }
+
+    #[test]
+    fn sanitize_config_keeps_valid_policy() {
+        let mut config = Config {
+            max_depth: Some(22),
+            write_eval_policy: Some("overwrite".into()),
+            ..Default::default()
+        };
+        assert!(!sanitize_config(&mut config));
+        assert_eq!(config.write_eval_policy.as_deref(), Some("overwrite"));
     }
 }

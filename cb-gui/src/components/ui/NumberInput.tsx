@@ -4,6 +4,8 @@ import "./NumberInput.css";
 interface NumberInputProps {
 	defaultValue: string;
 	onInput: (value: string) => void;
+	onBlur?: (value: string) => void;
+	ref?: (el: HTMLInputElement) => void;
 	min?: number;
 	max?: number;
 	step?: number;
@@ -24,7 +26,12 @@ export function NumberInput(props: NumberInputProps) {
 			aria-label={props.ariaLabel}
 		>
 			<NumberField.Input
+				ref={props.ref}
 				onInput={(event) => props.onInput(event.currentTarget.value)}
+				onBlur={(event: FocusEvent) => {
+					const target = event.currentTarget as HTMLInputElement | null;
+					props.onBlur?.(target?.value ?? "");
+				}}
 			/>
 		</NumberField>
 	);

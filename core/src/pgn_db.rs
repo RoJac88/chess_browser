@@ -236,12 +236,13 @@ impl PgnDatabase {
             game_view::validate_annotated_move(&mut board, mv, 0)?;
         }
 
-        let new_text = crate::pgn_writer::serialize_game(
+        let new_text = crate::pgn_writer::serialize_game_with_initial_tags(
             &edit.raw_tags,
             &edit.tags,
             game.outcome,
             &game.initial_fen,
             annotations.initial_comment.as_deref(),
+            &annotations.initial_tags,
             &annotations.moves,
         )?;
 
@@ -339,12 +340,13 @@ impl PgnDatabase {
             game_view::validate_annotated_move(&mut board, mv, 0)?;
         }
 
-        let new_text = crate::pgn_writer::serialize_game(
+        let new_text = crate::pgn_writer::serialize_game_with_initial_tags(
             raw_tags,
             tags,
             outcome,
             initial_fen,
             annotations.initial_comment.as_deref(),
+            &annotations.initial_tags,
             &annotations.moves,
         )?;
 
@@ -659,6 +661,7 @@ mod tests {
         e4.variations.push(vec![d4, mv("d5", "d7d5")]);
         let annotations = crate::AnnotatedGame {
             initial_comment: None,
+            initial_tags: Vec::new(),
             moves: vec![e4, mv("e5", "e7e5"), mv("Nf3", "g1f3"), mv("Nc6", "b8c6")],
         };
 
@@ -702,6 +705,7 @@ mod tests {
         e4.variations.push(vec![d4, d5]);
         let annotations = crate::AnnotatedGame {
             initial_comment: Some("open".into()),
+            initial_tags: Vec::new(),
             moves: vec![e4, mv("e5", "e7e5")],
         };
 
@@ -749,6 +753,7 @@ mod tests {
                 },
                 &crate::AnnotatedGame {
                     initial_comment: None,
+                    initial_tags: Vec::new(),
                     moves: vec![],
                 },
             )
@@ -777,6 +782,7 @@ mod tests {
         e4.comment = Some("nice".into());
         let annotations = crate::AnnotatedGame {
             initial_comment: Some("open".into()),
+            initial_tags: Vec::new(),
             moves: vec![e4, mv("e5", "e7e5")],
         };
 
@@ -825,6 +831,7 @@ mod tests {
             },
             &crate::AnnotatedGame {
                 initial_comment: None,
+                initial_tags: Vec::new(),
                 moves: vec![mv("d4", "d2d4")],
             },
         )
@@ -844,6 +851,7 @@ mod tests {
 
         let annotations = crate::AnnotatedGame {
             initial_comment: None,
+            initial_tags: Vec::new(),
             moves: vec![mv("d4", "d2d4"), mv("d5", "d7d5")],
         };
         let tags = db.games[1].tags.clone();
@@ -877,6 +885,7 @@ mod tests {
         let mut board = crate::BoardState::new(None).unwrap();
         let annotations = crate::AnnotatedGame {
             initial_comment: None,
+            initial_tags: Vec::new(),
             moves: db.games[2]
                 .mainline_ucis
                 .iter()
@@ -910,6 +919,7 @@ mod tests {
         let mut db = PgnDatabase::open(&path).unwrap();
         let annotations = crate::AnnotatedGame {
             initial_comment: None,
+            initial_tags: Vec::new(),
             moves: vec![],
         };
         let tags = db.games[0].tags.clone();
@@ -932,6 +942,7 @@ mod tests {
         let mut db = PgnDatabase::open(&path).unwrap();
         let annotations = crate::AnnotatedGame {
             initial_comment: None,
+            initial_tags: Vec::new(),
             moves: vec![mv("Qh3", "d1h3")],
         };
         let tags = db.games[0].tags.clone();
@@ -957,6 +968,7 @@ mod tests {
         let mut db = PgnDatabase::open(&path).unwrap();
         let annotations = crate::AnnotatedGame {
             initial_comment: None,
+            initial_tags: Vec::new(),
             moves: vec![mv("e4", "d2d4")],
         };
         let tags = db.games[0].tags.clone();
@@ -1017,6 +1029,7 @@ mod tests {
         let mut board = crate::BoardState::new(None).unwrap();
         let annotations = crate::AnnotatedGame {
             initial_comment: None,
+            initial_tags: Vec::new(),
             moves: db.games[0]
                 .mainline_ucis
                 .iter()
@@ -1093,6 +1106,7 @@ mod tests {
         let mut board = crate::BoardState::new(Some(&g0.initial_fen)).unwrap();
         let annotations = crate::AnnotatedGame {
             initial_comment: None,
+            initial_tags: Vec::new(),
             moves: g0
                 .moves
                 .iter()
@@ -1172,6 +1186,7 @@ mod tests {
             let mut board = crate::BoardState::new(Some(&g.initial_fen)).unwrap();
             let annotations = crate::AnnotatedGame {
                 initial_comment: None,
+                initial_tags: Vec::new(),
                 moves: g
                     .moves
                     .iter()
@@ -1235,6 +1250,7 @@ mod tests {
         let mut board = crate::BoardState::new(Some(&g0.initial_fen)).unwrap();
         let annotations = crate::AnnotatedGame {
             initial_comment: None,
+            initial_tags: Vec::new(),
             moves: g0
                 .moves
                 .iter()
@@ -1285,6 +1301,7 @@ mod tests {
         let mut board = crate::BoardState::new(Some(&g0.initial_fen)).unwrap();
         let annotations = crate::AnnotatedGame {
             initial_comment: None,
+            initial_tags: Vec::new(),
             moves: g0
                 .moves
                 .iter()
@@ -1321,6 +1338,7 @@ mod tests {
         let raw_tags = db.games[1].raw_tags.clone();
         let annotations = crate::AnnotatedGame {
             initial_comment: None,
+            initial_tags: Vec::new(),
             moves: vec![],
         };
         db.save_game(
