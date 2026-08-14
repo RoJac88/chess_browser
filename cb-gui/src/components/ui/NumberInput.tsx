@@ -5,6 +5,7 @@ interface NumberInputProps {
 	defaultValue: string;
 	onInput: (value: string) => void;
 	min?: number;
+	max?: number;
 	step?: number;
 	class?: string;
 	ariaLabel: string;
@@ -16,6 +17,7 @@ export function NumberInput(props: NumberInputProps) {
 			class={`ui-number-input ${props.class ?? ""}`.trim()}
 			defaultValue={props.defaultValue}
 			minValue={props.min}
+			maxValue={props.max}
 			step={props.step}
 			changeOnWheel={false}
 			format={false}

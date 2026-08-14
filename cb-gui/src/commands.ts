@@ -24,7 +24,7 @@ import type {
 	PgnListResult,
 } from "./types";
 
-export type { ColumnConfig, Config, ThemeMode } from "./types";
+export type { ColumnConfig, Config, EngineConfig, ThemeMode } from "./types";
 
 export interface CommandError {
 	code: string;

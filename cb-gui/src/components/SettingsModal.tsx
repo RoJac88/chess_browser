@@ -1,7 +1,7 @@
 import { Button } from "@kobalte/core/button";
 import { CloseButton } from "@kobalte/core/dialog";
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
-import type { Config } from "../commands";
+import type { Config, EngineConfig } from "../commands";
 import { getConfig, saveConfig } from "../commands";
 import { showError } from "../notify";
 import { applyThemeConfig, getThemeNames, isThemeMode } from "../themes";
@@ -165,6 +165,24 @@ export function SettingsModal(props: SettingsModalProps) {
 		await handleIconSizeChange(originalIconSize() ?? DEFAULT_ICON_SIZE);
 	};
 
+	const handleEnginesChange = async (engines: EngineConfig[]) => {
+		const previous = config();
+		if (!previous) return;
+
+		const newConfig = { ...previous, engines };
+		setConfig(newConfig);
+
+		try {
+			await saveConfig(newConfig);
+		} catch (err) {
+			showError(
+				"Failed to save engines",
+				err instanceof Error ? err.message : String(err),
+			);
+			setConfig(previous);
+		}
+	};
+
 	const themes = createMemo(() => config()?.themes ?? null);
 	const themeOptions = createMemo(() => {
 		const t = themes();
@@ -271,7 +289,10 @@ export function SettingsModal(props: SettingsModalProps) {
 							/>
 						</Show>
 						<Show when={activeTab() === "engines"}>
-							<EnginesSection />
+							<EnginesSection
+								engines={config()?.engines ?? []}
+								onEnginesChange={handleEnginesChange}
+							/>
 						</Show>
 						<Show when={activeTab() === "advanced"}>
 							<div class="settings-modal__placeholder">

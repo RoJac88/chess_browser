@@ -1,18 +1,29 @@
 import { Checkbox } from "@kobalte/core/checkbox";
 import { TextField } from "@kobalte/core/text-field";
-import { createSignal, onMount, Show } from "solid-js";
+import { createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { engineHandshake, extractError } from "../../commands";
-import type { UciOption } from "../../types";
+import type { AdvancedOptionValue, UciOption } from "../../types";
 import { RefreshIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { FormField } from "../ui/FormField";
 import { Modal } from "../ui/Modal";
 import { NumberInput } from "../ui/NumberInput";
+import { SelectField } from "../ui/SelectField";
 import { StatusMessage } from "../ui/StatusMessage";
 import { DEFAULT_ENGINE_SETTINGS, type Engine } from "./types";
 import "./EngineDialog.css";
 
 type HandshakeStatus = "idle" | "checking" | "success" | "error";
+
+const COMMON_OPTION_NAMES = new Set([
+	"Threads",
+	"Hash",
+	"MultiPV",
+	"Move Overhead",
+	"Ponder",
+	"OwnBook",
+	"UCI_LimitStrength",
+]);
 
 interface EngineDialogProps {
 	mode: "add" | "edit";
@@ -37,6 +48,33 @@ export function EngineDialog(props: EngineDialogProps) {
 	const [handshakeError, setHandshakeError] = createSignal("");
 	const [identifiedName, setIdentifiedName] = createSignal("");
 	const [detectedOptions, setDetectedOptions] = createSignal<UciOption[]>([]);
+	const [showAdvanced, setShowAdvanced] = createSignal(false);
+	const [advanced, setAdvanced] = createSignal<
+		Record<string, AdvancedOptionValue>
+	>(props.engine?.advanced ?? {});
+
+	const advancedOptions = createMemo(() =>
+		detectedOptions().filter(
+			(option) =>
+				option.type !== "button" && !COMMON_OPTION_NAMES.has(option.name),
+		),
+	);
+
+	const advancedOverrideCount = createMemo(() => {
+		let count = 0;
+		for (const option of detectedOptions()) {
+			const current = advanced()[option.name] ?? option.default;
+			if (current !== null && option.default !== current) count++;
+		}
+		return count;
+	});
+
+	const currentValue = (option: UciOption): AdvancedOptionValue | null =>
+		advanced()[option.name] ?? option.default;
+
+	const setAdvancedValue = (optionName: string, value: AdvancedOptionValue) => {
+		setAdvanced((prev) => ({ ...prev, [optionName]: value }));
+	};
 
 	const canSave = () => name().trim() !== "" && path().trim() !== "";
 
@@ -62,6 +100,18 @@ export function EngineDialog(props: EngineDialogProps) {
 		}
 	});
 
+	const buildAdvancedOverrides = (): Record<string, AdvancedOptionValue> => {
+		if (handshake() !== "success") return { ...advanced() };
+		const overrides: Record<string, AdvancedOptionValue> = {};
+		for (const option of detectedOptions()) {
+			const current = advanced()[option.name] ?? option.default;
+			if (current !== null && option.default !== current) {
+				overrides[option.name] = current;
+			}
+		}
+		return overrides;
+	};
+
 	const save = () => {
 		props.onSave({
 			name: name().trim(),
@@ -75,8 +125,66 @@ export function EngineDialog(props: EngineDialogProps) {
 				ownBook: ownBook(),
 				limitStrength: limitStrength(),
 			},
+			advanced: buildAdvancedOverrides(),
 		});
 		props.onClose();
+	};
+
+	const renderAdvancedControl = (option: UciOption) => {
+		const current = currentValue(option);
+		if (option.type === "spin") {
+			return (
+				<NumberInput
+					defaultValue={current == null ? "" : String(current)}
+					min={option.min ?? undefined}
+					max={option.max ?? undefined}
+					onInput={(value) => setAdvancedValue(option.name, Number(value))}
+					ariaLabel={`${option.name} value`}
+				/>
+			);
+		}
+		if (option.type === "combo") {
+			return (
+				<SelectField<string>
+					options={option.vars ?? []}
+					optionValue={(opt) => opt}
+					optionLabel={(opt) => opt}
+					value={typeof current === "string" ? current : null}
+					onChange={(value) => {
+						if (value != null) setAdvancedValue(option.name, value);
+					}}
+					ariaLabel={`${option.name} value`}
+				/>
+			);
+		}
+		if (option.type === "check") {
+			return (
+				<Checkbox
+					class="engine-dialog__checkbox"
+					checked={Boolean(current)}
+					onChange={(checked) => setAdvancedValue(option.name, checked)}
+				>
+					<Checkbox.Input
+						class="engine-dialog__checkbox-input"
+						aria-label={option.name}
+					/>
+					<Checkbox.Control class="engine-dialog__checkbox-control">
+						<Checkbox.Indicator class="engine-dialog__checkbox-indicator">
+							✓
+						</Checkbox.Indicator>
+					</Checkbox.Control>
+				</Checkbox>
+			);
+		}
+		return (
+			<TextField
+				class="form-field"
+				value={typeof current === "string" ? current : ""}
+				onChange={(value) => setAdvancedValue(option.name, value)}
+			>
+				<TextField.Input class="text-input" aria-label={option.name} />
+			</TextField>
+		);
 	};
 
 	return (
@@ -164,33 +272,33 @@ export function EngineDialog(props: EngineDialogProps) {
 					<div class="engine-dialog__settings-grid">
 						<FormField label="Threads">
 							<NumberInput
-								defaultValue={threads()}
+								defaultValue={String(threads())}
 								min={1}
-								onInput={setThreads}
+								onInput={(value) => setThreads(Number(value))}
 								ariaLabel="Threads"
 							/>
 						</FormField>
 						<FormField label="Hash (MB)">
 							<NumberInput
-								defaultValue={hash()}
+								defaultValue={String(hash())}
 								min={1}
-								onInput={setHash}
+								onInput={(value) => setHash(Number(value))}
 								ariaLabel="Hash in megabytes"
 							/>
 						</FormField>
 						<FormField label="MultiPV (lines)">
 							<NumberInput
-								defaultValue={multiPv()}
+								defaultValue={String(multiPv())}
 								min={1}
-								onInput={setMultiPv}
+								onInput={(value) => setMultiPv(Number(value))}
 								ariaLabel="MultiPV lines"
 							/>
 						</FormField>
 						<FormField label="Move overhead (ms)">
 							<NumberInput
-								defaultValue={moveOverhead()}
+								defaultValue={String(moveOverhead())}
 								min={0}
-								onInput={setMoveOverhead}
+								onInput={(value) => setMoveOverhead(Number(value))}
 								ariaLabel="Move overhead in milliseconds"
 							/>
 						</FormField>
@@ -246,6 +354,58 @@ export function EngineDialog(props: EngineDialogProps) {
 							</Checkbox.Label>
 						</Checkbox>
 					</div>
+				</div>
+
+				<div class="engine-dialog__section">
+					<button
+						type="button"
+						class="engine-dialog__advanced-toggle"
+						aria-expanded={showAdvanced()}
+						onClick={() => setShowAdvanced((visible) => !visible)}
+					>
+						<span
+							class="engine-dialog__advanced-chevron"
+							classList={{ "is-open": showAdvanced() }}
+						>
+							▸
+						</span>
+						<span>Advanced settings</span>
+						<Show when={advancedOverrideCount() > 0}>
+							<span class="engine-dialog__advanced-count">
+								{advancedOverrideCount()}
+							</span>
+						</Show>
+					</button>
+					<Show when={showAdvanced()}>
+						<div class="engine-dialog__advanced-section">
+							<Show
+								when={handshake() === "success" && advancedOptions().length > 0}
+								fallback={
+									<p class="engine-dialog__advanced-empty">
+										Run a successful handshake to load the engine options.
+									</p>
+								}
+							>
+								<div class="engine-dialog__advanced-list">
+									<For each={advancedOptions()}>
+										{(option) => (
+											<div class="engine-dialog__advanced-row">
+												<span
+													class="engine-dialog__advanced-name"
+													title={option.name}
+												>
+													{option.name}
+												</span>
+												<div class="engine-dialog__advanced-control">
+													{renderAdvancedControl(option)}
+												</div>
+											</div>
+										)}
+									</For>
+								</div>
+							</Show>
+						</div>
+					</Show>
 				</div>
 			</div>
 			<div class="dialog__footer">

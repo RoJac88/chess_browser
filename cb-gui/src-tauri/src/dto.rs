@@ -255,6 +255,29 @@ pub struct Config {
     pub light_theme: Option<String>,
     pub dark_theme: Option<String>,
     pub themes: Option<HashMap<String, HashMap<String, String>>>,
+    pub engines: Option<Vec<EngineConfig>>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineConfig {
+    pub name: String,
+    pub path: String,
+    pub settings: EngineSettings,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub advanced: HashMap<String, serde_json::Value>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineSettings {
+    pub threads: i64,
+    pub hash: i64,
+    pub multi_pv: i64,
+    pub move_overhead: i64,
+    pub ponder: bool,
+    pub own_book: bool,
+    pub limit_strength: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]

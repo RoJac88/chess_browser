@@ -265,6 +265,7 @@ export interface Config {
 	lightTheme: string | null;
 	darkTheme: string | null;
 	themes: Record<string, Record<string, string>> | null;
+	engines: EngineConfig[] | null;
 }
 
 export interface UciOption {
@@ -280,6 +281,25 @@ export interface EngineHandshake {
 	name: string;
 	author: string | null;
 	options: UciOption[];
+}
+
+export interface EngineSettings {
+	threads: number;
+	hash: number;
+	multiPv: number;
+	moveOverhead: number;
+	ponder: boolean;
+	ownBook: boolean;
+	limitStrength: boolean;
+}
+
+export type AdvancedOptionValue = string | number | boolean;
+
+export interface EngineConfig {
+	name: string;
+	path: string;
+	settings: EngineSettings;
+	advanced: Record<string, AdvancedOptionValue>;
 }
 
 export const DEFAULT_COLUMNS: ColumnDef[] = [

@@ -1,56 +1,39 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
-import { EngineIcon, NewGameIcon } from "../icons";
+import type { EngineConfig } from "../../types";
+import { EngineIcon, NewGameIcon, StarIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { EngineDialog } from "./EngineDialog";
 import type { Engine } from "./types";
 import "./EnginesSection.css";
 
-const MOCK_ENGINES: Engine[] = [
-	{
-		id: 1,
-		name: "Stockfish 17 x64",
-		path: "/usr/bin/stockfish",
-		settings: {
-			threads: "4",
-			hash: "128",
-			multiPv: "1",
-			moveOverhead: "10",
-			ponder: false,
-			ownBook: true,
-			limitStrength: false,
-		},
-	},
-	{
-		id: 2,
-		name: "Lc0 v0.31.2",
-		path: "/usr/bin/lc0",
-		settings: {
-			threads: "2",
-			hash: "256",
-			multiPv: "1",
-			moveOverhead: "10",
-			ponder: false,
-			ownBook: true,
-			limitStrength: false,
-		},
-	},
-];
-
 interface DialogState {
 	mode: "add" | "edit";
 	engine?: Engine;
 }
 
-export function EnginesSection() {
-	const [engines, setEngines] = createSignal<Engine[]>(MOCK_ENGINES);
+interface EnginesSectionProps {
+	engines: EngineConfig[];
+	onEnginesChange: (engines: EngineConfig[]) => void;
+}
+
+export function EnginesSection(props: EnginesSectionProps) {
+	const uiEngines = createMemo<Engine[]>(() =>
+		props.engines.map((engine, index) => ({ ...engine, id: index })),
+	);
 	const [selectedId, setSelectedId] = createSignal<number | null>(null);
 	const [dialog, setDialog] = createSignal<DialogState | null>(null);
 	const [deleteTarget, setDeleteTarget] = createSignal<Engine | null>(null);
+	const [draggingId, setDraggingId] = createSignal<number | null>(null);
+	const [dragOverId, setDragOverId] = createSignal<number | null>(null);
 
 	const selectedEngine = createMemo(
-		() => engines().find((engine) => engine.id === selectedId()) ?? null,
+		() => uiEngines().find((engine) => engine.id === selectedId()) ?? null,
 	);
+
+	const persist = (engines: Engine[]) => {
+		props.onEnginesChange(engines.map(({ id: _id, ...engine }) => engine));
+	};
 
 	const openAdd = () => {
 		setDialog({ mode: "add" });
@@ -66,15 +49,15 @@ export function EnginesSection() {
 		if (!state) return;
 		if (state.mode === "edit" && state.engine) {
 			const target = state.engine;
-			setEngines((prev) =>
-				prev.map((engine) =>
+			persist(
+				uiEngines().map((engine) =>
 					engine.id === target.id ? { ...engine, ...data } : engine,
 				),
 			);
 		} else {
 			const id =
-				engines().reduce((max, engine) => Math.max(max, engine.id), 0) + 1;
-			setEngines((prev) => [...prev, { id, ...data }]);
+				uiEngines().reduce((max, engine) => Math.max(max, engine.id), -1) + 1;
+			persist([...uiEngines(), { id, ...data }]);
 			setSelectedId(id);
 		}
 		setDialog(null);
@@ -83,9 +66,47 @@ export function EnginesSection() {
 	const confirmDelete = () => {
 		const target = deleteTarget();
 		if (!target) return;
-		setEngines((prev) => prev.filter((engine) => engine.id !== target.id));
+		persist(uiEngines().filter((engine) => engine.id !== target.id));
 		if (selectedId() === target.id) setSelectedId(null);
 		setDeleteTarget(null);
+	};
+
+	const handleDragStart = (engine: Engine, e: DragEvent) => {
+		e.dataTransfer!.effectAllowed = "move";
+		e.dataTransfer!.setData("text/plain", String(engine.id));
+		setDraggingId(engine.id);
+	};
+
+	const handleDragOver = (engine: Engine, e: DragEvent) => {
+		e.preventDefault();
+		e.dataTransfer!.dropEffect = "move";
+		setDragOverId(engine.id);
+	};
+
+	const handleDrop = (engine: Engine, e: DragEvent) => {
+		e.preventDefault();
+		const sourceId =
+			draggingId() ?? Number(e.dataTransfer!.getData("text/plain"));
+		const targetId = engine.id;
+		setDraggingId(null);
+		setDragOverId(null);
+		if (sourceId === targetId) return;
+
+		const list = uiEngines();
+		const sourceIdx = list.findIndex((item) => item.id === sourceId);
+		const targetIdx = list.findIndex((item) => item.id === targetId);
+		if (sourceIdx < 0 || targetIdx < 0) return;
+
+		const next = [...list];
+		const [moved] = next.splice(sourceIdx, 1);
+		next.splice(targetIdx, 0, moved);
+		persist(next);
+		setSelectedId(targetIdx);
+	};
+
+	const handleDragEnd = () => {
+		setDraggingId(null);
+		setDragOverId(null);
 	};
 
 	return (
@@ -95,7 +116,8 @@ export function EnginesSection() {
 					<h3 class="engines-section__title">Engines</h3>
 					<p class="engines-section__description">
 						Manage UCI engines used for analysis and play. Select an engine to
-						configure or remove it.
+						configure or remove it, and drag rows to reorder them. The first
+						engine is the primary engine.
 					</p>
 				</div>
 				<Button
@@ -110,25 +132,51 @@ export function EnginesSection() {
 
 			<div class="engines-section__list">
 				<Show
-					when={engines().length > 0}
+					when={uiEngines().length > 0}
 					fallback={
 						<div class="engines-section__empty">No engines configured yet.</div>
 					}
 				>
-					<For each={engines()}>
+					<For each={uiEngines()}>
 						{(engine) => (
 							<button
 								type="button"
 								class="list-row"
 								classList={{
 									"list-row--selected": engine.id === selectedId(),
+									"list-row--primary": engine.id === 0,
+									"list-row--dragging": engine.id === draggingId(),
+									"list-row--drag-over":
+										engine.id === dragOverId() && engine.id !== draggingId(),
 								}}
 								onClick={() => setSelectedId(engine.id)}
+								draggable={true}
+								onDragStart={(e: DragEvent) => handleDragStart(engine, e)}
+								onDragOver={(e: DragEvent) => handleDragOver(engine, e)}
+								onDragLeave={(e: DragEvent) => {
+									const target = e.currentTarget as Element | null;
+									if (
+										target &&
+										(!e.relatedTarget ||
+											!target.contains(e.relatedTarget as Node)) &&
+										dragOverId() === engine.id
+									) {
+										setDragOverId(null);
+									}
+								}}
+								onDrop={(e: DragEvent) => handleDrop(engine, e)}
+								onDragEnd={handleDragEnd}
 							>
 								<span class="list-row__icon">
 									<EngineIcon size={16} />
 								</span>
 								<span class="list-row__name">{engine.name}</span>
+								<Show when={engine.id === 0}>
+									<span class="engines-section__primary" title="Primary engine">
+										<StarIcon size={12} />
+										Primary
+									</span>
+								</Show>
 							</button>
 						)}
 					</For>
