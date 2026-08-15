@@ -17,7 +17,7 @@ interface SettingsModalProps {
 	onClose: () => void;
 }
 
-const DEFAULT_FONT_SIZE = 0.9;
+const DEFAULT_FONT_SIZE = 0.95;
 const DEFAULT_ICON_SIZE = "medium";
 
 type SettingsTab = "appearance" | "engines" | "advanced";
@@ -359,7 +359,7 @@ function AppearanceTab(props: {
 	canResetIconSize: boolean;
 }) {
 	const themeModeOptions = ["light", "dark", "system"];
-	const fontSizeOptions = [0.75, 0.8, 0.85, 0.9, 1.0, 1.1, 1.2];
+	const fontSizeOptions = [0.75, 0.8, 0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15, 1.2];
 	const iconSizeOptions = ["small", "medium", "large"];
 
 	return (

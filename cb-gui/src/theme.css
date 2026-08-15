@@ -1,7 +1,7 @@
 :root {
 	/* --- Internal/base design tokens (not part of the theme API) --- */
 	/* --font-size-base is user-controlled and set at runtime; the value here is only the fallback. */
-	--font-size-base: 0.9rem;
+	--font-size-base: 0.95rem;
 	--input-height: 26px;
 	--icon-size: 24px;
 
