@@ -56,7 +56,6 @@ function RowContent(props: ListRowProps) {
 export function ListRow(props: ListRowProps) {
 	const common = {
 		class: rowClass(props),
-		classList: rowClassList(props),
 		"data-entry-type": props.dataEntryType,
 		onClick: props.onClick,
 		onDblClick: props.onDblClick,
@@ -72,14 +71,14 @@ export function ListRow(props: ListRowProps) {
 
 	if (props.element === "div") {
 		return (
-			<div {...common}>
+			<div {...common} classList={rowClassList(props)}>
 				<RowContent {...props} />
 			</div>
 		);
 	}
 
 	return (
-		<Button {...common}>
+		<Button {...common} classList={rowClassList(props)}>
 			<RowContent {...props} />
 		</Button>
 	);

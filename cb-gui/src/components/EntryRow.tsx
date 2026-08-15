@@ -68,10 +68,6 @@ export function EntryRow(props: EntryRowProps) {
 
 	const common = {
 		dataEntryType: props.entry.entry_type,
-		selected: props.selected,
-		multiSelected: props.multiSelected,
-		dragOver: props.dragOver,
-		dragging: props.dragging,
 		leading: <FileEntryIcon type={props.entry.entry_type} />,
 		name: props.entry.name,
 		onClick: handleClick,
@@ -102,6 +98,10 @@ export function EntryRow(props: EntryRowProps) {
 		return (
 			<ListRow
 				{...common}
+				selected={props.selected}
+				multiSelected={props.multiSelected}
+				dragOver={props.dragOver}
+				dragging={props.dragging}
 				element="div"
 				draggable
 				onDblClick={() => props.onOpenInWindow?.()}
@@ -111,5 +111,14 @@ export function EntryRow(props: EntryRowProps) {
 		);
 	}
 
-	return <ListRow {...common} draggable={props.entry.entry_type === "database"} />;
+	return (
+		<ListRow
+			{...common}
+			selected={props.selected}
+			multiSelected={props.multiSelected}
+			dragOver={props.dragOver}
+			dragging={props.dragging}
+			draggable={props.entry.entry_type === "database"}
+		/>
+	);
 }
