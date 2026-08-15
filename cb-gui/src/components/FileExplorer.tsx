@@ -1,5 +1,5 @@
 import { Separator } from "@kobalte/core/separator";
-import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, onMount, Show } from "solid-js";
 import type { ImportProgressDto, IngestReport } from "../commands";
 import {
 	createDatabase,
@@ -37,6 +37,7 @@ import { PurgeDialog } from "./PurgeDialog";
 import { SettingsModal } from "./SettingsModal";
 import { StatusMessage } from "./ui/StatusMessage";
 import { ContextMenu } from "./ui/ContextMenu";
+import { IconButton } from "./ui/IconButton";
 import "./FileExplorer.css";
 import {
 	type GameTransferDestination,
@@ -918,32 +919,26 @@ export function FileExplorer(props: FileExplorerProps) {
 			</Show>
 			<div class="file-explorer__toolbar">
 				<div class="file-explorer__toolbar-section">
-					<button
-						type="button"
-						class="file-explorer__toolbar-button"
+					<IconButton
 						title="New database"
 						onClick={() => setNewDbOpen(true)}
 					>
 						<DatabaseIcon size={toolbarIconSize(16)} />
-					</button>
-					<button
-						type="button"
-						class="file-explorer__toolbar-button"
+					</IconButton>
+					<IconButton
 						title="New folder"
 						onClick={() => setNewFolderOpen(true)}
 					>
 						<DirectoryIcon size={toolbarIconSize(16)} />
-					</button>
+					</IconButton>
 				</div>
 				<div class="file-explorer__toolbar-section">
-					<button
-						type="button"
-						class="file-explorer__toolbar-button"
+					<IconButton
 						title="Settings"
 						onClick={() => setSettingsOpen(true)}
 					>
 						<GearIcon size={toolbarIconSize(16)} />
-					</button>
+					</IconButton>
 				</div>
 			</div>
 			<Show when={newDbOpen()}>

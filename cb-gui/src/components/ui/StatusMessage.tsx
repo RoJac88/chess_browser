@@ -1,5 +1,6 @@
 import type { JSX } from "solid-js";
 import { Show, splitProps } from "solid-js";
+import { Button } from "./Button";
 import "./StatusMessage.css";
 
 export type StatusMessageVariant = "info" | "success" | "warning" | "danger";
@@ -44,13 +45,14 @@ export function StatusMessage(props: StatusMessageProps) {
 				<div class="status-message__text">{local.children}</div>
 			</div>
 			<Show when={local.onDismiss}>
-				<button
+				<Button
+					variant="ghost"
 					class="status-message__dismiss"
 					type="button"
 					onClick={local.onDismiss}
 				>
 					{local.dismissLabel ?? "Dismiss"}
-				</button>
+				</Button>
 			</Show>
 		</div>
 	);

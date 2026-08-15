@@ -1,3 +1,4 @@
+import { Button } from "../ui/Button";
 import { Modal } from "../ui/Modal";
 import "./PasteConflictDialog.css";
 
@@ -36,7 +37,8 @@ export function PasteConflictDialog(props: PasteConflictDialogProps) {
 				</div>
 			</div>
 			<div class="paste-conflict__options">
-				<button
+				<Button
+					variant="default"
 					class="paste-conflict__button"
 					disabled={!props.canInsertVariation}
 					title={
@@ -50,9 +52,10 @@ export function PasteConflictDialog(props: PasteConflictDialogProps) {
 					<span class="paste-conflict__button-hint">
 						Keep your game; add the pasted moves as a variation
 					</span>
-				</button>
-				<button
-					class="paste-conflict__button paste-conflict__button--primary"
+				</Button>
+				<Button
+					variant="primary"
+					class="paste-conflict__button"
 					onClick={props.onInsertAsMainline}
 				>
 					As mainline (replace)
@@ -60,11 +63,11 @@ export function PasteConflictDialog(props: PasteConflictDialogProps) {
 						Continue your game with the pasted moves; current moves become a
 						variation
 					</span>
-				</button>
+				</Button>
 			</div>
-			<button class="paste-conflict__cancel" onClick={props.onCancel}>
+			<Button variant="ghost" class="paste-conflict__cancel" onClick={props.onCancel}>
 				Cancel
-			</button>
+			</Button>
 		</Modal>
 	);
 }

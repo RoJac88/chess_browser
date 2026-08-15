@@ -110,7 +110,7 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 		>
 			<div class="settings-modal__header">
 				<h2 class="dialog__title">Engine settings</h2>
-				<CloseButton class="settings-modal__close" type="button" title="Close">
+				<CloseButton class="icon-button" type="button" title="Close">
 					<CloseIcon size={14} />
 				</CloseButton>
 			</div>

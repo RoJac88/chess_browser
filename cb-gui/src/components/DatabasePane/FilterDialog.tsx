@@ -334,12 +334,12 @@ export function FilterDialog(props: FilterDialogProps) {
 							</FormField>
 							<div class="form-field form-field--fixed">
 								<label class="form-field__label">&nbsp;</label>
-								<button
+								<Button
 									class="filter-dialog__clear-btn"
 									onClick={() => patch({ dateFrom: "", dateTo: "" })}
 								>
 									Clear
-								</button>
+								</Button>
 							</div>
 						</div>
 					</div>

@@ -30,7 +30,7 @@ export function AddressBar(props: AddressBarProps) {
 		<div class="address-bar">
 			<Tooltip>
 				<Tooltip.Trigger
-					class="address-bar__up-button"
+					class="icon-button"
 					disabled={props.upDisabled}
 					onClick={props.onUp}
 					aria-label="Navigate up"

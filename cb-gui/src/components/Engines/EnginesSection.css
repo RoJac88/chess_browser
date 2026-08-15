@@ -27,9 +27,6 @@
 }
 
 .engines-section__header .btn {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--spacing-sm);
 	flex-shrink: 0;
 }
 

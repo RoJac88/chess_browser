@@ -136,22 +136,7 @@
 }
 
 .eval-pane__resume {
-	background: transparent;
-	border: 1px solid var(--color-border);
-	color: var(--color-text-secondary);
-	padding: 2px;
-	border-radius: var(--border-radius);
-	cursor: pointer;
-	line-height: 1;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
 	pointer-events: auto;
-}
-
-.eval-pane__resume:hover {
-	background: var(--color-bg-hover);
-	color: var(--color-text-primary);
 }
 
 .eval-pane__lines {
@@ -193,28 +178,6 @@
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
-}
-
-.eval-pane__gear {
-	background: transparent;
-	border: 1px solid transparent;
-	color: var(--color-text-secondary);
-	padding: var(--spacing-xs);
-	border-radius: var(--border-radius);
-	cursor: pointer;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-}
-
-.eval-pane__gear:hover {
-	background: var(--color-bg-hover);
-	color: var(--color-text-primary);
-}
-
-.eval-pane__gear:focus-visible {
-	outline: none;
-	box-shadow: var(--focus-ring);
 }
 
 @container eval-pane (max-width: 300px) {

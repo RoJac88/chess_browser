@@ -1,4 +1,3 @@
-import { Button } from "@kobalte/core/button";
 import {
 	createEffect,
 	createMemo,
@@ -52,6 +51,8 @@ import {
 	OpenGameIcon,
 } from "../icons";
 import { StatusBar } from "../ui/StatusBar";
+import { Button } from "../ui/Button";
+import { IconButton } from "../ui/IconButton";
 import { StatusMessage } from "../ui/StatusMessage";
 import { TabsBar } from "../ui/TabsBar";
 import { ConfirmClearDialog } from "./ConfirmClearDialog";
@@ -410,26 +411,24 @@ export function ClipboardPane() {
 				}))}
 			/>
 			<div class="clipboard-pane__toolbar">
-				<Button
-					class="clipboard-pane__button"
+				<IconButton
 					disabled={selectedCount() === 0}
 					onClick={handleOpenSelected}
 					title="Open selected game"
 					aria-label="Open selected game"
 				>
 					<OpenGameIcon size={toolbarIconSize(20)} />
-				</Button>
-				<Button
-					class="clipboard-pane__button"
+				</IconButton>
+				<IconButton
 					onClick={handleNewGame}
 					title="New game"
 					aria-label="New game"
 				>
 					<NewGameIcon size={toolbarIconSize(20)} />
-				</Button>
+				</IconButton>
 				<div class="clipboard-pane__toolbar-spacer" />
 				<Button
-					class="clipboard-pane__button clipboard-pane__button--move"
+					variant="primary"
 					disabled={selectedCount() === 0 || moving()}
 					onClick={handleMove}
 					title={`Move selected games to the ${activePane() === "system" ? "app scratch" : "system clipboard"}`}
@@ -443,25 +442,24 @@ export function ClipboardPane() {
 				</Button>
 				<div class="clipboard-pane__toolbar-spacer" />
 				<Show when={activePane() === "scratch"}>
-					<Button
-						class="clipboard-pane__button clipboard-pane__button--clear"
+					<IconButton
 						disabled={allGames().length === 0 || clearing()}
 						onClick={handleClear}
 						title="Clear app scratch"
 						aria-label="Clear app scratch"
 					>
 						<EraserIcon size={toolbarIconSize(20)} />
-					</Button>
+					</IconButton>
 				</Show>
-				<Button
-					class="clipboard-pane__button clipboard-pane__button--delete"
+				<IconButton
+					variant="danger"
 					disabled={selectedCount() === 0 || deleting()}
 					onClick={handleDelete}
 					title="Delete selected games"
 					aria-label="Delete selected games"
 				>
 					<DeleteIcon size={toolbarIconSize(20)} />
-				</Button>
+				</IconButton>
 			</div>
 			<Show when={loadError()}>
 				{(err) => (

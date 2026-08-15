@@ -2,16 +2,17 @@ import { Button as KobalteButton } from "@kobalte/core/button";
 import type { JSX } from "solid-js";
 import { splitProps } from "solid-js";
 
-export type ButtonVariant = "default" | "cancel" | "primary" | "danger";
+export type ButtonVariant =
+	| "default"
+	| "cancel"
+	| "primary"
+	| "danger"
+	| "success"
+	| "warning"
+	| "ghost";
 
-interface ButtonProps {
+interface ButtonProps extends JSX.ButtonHTMLAttributes<HTMLButtonElement> {
 	variant?: ButtonVariant;
-	class?: string;
-	classList?: JSX.CustomAttributes<HTMLButtonElement>["classList"];
-	disabled?: boolean;
-	title?: string;
-	type?: "button" | "submit" | "reset";
-	onClick?: JSX.EventHandlerUnion<HTMLButtonElement, MouseEvent>;
 	children?: JSX.Element;
 }
 

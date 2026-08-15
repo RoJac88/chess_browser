@@ -10,6 +10,7 @@ import {
 import { listBoardStates } from "../../commands";
 import { useTauriEvent } from "../../lib/composables";
 import { CloseIcon } from "../icons";
+import { Button } from "../ui/Button";
 import { SelectField } from "../ui/SelectField";
 
 const EMPTY_FEN = "8/8/8/8/8/8/8/8 w - - 0 1";
@@ -448,22 +449,22 @@ export function BoardFilter(props: BoardFilterProps) {
 					onChange={(b) => setSelectedWindow(b ? b.label : "")}
 					ariaLabel="Select board"
 				/>
-				<button
-					class="filter-dialog__button"
+				<Button
+					variant="default"
 					disabled={!selectedWindow()}
 					onClick={handleCopyBoard}
 				>
 					Copy Board
-				</button>
+				</Button>
 			</div>
 
 			<div class="board-filter__actions">
-				<button class="filter-dialog__button" onClick={clearBoard}>
+				<Button variant="default" onClick={clearBoard}>
 					Clear Board
-				</button>
-				<button class="filter-dialog__button" onClick={initialPosition}>
+				</Button>
+				<Button variant="default" onClick={initialPosition}>
 					Initial Position
-				</button>
+				</Button>
 			</div>
 		</div>
 	);

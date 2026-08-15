@@ -45,7 +45,8 @@ export function ClipboardSourceDialog(props: ClipboardSourceDialogProps) {
 					</p>
 				</div>
 				<div class="clipboard-source-dialog__options">
-					<button
+					<Button
+						variant="default"
 						class="clipboard-source-dialog__option"
 						onClick={() => props.onSelect("system")}
 					>
@@ -55,8 +56,9 @@ export function ClipboardSourceDialog(props: ClipboardSourceDialogProps) {
 						<span class="clipboard-source-dialog__option-detail">
 							Contents copied to the OS clipboard (e.g. in another window)
 						</span>
-					</button>
-					<button
+					</Button>
+					<Button
+						variant="default"
 						class="clipboard-source-dialog__option"
 						onClick={() => props.onSelect("app")}
 					>
@@ -66,8 +68,9 @@ export function ClipboardSourceDialog(props: ClipboardSourceDialogProps) {
 						<span class="clipboard-source-dialog__option-detail">
 							Games copied in this app that the OS clipboard could not hold
 						</span>
-					</button>
-					<button
+					</Button>
+					<Button
+						variant="primary"
 						class="clipboard-source-dialog__option"
 						onClick={() => props.onSelect("both")}
 					>
@@ -77,7 +80,7 @@ export function ClipboardSourceDialog(props: ClipboardSourceDialogProps) {
 						<span class="clipboard-source-dialog__option-detail">
 							Paste both, merging the games in one go
 						</span>
-					</button>
+					</Button>
 				</div>
 				<div class="dialog__footer">
 					<Button variant="cancel" onClick={props.onClose}>

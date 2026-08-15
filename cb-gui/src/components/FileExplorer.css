@@ -38,30 +38,6 @@
 	gap: var(--spacing-xs);
 }
 
-.file-explorer__toolbar-button {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: 28px;
-	height: 28px;
-	padding: 0;
-	border: 1px solid transparent;
-	border-radius: var(--border-radius);
-	background: transparent;
-	color: var(--color-text-secondary);
-	cursor: pointer;
-}
-
-.file-explorer__toolbar-button:hover {
-	background: var(--color-bg-hover);
-	color: var(--color-text-primary);
-	border-color: var(--color-border);
-}
-
-.file-explorer__toolbar-button:active {
-	background: var(--color-selection-bg);
-}
-
 .file-explorer__clipboard {
 	display: flex;
 	align-items: center;

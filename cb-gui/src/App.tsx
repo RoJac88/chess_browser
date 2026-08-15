@@ -1,4 +1,3 @@
-import { Button } from "@kobalte/core/button";
 import { List as ToastList, Region as ToastRegion } from "@kobalte/core/toast";
 import { createSignal, onMount, Show } from "solid-js";
 import { getConfig } from "./commands";
@@ -8,6 +7,7 @@ import { DatabasePane } from "./components/DatabasePane/DatabasePane";
 import { FileExplorer } from "./components/FileExplorer";
 import { GameViewer } from "./components/GameViewer/GameViewer";
 import { ChessIcon, NewGameIcon } from "./components/icons";
+import { Button } from "./components/ui/Button";
 import type { ClipboardPaneKind, DbKind, OpenDatabase } from "./types";
 import { applyUiPreferences } from "./uiPreferences";
 import { loadSidebarWidth, saveSidebarWidth } from "./utils";
@@ -268,6 +268,7 @@ export function App() {
 						</span>
 						<p>Open a chess database to browse games</p>
 						<Button
+							variant="primary"
 							class="app-layout__welcome-button"
 							onClick={handleNewGameInScratch}
 							title="Open a new game in the app scratch"

@@ -19,51 +19,6 @@
 	flex: 1;
 }
 
-.clipboard-pane__button {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	gap: var(--spacing-xs);
-	padding: var(--spacing-xs) var(--spacing-sm);
-	border: 1px solid var(--color-border);
-	border-radius: var(--border-radius);
-	background: var(--color-bg-surface);
-	color: var(--color-text-primary);
-	font-size: var(--font-size-sm);
-	cursor: pointer;
-	white-space: nowrap;
-}
-
-.clipboard-pane__button:hover:not(:disabled) {
-	background: var(--color-bg-hover);
-}
-
-.clipboard-pane__button:disabled {
-	opacity: 0.4;
-	cursor: not-allowed;
-}
-
-.clipboard-pane__button--move {
-	border-color: var(--color-accent);
-	color: var(--color-accent);
-}
-
-.clipboard-pane__button--delete:hover:not(:disabled) {
-	color: var(--color-text-error);
-	border-color: var(--color-text-error);
-}
-
-.clipboard-pane__button--clear {
-	color: var(--color-text-secondary);
-	border-color: var(--color-border);
-}
-
-.clipboard-pane__button--clear:hover:not(:disabled) {
-	color: var(--color-text-primary);
-	border-color: var(--color-border);
-	background: var(--color-bg-hover);
-}
-
 .clipboard-pane__table-area {
 	flex: 1;
 	min-height: 0;

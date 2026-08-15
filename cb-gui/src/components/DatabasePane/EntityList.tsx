@@ -3,6 +3,7 @@ import type { EntityEntry, SortState } from "../../types";
 import { toolbarIconSize } from "../../uiPreferences";
 import { loadColumnWidths, saveColumnWidths } from "../../utils";
 import { CloseIcon, SearchIcon } from "../icons";
+import { IconButton } from "../ui/IconButton";
 import { StatusBar } from "../ui/StatusBar";
 import type { DataTableColumn } from "./DataTable";
 import { DataTable } from "./DataTable";
@@ -169,25 +170,24 @@ export function EntityList(props: EntityListProps) {
 					}}
 				/>
 				<Show when={query() !== ""}>
-					<button
-						class="entity-list__search-clear"
-						type="button"
+					<IconButton
+						size="sm"
+						title="Clear search"
 						aria-label="Clear search"
 						onClick={() => setQuery("")}
 					>
 						<CloseIcon size={toolbarIconSize(14)} />
-					</button>
+					</IconButton>
 				</Show>
-				<button
-					class="entity-list__search-trigger"
-					classList={{ "entity-list__search-trigger--active": query() !== "" }}
-					type="button"
-					aria-label={`Search ${props.countLabel}`}
+				<IconButton
+					size="sm"
+					active={query() !== ""}
 					title={`Search ${props.countLabel}`}
+					aria-label={`Search ${props.countLabel}`}
 					onClick={submitSearch}
 				>
 					<SearchIcon size={toolbarIconSize(16)} />
-				</button>
+				</IconButton>
 			</div>
 			<DataTable<EntityEntry, string>
 				rows={sortedEntries()}

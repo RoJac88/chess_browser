@@ -69,44 +69,174 @@
 }
 
 /* --- Buttons --- */
+/*
+  Buttons are outlined by default: a solid border whose color matches the
+  bold label inside. Hovering adds a subtle tinted fill.
+*/
 .btn {
-	padding: var(--spacing-xs) var(--spacing-lg);
-	border: 1px solid var(--color-border);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--spacing-xs);
+	padding: 6px var(--spacing-lg);
+	min-height: 30px;
+	border: 1px solid var(--color-text-primary);
 	border-radius: var(--border-radius);
-	font-size: var(--font-size-base);
-	cursor: pointer;
 	background: transparent;
-	color: var(--color-text-secondary);
+	color: var(--color-text-primary);
+	font-size: var(--font-size-lg);
+	font-weight: var(--font-weight-semibold);
+	line-height: 1.2;
+	white-space: nowrap;
+	cursor: pointer;
+	transition:
+		background 0.15s,
+		color 0.15s,
+		border-color 0.15s;
+}
+
+.btn:hover:not(:disabled) {
+	background: var(--color-bg-hover);
+}
+
+.btn:focus-visible {
+	outline: none;
+	box-shadow: var(--focus-ring);
 }
 
 .btn:disabled {
-	opacity: 0.5;
-	cursor: default;
+	opacity: 0.4;
+	cursor: not-allowed;
+}
+
+.btn--cancel {
+	border-color: var(--color-text-secondary);
+	color: var(--color-text-secondary);
 }
 
 .btn--cancel:hover:not(:disabled) {
 	background: var(--color-bg-hover);
 	color: var(--color-text-primary);
+	border-color: var(--color-text-primary);
 }
 
 .btn--primary {
-	background: var(--color-accent);
-	color: var(--color-text-on-accent);
 	border-color: var(--color-accent);
+	color: var(--color-accent);
 }
 
 .btn--primary:hover:not(:disabled) {
-	background: var(--color-accent-hover);
+	background: var(--color-accent-soft);
+	border-color: var(--color-accent-hover);
+	color: var(--color-accent-hover);
 }
 
 .btn--danger {
-	background: var(--color-error);
-	color: var(--color-text-on-accent);
 	border-color: var(--color-error);
+	color: var(--color-error);
 }
 
 .btn--danger:hover:not(:disabled) {
-	filter: brightness(1.1);
+	background: color-mix(in srgb, var(--color-error) 12%, transparent);
+}
+
+.btn--success {
+	border-color: var(--color-success);
+	color: var(--color-success);
+}
+
+.btn--success:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--color-success) 12%, transparent);
+}
+
+.btn--warning {
+	border-color: var(--color-warning);
+	color: var(--color-warning);
+}
+
+.btn--warning:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--color-warning) 12%, transparent);
+}
+
+.btn--ghost {
+	border-color: transparent;
+	color: var(--color-text-secondary);
+	font-size: var(--font-size-sm);
+}
+
+.btn--ghost:hover:not(:disabled) {
+	background: transparent;
+	color: var(--color-text-primary);
+	border-color: transparent;
+}
+
+/* Icon-only buttons used in toolbars. */
+.icon-button {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 30px;
+	height: 30px;
+	padding: 0;
+	border: 1px solid transparent;
+	border-radius: var(--border-radius);
+	background: transparent;
+	color: var(--color-text-secondary);
+	cursor: pointer;
+	flex-shrink: 0;
+	transition:
+		background 0.1s,
+		color 0.1s,
+		border-color 0.1s;
+}
+
+.icon-button--sm {
+	width: 22px;
+	height: 22px;
+}
+
+.icon-button:hover:not(:disabled) {
+	background: var(--color-bg-hover);
+	color: var(--color-text-primary);
+	border-color: var(--color-border);
+}
+
+.icon-button:focus-visible {
+	outline: none;
+	box-shadow: var(--focus-ring);
+}
+
+.icon-button:disabled {
+	opacity: 0.4;
+	cursor: not-allowed;
+}
+
+.icon-button--active,
+.icon-button--active:hover:not(:disabled) {
+	background: var(--color-accent-soft);
+	color: var(--color-accent);
+	border-color: var(--color-accent);
+}
+
+.icon-button--primary,
+.icon-button--primary:hover:not(:disabled) {
+	color: var(--color-accent);
+	border-color: var(--color-accent);
+}
+
+.icon-button--danger,
+.icon-button--danger:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--color-error) 10%, transparent);
+	color: var(--color-error);
+	border-color: var(--color-error);
+}
+
+.icon-button--success,
+.icon-button--success:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--color-success) 10%, transparent);
+	color: var(--color-success);
+	border-color: var(--color-success);
 }
 
 /* --- Spinner --- */
@@ -217,31 +347,6 @@
 
 .toolbar__spacer {
 	flex: 1;
-}
-
-.toolbar-button {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: 28px;
-	height: 28px;
-	padding: 0;
-	border: 1px solid transparent;
-	border-radius: var(--border-radius);
-	background: transparent;
-	color: var(--color-text-secondary);
-	cursor: pointer;
-	transition: background 0.1s;
-}
-
-.toolbar-button:hover {
-	background: var(--color-bg-hover);
-	color: var(--color-text-primary);
-	border-color: var(--color-border);
-}
-
-.toolbar-button:active {
-	background: var(--color-selection-bg);
 }
 
 /* --- List rows --- */

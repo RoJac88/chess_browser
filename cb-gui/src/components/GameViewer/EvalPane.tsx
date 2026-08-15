@@ -10,6 +10,7 @@ import type {
 	GameTreeNode,
 } from "../../types";
 import { GearIcon, NewGameIcon } from "../icons";
+import { IconButton } from "../ui/IconButton";
 import "./EvalPane.css";
 
 interface EvalPaneProps {
@@ -163,28 +164,26 @@ export function EvalPane(props: EvalPaneProps) {
 					<span class="eval-pane__info-detail">
 						<span>{stopped() ? "engine stopped" : depthText()}</span>
 						<Show when={info()?.status === "paused"}>
-							<button
-								type="button"
+							<IconButton
+								size="sm"
 								class="eval-pane__resume"
 								title="Continue analyzing indefinitely"
 								aria-label="Continue analyzing indefinitely"
 								onClick={engine.continueAnalysis}
 							>
 								<NewGameIcon size={10} />
-							</button>
+							</IconButton>
 						</Show>
 					</span>
 				</div>
 
-				<button
-					type="button"
-					class="eval-pane__gear"
+				<IconButton
 					title="Engine settings"
 					aria-label="Engine settings"
 					onClick={props.onOpenSettings}
 				>
 					<GearIcon size={14} />
-				</button>
+				</IconButton>
 			</div>
 
 			<Show when={engine.enabled()}>

@@ -1,3 +1,4 @@
+import { Button } from "../ui/Button";
 import { Modal } from "../ui/Modal";
 import "./InsertMoveDialog.css";
 
@@ -16,7 +17,8 @@ export function InsertMoveDialog(props: InsertMoveDialogProps) {
 				Insert move: {props.uci.substring(0, 2)}-{props.uci.substring(2, 4)}
 			</div>
 			<div class="insert-move__options">
-				<button
+				<Button
+					variant="default"
 					class="insert-move__button"
 					disabled={!props.canInsertVariation}
 					title={
@@ -27,17 +29,18 @@ export function InsertMoveDialog(props: InsertMoveDialogProps) {
 					onClick={props.onInsertAsVariation}
 				>
 					As new variation
-				</button>
-				<button
-					class="insert-move__button insert-move__button--primary"
+				</Button>
+				<Button
+					variant="primary"
+					class="insert-move__button"
 					onClick={props.onInsertAsMainline}
 				>
 					As mainline (replace)
-				</button>
+				</Button>
 			</div>
-			<button class="insert-move__cancel" onClick={props.onCancel}>
+			<Button variant="ghost" class="insert-move__cancel" onClick={props.onCancel}>
 				Cancel
-			</button>
+			</Button>
 		</Modal>
 	);
 }

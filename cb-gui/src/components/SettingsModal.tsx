@@ -1,4 +1,3 @@
-import { Button } from "@kobalte/core/button";
 import { CloseButton } from "@kobalte/core/dialog";
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
 import type { Config, EngineConfig } from "../commands";
@@ -11,6 +10,7 @@ import { EnginesSection } from "./Engines/EnginesSection";
 import { CloseIcon, EngineIcon, PaletteIcon, WrenchIcon } from "./icons";
 import { Modal } from "./ui/Modal";
 import { SelectField } from "./ui/SelectField";
+import { Button } from "./ui/Button";
 import "./SettingsModal.css";
 
 interface SettingsModalProps {
@@ -260,7 +260,7 @@ export function SettingsModal(props: SettingsModalProps) {
 				<div class="settings-modal__header">
 					<h2 class="dialog__title">Settings</h2>
 					<CloseButton
-						class="settings-modal__close"
+						class="icon-button"
 						type="button"
 						title="Close"
 					>

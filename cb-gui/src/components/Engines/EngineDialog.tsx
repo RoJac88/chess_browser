@@ -6,6 +6,7 @@ import type { AdvancedOptionValue, UciOption } from "../../types";
 import { RefreshIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { FormField } from "../ui/FormField";
+import { IconButton } from "../ui/IconButton";
 import { Modal } from "../ui/Modal";
 import { NumberInput } from "../ui/NumberInput";
 import { SelectField } from "../ui/SelectField";
@@ -249,8 +250,7 @@ export function EngineDialog(props: EngineDialogProps) {
 							</span>
 						</Show>
 					</div>
-					<button
-						type="button"
+					<IconButton
 						class="engine-dialog__retry"
 						classList={{
 							"engine-dialog__retry--spinning": handshake() === "checking",
@@ -261,7 +261,7 @@ export function EngineDialog(props: EngineDialogProps) {
 						onClick={retryHandshake}
 					>
 						<RefreshIcon size={14} />
-					</button>
+					</IconButton>
 				</div>
 
 				<div class="engine-dialog__section">
@@ -357,8 +357,8 @@ export function EngineDialog(props: EngineDialogProps) {
 				</div>
 
 				<div class="engine-dialog__section">
-					<button
-						type="button"
+					<Button
+						variant="default"
 						class="engine-dialog__advanced-toggle"
 						aria-expanded={showAdvanced()}
 						onClick={() => setShowAdvanced((visible) => !visible)}
@@ -375,7 +375,7 @@ export function EngineDialog(props: EngineDialogProps) {
 								{advancedOverrideCount()}
 							</span>
 						</Show>
-					</button>
+					</Button>
 					<Show when={showAdvanced()}>
 						<div class="engine-dialog__advanced-section">
 							<Show

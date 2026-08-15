@@ -24,13 +24,6 @@
 .status-message__dismiss {
 	flex-shrink: 0;
 	align-self: center;
-	background: transparent;
-	border: 1px solid currentColor;
-	border-radius: var(--border-radius);
-	padding: 2px var(--spacing-sm);
-	font-size: var(--font-size-sm);
-	color: inherit;
-	cursor: pointer;
 }
 
 .status-message--info {

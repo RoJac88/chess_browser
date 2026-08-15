@@ -65,24 +65,6 @@
 	overflow-wrap: anywhere;
 }
 
-.toast__close {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	flex-shrink: 0;
-	background: transparent;
-	border: none;
-	padding: 2px;
-	color: var(--color-text-secondary);
-	font-size: var(--font-size-base);
-	line-height: 1;
-	cursor: pointer;
-}
-
-.toast__close:hover {
-	color: var(--color-text-primary);
-}
-
 @keyframes toast-in {
 	from {
 		transform: translateX(100%);
