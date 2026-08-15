@@ -53,6 +53,7 @@ pub fn run() {
             filesystem::get_default_directory,
             filesystem::open_database,
             filesystem::create_database,
+            filesystem::create_pgn_database,
             filesystem::create_folder,
             games::list_games,
             games::filter_games,

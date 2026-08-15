@@ -4,14 +4,19 @@ import {
 	FaSolidArrowRightArrowLeft,
 	FaSolidArrowRotateLeft,
 	FaSolidArrowRotateRight,
+	FaSolidArrowDown,
 	FaSolidArrowUp,
+	FaSolidArrowUpRightFromSquare,
 	FaSolidChessKnight,
+	FaSolidCircleInfo,
 	FaSolidCircleExclamation,
+	FaSolidClock,
 	FaSolidClipboard,
 	FaSolidCode,
 	FaSolidDatabase,
 	FaSolidDrawPolygon,
 	FaSolidEraser,
+	FaSolidEyeSlash,
 	FaSolidFileLines,
 	FaSolidFilter,
 	FaSolidFilterCircleXmark,
@@ -26,6 +31,7 @@ import {
 	FaSolidPenToSquare,
 	FaSolidPlus,
 	FaSolidSliders,
+	FaSolidSort,
 	FaSolidStar,
 	FaSolidTrash,
 	FaSolidWrench,
@@ -106,6 +112,30 @@ export function EraserIcon(props: IconProps) {
 
 export function ArrowUpIcon(props: IconProps) {
 	return <FaSolidArrowUp {...props} />;
+}
+
+export function ArrowDownIcon(props: IconProps) {
+	return <FaSolidArrowDown {...props} />;
+}
+
+export function ExternalLinkIcon(props: IconProps) {
+	return <FaSolidArrowUpRightFromSquare {...props} />;
+}
+
+export function EyeSlashIcon(props: IconProps) {
+	return <FaSolidEyeSlash {...props} />;
+}
+
+export function ClockIcon(props: IconProps) {
+	return <FaSolidClock {...props} />;
+}
+
+export function InfoIcon(props: IconProps) {
+	return <FaSolidCircleInfo {...props} />;
+}
+
+export function SortIcon(props: IconProps) {
+	return <FaSolidSort {...props} />;
 }
 
 export function ChessIcon(props: IconProps) {

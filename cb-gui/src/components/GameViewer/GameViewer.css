@@ -110,6 +110,18 @@
 	cursor: pointer;
 	font-size: var(--font-size-base);
 	color: var(--color-text-secondary);
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-sm);
+}
+
+.game-viewer__context-menu-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 1.1em;
+	flex: 0 0 1.1em;
+	color: var(--color-text-muted);
 }
 
 .game-viewer__context-menu-item:hover {

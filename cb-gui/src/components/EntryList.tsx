@@ -13,6 +13,7 @@ interface EntryListProps {
 	onClearSelection: () => void;
 	onKeyDown: (e: KeyboardEvent) => void;
 	onContextMenu?: (entry: FsEntry, e: MouseEvent) => void;
+	onEmptyContextMenu?: (e: MouseEvent) => void;
 	onMultiSelect?: (index: number) => void;
 	onRangeSelect?: (index: number) => void;
 	multiSelected?: (index: number) => boolean;
@@ -33,11 +34,18 @@ export function EntryList(props: EntryListProps) {
 		}
 	};
 
+	const handleContainerContextMenu = (e: MouseEvent) => {
+		if (!(e.target as HTMLElement).closest(".list-row")) {
+			props.onEmptyContextMenu?.(e);
+		}
+	};
+
 	return (
 		<div
 			class="entry-list"
 			tabIndex={0}
 			onClick={handleContainerClick}
+			onContextMenu={handleContainerContextMenu}
 			onKeyDown={props.onKeyDown}
 		>
 			<For each={props.entries}>

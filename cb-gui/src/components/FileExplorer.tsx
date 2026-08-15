@@ -1,9 +1,10 @@
 import { Separator } from "@kobalte/core/separator";
-import { createEffect, createSignal, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, onMount, Show } from "solid-js";
 import type { ImportProgressDto, IngestReport } from "../commands";
 import {
 	createDatabase,
 	createFolder,
+	createPgnDatabase,
 	extractError,
 	type GameTransferReport,
 	getConfig,
@@ -18,7 +19,13 @@ import {
 } from "../commands";
 import { useTauriEvent } from "../lib/composables";
 import { showError, showSuccess } from "../notify";
-import type { FavoriteEntry, FsEntry, OpenDatabase } from "../types";
+import type {
+	ExplorerSortBy,
+	ExplorerSortConfig,
+	FavoriteEntry,
+	FsEntry,
+	OpenDatabase,
+} from "../types";
 import { toolbarIconSize } from "../uiPreferences";
 import {
 	hashString,
@@ -31,7 +38,20 @@ import { AddressBar } from "./AddressBar";
 import { EntryList } from "./EntryList";
 import { FavoritesList } from "./FavoritesList";
 import { ImportDialog } from "./ImportDialog";
-import { ClipboardIcon, DatabaseIcon, DirectoryIcon, GearIcon } from "./icons";
+import {
+	ArrowDownIcon,
+	ArrowUpIcon,
+	ClipboardIcon,
+	DatabaseIcon,
+	DirectoryIcon,
+	EraserIcon,
+	ExternalLinkIcon,
+	GearIcon,
+	InfoIcon,
+	PgnFileIcon,
+	SortIcon,
+	StarIcon,
+} from "./icons";
 import { NameInputDialog } from "./NameInputDialog";
 import { PropertiesDialog } from "./PropertiesDialog";
 import { PurgeDialog } from "./PurgeDialog";
@@ -51,6 +71,42 @@ import { GameTransferDialog } from "./GameTransferDialog";
 
 const FALLBACK_PATH = "/";
 
+const DEFAULT_EXPLORER_SORT: ExplorerSortConfig = {
+	sortBy: "type",
+	direction: "asc",
+};
+
+function validExplorerSort(value: unknown): value is ExplorerSortConfig {
+	if (value == null || typeof value !== "object") return false;
+	const sort = value as Record<string, unknown>;
+	return (
+		(sort.sortBy === "name" || sort.sortBy === "type" || sort.sortBy === "size") &&
+		(sort.direction === "asc" || sort.direction === "desc")
+	);
+}
+
+function sortEntries(entries: FsEntry[], config: ExplorerSortConfig): FsEntry[] {
+	const typeOrder: Record<FsEntry["entry_type"], number> = {
+		database: 0,
+		directory: 1,
+		pgn_file: 2,
+	};
+	const direction = config.direction === "asc" ? 1 : -1;
+
+	return [...entries].sort((a, b) => {
+		let result = 0;
+		if (config.sortBy === "name") {
+			result = a.name.toLocaleLowerCase().localeCompare(b.name.toLocaleLowerCase());
+		} else if (config.sortBy === "type") {
+			result = typeOrder[a.entry_type] - typeOrder[b.entry_type];
+		} else {
+			result = (a.size_bytes ?? 0) - (b.size_bytes ?? 0);
+		}
+		if (result !== 0) return result * direction;
+		return a.name.toLocaleLowerCase().localeCompare(b.name.toLocaleLowerCase());
+	});
+}
+
 interface FileExplorerProps {
 	onDatabaseOpen?: (db: OpenDatabase) => void;
 	activeDbPath?: string | null;
@@ -61,6 +117,9 @@ interface FileExplorerProps {
 export function FileExplorer(props: FileExplorerProps) {
 	const [currentPath, setCurrentPath] = createSignal(FALLBACK_PATH);
 	const [entries, setEntries] = createSignal<FsEntry[]>([]);
+	const [sortConfig, setSortConfig] = createSignal<ExplorerSortConfig>(
+		DEFAULT_EXPLORER_SORT,
+	);
 	const [selectedIndex, setSelectedIndex] = createSignal<number | null>(null);
 	const [error, setError] = createSignal<string | null>(null);
 	const [favorites, setFavorites] = createSignal<FavoriteEntry[]>([]);
@@ -74,10 +133,15 @@ export function FileExplorer(props: FileExplorerProps) {
 		x: number;
 		y: number;
 	} | null>(null);
+	const [emptyContextMenu, setEmptyContextMenu] = createSignal<{
+		x: number;
+		y: number;
+	} | null>(null);
 	const [propertiesEntry, setPropertiesEntry] = createSignal<FsEntry | null>(
 		null,
 	);
 	const [newDbOpen, setNewDbOpen] = createSignal(false);
+	const [newPgnOpen, setNewPgnOpen] = createSignal(false);
 	const [newFolderOpen, setNewFolderOpen] = createSignal(false);
 	const [settingsOpen, setSettingsOpen] = createSignal(false);
 	const [selectedDbPath, setSelectedDbPath] = createSignal<string | null>(null);
@@ -122,7 +186,7 @@ export function FileExplorer(props: FileExplorerProps) {
 		setError(null);
 		try {
 			const result = await listDirectory(path);
-			setEntries(result);
+			setEntries(sortEntries(result, sortConfig()));
 		} catch {
 			setEntries([]);
 			setError(`Could not list directory: ${path}`);
@@ -132,6 +196,9 @@ export function FileExplorer(props: FileExplorerProps) {
 	onMount(async () => {
 		try {
 			const config = await getConfig();
+			if (validExplorerSort(config.explorerSort)) {
+				setSortConfig(config.explorerSort);
+			}
 			const paths = config.favorites || [];
 			setFavoritePaths(paths);
 			if (paths.length > 0) {
@@ -594,6 +661,14 @@ export function FileExplorer(props: FileExplorerProps) {
 		if (idx >= 0) setSelectedIndex(idx);
 	};
 
+	const handleCreatePgnDatabase = async (name: string) => {
+		const entry = await createPgnDatabase(currentPath(), name);
+		setNewPgnOpen(false);
+		await loadDirectory(currentPath());
+		const idx = entries().findIndex((e) => e.path === entry.path);
+		if (idx >= 0) setSelectedIndex(idx);
+	};
+
 	const handleCreateFolder = async (name: string) => {
 		await createFolder(currentPath(), name);
 		setNewFolderOpen(false);
@@ -701,8 +776,28 @@ export function FileExplorer(props: FileExplorerProps) {
 		setClipboardContextMenu({ x: e.clientX, y: e.clientY });
 	};
 
+	const handleEmptyContextMenu = (e: MouseEvent) => {
+		e.preventDefault();
+		setContextMenu(null);
+		setEmptyContextMenu({ x: e.clientX, y: e.clientY });
+	};
+
 	const closeContextMenu = () => setContextMenu(null);
 	const closeClipboardContextMenu = () => setClipboardContextMenu(null);
+	const closeEmptyContextMenu = () => setEmptyContextMenu(null);
+
+	const updateExplorerSort = (
+		sortBy: ExplorerSortBy,
+		direction = sortConfig().direction,
+	) => {
+		const next: ExplorerSortConfig = { sortBy, direction };
+		setSortConfig(next);
+		setEntries((current) => sortEntries(current, next));
+		closeEmptyContextMenu();
+		getConfig()
+			.then((config) => saveConfig({ ...config, explorerSort: next }))
+			.catch(() => {});
+	};
 
 	createEffect(() => {
 		if (props.activeDbPath == null) {
@@ -746,7 +841,8 @@ export function FileExplorer(props: FileExplorerProps) {
 								handleOpenClipboard();
 							}}
 						>
-							Open in new window
+							<span class="context-menu__item-icon"><ExternalLinkIcon size={14} /></span>
+							<span class="context-menu__item-label">Open in new window</span>
 						</button>
 					</ContextMenu>
 				)}
@@ -790,6 +886,7 @@ export function FileExplorer(props: FileExplorerProps) {
 				onClearSelection={handleClearSelection}
 				onKeyDown={handleKeyDown}
 				onContextMenu={handleContextMenu}
+				onEmptyContextMenu={handleEmptyContextMenu}
 				onMultiSelect={handleMultiSelect}
 				onRangeSelect={handleRangeSelect}
 				multiSelected={isMultiSelected}
@@ -802,6 +899,89 @@ export function FileExplorer(props: FileExplorerProps) {
 				dragOverPath={dragOverPath()}
 				draggingPath={draggingPath()}
 			/>
+			<Show when={emptyContextMenu()}>
+				{(menu) => (
+					<ContextMenu
+						x={menu().x}
+						y={menu().y}
+						onClose={closeEmptyContextMenu}
+					>
+						<button
+							type="button"
+							class="context-menu__item"
+							onClick={() => {
+								closeEmptyContextMenu();
+								setNewDbOpen(true);
+							}}
+						>
+							<span class="context-menu__item-icon"><DatabaseIcon size={14} /></span>
+							<span class="context-menu__item-label">New database</span>
+						</button>
+						<button
+							type="button"
+							class="context-menu__item"
+							onClick={() => {
+								closeEmptyContextMenu();
+								setNewPgnOpen(true);
+							}}
+						>
+							<span class="context-menu__item-icon"><PgnFileIcon size={14} /></span>
+							<span class="context-menu__item-label">New PGN database</span>
+						</button>
+						<button
+							type="button"
+							class="context-menu__item"
+							onClick={() => {
+								closeEmptyContextMenu();
+								setNewFolderOpen(true);
+							}}
+						>
+							<span class="context-menu__item-icon"><DirectoryIcon size={14} /></span>
+							<span class="context-menu__item-label">New folder</span>
+						</button>
+						<div class="context-menu__separator" />
+						<For each={[
+							["name", "Name"],
+							["type", "Type"],
+							["size", "File size"],
+						] as [ExplorerSortBy, string][]}>
+							{([sortBy, label]) => (
+								<button
+									type="button"
+									class="context-menu__item"
+									onClick={() => updateExplorerSort(sortBy)}
+								>
+									<span class="context-menu__item-icon"><SortIcon size={14} /></span>
+									<span class="context-menu__item-label">
+									{sortConfig().sortBy === sortBy ? "[x] " : "    "}Sort by {label}
+									</span>
+								</button>
+							)}
+						</For>
+						<div class="context-menu__separator" />
+						<button
+							type="button"
+							class="context-menu__item"
+							onClick={() => updateExplorerSort(sortConfig().sortBy, "asc")}
+						>
+							<span class="context-menu__item-icon"><ArrowUpIcon size={14} /></span>
+							<span class="context-menu__item-label">
+							{sortConfig().direction === "asc" ? "[x] " : "    "}Ascending
+							</span>
+						</button>
+						<button
+							type="button"
+							class="context-menu__item"
+							onClick={() => updateExplorerSort(sortConfig().sortBy, "desc")}
+						>
+							<span class="context-menu__item-icon"><ArrowDownIcon size={14} /></span>
+							<span class="context-menu__item-label">
+							{sortConfig().direction === "desc" ? "[x] " : "    "}Descending
+							</span>
+						</button>
+					</ContextMenu>
+				)}
+			</Show>
 			<Show when={contextMenu()}>
 				{(menu) => (
 					<ContextMenu
@@ -823,7 +1003,8 @@ export function FileExplorer(props: FileExplorerProps) {
 									handleOpenInWindow(entry);
 								}}
 							>
-								Open in new window
+								<span class="context-menu__item-icon"><ExternalLinkIcon size={14} /></span>
+								<span class="context-menu__item-label">Open in new window</span>
 							</button>
 						</Show>
 						<Show when={menu().entry.entry_type === "database"}>
@@ -835,13 +1016,16 @@ export function FileExplorer(props: FileExplorerProps) {
 									setPurgeTarget({ entry, state: "confirm", error: null });
 								}}
 							>
-								Remove deleted games
+								<span class="context-menu__item-icon"><EraserIcon size={14} /></span>
+								<span class="context-menu__item-label">Remove deleted games</span>
 							</button>
 						</Show>
 						<button
 							class="context-menu__item"
 							onClick={() => toggleFavoriteBatch(getContextMenuEntries())}
 						>
+							<span class="context-menu__item-icon"><StarIcon size={14} /></span>
+							<span class="context-menu__item-label">
 							{(() => {
 								const entries = getContextMenuEntries();
 								if (entries.length <= 1) {
@@ -859,6 +1043,7 @@ export function FileExplorer(props: FileExplorerProps) {
 									return `Remove from favorites (${entries.length})`;
 								return `Add to favorites (${nonFavCount})`;
 							})()}
+							</span>
 						</button>
 						<button
 							class="context-menu__item"
@@ -868,7 +1053,8 @@ export function FileExplorer(props: FileExplorerProps) {
 								setPropertiesEntry(entry);
 							}}
 						>
-							Properties
+							<span class="context-menu__item-icon"><InfoIcon size={14} /></span>
+							<span class="context-menu__item-label">Properties</span>
 						</button>
 					</ContextMenu>
 				)}
@@ -952,6 +1138,17 @@ export function FileExplorer(props: FileExplorerProps) {
 					path={currentPath()}
 					onCreate={handleCreateDatabase}
 					onClose={() => setNewDbOpen(false)}
+				/>
+			</Show>
+			<Show when={newPgnOpen()}>
+				<NameInputDialog
+					title="New PGN database"
+					submitLabel="Create"
+					submittingLabel="Creating..."
+					placeholder="pgn file name"
+					path={currentPath()}
+					onCreate={handleCreatePgnDatabase}
+					onClose={() => setNewPgnOpen(false)}
 				/>
 			</Show>
 			<Show when={newFolderOpen()}>

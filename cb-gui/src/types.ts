@@ -4,6 +4,16 @@ export interface FsEntry {
 	name: string;
 	path: string;
 	entry_type: FsEntryType;
+	size_bytes?: number;
+}
+
+export type ExplorerSortBy = "name" | "type" | "size";
+
+export type ExplorerSortDirection = "asc" | "desc";
+
+export interface ExplorerSortConfig {
+	sortBy: ExplorerSortBy;
+	direction: ExplorerSortDirection;
 }
 
 export type FavoriteStatus =
@@ -277,6 +287,7 @@ export interface Config {
 	engines: EngineConfig[] | null;
 	maxDepth: number | null;
 	writeEvalPolicy: string | null;
+	explorerSort: ExplorerSortConfig | null;
 }
 
 export interface UciOption {

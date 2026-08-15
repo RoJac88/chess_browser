@@ -54,6 +54,14 @@ import {
 } from "../../utils";
 import { openGameWindow } from "../../webview";
 import { GameTransferDialog } from "../GameTransferDialog";
+import {
+	ClipboardPlusIcon,
+	InfoIcon,
+	NewGameIcon,
+	PasteIcon,
+} from "../icons";
+import { PropertiesDialog } from "../PropertiesDialog";
+import { ContextMenu } from "../ui/ContextMenu";
 import { LoadingState } from "../ui/LoadingState";
 import { StatusBar } from "../ui/StatusBar";
 import { StatusMessage } from "../ui/StatusMessage";
@@ -120,6 +128,11 @@ export function DatabasePane(props: DatabasePaneProps) {
 		reports?: GameTransferReport[] | null;
 		error?: string | null;
 	} | null>(null);
+	const [emptyContextMenu, setEmptyContextMenu] = createSignal<{
+		x: number;
+		y: number;
+	} | null>(null);
+	const [propertiesOpen, setPropertiesOpen] = createSignal(false);
 
 	const reportOpenError = (error: unknown) => {
 		const commandError = extractError(error);
@@ -550,6 +563,36 @@ export function DatabasePane(props: DatabasePaneProps) {
 		}
 	};
 
+	const handlePasteSystem = async () => {
+		try {
+			const text = await readClipboardText();
+			if (!text.trim()) {
+				showError("Nothing to paste", "The system clipboard is empty.");
+				return;
+			}
+			const report = await pasteGames(
+				props.database.path,
+				isPgn() ? "pgn" : "chess_browser",
+				text,
+			);
+			showIngestReport(report);
+		} catch (e) {
+			showError("Paste failed", extractError(e).message);
+		}
+	};
+
+	const handlePasteScratch = async () => {
+		try {
+			const report = await pasteGamesScratch(
+				props.database.path,
+				isPgn() ? "pgn" : "chess_browser",
+			);
+			showIngestReport(report);
+		} catch (e) {
+			showError("Paste failed", extractError(e).message);
+		}
+	};
+
 	const transferSource = (): GameTransferPayload => ({
 		version: 1,
 		sources: [
@@ -611,6 +654,12 @@ export function DatabasePane(props: DatabasePaneProps) {
 		} catch (error) {
 			showError("Import unavailable", extractError(error).message);
 		}
+	};
+
+	const handleEmptyContextMenu = (e: MouseEvent) => {
+		if ((e.target as HTMLElement).closest(".data-table__row")) return;
+		e.preventDefault();
+		setEmptyContextMenu({ x: e.clientX, y: e.clientY });
 	};
 
 	const confirmGameTransfer = async () => {
@@ -728,7 +777,10 @@ export function DatabasePane(props: DatabasePaneProps) {
 							onApply={(filter) => setActiveFilter(filter)}
 						/>
 					</Show>
-					<div class="database-pane__table-area">
+					<div
+						class="database-pane__table-area"
+						onContextMenu={handleEmptyContextMenu}
+					>
 						<Show when={loading()}>
 							<LoadingState label="Loading games..." />
 						</Show>
@@ -787,6 +839,66 @@ export function DatabasePane(props: DatabasePaneProps) {
 								pasting={pastingClipboard()}
 								onSelect={handlePasteSource}
 								onClose={() => setClipboardConflict(null)}
+							/>
+						</Show>
+						<Show when={emptyContextMenu()}>
+							{(menu) => (
+								<ContextMenu
+									x={menu().x}
+									y={menu().y}
+									onClose={() => setEmptyContextMenu(null)}
+								>
+									<button
+										type="button"
+										class="context-menu__item"
+										onClick={() => {
+											setEmptyContextMenu(null);
+											handleCreate();
+										}}
+									>
+										<span class="context-menu__item-icon"><NewGameIcon size={14} /></span>
+										<span class="context-menu__item-label">New game</span>
+									</button>
+									<button
+										type="button"
+										class="context-menu__item"
+										onClick={() => {
+											setEmptyContextMenu(null);
+											void handlePasteSystem();
+										}}
+									>
+										<span class="context-menu__item-icon"><PasteIcon size={14} /></span>
+										<span class="context-menu__item-label">Paste from system clipboard</span>
+									</button>
+									<button
+										type="button"
+										class="context-menu__item"
+										onClick={() => {
+											setEmptyContextMenu(null);
+											void handlePasteScratch();
+										}}
+									>
+										<span class="context-menu__item-icon"><ClipboardPlusIcon size={14} /></span>
+										<span class="context-menu__item-label">Paste from app scratch</span>
+									</button>
+									<button
+										type="button"
+										class="context-menu__item"
+										onClick={() => {
+											setEmptyContextMenu(null);
+											setPropertiesOpen(true);
+										}}
+									>
+										<span class="context-menu__item-icon"><InfoIcon size={14} /></span>
+										<span class="context-menu__item-label">Database properties</span>
+									</button>
+								</ContextMenu>
+							)}
+						</Show>
+						<Show when={propertiesOpen()}>
+							<PropertiesDialog
+								path={props.database.path}
+								onClose={() => setPropertiesOpen(false)}
 							/>
 						</Show>
 					</div>

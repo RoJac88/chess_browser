@@ -412,9 +412,30 @@
 	white-space: nowrap;
 	-webkit-user-select: none;
 	user-select: none;
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-sm);
+}
+
+.context-menu__item-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 1.1em;
+	flex: 0 0 1.1em;
+	color: var(--color-text-muted);
+}
+
+.context-menu__item-label {
+	min-width: 0;
 }
 
 .context-menu__item:hover {
 	background: var(--color-bg-hover);
 	color: var(--color-text-primary);
+}
+
+.context-menu__separator {
+	border-top: 1px solid var(--color-separator);
+	margin: var(--spacing-xs) 0;
 }

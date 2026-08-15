@@ -68,6 +68,14 @@ import {
 import { StatusMessage } from "../ui/StatusMessage";
 import { ContextMenu } from "../ui/ContextMenu";
 import { LoadingState } from "../ui/LoadingState";
+import {
+	ArrowUpIcon,
+	ClockIcon,
+	DeleteIcon,
+	EditIcon,
+	EraserIcon,
+	EyeSlashIcon,
+} from "../icons";
 import { Chessboard } from "./Chessboard";
 import { ClearAnnotationsDialog } from "./ClearAnnotationsDialog";
 import { Clocks, hasClockAnnotations } from "./Clocks";
@@ -1425,7 +1433,10 @@ export function GameViewer(props: GameViewerProps) {
 									closeClockMenu();
 								}}
 							/>
-							Hide clocks
+							<span class="game-viewer__context-menu-icon">
+								<EyeSlashIcon size={14} />
+							</span>
+							<span>Hide clocks</span>
 						</label>
 						<label class="game-viewer__context-menu-item clocks__menu-item">
 							<input
@@ -1437,7 +1448,10 @@ export function GameViewer(props: GameViewerProps) {
 									closeClockMenu();
 								}}
 							/>
-							Show seconds
+							<span class="game-viewer__context-menu-icon">
+								<ClockIcon size={14} />
+							</span>
+							<span>Show seconds</span>
 						</label>
 						<label class="game-viewer__context-menu-item clocks__menu-item">
 							<input
@@ -1449,7 +1463,10 @@ export function GameViewer(props: GameViewerProps) {
 									closeClockMenu();
 								}}
 							/>
-							Show fractional seconds
+							<span class="game-viewer__context-menu-icon">
+								<ClockIcon size={14} />
+							</span>
+							<span>Show fractional seconds</span>
 						</label>
 					</ContextMenu>
 				</Show>
@@ -1507,6 +1524,7 @@ export function GameViewer(props: GameViewerProps) {
 									removeDrawings();
 								}}
 							>
+								<span class="game-viewer__context-menu-icon"><EraserIcon size={14} /></span>
 								Remove all drawings
 							</div>
 						</Show>
@@ -1518,6 +1536,7 @@ export function GameViewer(props: GameViewerProps) {
 									openCommentEditor();
 								}}
 							>
+								<span class="game-viewer__context-menu-icon"><EditIcon size={14} /></span>
 								Edit comment...
 							</div>
 							<div
@@ -1537,6 +1556,7 @@ export function GameViewer(props: GameViewerProps) {
 									removeComment();
 								}}
 							>
+								<span class="game-viewer__context-menu-icon"><DeleteIcon size={14} /></span>
 								Remove comment
 							</div>
 							<div
@@ -1546,6 +1566,7 @@ export function GameViewer(props: GameViewerProps) {
 									openAnnotationEditor();
 								}}
 							>
+								<span class="game-viewer__context-menu-icon"><EditIcon size={14} /></span>
 								Edit annotations...
 							</div>
 							<div
@@ -1565,6 +1586,7 @@ export function GameViewer(props: GameViewerProps) {
 									deleteVariation();
 								}}
 							>
+								<span class="game-viewer__context-menu-icon"><DeleteIcon size={14} /></span>
 								Delete variation
 							</div>
 							<div
@@ -1584,6 +1606,7 @@ export function GameViewer(props: GameViewerProps) {
 									promoteVariation();
 								}}
 							>
+								<span class="game-viewer__context-menu-icon"><ArrowUpIcon size={14} /></span>
 								Promote variation
 							</div>
 							<div
@@ -1593,6 +1616,7 @@ export function GameViewer(props: GameViewerProps) {
 									deleteFromHere();
 								}}
 							>
+								<span class="game-viewer__context-menu-icon"><DeleteIcon size={14} /></span>
 								Delete from here
 							</div>
 						</Show>

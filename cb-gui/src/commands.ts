@@ -90,6 +90,17 @@ export function createDatabase(
 	);
 }
 
+export function createPgnDatabase(
+	parentPath: string,
+	name: string,
+): Promise<FsEntry> {
+	return request<FsEntry>(
+		"create_pgn_database",
+		{ parentPath, name },
+		{ silent: true },
+	);
+}
+
 export function createFolder(
 	parentPath: string,
 	name: string,

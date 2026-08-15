@@ -1,11 +1,15 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crate::dto::Config;
+use crate::dto::{Config, ExplorerSortConfig};
 
 const DEFAULT_MAX_DEPTH: u32 = 18;
 const DEFAULT_WRITE_EVAL_POLICY: &str = "never";
 const VALID_WRITE_EVAL_POLICIES: [&str; 3] = ["overwrite", "write_missing", "never"];
+const DEFAULT_EXPLORER_SORT_BY: &str = "type";
+const DEFAULT_EXPLORER_SORT_DIRECTION: &str = "asc";
+const VALID_EXPLORER_SORT_BY: [&str; 3] = ["name", "type", "size"];
+const VALID_EXPLORER_SORT_DIRECTION: [&str; 2] = ["asc", "desc"];
 
 fn config_path() -> PathBuf {
     dirs::config_dir()
@@ -26,6 +30,17 @@ fn sanitize_config(config: &mut Config) -> bool {
         .map_or(false, |policy| VALID_WRITE_EVAL_POLICIES.contains(&policy));
     if !policy_is_valid {
         config.write_eval_policy = Some(DEFAULT_WRITE_EVAL_POLICY.into());
+        changed = true;
+    }
+    let sort_is_valid = config.explorer_sort.as_ref().is_some_and(|sort| {
+        VALID_EXPLORER_SORT_BY.contains(&sort.sort_by.as_str())
+            && VALID_EXPLORER_SORT_DIRECTION.contains(&sort.direction.as_str())
+    });
+    if !sort_is_valid {
+        config.explorer_sort = Some(ExplorerSortConfig {
+            sort_by: DEFAULT_EXPLORER_SORT_BY.into(),
+            direction: DEFAULT_EXPLORER_SORT_DIRECTION.into(),
+        });
         changed = true;
     }
     changed
@@ -59,6 +74,10 @@ fn default_config() -> Config {
         engines: None,
         max_depth: Some(DEFAULT_MAX_DEPTH),
         write_eval_policy: Some(DEFAULT_WRITE_EVAL_POLICY.into()),
+        explorer_sort: Some(ExplorerSortConfig {
+            sort_by: DEFAULT_EXPLORER_SORT_BY.into(),
+            direction: DEFAULT_EXPLORER_SORT_DIRECTION.into(),
+        }),
     }
 }
 
@@ -123,6 +142,7 @@ mod tests {
             }]),
             max_depth: Some(18),
             write_eval_policy: Some("never".into()),
+            explorer_sort: None,
         }
     }
 
@@ -234,6 +254,10 @@ mod tests {
         let mut config = Config {
             max_depth: Some(22),
             write_eval_policy: Some("never".into()),
+            explorer_sort: Some(ExplorerSortConfig {
+                sort_by: "type".into(),
+                direction: "asc".into(),
+            }),
             ..Default::default()
         };
         assert!(!sanitize_config(&mut config));
@@ -260,6 +284,10 @@ mod tests {
         let mut config = Config {
             max_depth: Some(22),
             write_eval_policy: Some("overwrite".into()),
+            explorer_sort: Some(ExplorerSortConfig {
+                sort_by: "type".into(),
+                direction: "asc".into(),
+            }),
             ..Default::default()
         };
         assert!(!sanitize_config(&mut config));

@@ -6,6 +6,29 @@ use chess_browser_core::{Database, PgnDatabase};
 use crate::dto::{FavoriteEntry, FavoriteStatus, FsEntry, FsEntryType, FilePropertiesDto, ImportedFileDto, IndexDto};
 use crate::error::cmd_error;
 
+fn directory_size(path: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(path) else { return 0 };
+    entries
+        .filter_map(Result::ok)
+        .map(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                directory_size(&path)
+            } else {
+                entry.metadata().map(|metadata| metadata.len()).unwrap_or(0)
+            }
+        })
+        .sum()
+}
+
+fn entry_size(path: &Path) -> u64 {
+    if path.is_dir() {
+        directory_size(path)
+    } else {
+        fs::metadata(path).map(|metadata| metadata.len()).unwrap_or(0)
+    }
+}
+
 #[tauri::command]
 pub fn list_directory(path: String) -> Result<Vec<FsEntry>, String> {
     let dir = Path::new(&path);
@@ -39,12 +62,14 @@ pub fn list_directory(path: String) -> Result<Vec<FsEntry>, String> {
                 } else {
                     FsEntryType::Directory
                 },
+                size_bytes: entry_size(&entry_path),
             });
         } else if name.ends_with(".pgn") {
             entries.push(FsEntry {
                 name,
                 path: full_path,
                 entry_type: FsEntryType::PgnFile,
+                size_bytes: entry_size(&entry_path),
             });
         }
     }
@@ -108,6 +133,40 @@ pub fn create_database(parent_path: String, name: String) -> Result<FsEntry, Str
         name,
         path: dir.to_string_lossy().to_string(),
         entry_type: FsEntryType::Database,
+        size_bytes: entry_size(&dir),
+    })
+}
+
+#[tauri::command]
+pub fn create_pgn_database(parent_path: String, name: String) -> Result<FsEntry, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("PGN database name cannot be empty".to_string());
+    }
+    if name == "." || name == ".." || name.starts_with('.')
+        || name.contains('/') || name.contains('\\')
+    {
+        return Err(format!("Invalid PGN database name: {}", name));
+    }
+
+    let name = if name.to_ascii_lowercase().ends_with(".pgn") {
+        name
+    } else {
+        format!("{}.pgn", name)
+    };
+    let path = Path::new(&parent_path).join(&name);
+    if path.exists() {
+        return Err(format!("{} already exists", name));
+    }
+
+    fs::File::create(&path)
+        .map_err(|e| format!("Failed to create PGN database: {}", e))?;
+
+    Ok(FsEntry {
+        name,
+        path: path.to_string_lossy().to_string(),
+        entry_type: FsEntryType::PgnFile,
+        size_bytes: 0,
     })
 }
 
@@ -135,6 +194,7 @@ pub fn create_folder(parent_path: String, name: String) -> Result<FsEntry, Strin
         name,
         path: dir.to_string_lossy().to_string(),
         entry_type: FsEntryType::Directory,
+        size_bytes: 0,
     })
 }
 
@@ -203,7 +263,11 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
 
         let meta = std::fs::metadata(&path_buf)
             .map_err(|e| format!("Failed to read metadata: {}", e))?;
-        let size_bytes = meta.len();
+        let size_bytes = if meta.is_dir() {
+            directory_size(&path_buf)
+        } else {
+            meta.len()
+        };
         let created_at = meta
             .created()
             .ok()

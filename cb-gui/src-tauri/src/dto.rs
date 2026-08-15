@@ -10,6 +10,8 @@ pub struct FsEntry {
     pub path: String,
     #[serde(rename = "entry_type")]
     pub entry_type: FsEntryType,
+    #[serde(rename = "size_bytes")]
+    pub size_bytes: u64,
 }
 
 #[derive(Serialize)]
@@ -258,6 +260,14 @@ pub struct Config {
     pub engines: Option<Vec<EngineConfig>>,
     pub max_depth: Option<u32>,
     pub write_eval_policy: Option<String>,
+    pub explorer_sort: Option<ExplorerSortConfig>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ExplorerSortConfig {
+    pub sort_by: String,
+    pub direction: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
