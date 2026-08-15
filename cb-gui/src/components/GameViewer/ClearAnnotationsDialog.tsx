@@ -1,7 +1,6 @@
-import { Checkbox } from "@kobalte/core/checkbox";
 import { createSignal } from "solid-js";
+import { CheckboxRow } from "../ui/CheckboxRow";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
-import "./ClearAnnotationsDialog.css";
 
 interface ClearAnnotationsDialogProps {
 	onConfirm: (selections: {
@@ -35,52 +34,18 @@ export function ClearAnnotationsDialog(props: ClearAnnotationsDialogProps) {
 			onConfirm={confirm}
 			onClose={props.onCancel}
 		>
-			<div class="clear-annotations-dialog__checkboxes">
-				<Checkbox
-					class="clear-annotations-dialog__checkbox"
+			<div class="checkbox-list">
+				<CheckboxRow
 					checked={nags()}
 					onChange={setNags}
-				>
-					<Checkbox.Input class="clear-annotations-dialog__checkbox-input" />
-					<Checkbox.Control class="clear-annotations-dialog__checkbox-control">
-						<Checkbox.Indicator class="clear-annotations-dialog__checkbox-indicator">
-							✓
-						</Checkbox.Indicator>
-					</Checkbox.Control>
-					<Checkbox.Label class="clear-annotations-dialog__checkbox-label">
-						NAGs (!, ?, !!, etc.)
-					</Checkbox.Label>
-				</Checkbox>
-				<Checkbox
-					class="clear-annotations-dialog__checkbox"
+					label="NAGs (!, ?, !!, etc.)"
+				/>
+				<CheckboxRow
 					checked={variations()}
 					onChange={setVariations}
-				>
-					<Checkbox.Input class="clear-annotations-dialog__checkbox-input" />
-					<Checkbox.Control class="clear-annotations-dialog__checkbox-control">
-						<Checkbox.Indicator class="clear-annotations-dialog__checkbox-indicator">
-							✓
-						</Checkbox.Indicator>
-					</Checkbox.Control>
-					<Checkbox.Label class="clear-annotations-dialog__checkbox-label">
-						Variations (keep main line only)
-					</Checkbox.Label>
-				</Checkbox>
-				<Checkbox
-					class="clear-annotations-dialog__checkbox"
-					checked={comments()}
-					onChange={setComments}
-				>
-					<Checkbox.Input class="clear-annotations-dialog__checkbox-input" />
-					<Checkbox.Control class="clear-annotations-dialog__checkbox-control">
-						<Checkbox.Indicator class="clear-annotations-dialog__checkbox-indicator">
-							✓
-						</Checkbox.Indicator>
-					</Checkbox.Control>
-					<Checkbox.Label class="clear-annotations-dialog__checkbox-label">
-						Comments
-					</Checkbox.Label>
-				</Checkbox>
+					label="Variations (keep main line only)"
+				/>
+				<CheckboxRow checked={comments()} onChange={setComments} label="Comments" />
 			</div>
 		</ConfirmDialog>
 	);

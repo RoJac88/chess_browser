@@ -2,26 +2,6 @@
 	min-height: 620px;
 }
 
-.filter-dialog__field-group {
-	margin-bottom: var(--spacing-lg);
-	padding-bottom: var(--spacing-md);
-	border-bottom: 1px solid var(--color-separator);
-}
-
-.filter-dialog__field-group:last-of-type {
-	border-bottom: none;
-	margin-bottom: 0;
-	padding-bottom: 0;
-}
-
-.filter-dialog__field-group-title {
-	font-size: var(--font-size-sm);
-	color: var(--color-text-secondary);
-	text-transform: uppercase;
-	letter-spacing: 0.5px;
-	margin-bottom: var(--spacing-sm);
-}
-
 .filter-dialog__player-row {
 	display: flex;
 	gap: var(--spacing-lg);
@@ -52,29 +32,6 @@
 
 .filter-dialog__row:last-child {
 	margin-bottom: 0;
-}
-
-.filter-dialog__checkbox-row {
-	display: flex;
-	gap: var(--spacing-lg);
-	align-items: center;
-	flex-wrap: wrap;
-}
-
-.filter-dialog__checkbox-label {
-	display: flex;
-	align-items: center;
-	gap: var(--spacing-xs);
-	font-size: var(--font-size-sm);
-	color: var(--color-text-primary);
-	cursor: pointer;
-	-webkit-user-select: none;
-	user-select: none;
-}
-
-.filter-dialog__checkbox-label input[type="checkbox"] {
-	accent-color: var(--color-accent);
-	cursor: pointer;
 }
 
 .filter-dialog__clear-btn {

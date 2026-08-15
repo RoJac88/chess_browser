@@ -1,4 +1,3 @@
-import { CloseButton } from "@kobalte/core/dialog";
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
 import type { Config, EngineConfig } from "../commands";
 import { getConfig, saveConfig } from "../commands";
@@ -7,9 +6,12 @@ import { applyThemeConfig, getThemeNames, isThemeMode } from "../themes";
 import { isIconSize, setToolbarIconSize } from "../uiPreferences";
 import { capitalize } from "../utils";
 import { EnginesSection } from "./Engines/EnginesSection";
-import { CloseIcon, EngineIcon, PaletteIcon, WrenchIcon } from "./icons";
+import { EngineIcon, PaletteIcon, WrenchIcon } from "./icons";
+import { DialogHeader } from "./ui/DialogHeader";
+import { Field } from "./ui/Field";
 import { Modal } from "./ui/Modal";
 import { SelectField } from "./ui/SelectField";
+import { Section } from "./ui/Section";
 import { Button } from "./ui/Button";
 import "./SettingsModal.css";
 
@@ -257,16 +259,7 @@ export function SettingsModal(props: SettingsModalProps) {
 				</div>
 			</Show>
 			<Show when={!loading()}>
-				<div class="settings-modal__header">
-					<h2 class="dialog__title">Settings</h2>
-					<CloseButton
-						class="icon-button"
-						type="button"
-						title="Close"
-					>
-						<CloseIcon size={14} />
-					</CloseButton>
-				</div>
+				<DialogHeader title="Settings" close={props.onClose} />
 
 				<div class="settings-modal__body">
 					<div
@@ -364,16 +357,19 @@ function AppearanceTab(props: {
 
 	return (
 		<div>
-			<div class="settings-modal__section">
-				<h3 class="settings-modal__section-title">Theme</h3>
-				<p class="settings-modal__section-description">
-					Choose whether to follow the system color scheme and which themes to
-					use in light and dark mode. Changes apply immediately.
-				</p>
+			<Section
+				title="Theme"
+				description="Choose whether to follow the system color scheme and which themes to use in light and dark mode. Changes apply immediately."
+			>
 
-				<div class="settings-modal__field">
-					<label class="settings-modal__label">Theme Mode</label>
-					<div class="settings-modal__field-row">
+				<Field
+					label="Theme Mode"
+					action={props.canResetTheme && (
+						<Button class="field__action-button" onClick={props.onResetTheme}>
+							Reset
+						</Button>
+					)}
+				>
 						<SelectField
 							options={themeModeOptions}
 							optionValue={(opt: string) => opt}
@@ -383,20 +379,9 @@ function AppearanceTab(props: {
 							onChange={props.onThemeModeChange}
 							ariaLabel="Select theme mode"
 						/>
-						{props.canResetTheme && (
-							<Button
-								class="settings-modal__reset-button"
-								onClick={props.onResetTheme}
-							>
-								Reset
-							</Button>
-						)}
-					</div>
-				</div>
+				</Field>
 
-				<div class="settings-modal__field">
-					<label class="settings-modal__label">Light Theme</label>
-					<div class="settings-modal__field-row">
+				<Field label="Light Theme">
 						<SelectField
 							options={props.themeOptions}
 							optionValue={(opt: string) => opt}
@@ -406,12 +391,9 @@ function AppearanceTab(props: {
 							onChange={props.onLightThemeChange}
 							ariaLabel="Select light theme"
 						/>
-					</div>
-				</div>
+				</Field>
 
-				<div class="settings-modal__field">
-					<label class="settings-modal__label">Dark Theme</label>
-					<div class="settings-modal__field-row">
+				<Field label="Dark Theme">
 						<SelectField
 							options={props.themeOptions}
 							optionValue={(opt: string) => opt}
@@ -421,18 +403,18 @@ function AppearanceTab(props: {
 							onChange={props.onDarkThemeChange}
 							ariaLabel="Select dark theme"
 						/>
-					</div>
-				</div>
-			</div>
+				</Field>
+			</Section>
 
-			<div class="settings-modal__section">
-				<h3 class="settings-modal__section-title">Font Size</h3>
-				<p class="settings-modal__section-description">
-					Base font size for the application.
-				</p>
-				<div class="settings-modal__field">
-					<label class="settings-modal__label">Font Size</label>
-					<div class="settings-modal__field-row">
+			<Section title="Font Size" description="Base font size for the application.">
+				<Field
+					label="Font Size"
+					action={props.canResetFontSize && (
+						<Button class="field__action-button" onClick={props.onResetFontSize}>
+							Reset
+						</Button>
+					)}
+				>
 						<SelectField
 							options={fontSizeOptions}
 							optionValue={(opt: number) => opt}
@@ -442,26 +424,21 @@ function AppearanceTab(props: {
 							onChange={props.onFontSizeChange}
 							ariaLabel="Select font size"
 						/>
-						{props.canResetFontSize && (
-							<Button
-								class="settings-modal__reset-button"
-								onClick={props.onResetFontSize}
-							>
-								Reset
-							</Button>
-						)}
-					</div>
-				</div>
-			</div>
+				</Field>
+			</Section>
 
-			<div class="settings-modal__section">
-				<h3 class="settings-modal__section-title">Toolbar Icons</h3>
-				<p class="settings-modal__section-description">
-					Size of the icons in toolbars across the application.
-				</p>
-				<div class="settings-modal__field">
-					<label class="settings-modal__label">Icon Size</label>
-					<div class="settings-modal__field-row">
+			<Section
+				title="Toolbar Icons"
+				description="Size of the icons in toolbars across the application."
+			>
+				<Field
+					label="Icon Size"
+					action={props.canResetIconSize && (
+						<Button class="field__action-button" onClick={props.onResetIconSize}>
+							Reset
+						</Button>
+					)}
+				>
 						<SelectField
 							options={iconSizeOptions}
 							optionValue={(opt: string) => opt}
@@ -471,17 +448,8 @@ function AppearanceTab(props: {
 							onChange={props.onIconSizeChange}
 							ariaLabel="Select icon size"
 						/>
-						{props.canResetIconSize && (
-							<Button
-								class="settings-modal__reset-button"
-								onClick={props.onResetIconSize}
-							>
-								Reset
-							</Button>
-						)}
-					</div>
-				</div>
-			</div>
+				</Field>
+			</Section>
 		</div>
 	);
 }

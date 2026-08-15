@@ -5,6 +5,7 @@ import { loadColumnWidths, saveColumnWidths } from "../../utils";
 import { CloseIcon, SearchIcon } from "../icons";
 import { IconButton } from "../ui/IconButton";
 import { StatusBar } from "../ui/StatusBar";
+import { Toolbar } from "../ui/Toolbar";
 import type { DataTableColumn } from "./DataTable";
 import { DataTable } from "./DataTable";
 import "./EntityList.css";
@@ -156,7 +157,7 @@ export function EntityList(props: EntityListProps) {
 
 	return (
 		<div class="entity-list">
-			<div class="entity-list__search">
+			<Toolbar class="entity-list__search">
 				<input
 					ref={searchInputRef}
 					class="entity-list__search-input"
@@ -188,7 +189,7 @@ export function EntityList(props: EntityListProps) {
 				>
 					<SearchIcon size={toolbarIconSize(16)} />
 				</IconButton>
-			</div>
+			</Toolbar>
 			<DataTable<EntityEntry, string>
 				rows={sortedEntries()}
 				getKey={(e) => e.name}

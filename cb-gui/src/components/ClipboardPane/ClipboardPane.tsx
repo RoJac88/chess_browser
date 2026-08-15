@@ -37,6 +37,7 @@ import { toolbarIconSize } from "../../uiPreferences";
 import {
 	applyColumnDefaults,
 	loadClipboardPane,
+	pluralize,
 	saveClipboardPane,
 	sortGames,
 } from "../../utils";
@@ -53,6 +54,8 @@ import {
 import { StatusBar } from "../ui/StatusBar";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
+import { LoadingState } from "../ui/LoadingState";
+import { Toolbar, ToolbarSpacer } from "../ui/Toolbar";
 import { StatusMessage } from "../ui/StatusMessage";
 import { TabsBar } from "../ui/TabsBar";
 import { ConfirmClearDialog } from "./ConfirmClearDialog";
@@ -296,13 +299,13 @@ export function ClipboardPane() {
 				showError(
 					"Move incomplete",
 					pane === "system"
-						? `${result.moved} game${result.moved !== 1 ? "s" : ""} copied to the app scratch, but the system clipboard could not be rewritten. Nothing was lost.`
-						: `${result.moved} game${result.moved !== 1 ? "s" : ""} could not be moved to the system clipboard, so they were left in the app scratch.`,
+						? `${result.moved} ${pluralize(result.moved, "game")} copied to the app scratch, but the system clipboard could not be rewritten. Nothing was lost.`
+						: `${result.moved} ${pluralize(result.moved, "game")} could not be moved to the system clipboard, so they were left in the app scratch.`,
 				);
 			} else {
 				showSuccess(
 					"Move",
-					`${result.moved} game${result.moved !== 1 ? "s" : ""} moved to ${CLIPBOARD_PANE_LABELS[target]}.`,
+					`${result.moved} ${pluralize(result.moved, "game")} moved to ${CLIPBOARD_PANE_LABELS[target]}.`,
 				);
 			}
 			clearSelection();
@@ -340,7 +343,7 @@ export function ClipboardPane() {
 			clearSelection();
 			showSuccess(
 				"Deleted",
-				`${count} game${count !== 1 ? "s" : ""} removed from ${CLIPBOARD_PANE_LABELS[pane]}.`,
+				`${count} ${pluralize(count, "game")} removed from ${CLIPBOARD_PANE_LABELS[pane]}.`,
 			);
 			await refresh();
 		} catch (e) {
@@ -394,7 +397,8 @@ export function ClipboardPane() {
 			case "no_games":
 				return "The clipboard contains text but no PGN games were found.";
 			case "parse_error":
-				return `${parseErrors().length} game${parseErrors().length !== 1 ? "s" : ""} could not be parsed and ${parseErrors().length !== 1 ? "are" : "is"} not shown.`;
+				const count = parseErrors().length;
+				return `${count} ${pluralize(count, "game")} could not be parsed and ${count !== 1 ? "are" : "is"} not shown.`;
 			default:
 				return null;
 		}
@@ -410,7 +414,7 @@ export function ClipboardPane() {
 					label: CLIPBOARD_PANE_LABELS[id],
 				}))}
 			/>
-			<div class="clipboard-pane__toolbar">
+			<Toolbar class="clipboard-pane__toolbar">
 				<IconButton
 					disabled={selectedCount() === 0}
 					onClick={handleOpenSelected}
@@ -426,7 +430,7 @@ export function ClipboardPane() {
 				>
 					<NewGameIcon size={toolbarIconSize(20)} />
 				</IconButton>
-				<div class="clipboard-pane__toolbar-spacer" />
+				<ToolbarSpacer />
 				<Button
 					variant="primary"
 					disabled={selectedCount() === 0 || moving()}
@@ -440,7 +444,7 @@ export function ClipboardPane() {
 						{activePane() === "system" ? "app scratch" : "system clipboard"}
 					</span>
 				</Button>
-				<div class="clipboard-pane__toolbar-spacer" />
+				<ToolbarSpacer />
 				<Show when={activePane() === "scratch"}>
 					<IconButton
 						disabled={allGames().length === 0 || clearing()}
@@ -460,7 +464,7 @@ export function ClipboardPane() {
 				>
 					<DeleteIcon size={toolbarIconSize(20)} />
 				</IconButton>
-			</div>
+			</Toolbar>
 			<Show when={loadError()}>
 				{(err) => (
 					<StatusMessage
@@ -483,13 +487,7 @@ export function ClipboardPane() {
 				</Show>
 				<div class="clipboard-pane__table-area">
 					<Show when={loading()}>
-						<div class="clipboard-pane__loading">
-							<span
-								class="clipboard-pane__loading-spinner"
-								aria-hidden="true"
-							/>
-							Loading clipboard...
-						</div>
+						<LoadingState label="Loading clipboard..." />
 					</Show>
 					<Show when={!loading()}>
 						<GamesTable

@@ -5,19 +5,6 @@
 	overflow: hidden;
 }
 
-.settings-modal__header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	padding: var(--spacing-md) var(--spacing-lg);
-	border-bottom: 1px solid var(--color-border);
-	flex-shrink: 0;
-}
-
-.settings-modal__header .dialog__title {
-	margin: 0;
-}
-
 .settings-modal__body {
 	display: flex;
 	flex: 1;
@@ -88,56 +75,6 @@
 	text-align: center;
 	font-size: var(--font-size-sm);
 	color: var(--color-text-muted);
-}
-
-.settings-modal__section {
-	margin-bottom: var(--spacing-xl);
-}
-
-.settings-modal__section:last-child {
-	margin-bottom: 0;
-}
-
-.settings-modal__section-title {
-	margin: 0 0 var(--spacing-xs);
-	font-size: var(--font-size-base);
-	font-weight: var(--font-weight-semibold);
-	color: var(--color-text-primary);
-}
-
-.settings-modal__section-description {
-	margin: 0 0 var(--spacing-md);
-	font-size: var(--font-size-sm);
-	color: var(--color-text-secondary);
-}
-
-.settings-modal__field {
-	display: flex;
-	flex-direction: column;
-	gap: var(--spacing-xs);
-}
-
-.settings-modal__section .settings-modal__field + .settings-modal__field {
-	margin-top: var(--spacing-md);
-}
-
-.settings-modal__field-row {
-	display: flex;
-	align-items: flex-end;
-	gap: var(--spacing-sm);
-}
-
-.settings-modal__label {
-	display: block;
-	font-size: var(--font-size-xs);
-	font-weight: var(--font-weight-medium);
-	color: var(--color-text-secondary);
-	white-space: nowrap;
-}
-
-.settings-modal__reset-button {
-	height: 36px;
-	margin-bottom: 2px;
 }
 
 .settings-modal .select-field {

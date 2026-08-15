@@ -48,11 +48,13 @@ import {
 	applyColumnDefaults,
 	hashString,
 	loadActiveTab,
+	pluralize,
 	saveActiveTab,
 	sortGames,
 } from "../../utils";
 import { openGameWindow } from "../../webview";
 import { GameTransferDialog } from "../GameTransferDialog";
+import { LoadingState } from "../ui/LoadingState";
 import { StatusBar } from "../ui/StatusBar";
 import { StatusMessage } from "../ui/StatusMessage";
 import type { ClipboardSource } from "./ClipboardSourceDialog";
@@ -387,12 +389,12 @@ export function DatabasePane(props: DatabasePaneProps) {
 				if (ops[i].kind === "delete" && count > 0) {
 					showSuccess(
 						"Deleted",
-						`${count} game${count !== 1 ? "s" : ""} deleted.`,
+						`${count} ${pluralize(count, "game")} deleted.`,
 					);
 				} else if (ops[i].kind === "restore" && count > 0) {
 					showSuccess(
 						"Restored",
-						`${count} game${count !== 1 ? "s" : ""} restored.`,
+						`${count} ${pluralize(count, "game")} restored.`,
 					);
 				}
 			}
@@ -410,7 +412,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 			await refreshGames();
 			showSuccess(
 				"Deleted",
-				`${count} game${count !== 1 ? "s" : ""} deleted from the PGN file.`,
+				`${count} ${pluralize(count, "game")} deleted from the PGN file.`,
 			);
 		} catch (e) {
 			showError("Delete failed", extractError(e).message);
@@ -437,12 +439,12 @@ export function DatabasePane(props: DatabasePaneProps) {
 			if (result.destination === "system") {
 				showSuccess(
 					"Copied",
-					`${result.count} game${result.count !== 1 ? "s" : ""} copied to the clipboard.`,
+					`${result.count} ${pluralize(result.count, "game")} copied to the clipboard.`,
 				);
 			} else {
 				showSuccess(
 					"Copied to app clipboard",
-					`${result.count} game${result.count !== 1 ? "s" : ""} copied to the app clipboard, because the system clipboard could not hold them.`,
+					`${result.count} ${pluralize(result.count, "game")} copied to the app clipboard, because the system clipboard could not hold them.`,
 				);
 			}
 		} catch (e) {
@@ -465,7 +467,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 			}
 			showSuccess(
 				"Appended to app scratch",
-				`${count} game${count !== 1 ? "s" : ""} appended to the app scratch.`,
+				`${count} ${pluralize(count, "game")} appended to the app scratch.`,
 			);
 		} catch (e) {
 			showError("Append failed", extractError(e).message);
@@ -728,22 +730,10 @@ export function DatabasePane(props: DatabasePaneProps) {
 					</Show>
 					<div class="database-pane__table-area">
 						<Show when={loading()}>
-							<div class="database-pane__loading">
-								<span
-									class="database-pane__loading-spinner"
-									aria-hidden="true"
-								/>
-								Loading games...
-							</div>
+							<LoadingState label="Loading games..." />
 						</Show>
 						<Show when={!loading() && filterLoading()}>
-							<div class="database-pane__loading">
-								<span
-									class="database-pane__loading-spinner"
-									aria-hidden="true"
-								/>
-								Filtering games...
-							</div>
+							<LoadingState label="Filtering games..." />
 						</Show>
 						<Show when={!loading() && !filterLoading()}>
 							<GamesTable
@@ -827,13 +817,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 								/>
 							}
 						>
-							<div class="database-pane__loading">
-								<span
-									class="database-pane__loading-spinner"
-									aria-hidden="true"
-								/>
-								Loading players...
-							</div>
+							<LoadingState label="Loading players..." />
 						</Show>
 					</div>
 				</Show>
@@ -856,13 +840,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 								/>
 							}
 						>
-							<div class="database-pane__loading">
-								<span
-									class="database-pane__loading-spinner"
-									aria-hidden="true"
-								/>
-								Loading events...
-							</div>
+							<LoadingState label="Loading events..." />
 						</Show>
 					</div>
 				</Show>

@@ -7,6 +7,14 @@
 	align-self: center;
 }
 
+.ui-number-input--numeric {
+	width: 80px;
+}
+
+.ui-number-input--date {
+	width: 64px;
+}
+
 .ui-number-input input {
 	appearance: none;
 	display: block;

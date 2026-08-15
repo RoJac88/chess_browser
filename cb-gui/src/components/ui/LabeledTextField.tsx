@@ -1,0 +1,59 @@
+import { TextField } from "@kobalte/core/text-field";
+import type { JSX } from "solid-js";
+import { Show, splitProps } from "solid-js";
+
+interface LabeledTextFieldProps {
+	label?: JSX.Element;
+	ariaLabel?: string;
+	value: string;
+	onChange: (value: string) => void;
+	placeholder?: string;
+	autofocus?: boolean;
+	onEnter?: () => void;
+	disabled?: boolean;
+	class?: string;
+	classList?: Record<string, boolean>;
+}
+
+export function LabeledTextField(props: LabeledTextFieldProps) {
+	const [local, others] = splitProps(props, [
+		"label",
+		"ariaLabel",
+		"value",
+		"onChange",
+		"placeholder",
+		"autofocus",
+		"onEnter",
+		"disabled",
+		"class",
+		"classList",
+	]);
+
+	return (
+		<TextField
+			class={`form-field ${local.class ?? ""}`.trim()}
+			classList={local.classList}
+			value={local.value}
+			onChange={local.onChange}
+			disabled={local.disabled}
+			{...others}
+		>
+			<Show when={local.label}>
+				<TextField.Label class="form-field__label">
+					{local.label}
+				</TextField.Label>
+			</Show>
+			<TextField.Input
+				class="text-input"
+				placeholder={local.placeholder}
+				aria-label={local.ariaLabel}
+				ref={(el: HTMLInputElement) => {
+					if (local.autofocus) el?.focus();
+				}}
+				onKeyDown={(e: KeyboardEvent) => {
+					if (e.key === "Enter") local.onEnter?.();
+				}}
+			/>
+		</TextField>
+	);
+}

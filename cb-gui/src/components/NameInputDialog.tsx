@@ -1,7 +1,8 @@
-import { TextField } from "@kobalte/core/text-field";
 import { createSignal, Show } from "solid-js";
 import { extractError } from "../commands";
 import { Button } from "./ui/Button";
+import { DialogFooter } from "./ui/DialogFooter";
+import { LabeledTextField } from "./ui/LabeledTextField";
 import { Modal } from "./ui/Modal";
 import { StatusMessage } from "./ui/StatusMessage";
 
@@ -38,29 +39,22 @@ export function NameInputDialog(props: NameInputDialogProps) {
 			<div class="dialog__body">
 				<h2 class="dialog__title">{props.title}</h2>
 				<p class="dialog__path">Create in: {props.path}</p>
-				<TextField
-					class="form-field"
+				<LabeledTextField
+					label="Name"
 					value={name()}
 					onChange={setName}
+					placeholder={props.placeholder}
+					autofocus
+					onEnter={submit}
 					disabled={creating()}
-				>
-					<TextField.Label class="form-field__label">Name</TextField.Label>
-					<TextField.Input
-						class="text-input"
-						placeholder={props.placeholder}
-						ref={(el: HTMLInputElement) => el?.focus()}
-						onKeyDown={(e: KeyboardEvent) => {
-							if (e.key === "Enter") submit();
-						}}
-					/>
-				</TextField>
+				/>
 				<Show when={error()}>
 					<StatusMessage variant="danger" class="status-message--inline">
 						{error()}
 					</StatusMessage>
 				</Show>
 			</div>
-			<div class="dialog__footer">
+			<DialogFooter>
 				<Button variant="cancel" onClick={props.onClose} disabled={creating()}>
 					Cancel
 				</Button>
@@ -71,7 +65,7 @@ export function NameInputDialog(props: NameInputDialogProps) {
 				>
 					{creating() ? props.submittingLabel : props.submitLabel}
 				</Button>
-			</div>
+			</DialogFooter>
 		</Modal>
 	);
 }

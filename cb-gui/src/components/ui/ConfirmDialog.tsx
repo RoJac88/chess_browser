@@ -1,6 +1,7 @@
 import type { JSX } from "solid-js";
 import { onCleanup, onMount, Show } from "solid-js";
 import { Button } from "./Button";
+import { DialogFooter } from "./DialogFooter";
 import { Modal } from "./Modal";
 import { StatusMessage } from "./StatusMessage";
 
@@ -58,7 +59,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
 					</Show>
 					{props.children}
 				</div>
-				<div class="dialog__footer">
+				<DialogFooter>
 					<Button variant="cancel" onClick={props.onClose}>
 						Cancel
 					</Button>
@@ -73,7 +74,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
 					>
 						{props.confirmLabel}
 					</Button>
-				</div>
+				</DialogFooter>
 			</Show>
 		</Modal>
 	);

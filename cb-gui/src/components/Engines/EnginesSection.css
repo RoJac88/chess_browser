@@ -71,13 +71,6 @@
 	color: var(--color-accent);
 }
 
-.engines-section__empty {
-	padding: var(--spacing-lg);
-	text-align: center;
-	font-size: var(--font-size-sm);
-	color: var(--color-text-muted);
-}
-
 .engines-section__actions {
 	display: flex;
 	gap: var(--spacing-sm);

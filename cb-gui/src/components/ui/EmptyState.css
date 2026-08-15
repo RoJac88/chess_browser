@@ -1,0 +1,21 @@
+.empty-state {
+	color: var(--color-text-secondary);
+	font-size: var(--font-size-sm);
+}
+
+.empty-state--fill {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	height: 100%;
+}
+
+.empty-state--padded {
+	padding: var(--spacing-sm) var(--spacing-md);
+	font-style: italic;
+}
+
+.empty-state--muted {
+	color: var(--color-text-muted);
+	font-style: normal;
+}

@@ -1,15 +1,17 @@
-import { Checkbox } from "@kobalte/core/checkbox";
-import { TextField } from "@kobalte/core/text-field";
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { engineHandshake, extractError } from "../../commands";
 import type { AdvancedOptionValue, UciOption } from "../../types";
 import { RefreshIcon } from "../icons";
 import { Button } from "../ui/Button";
+import { CheckboxRow } from "../ui/CheckboxRow";
+import { DialogFooter } from "../ui/DialogFooter";
 import { FormField } from "../ui/FormField";
 import { IconButton } from "../ui/IconButton";
+import { LabeledTextField } from "../ui/LabeledTextField";
 import { Modal } from "../ui/Modal";
 import { NumberInput } from "../ui/NumberInput";
 import { SelectField } from "../ui/SelectField";
+import { Section } from "../ui/Section";
 import { StatusMessage } from "../ui/StatusMessage";
 import { DEFAULT_ENGINE_SETTINGS, type Engine } from "./types";
 import "./EngineDialog.css";
@@ -160,31 +162,19 @@ export function EngineDialog(props: EngineDialogProps) {
 		}
 		if (option.type === "check") {
 			return (
-				<Checkbox
-					class="engine-dialog__checkbox"
+				<CheckboxRow
 					checked={Boolean(current)}
 					onChange={(checked) => setAdvancedValue(option.name, checked)}
-				>
-					<Checkbox.Input
-						class="engine-dialog__checkbox-input"
-						aria-label={option.name}
-					/>
-					<Checkbox.Control class="engine-dialog__checkbox-control">
-						<Checkbox.Indicator class="engine-dialog__checkbox-indicator">
-							✓
-						</Checkbox.Indicator>
-					</Checkbox.Control>
-				</Checkbox>
+					ariaLabel={option.name}
+				/>
 			);
 		}
 		return (
-			<TextField
-				class="form-field"
+			<LabeledTextField
+				ariaLabel={option.name}
 				value={typeof current === "string" ? current : ""}
 				onChange={(value) => setAdvancedValue(option.name, value)}
-			>
-				<TextField.Input class="text-input" aria-label={option.name} />
-			</TextField>
+			/>
 		);
 	};
 
@@ -203,25 +193,19 @@ export function EngineDialog(props: EngineDialogProps) {
 				</p>
 
 				<div class="engine-dialog__fields">
-					<TextField class="form-field" value={name()} onChange={setName}>
-						<TextField.Label class="form-field__label">
-							Display name
-						</TextField.Label>
-						<TextField.Input
-							class="text-input"
-							placeholder="e.g. Stockfish 17"
-							ref={(el: HTMLInputElement) => el?.focus()}
-						/>
-					</TextField>
-					<TextField class="form-field" value={path()} onChange={setPath}>
-						<TextField.Label class="form-field__label">
-							Executable path
-						</TextField.Label>
-						<TextField.Input
-							class="text-input"
-							placeholder="/usr/bin/stockfish"
-						/>
-					</TextField>
+					<LabeledTextField
+						label="Display name"
+						value={name()}
+						onChange={setName}
+						placeholder="e.g. Stockfish 17"
+						autofocus
+					/>
+					<LabeledTextField
+						label="Executable path"
+						value={path()}
+						onChange={setPath}
+						placeholder="/usr/bin/stockfish"
+					/>
 				</div>
 
 				<div class="engine-dialog__status">
@@ -264,11 +248,11 @@ export function EngineDialog(props: EngineDialogProps) {
 					</IconButton>
 				</div>
 
-				<div class="engine-dialog__section">
-					<h3 class="engine-dialog__section-title">Common settings</h3>
-					<p class="engine-dialog__section-description">
-						Engine options sent over the UCI protocol.
-					</p>
+				<Section
+					class="section--stacked"
+					title="Common settings"
+					description="Engine options sent over the UCI protocol."
+				>
 					<div class="engine-dialog__settings-grid">
 						<FormField label="Threads">
 							<NumberInput
@@ -303,60 +287,21 @@ export function EngineDialog(props: EngineDialogProps) {
 							/>
 						</FormField>
 					</div>
-				</div>
+				</Section>
 
-				<div class="engine-dialog__section">
-					<h3 class="engine-dialog__section-title">Options</h3>
-					<div class="engine-dialog__checkboxes">
-						<Checkbox
-							class="engine-dialog__checkbox"
-							checked={ponder()}
-							onChange={setPonder}
-						>
-							<Checkbox.Input class="engine-dialog__checkbox-input" />
-							<Checkbox.Control class="engine-dialog__checkbox-control">
-								<Checkbox.Indicator class="engine-dialog__checkbox-indicator">
-									✓
-								</Checkbox.Indicator>
-							</Checkbox.Control>
-							<Checkbox.Label class="engine-dialog__checkbox-label">
-								Ponder
-							</Checkbox.Label>
-						</Checkbox>
-						<Checkbox
-							class="engine-dialog__checkbox"
-							checked={ownBook()}
-							onChange={setOwnBook}
-						>
-							<Checkbox.Input class="engine-dialog__checkbox-input" />
-							<Checkbox.Control class="engine-dialog__checkbox-control">
-								<Checkbox.Indicator class="engine-dialog__checkbox-indicator">
-									✓
-								</Checkbox.Indicator>
-							</Checkbox.Control>
-							<Checkbox.Label class="engine-dialog__checkbox-label">
-								Own book
-							</Checkbox.Label>
-						</Checkbox>
-						<Checkbox
-							class="engine-dialog__checkbox"
+				<Section class="section--stacked" title="Options">
+					<div class="checkbox-list checkbox-list--inline">
+						<CheckboxRow checked={ponder()} onChange={setPonder} label="Ponder" />
+						<CheckboxRow checked={ownBook()} onChange={setOwnBook} label="Own book" />
+						<CheckboxRow
 							checked={limitStrength()}
 							onChange={setLimitStrength}
-						>
-							<Checkbox.Input class="engine-dialog__checkbox-input" />
-							<Checkbox.Control class="engine-dialog__checkbox-control">
-								<Checkbox.Indicator class="engine-dialog__checkbox-indicator">
-									✓
-								</Checkbox.Indicator>
-							</Checkbox.Control>
-							<Checkbox.Label class="engine-dialog__checkbox-label">
-								Limit strength
-							</Checkbox.Label>
-						</Checkbox>
+							label="Limit strength"
+						/>
 					</div>
-				</div>
+				</Section>
 
-				<div class="engine-dialog__section">
+				<Section class="section--stacked">
 					<Button
 						variant="default"
 						class="engine-dialog__advanced-toggle"
@@ -406,16 +351,16 @@ export function EngineDialog(props: EngineDialogProps) {
 							</Show>
 						</div>
 					</Show>
-				</div>
+				</Section>
 			</div>
-			<div class="dialog__footer">
+			<DialogFooter>
 				<Button variant="cancel" onClick={props.onClose}>
 					Cancel
 				</Button>
 				<Button variant="primary" onClick={save} disabled={!canSave()}>
 					Save
 				</Button>
-			</div>
+			</DialogFooter>
 		</Modal>
 	);
 }

@@ -24,6 +24,7 @@ import {
 	hashString,
 	loadLastOpenedDir,
 	parentPath,
+	pluralize,
 	saveLastOpenedDir,
 } from "../utils";
 import { AddressBar } from "./AddressBar";
@@ -38,6 +39,7 @@ import { SettingsModal } from "./SettingsModal";
 import { StatusMessage } from "./ui/StatusMessage";
 import { ContextMenu } from "./ui/ContextMenu";
 import { IconButton } from "./ui/IconButton";
+import { Toolbar } from "./ui/Toolbar";
 import "./FileExplorer.css";
 import {
 	type GameTransferDestination,
@@ -572,7 +574,7 @@ export function FileExplorer(props: FileExplorerProps) {
 			} else {
 				showSuccess(
 					"Purge complete",
-					`Removed ${count} deleted game${count !== 1 ? "s" : ""} from ${target.entry.name}.`,
+					`Removed ${count} deleted ${pluralize(count, "game")} from ${target.entry.name}.`,
 				);
 			}
 		} catch (e) {
@@ -917,7 +919,7 @@ export function FileExplorer(props: FileExplorerProps) {
 					/>
 				)}
 			</Show>
-			<div class="file-explorer__toolbar">
+			<Toolbar class="file-explorer__toolbar">
 				<div class="file-explorer__toolbar-section">
 					<IconButton
 						title="New database"
@@ -940,7 +942,7 @@ export function FileExplorer(props: FileExplorerProps) {
 						<GearIcon size={toolbarIconSize(16)} />
 					</IconButton>
 				</div>
-			</div>
+			</Toolbar>
 			<Show when={newDbOpen()}>
 				<NameInputDialog
 					title="New database"

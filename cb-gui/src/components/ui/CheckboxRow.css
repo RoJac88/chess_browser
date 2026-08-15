@@ -1,10 +1,4 @@
-.clear-annotations-dialog__checkboxes {
-	display: flex;
-	flex-direction: column;
-	gap: var(--spacing-sm);
-}
-
-.clear-annotations-dialog__checkbox {
+.checkbox-row {
 	display: flex;
 	align-items: center;
 	gap: var(--spacing-xs);
@@ -13,13 +7,13 @@
 	user-select: none;
 }
 
-.clear-annotations-dialog__checkbox-input {
+.checkbox-row__input {
 	/* Visually hidden native input; Kobalte handles focus/aria */
 }
 
-.clear-annotations-dialog__checkbox-control {
-	width: 18px;
-	height: 18px;
+.checkbox-row__control {
+	width: 16px;
+	height: 16px;
 	border-radius: var(--border-radius);
 	border: 1px solid var(--color-border);
 	background: var(--color-bg-primary);
@@ -29,19 +23,32 @@
 	flex-shrink: 0;
 }
 
-.clear-annotations-dialog__checkbox-control[data-checked] {
+.checkbox-row__control[data-checked] {
 	background: var(--color-accent);
 	border-color: var(--color-accent);
 }
 
-.clear-annotations-dialog__checkbox-indicator {
+.checkbox-row__indicator {
 	color: var(--color-text-on-accent);
-	font-size: var(--font-size-sm);
+	font-size: var(--font-size-xs);
 	font-weight: var(--font-weight-bold);
 	line-height: 1;
 }
 
-.clear-annotations-dialog__checkbox-label {
+.checkbox-row__label {
 	font-size: var(--font-size-base);
 	color: var(--color-text-primary);
+}
+
+.checkbox-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-sm);
+}
+
+.checkbox-list--inline {
+	flex-direction: row;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--spacing-lg);
 }

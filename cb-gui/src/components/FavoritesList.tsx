@@ -1,15 +1,9 @@
-import { Button } from "@kobalte/core/button";
-import type { JSX } from "solid-js";
 import { For, Show } from "solid-js";
-import type { FavoriteEntry, FsEntry } from "../types";
-import { toolbarIconSize } from "../uiPreferences";
-import {
-	DatabaseIcon,
-	DirectoryIcon,
-	ErrorIcon,
-	PgnFileIcon,
-	StarIcon,
-} from "./icons";
+import type { FavoriteEntry } from "../types";
+import { ErrorIcon, StarIcon } from "./icons";
+import { FileEntryIcon } from "./FileEntryIcon";
+import { EmptyState } from "./ui/EmptyState";
+import { ListRow } from "./ui/ListRow";
 import "./FavoritesList.css";
 
 interface FavoritesListProps {
@@ -26,17 +20,6 @@ interface FavoritesListProps {
 	onDragStart?: (entry: FavoriteEntry, e: DragEvent) => void;
 	onDragEnd?: (entry: FavoriteEntry, e: DragEvent) => void;
 	draggingPath?: string | null;
-}
-
-function iconFor(type: FsEntry["entry_type"]): JSX.Element {
-	switch (type) {
-		case "database":
-			return <DatabaseIcon size={toolbarIconSize(14)} />;
-		case "pgn_file":
-			return <PgnFileIcon size={toolbarIconSize(14)} />;
-		case "directory":
-			return <DirectoryIcon size={toolbarIconSize(14)} />;
-	}
 }
 
 export function FavoritesList(props: FavoritesListProps) {
@@ -62,54 +45,45 @@ export function FavoritesList(props: FavoritesListProps) {
 			</div>
 			<For each={props.favorites}>
 				{(entry) => {
-					const button = (
-						<Button
-							class="favorites-list__row"
-							classList={{
-								"favorites-list__row--selected":
-									entry.path === props.selectedPath,
-								"favorites-list__row--drag-over":
-									props.dragOverPath === entry.path,
-								"favorites-list__row--unavailable":
-									entry.status !== "available",
-								"favorites-list__row--dragging":
-									props.draggingPath === entry.path,
-							}}
-							data-entry-type={entry.entry_type}
+					const row = (
+						<ListRow
+							dataEntryType={entry.entry_type}
+							selected={entry.path === props.selectedPath}
+							dragOver={props.dragOverPath === entry.path}
+							dragging={props.draggingPath === entry.path}
+							unavailable={entry.status !== "available"}
+							leading={<FileEntryIcon type={entry.entry_type} />}
+							trailing={
+								<Show when={entry.status !== "available"}>
+									<span
+										class="favorites-list__warning"
+										title={entry.error ?? "Favorite is unavailable"}
+										aria-label={entry.error ?? "Favorite is unavailable"}
+									>
+										<ErrorIcon size={12} />
+									</span>
+								</Show>
+							}
+							name={entry.name}
 							onClick={() => props.onActivate(entry)}
 							onDblClick={
-								entry.entry_type === "database" ||
-								entry.entry_type === "pgn_file"
+								entry.entry_type === "database" || entry.entry_type === "pgn_file"
 									? () => props.onOpenInWindow?.(entry)
 									: undefined
 							}
-							onContextMenu={(e: MouseEvent) => props.onContextMenu(entry, e)}
+							onContextMenu={(e) => props.onContextMenu(entry, e)}
 							draggable={entry.entry_type === "database"}
 							onDragStart={
 								entry.entry_type === "database"
-									? (e: DragEvent) => props.onDragStart?.(entry, e)
+									? (e) => props.onDragStart?.(entry, e)
 									: undefined
 							}
 							onDragEnd={
 								entry.entry_type === "database"
-									? (e: DragEvent) => props.onDragEnd?.(entry, e)
+									? (e) => props.onDragEnd?.(entry, e)
 									: undefined
 							}
-						>
-							<Show when={entry.status !== "available"}>
-								<span
-									class="favorites-list__warning"
-									title={entry.error ?? "Favorite is unavailable"}
-									aria-label={entry.error ?? "Favorite is unavailable"}
-								>
-									<ErrorIcon size={12} />
-								</span>
-							</Show>
-							<span class="favorites-list__icon">
-								{iconFor(entry.entry_type)}
-							</span>
-							<span class="favorites-list__name">{entry.name}</span>
-						</Button>
+						/>
 					);
 
 					if (entry.entry_type === "database") {
@@ -133,16 +107,16 @@ export function FavoritesList(props: FavoritesListProps) {
 								}
 								onDrop={(e: DragEvent) => handleDrop(entry, e)}
 							>
-								{button}
+								{row}
 							</div>
 						);
 					}
 
-					return button;
+					return row;
 				}}
 			</For>
 			<Show when={props.favorites.length === 0}>
-				<div class="favorites-list__empty">No favorites</div>
+				<EmptyState variant="padded" message="No favorites" />
 			</Show>
 		</div>
 	);

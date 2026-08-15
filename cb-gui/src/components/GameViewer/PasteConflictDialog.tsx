@@ -1,5 +1,4 @@
-import { Button } from "../ui/Button";
-import { Modal } from "../ui/Modal";
+import { ChoiceDialog } from "../ui/ChoiceDialog";
 import "./PasteConflictDialog.css";
 
 interface PasteConflictDialogProps {
@@ -20,54 +19,52 @@ function moveLabel(ply: number, san: string): string {
 
 export function PasteConflictDialog(props: PasteConflictDialogProps) {
 	return (
-		<Modal
-			onClose={props.onCancel}
-			class="paste-conflict"
+		<ChoiceDialog
+			title="The pasted game diverges here"
 			ariaLabel="The pasted game diverges here"
-		>
-			<div class="paste-conflict__title">The pasted game diverges here</div>
-			<div class="paste-conflict__moves">
-				<div class="paste-conflict__move">
-					<span class="paste-conflict__move-label">Your game:</span>{" "}
-					{moveLabel(props.ply, props.bufferSan)}
+			onClose={props.onCancel}
+			children={
+				<div class="paste-conflict__moves">
+					<div class="paste-conflict__move">
+						<span class="paste-conflict__move-label">Your game:</span>{" "}
+						{moveLabel(props.ply, props.bufferSan)}
+					</div>
+					<div class="paste-conflict__move">
+						<span class="paste-conflict__move-label">Pasted:</span>{" "}
+						{moveLabel(props.ply, props.pastedSan)}
+					</div>
 				</div>
-				<div class="paste-conflict__move">
-					<span class="paste-conflict__move-label">Pasted:</span>{" "}
-					{moveLabel(props.ply, props.pastedSan)}
-				</div>
-			</div>
-			<div class="paste-conflict__options">
-				<Button
-					variant="default"
-					class="paste-conflict__button"
-					disabled={!props.canInsertVariation}
-					title={
-						props.canInsertVariation
-							? undefined
-							: "Maximum variation nesting depth reached"
-					}
-					onClick={props.onInsertAsVariation}
-				>
-					As variation
-					<span class="paste-conflict__button-hint">
-						Keep your game; add the pasted moves as a variation
-					</span>
-				</Button>
-				<Button
-					variant="primary"
-					class="paste-conflict__button"
-					onClick={props.onInsertAsMainline}
-				>
-					As mainline (replace)
-					<span class="paste-conflict__button-hint">
-						Continue your game with the pasted moves; current moves become a
-						variation
-					</span>
-				</Button>
-			</div>
-			<Button variant="ghost" class="paste-conflict__cancel" onClick={props.onCancel}>
-				Cancel
-			</Button>
-		</Modal>
+			}
+			options={[
+				{
+					label: (
+						<>
+							As variation
+							<span class="choice-dialog__option-hint">
+								Keep your game; add the pasted moves as a variation
+							</span>
+						</>
+					),
+					disabled: !props.canInsertVariation,
+					title: props.canInsertVariation
+						? undefined
+						: "Maximum variation nesting depth reached",
+					onSelect: props.onInsertAsVariation,
+				},
+				{
+					variant: "primary",
+					label: (
+						<>
+							As mainline (replace)
+							<span class="choice-dialog__option-hint">
+								Continue your game with the pasted moves; current moves become a
+								variation
+							</span>
+						</>
+					),
+					onSelect: props.onInsertAsMainline,
+				},
+			]}
+		/>
 	);
 }

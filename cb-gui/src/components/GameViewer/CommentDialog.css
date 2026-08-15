@@ -139,28 +139,12 @@
 	padding-bottom: 2px;
 }
 
-.comment-dialog__footer {
-	flex: 0 0 auto;
-	margin-top: var(--spacing-md);
-}
-
 .comment-dialog__mode-button {
 	display: flex;
 	align-items: center;
 	gap: var(--spacing-xs);
 	width: 100%;
 	justify-content: center;
-}
-
-.comment-dialog__actions {
-	display: flex;
-	justify-content: flex-end;
-	gap: var(--spacing-sm);
-	margin-top: var(--spacing-sm);
-}
-
-.comment-dialog__actions .btn {
-	min-width: 88px;
 }
 
 .comment-dialog__hint {

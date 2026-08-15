@@ -11,23 +11,24 @@ interface MinMaxFieldProps {
 export function MinMaxField(props: MinMaxFieldProps) {
 	return (
 		<div class={`form-range ${props.class ?? ""}`.trim()}>
-			<input
-				type="text"
-				inputmode="numeric"
-				class="text-input text-input--numeric"
+			<NumberInput
+				defaultValue={props.min}
 				value={props.min}
+				size="numeric"
 				placeholder={props.minPlaceholder}
-				onInput={(e) => props.onMinChange(e.currentTarget.value)}
+				onInput={props.onMinChange}
+				ariaLabel="Minimum"
 			/>
 			<span class="form-range__separator">-</span>
-			<input
-				type="text"
-				inputmode="numeric"
-				class="text-input text-input--numeric"
+			<NumberInput
+				defaultValue={props.max}
 				value={props.max}
+				size="numeric"
 				placeholder={props.maxPlaceholder}
-				onInput={(e) => props.onMaxChange(e.currentTarget.value)}
+				onInput={props.onMaxChange}
+				ariaLabel="Maximum"
 			/>
 		</div>
 	);
 }
+import { NumberInput } from "./NumberInput";

@@ -173,6 +173,14 @@ export function capitalize(str: string): string {
 	return str.charAt(0).toUpperCase() + str.slice(1);
 }
 
+export function pluralize(
+	count: number,
+	singular: string,
+	plural = `${singular}s`,
+): string {
+	return count === 1 ? singular : plural;
+}
+
 export function sortGames(games: GameRecord[], sort: SortState): GameRecord[] {
 	return games.slice().sort((a, b) => {
 		const aVal = a[sort.column];

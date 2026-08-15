@@ -18,86 +18,9 @@
 	user-select: none;
 }
 
-.favorites-list__row {
-	display: flex;
-	align-items: center;
-	gap: var(--spacing-sm);
-	width: 100%;
-	padding: var(--spacing-xs) var(--spacing-md);
-	border: none;
-	border-radius: 0;
-	background: transparent;
-	color: var(--color-text-primary);
-	font-size: var(--font-size-base);
-	text-align: left;
-	cursor: grab;
-	-webkit-user-drag: element;
-	-webkit-user-select: none;
-	user-select: none;
-}
-
-.favorites-list__row:hover {
-	background: var(--color-bg-hover);
-}
-
-.favorites-list__row--selected {
-	background: var(--color-selection-bg);
-}
-
-.favorites-list__row--selected:hover {
-	background: var(--color-selection-bg);
-}
-
-.favorites-list__row--drag-over {
-	background: var(--color-bg-hover);
-	outline: 2px dashed var(--color-accent);
-	outline-offset: -1px;
-}
-
-.favorites-list__row--dragging {
-	opacity: 0.55;
-	cursor: grabbing;
-}
-
-.favorites-list__row--unavailable {
-	color: var(--color-text-secondary);
-	background: color-mix(in srgb, var(--color-error) 8%, transparent);
-}
-
-.favorites-list__row--unavailable:hover {
-	background: color-mix(in srgb, var(--color-error) 14%, transparent);
-}
-
-.favorites-list__row--selected.favorites-list__row--unavailable,
-.favorites-list__row--selected.favorites-list__row--unavailable:hover {
-	background: var(--color-selection-bg);
-}
-
 .favorites-list__drop-wrapper {
 	display: flex;
 	width: 100%;
-}
-
-.favorites-list__icon {
-	flex-shrink: 0;
-	width: 24px;
-	text-align: center;
-	font-size: var(--font-size-lg);
-}
-
-.favorites-list__row[data-entry-type="database"] .favorites-list__icon {
-	color: var(--color-database);
-}
-
-.favorites-list__row[data-entry-type="pgn_file"] .favorites-list__icon {
-	color: var(--color-pgn);
-}
-
-.favorites-list__name {
-	flex: 1;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 
 .favorites-list__warning {
@@ -109,11 +32,4 @@
 	height: 14px;
 	padding: 0;
 	color: var(--color-error);
-}
-
-.favorites-list__empty {
-	padding: var(--spacing-sm) var(--spacing-md);
-	color: var(--color-text-secondary);
-	font-size: var(--font-size-sm);
-	font-style: italic;
 }

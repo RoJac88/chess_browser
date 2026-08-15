@@ -3,8 +3,12 @@ import { extractError } from "../../commands";
 import type { GameTagsView } from "../../types";
 import { GAME_RESULTS } from "../../types";
 import { Button } from "../ui/Button";
+import { DialogFooter } from "../ui/DialogFooter";
+import { DialogHeader } from "../ui/DialogHeader";
 import { FormField } from "../ui/FormField";
+import { LabeledTextField } from "../ui/LabeledTextField";
 import { Modal } from "../ui/Modal";
+import { NumberInput } from "../ui/NumberInput";
 import { SelectField } from "../ui/SelectField";
 import { StatusMessage } from "../ui/StatusMessage";
 import "./SaveGameDialog.css";
@@ -84,111 +88,106 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
 
 	return (
 		<Modal onClose={props.onCancel} busy={saving()} wide ariaLabel="Save game">
-			<div class="save-game__header">
-				<h2 class="dialog__title">Save game</h2>
-				<div class="save-game__info">
-					<span class="save-game__info-item" title={props.dbPath}>
+			<DialogHeader title="Save game" stacked>
+				<div class="dialog-header__info">
+					<span class="dialog-header__info-item" title={props.dbPath}>
 						DB: {props.dbPath}
 					</span>
 					{props.isNew ? (
-						<span class="save-game__info-item">New game</span>
+						<span class="dialog-header__info-item">New game</span>
 					) : (
-						<span class="save-game__info-item">Game #{props.gameId}</span>
+						<span class="dialog-header__info-item">Game #{props.gameId}</span>
 					)}
 				</div>
-			</div>
+			</DialogHeader>
 			<div class="dialog__body">
 				<div class="form-row">
-					<FormField label="White">
-						<input
-							class="text-input"
-							value={white()}
-							onInput={(e) => setWhite(e.currentTarget.value)}
-						/>
-					</FormField>
+					<LabeledTextField
+						label="White"
+						value={white()}
+						onChange={setWhite}
+					/>
 					<FormField label="Elo" class="form-field--fixed">
-						<input
-							class="text-input text-input--numeric"
-							type="number"
-							min="0"
+						<NumberInput
+							defaultValue={whiteElo()}
 							value={whiteElo()}
-							onInput={(e) => setWhiteElo(e.currentTarget.value)}
+							size="numeric"
+							min={0}
+							onInput={setWhiteElo}
+							ariaLabel="White Elo"
 						/>
 					</FormField>
 				</div>
 				<div class="form-row">
-					<FormField label="Black">
-						<input
-							class="text-input"
-							value={black()}
-							onInput={(e) => setBlack(e.currentTarget.value)}
-						/>
-					</FormField>
+					<LabeledTextField
+						label="Black"
+						value={black()}
+						onChange={setBlack}
+					/>
 					<FormField label="Elo" class="form-field--fixed">
-						<input
-							class="text-input text-input--numeric"
-							type="number"
-							min="0"
+						<NumberInput
+							defaultValue={blackElo()}
 							value={blackElo()}
-							onInput={(e) => setBlackElo(e.currentTarget.value)}
+							size="numeric"
+							min={0}
+							onInput={setBlackElo}
+							ariaLabel="Black Elo"
 						/>
 					</FormField>
 				</div>
 				<div class="form-row">
-					<FormField label="Event">
-						<input
-							class="text-input"
-							value={event()}
-							onInput={(e) => setEvent(e.currentTarget.value)}
-						/>
-					</FormField>
-					<FormField label="Site">
-						<input
-							class="text-input"
-							value={site()}
-							onInput={(e) => setSite(e.currentTarget.value)}
-						/>
-					</FormField>
+					<LabeledTextField
+						label="Event"
+						value={event()}
+						onChange={setEvent}
+					/>
+					<LabeledTextField
+						label="Site"
+						value={site()}
+						onChange={setSite}
+					/>
 				</div>
 				<div class="form-row">
-					<FormField label="Round" class="form-field--round">
-						<input
-							class="text-input"
-							value={round()}
-							onInput={(e) => setRound(e.currentTarget.value)}
-						/>
-					</FormField>
+					<LabeledTextField
+						label="Round"
+						value={round()}
+						onChange={setRound}
+						class="form-field--round"
+					/>
 					<FormField label="Year" class="form-field--fixed">
-						<input
-							class="text-input text-input--date"
-							type="number"
-							min="0"
-							max="9999"
-							placeholder="????"
+						<NumberInput
+							defaultValue={year()}
 							value={year()}
-							onInput={(e) => setYear(e.currentTarget.value)}
+							size="date"
+							min={0}
+							max={9999}
+							placeholder="????"
+							onInput={setYear}
+							ariaLabel="Year"
 						/>
 					</FormField>
 					<FormField label="Month" class="form-field--fixed">
-						<input
-							class="text-input text-input--date"
-							type="number"
-							min="1"
-							max="12"
-							placeholder="??"
+						<NumberInput
+							defaultValue={month()}
 							value={month()}
-							onInput={(e) => setMonth(e.currentTarget.value)}
+							size="date"
+							min={1}
+							max={12}
+							placeholder="??"
+							onInput={setMonth}
+							ariaLabel="Month"
 						/>
 					</FormField>
 					<FormField label="Day" class="form-field--fixed">
-						<input
-							class="text-input text-input--date"
-							type="number"
-							min="1"
-							max="31"
-							placeholder="??"
+						<NumberInput
+							defaultValue={day()}
 							value={day()}
-							onInput={(e) => setDay(e.currentTarget.value)}
+							size="date"
+							min={1}
+							max={31}
+							placeholder="??"
+							onInput={setDay}
+							ariaLabel="Day"
 						/>
 					</FormField>
 					<FormField label="Result" class="form-field--fixed">
@@ -209,14 +208,14 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
 					</StatusMessage>
 				</Show>
 			</div>
-			<div class="dialog__footer">
+			<DialogFooter>
 				<Button variant="cancel" onClick={props.onCancel} disabled={saving()}>
 					Cancel
 				</Button>
 				<Button variant="primary" onClick={handleSave} disabled={saving()}>
 					{saving() ? "Saving..." : "Save"}
 				</Button>
-			</div>
+			</DialogFooter>
 		</Modal>
 	);
 }

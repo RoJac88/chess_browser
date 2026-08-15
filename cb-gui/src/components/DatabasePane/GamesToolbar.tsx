@@ -11,6 +11,7 @@ import {
 	PasteIcon,
 } from "../icons";
 import { IconButton } from "../ui/IconButton";
+import { Toolbar } from "../ui/Toolbar";
 import "./GamesToolbar.css";
 
 interface GamesToolbarProps {
@@ -34,7 +35,7 @@ interface GamesToolbarProps {
 
 export function GamesToolbar(props: GamesToolbarProps) {
 	return (
-		<div class="games-toolbar">
+		<Toolbar class="games-toolbar">
 			<div class="games-toolbar__actions">
 				<Show when={props.showFilter !== false}>
 					<IconButton
@@ -121,6 +122,6 @@ export function GamesToolbar(props: GamesToolbarProps) {
 					</IconButton>
 				</Show>
 			</div>
-		</div>
+		</Toolbar>
 	);
 }

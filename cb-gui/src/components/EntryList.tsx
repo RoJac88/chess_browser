@@ -1,6 +1,7 @@
 import { For } from "solid-js";
 import type { FsEntry } from "../types";
 import { EntryRow } from "./EntryRow";
+import { EmptyState } from "./ui/EmptyState";
 import "./EntryList.css";
 
 interface EntryListProps {
@@ -71,7 +72,7 @@ export function EntryList(props: EntryListProps) {
 				)}
 			</For>
 			{props.entries.length === 0 && (
-				<div class="entry-list__empty">This directory is empty</div>
+				<EmptyState message="This directory is empty" />
 			)}
 		</div>
 	);

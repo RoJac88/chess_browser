@@ -9,6 +9,7 @@ import {
 	UndoIcon,
 } from "../icons";
 import { IconButton } from "../ui/IconButton";
+import { Toolbar } from "../ui/Toolbar";
 import "./GameToolbar.css";
 
 interface GameToolbarProps {
@@ -26,7 +27,7 @@ interface GameToolbarProps {
 
 export function GameToolbar(props: GameToolbarProps) {
 	return (
-		<div class="game-toolbar">
+		<Toolbar class="game-toolbar">
 			<IconButton
 				disabled={props.isSaving}
 				title={props.isSaving ? "Saving game..." : "Save game"}
@@ -68,6 +69,6 @@ export function GameToolbar(props: GameToolbarProps) {
 			<IconButton title="Clear annotations" onClick={props.onClearAnnotations}>
 				<EraserIcon size={toolbarIconSize(20)} />
 			</IconButton>
-		</div>
+		</Toolbar>
 	);
 }

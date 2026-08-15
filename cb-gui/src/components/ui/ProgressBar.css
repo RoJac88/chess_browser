@@ -1,0 +1,29 @@
+.progress-bar {
+	height: 8px;
+	margin: 0 0 var(--spacing-md);
+	border-radius: var(--border-radius);
+	background: var(--color-bg-primary);
+	border: 1px solid var(--color-border);
+	overflow: hidden;
+}
+
+.progress-bar__fill {
+	height: 100%;
+	background: var(--color-accent);
+	border-radius: var(--border-radius);
+	transition: width 0.2s ease;
+}
+
+.progress-bar__fill--indeterminate {
+	width: 40%;
+	animation: progress-bar__slide 1.2s ease-in-out infinite;
+}
+
+@keyframes progress-bar__slide {
+	from {
+		transform: translateX(-100%);
+	}
+	to {
+		transform: translateX(250%);
+	}
+}

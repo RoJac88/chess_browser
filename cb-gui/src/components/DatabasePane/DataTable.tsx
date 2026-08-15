@@ -3,6 +3,7 @@ import { createVirtualizer } from "@tanstack/solid-virtual";
 import type { JSX } from "solid-js";
 import { createEffect, createMemo, createSignal, For } from "solid-js";
 import type { SortState } from "../../types";
+import { EmptyState } from "../ui/EmptyState";
 import "./DataTable.css";
 
 const ROW_HEIGHT = 28;
@@ -272,7 +273,7 @@ export function DataTable<T, K extends string | number>(
 				onDrop={props.onDrop}
 			>
 				{props.rows.length === 0 && props.emptyMessage ? (
-					<div class="data-table__empty">{props.emptyMessage}</div>
+					<EmptyState message={props.emptyMessage} />
 				) : (
 					<div
 						class="data-table__spacer"

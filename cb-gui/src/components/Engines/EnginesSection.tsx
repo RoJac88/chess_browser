@@ -4,8 +4,11 @@ import { WRITE_EVAL_POLICIES } from "../../types";
 import { EngineIcon, NewGameIcon, StarIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
+import { EmptyState } from "../ui/EmptyState";
+import { Field } from "../ui/Field";
 import { NumberInput } from "../ui/NumberInput";
 import { SelectField } from "../ui/SelectField";
+import { Section } from "../ui/Section";
 import { EngineDialog } from "./EngineDialog";
 import type { Engine } from "./types";
 import "./EnginesSection.css";
@@ -141,7 +144,11 @@ export function EnginesSection(props: EnginesSectionProps) {
 				<Show
 					when={uiEngines().length > 0}
 					fallback={
-						<div class="engines-section__empty">No engines configured yet.</div>
+						<EmptyState
+							variant="padded"
+							class="empty-state--muted"
+							message="No engines configured yet."
+						/>
 					}
 				>
 					<For each={uiEngines()}>
@@ -208,15 +215,9 @@ export function EnginesSection(props: EnginesSectionProps) {
 				</Button>
 			</div>
 
-			<div class="settings-modal__section">
-				<h3 class="settings-modal__section-title">Common</h3>
-				<p class="settings-modal__section-description">
-					Settings shared by all engines.
-				</p>
+			<Section title="Common" description="Settings shared by all engines.">
 
-				<div class="settings-modal__field">
-					<label class="settings-modal__label">Max depth</label>
-					<div class="settings-modal__field-row">
+				<Field label="Max depth">
 						<NumberInput
 							defaultValue={String(
 								props.maxDepth != null && props.maxDepth > 0
@@ -234,12 +235,9 @@ export function EnginesSection(props: EnginesSectionProps) {
 							}}
 							ariaLabel="Max depth"
 						/>
-					</div>
-				</div>
+				</Field>
 
-				<div class="settings-modal__field">
-					<label class="settings-modal__label">Write eval policy</label>
-					<div class="settings-modal__field-row">
+				<Field label="Write eval policy">
 						<SelectField
 							options={[...WRITE_EVAL_POLICIES]}
 							optionValue={(policy) => policy.value}
@@ -254,13 +252,12 @@ export function EnginesSection(props: EnginesSectionProps) {
 							}
 							ariaLabel="Write eval policy"
 						/>
-					</div>
 					<p class="engines-section__tip">
 						Controls whether the engine evaluation is written to the move
 						comments once the analysis reaches the max depth.
 					</p>
-				</div>
-			</div>
+				</Field>
+			</Section>
 
 			<Show when={dialog()}>
 				{(state) => (

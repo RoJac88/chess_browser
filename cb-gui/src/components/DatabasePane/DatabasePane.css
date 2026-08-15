@@ -22,28 +22,3 @@
 	position: relative;
 	display: flex;
 }
-
-.database-pane__loading {
-	flex: 1;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	gap: var(--spacing-sm);
-	color: var(--color-text-secondary);
-	font-size: var(--font-size-sm);
-}
-
-.database-pane__loading-spinner {
-	width: 14px;
-	height: 14px;
-	border: 2px solid var(--color-border);
-	border-top-color: var(--color-text-secondary);
-	border-radius: 50%;
-	animation: database-pane__spin 0.8s linear infinite;
-}
-
-@keyframes database-pane__spin {
-	to {
-		transform: rotate(360deg);
-	}
-}

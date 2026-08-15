@@ -1,0 +1,13 @@
+.loading-state {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--spacing-sm);
+	color: var(--color-text-secondary);
+	font-size: var(--font-size-sm);
+}
+
+.loading-state--text {
+	font-size: 1.1rem;
+}

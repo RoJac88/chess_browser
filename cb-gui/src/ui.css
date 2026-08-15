@@ -294,14 +294,6 @@
 	box-shadow: var(--focus-ring);
 }
 
-.text-input--numeric {
-	width: 80px;
-}
-
-.text-input--date {
-	width: 64px;
-}
-
 .form-row {
 	display: flex;
 	gap: var(--spacing-md);

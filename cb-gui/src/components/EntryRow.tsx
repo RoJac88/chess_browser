@@ -1,9 +1,6 @@
-import { Button } from "@kobalte/core/button";
-import type { JSX } from "solid-js";
 import type { FsEntry } from "../types";
-import { toolbarIconSize } from "../uiPreferences";
-import { DatabaseIcon, DirectoryIcon, PgnFileIcon } from "./icons";
-import "./EntryRow.css";
+import { FileEntryIcon } from "./FileEntryIcon";
+import { ListRow } from "./ui/ListRow";
 
 interface EntryRowProps {
 	entry: FsEntry;
@@ -23,17 +20,6 @@ interface EntryRowProps {
 	onDragEnter?: (entry: FsEntry, e: DragEvent) => void;
 	onDragLeave?: (entry: FsEntry, e: DragEvent) => void;
 	onDrop?: (entry: FsEntry, e: DragEvent) => void;
-}
-
-function iconFor(type: FsEntry["entry_type"]): JSX.Element {
-	switch (type) {
-		case "database":
-			return <DatabaseIcon size={toolbarIconSize(14)} />;
-		case "directory":
-			return <DirectoryIcon size={toolbarIconSize(14)} />;
-		case "pgn_file":
-			return <PgnFileIcon size={toolbarIconSize(14)} />;
-	}
 }
 
 export function EntryRow(props: EntryRowProps) {
@@ -80,74 +66,50 @@ export function EntryRow(props: EntryRowProps) {
 		}
 	};
 
-	const button = (
-		<Button
-			class="entry-row"
-			classList={{
-				"entry-row--selected": props.selected,
-				"entry-row--multi-selected": props.multiSelected,
-				"entry-row--drag-over": props.dragOver,
-				"entry-row--dragging": props.dragging,
-			}}
-			data-entry-type={props.entry.entry_type}
-			onClick={handleClick}
-			onDblClick={
-				props.entry.entry_type === "database"
-					? props.onOpenInWindow
-					: props.onActivate
-			}
-			onContextMenu={props.onContextMenu}
-			onDragOver={handleDragOver}
-			onDragEnter={
-				props.onDragEnter
-					? (e: DragEvent) => props.onDragEnter!(props.entry, e)
-					: undefined
-			}
-			onDragLeave={
-				props.onDragLeave
-					? (e: DragEvent) => props.onDragLeave!(props.entry, e)
-					: undefined
-			}
-			onDrop={handleDrop}
-			draggable={props.entry.entry_type === "database" ? true : undefined}
-			onDragStart={
-				props.entry.entry_type === "database"
-					? (e: DragEvent) => props.onDragStart?.(props.entry, e)
-					: undefined
-			}
-			onDragEnd={
-				props.entry.entry_type === "database"
-					? (e: DragEvent) => props.onDragEnd?.(props.entry, e)
-					: undefined
-			}
-		>
-			<span class="entry-row__icon">{iconFor(props.entry.entry_type)}</span>
-			<span class="entry-row__name">{props.entry.name}</span>
-		</Button>
-	);
+	const common = {
+		dataEntryType: props.entry.entry_type,
+		selected: props.selected,
+		multiSelected: props.multiSelected,
+		dragOver: props.dragOver,
+		dragging: props.dragging,
+		leading: <FileEntryIcon type={props.entry.entry_type} />,
+		name: props.entry.name,
+		onClick: handleClick,
+		onDblClick:
+			props.entry.entry_type === "database"
+				? () => props.onOpenInWindow?.()
+				: props.onActivate,
+		onContextMenu: props.onContextMenu,
+		onDragOver: handleDragOver,
+		onDragEnter: props.onDragEnter
+			? (e: DragEvent) => props.onDragEnter!(props.entry, e)
+			: undefined,
+		onDragLeave: props.onDragLeave
+			? (e: DragEvent) => props.onDragLeave!(props.entry, e)
+			: undefined,
+		onDrop: handleDrop,
+		onDragStart:
+			props.entry.entry_type === "database"
+				? (e: DragEvent) => props.onDragStart?.(props.entry, e)
+				: undefined,
+		onDragEnd:
+			props.entry.entry_type === "database"
+				? (e: DragEvent) => props.onDragEnd?.(props.entry, e)
+				: undefined,
+	};
 
 	if (props.entry.entry_type === "pgn_file") {
 		return (
-			<div
-				draggable={true}
-				class="entry-row"
-				classList={{
-					"entry-row--selected": props.selected,
-					"entry-row--multi-selected": props.multiSelected,
-					"entry-row--dragging": props.dragging,
-				}}
-				data-entry-type="pgn_file"
-				onClick={handleClick}
-				onDblClick={props.onOpenInWindow}
-				onContextMenu={props.onContextMenu}
+			<ListRow
+				{...common}
+				element="div"
+				draggable
+				onDblClick={() => props.onOpenInWindow?.()}
 				onDragStart={(e: DragEvent) => props.onDragStart?.(props.entry, e)}
 				onDragEnd={(e: DragEvent) => props.onDragEnd?.(props.entry, e)}
-			>
-				<span class="entry-row__icon">{iconFor(props.entry.entry_type)}</span>
-				<span class="entry-row__name">{props.entry.name}</span>
-			</div>
+			/>
 		);
 	}
 
-	return button;
+	return <ListRow {...common} draggable={props.entry.entry_type === "database"} />;
 }

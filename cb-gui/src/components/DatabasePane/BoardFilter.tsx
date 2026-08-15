@@ -11,6 +11,7 @@ import { listBoardStates } from "../../commands";
 import { useTauriEvent } from "../../lib/composables";
 import { CloseIcon } from "../icons";
 import { Button } from "../ui/Button";
+import { CheckboxRow } from "../ui/CheckboxRow";
 import { SelectField } from "../ui/SelectField";
 
 const EMPTY_FEN = "8/8/8/8/8/8/8/8 w - - 0 1";
@@ -400,42 +401,33 @@ export function BoardFilter(props: BoardFilterProps) {
 			</div>
 
 			<div class="board-filter__options">
-				<label class="filter-dialog__checkbox-label">
-					<input
-						type="checkbox"
-						checked={oo()}
-						onChange={(e) => {
-							setOo(e.currentTarget.checked);
-							if (mode() === "exact") setMode("mask");
-							emitChange();
-						}}
-					/>
-					O-O
-				</label>
-				<label class="filter-dialog__checkbox-label">
-					<input
-						type="checkbox"
-						checked={ooo()}
-						onChange={(e) => {
-							setOoo(e.currentTarget.checked);
-							if (mode() === "exact") setMode("mask");
-							emitChange();
-						}}
-					/>
-					O-O-O
-				</label>
-				<label class="filter-dialog__checkbox-label">
-					<input
-						type="checkbox"
-						checked={ep()}
-						onChange={(e) => {
-							setEp(e.currentTarget.checked);
-							if (mode() === "exact") setMode("mask");
-							emitChange();
-						}}
-					/>
-					En passant
-				</label>
+				<CheckboxRow
+					checked={oo()}
+					onChange={(checked) => {
+						setOo(checked);
+						if (mode() === "exact") setMode("mask");
+						emitChange();
+					}}
+					label="O-O"
+				/>
+				<CheckboxRow
+					checked={ooo()}
+					onChange={(checked) => {
+						setOoo(checked);
+						if (mode() === "exact") setMode("mask");
+						emitChange();
+					}}
+					label="O-O-O"
+				/>
+				<CheckboxRow
+					checked={ep()}
+					onChange={(checked) => {
+						setEp(checked);
+						if (mode() === "exact") setMode("mask");
+						emitChange();
+					}}
+					label="En passant"
+				/>
 			</div>
 
 			<div class="board-filter__copy">

@@ -1,10 +1,8 @@
 import { Show } from "solid-js";
 import type { ImportProgressDto, IngestReport } from "../commands";
 import { ImportResult } from "./ImportResult";
-import { Button } from "./ui/Button";
-import { Modal } from "./ui/Modal";
+import { ImportFlowDialog } from "./ui/ImportFlowDialog";
 import { StatusMessage } from "./ui/StatusMessage";
-import "./ImportDialog.css";
 
 interface ImportDialogProps {
 	dbName: string;
@@ -18,86 +16,60 @@ interface ImportDialogProps {
 }
 
 export function ImportDialog(props: ImportDialogProps) {
+	const progressValue = () => {
+		const progress = props.progress;
+		if (!progress || progress.total <= 0) return undefined;
+		return ((progress.done ? progress.index + 1 : progress.index) / progress.total) * 100;
+	};
+
 	return (
-		<Modal
-			onClose={props.onClose}
-			busy={props.state === "importing"}
-			ariaLabel="Import PGN files"
-		>
-			<Show when={props.state === "confirm"}>
-				<div class="dialog__body">
-					<h2 class="dialog__title">Import PGN files</h2>
-					<p class="dialog__text">
-						Import <strong>{props.pgnFiles.length}</strong> PGN file
-						{props.pgnFiles.length !== 1 ? "s" : ""} into{" "}
-						<strong>{props.dbName}</strong>?
-					</p>
-				</div>
-				<div class="dialog__footer">
-					<Button variant="cancel" onClick={props.onClose}>
-						Cancel
-					</Button>
-					<Button variant="primary" onClick={props.onConfirm}>
-						Import
-					</Button>
-				</div>
-			</Show>
-
-			<Show when={props.state === "importing"}>
-				<div class="dialog__body">
-					<h2 class="dialog__title">Importing...</h2>
-					<Show
-						when={props.progress}
-						fallback={
-							<p class="dialog__text">
-								Importing <strong>{props.pgnFiles.length}</strong> PGN file
-								{props.pgnFiles.length !== 1 ? "s" : ""} into{" "}
-								<strong>{props.dbName}</strong>...
-							</p>
-						}
-					>
+		<ImportFlowDialog
+			state={props.state}
+			confirmTitle="Import PGN files"
+			confirmContent={
+				<p class="dialog__text">
+					Import <strong>{props.pgnFiles.length}</strong> PGN file
+					{props.pgnFiles.length !== 1 ? "s" : ""} into{" "}
+					<strong>{props.dbName}</strong>?
+				</p>
+			}
+			confirmLabel="Import"
+			importingTitle="Importing..."
+			importingContent={
+				<Show
+					when={props.progress}
+					fallback={
 						<p class="dialog__text">
-							Importing file <strong>{props.progress!.index + 1}</strong> of{" "}
-							<strong>{props.progress!.total}</strong> — {props.progress!.file}
+							Importing <strong>{props.pgnFiles.length}</strong> PGN file
+							{props.pgnFiles.length !== 1 ? "s" : ""} into{" "}
+							<strong>{props.dbName}</strong>...
 						</p>
-						<div class="import-dialog__progress-track">
-							<div
-								class="import-dialog__progress-fill"
-								style={{
-									width: `${((props.progress!.done ? props.progress!.index + 1 : props.progress!.index) / props.progress!.total) * 100}%`,
-								}}
-							/>
-						</div>
-						<Show when={props.progress!.error}>
-							<StatusMessage variant="danger" class="status-message--inline">
-								{props.progress!.error}
-							</StatusMessage>
-						</Show>
-						<Show
-							when={!props.progress!.error && props.progress!.errors.length > 0}
-						>
-							<StatusMessage variant="danger" class="status-message--inline">
-								{props.progress!.errors.length} error(s) so far
-							</StatusMessage>
-						</Show>
+					}
+				>
+					<p class="dialog__text">
+						Importing file <strong>{props.progress!.index + 1}</strong> of{" "}
+						<strong>{props.progress!.total}</strong> — {props.progress!.file}
+					</p>
+					<Show when={props.progress!.error}>
+						<StatusMessage variant="danger" class="status-message--inline">
+							{props.progress!.error}
+						</StatusMessage>
 					</Show>
-					<div class="spinner" />
-				</div>
-			</Show>
-
-			<Show when={props.state === "result"}>
-				<div class="dialog__body">
-					<h2 class="dialog__title">
-						{props.error ? "Import failed" : "Import complete"}
-					</h2>
-					<ImportResult result={props.result} error={props.error} />
-				</div>
-				<div class="dialog__footer">
-					<Button variant="primary" onClick={props.onClose}>
-						Close
-					</Button>
-				</div>
-			</Show>
-		</Modal>
+					<Show
+						when={!props.progress!.error && props.progress!.errors.length > 0}
+					>
+						<StatusMessage variant="danger" class="status-message--inline">
+							{props.progress!.errors.length} error(s) so far
+						</StatusMessage>
+					</Show>
+				</Show>
+			}
+			progress={progressValue()}
+			resultTitle={props.error ? "Import failed" : "Import complete"}
+			resultContent={<ImportResult result={props.result} error={props.error} />}
+			onConfirm={props.onConfirm}
+			onClose={props.onClose}
+			ariaLabel="Import PGN files"
+		/>
 	);
 }

@@ -136,12 +136,3 @@
 .data-table__cell--result-d {
 	color: var(--color-result-draw);
 }
-
-.data-table__empty {
-	height: 100%;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	color: var(--color-text-secondary);
-	font-size: var(--font-size-sm);
-}

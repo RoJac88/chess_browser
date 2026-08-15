@@ -1,4 +1,3 @@
-import { CloseButton } from "@kobalte/core/dialog";
 import { createMemo, createSignal, Show } from "solid-js";
 import { getConfig, saveConfig } from "../../commands";
 import { showError } from "../../notify";
@@ -6,11 +5,16 @@ import type { EngineConfig } from "../../types";
 import { WRITE_EVAL_POLICIES } from "../../types";
 import { EngineDialog } from "../Engines/EngineDialog";
 import type { Engine } from "../Engines/types";
-import { CloseIcon, GearIcon } from "../icons";
+import { GearIcon } from "../icons";
 import { Button } from "../ui/Button";
+import { CheckboxRow } from "../ui/CheckboxRow";
+import { DialogFooter } from "../ui/DialogFooter";
+import { DialogHeader } from "../ui/DialogHeader";
+import { Field } from "../ui/Field";
 import { Modal } from "../ui/Modal";
 import { NumberInput } from "../ui/NumberInput";
 import { SelectField } from "../ui/SelectField";
+import { Section } from "../ui/Section";
 import "./EngineSettingsModal.css";
 
 const DEFAULT_MAX_DEPTH = 18;
@@ -108,22 +112,26 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 			class="engine-settings-modal"
 			ariaLabel="Engine settings"
 		>
-			<div class="settings-modal__header">
-				<h2 class="dialog__title">Engine settings</h2>
-				<CloseButton class="icon-button" type="button" title="Close">
-					<CloseIcon size={14} />
-				</CloseButton>
-			</div>
+			<DialogHeader title="Engine settings" close={props.onClose} />
 
 			<div class="dialog__body">
-				<div class="settings-modal__section">
-					<h3 class="settings-modal__section-title">Engine</h3>
-					<p class="settings-modal__section-description">
-						Choose which engine this window loads.
-					</p>
-					<div class="settings-modal__field">
-						<label class="settings-modal__label">Loaded engine</label>
-						<div class="settings-modal__field-row">
+				<Section title="Engine" description="Choose which engine this window loads.">
+					<Field
+						label="Loaded engine"
+						action={
+							<Button
+								class="field__action-button"
+								onClick={() => setShowConfigDialog(true)}
+								disabled={!selectedEngine()}
+								title="Configure the loaded engine"
+							>
+								<div class="settings-modal__config-inner">
+									<GearIcon size={14} />
+									Config
+								</div>
+							</Button>
+						}
+					>
 							<SelectField
 								options={engineOptions()}
 								optionValue={(option) => option.index}
@@ -139,61 +147,33 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 								}}
 								ariaLabel="Loaded engine"
 							/>
-							<Button
-								onClick={() => setShowConfigDialog(true)}
-								disabled={!selectedEngine()}
-								title="Configure the loaded engine"
-							>
-								<div class="settings-modal__config-inner">
-									<GearIcon size={14} />
-									Config
-								</div>
-							</Button>
-						</div>
-					</div>
+					</Field>
 					<p class="engine-settings-modal__tip">
 						Engine configuration is shared with the settings page and saved
 						globally.
 					</p>
-				</div>
+				</Section>
 
-				<div class="settings-modal__section">
-					<h3 class="settings-modal__section-title">Analysis</h3>
-					<p class="settings-modal__section-description">
-						Analysis behavior for this window only.
-					</p>
+				<Section title="Analysis" description="Analysis behavior for this window only.">
 
-					<div class="settings-modal__field">
-						<label class="settings-modal__label">Max depth</label>
-						<div class="settings-modal__field-row">
+					<Field label="Max depth">
 							<NumberInput
 								defaultValue={maxDepthText()}
 								min={1}
 								onInput={setMaxDepthText}
 								ariaLabel="Max depth"
 							/>
-						</div>
-					</div>
+					</Field>
 
-					<div class="settings-modal__field">
-						<label class="settings-modal__label">Stop at max depth</label>
-						<div class="settings-modal__field-row">
-							<label class="engine-settings-modal__checkbox-row">
-								<input
-									type="checkbox"
-									checked={stopAtMaxDepthDraft()}
-									onChange={(event) =>
-										setStopAtMaxDepthDraft(event.currentTarget.checked)
-									}
-								/>
-								Stop analyzing once the max depth is reached
-							</label>
-						</div>
-					</div>
+					<Field label="Stop at max depth">
+						<CheckboxRow
+							checked={stopAtMaxDepthDraft()}
+							onChange={setStopAtMaxDepthDraft}
+							label="Stop analyzing once the max depth is reached"
+						/>
+					</Field>
 
-					<div class="settings-modal__field">
-						<label class="settings-modal__label">Lines</label>
-						<div class="settings-modal__field-row">
+					<Field label="Lines">
 							<NumberInput
 								defaultValue={linesText()}
 								min={1}
@@ -201,22 +181,18 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 								onInput={setLinesText}
 								ariaLabel="Number of lines"
 							/>
-						</div>
-					</div>
+					</Field>
 					<p class="engine-settings-modal__tip">
 						Number of lines to show. Overrides the MultiPV value of the loaded
 						engine.
 					</p>
-				</div>
+				</Section>
 
-				<div class="settings-modal__section">
-					<h3 class="settings-modal__section-title">Eval comments</h3>
-					<p class="settings-modal__section-description">
-						How evaluations are written to the move comments.
-					</p>
-					<div class="settings-modal__field">
-						<label class="settings-modal__label">Write eval policy</label>
-						<div class="settings-modal__field-row">
+				<Section
+					title="Eval comments"
+					description="How evaluations are written to the move comments."
+				>
+					<Field label="Write eval policy">
 							<SelectField
 								options={[...WRITE_EVAL_POLICIES]}
 								optionValue={(policy) => policy.value}
@@ -231,19 +207,18 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 								}
 								ariaLabel="Write eval policy"
 							/>
-						</div>
-					</div>
-				</div>
+					</Field>
+				</Section>
 			</div>
 
-			<div class="dialog__footer">
+			<DialogFooter>
 				<Button variant="cancel" onClick={props.onClose}>
 					Cancel
 				</Button>
 				<Button variant="primary" onClick={handleSave}>
 					Save
 				</Button>
-			</div>
+			</DialogFooter>
 
 			<Show when={showConfigDialog() && selectedEngine()}>
 				<EngineDialog

@@ -3,6 +3,7 @@ import "./NumberInput.css";
 
 interface NumberInputProps {
 	defaultValue: string;
+	value?: string;
 	onInput: (value: string) => void;
 	onBlur?: (value: string) => void;
 	ref?: (el: HTMLInputElement) => void;
@@ -10,14 +11,17 @@ interface NumberInputProps {
 	max?: number;
 	step?: number;
 	class?: string;
+	size?: "default" | "numeric" | "date";
+	placeholder?: string;
 	ariaLabel: string;
 }
 
 export function NumberInput(props: NumberInputProps) {
 	return (
 		<NumberField
-			class={`ui-number-input ${props.class ?? ""}`.trim()}
+			class={`ui-number-input ui-number-input--${props.size ?? "default"} ${props.class ?? ""}`.trim()}
 			defaultValue={props.defaultValue}
+			value={props.value}
 			minValue={props.min}
 			maxValue={props.max}
 			step={props.step}
@@ -27,6 +31,8 @@ export function NumberInput(props: NumberInputProps) {
 		>
 			<NumberField.Input
 				ref={props.ref}
+				placeholder={props.placeholder}
+				inputMode="numeric"
 				onInput={(event) => props.onInput(event.currentTarget.value)}
 				onBlur={(event: FocusEvent) => {
 					const target = event.currentTarget as HTMLInputElement | null;

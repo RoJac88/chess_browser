@@ -67,6 +67,7 @@ import {
 } from "../../webview";
 import { StatusMessage } from "../ui/StatusMessage";
 import { ContextMenu } from "../ui/ContextMenu";
+import { LoadingState } from "../ui/LoadingState";
 import { Chessboard } from "./Chessboard";
 import { ClearAnnotationsDialog } from "./ClearAnnotationsDialog";
 import { Clocks, hasClockAnnotations } from "./Clocks";
@@ -1319,7 +1320,7 @@ export function GameViewer(props: GameViewerProps) {
 				onClearAnnotations={() => setShowClearDialog(true)}
 			/>
 			<Show when={loading()}>
-				<div class="game-viewer__loading">Loading game...</div>
+				<LoadingState class="loading-state--text" label="Loading game..." />
 			</Show>
 			<Show when={error()}>
 				<StatusMessage variant="danger" class="game-viewer__error">

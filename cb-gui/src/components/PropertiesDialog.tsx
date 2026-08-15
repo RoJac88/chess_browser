@@ -2,7 +2,9 @@ import { createSignal, For, onMount, Show } from "solid-js";
 import { extractError, getFileProperties } from "../commands";
 import type { FileProperties } from "../types";
 import { Button } from "./ui/Button";
+import { DialogFooter } from "./ui/DialogFooter";
 import { Modal } from "./ui/Modal";
+import { Section } from "./ui/Section";
 import { StatusMessage } from "./ui/StatusMessage";
 import "./PropertiesDialog.css";
 
@@ -92,12 +94,10 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 								</div>
 							</div>
 
-							<Show when={p().entryType === "database"}>
-								<Show when={p().importedFiles.length > 0}>
-									<h3 class="properties-dialog__section-title">
-										Imported files
-									</h3>
-									<div class="properties-dialog__table">
+						<Show when={p().entryType === "database"}>
+							<Show when={p().importedFiles.length > 0}>
+								<Section variant="divider" title="Imported files">
+								<div class="properties-dialog__table">
 										<For each={p().importedFiles}>
 											{(f) => (
 												<div class="properties-dialog__table-row">
@@ -114,13 +114,14 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 													</span>
 												</div>
 											)}
-										</For>
-									</div>
-								</Show>
+									</For>
+								</div>
+								</Section>
+							</Show>
 
-								<Show when={p().indexes.length > 0}>
-									<h3 class="properties-dialog__section-title">Indexes</h3>
-									<div class="properties-dialog__table">
+							<Show when={p().indexes.length > 0}>
+								<Section variant="divider" title="Indexes">
+								<div class="properties-dialog__table">
 										<For each={p().indexes}>
 											{(i) => (
 												<div class="properties-dialog__table-row">
@@ -132,19 +133,20 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 													</span>
 												</div>
 											)}
-										</For>
-									</div>
-								</Show>
+									</For>
+								</div>
+								</Section>
+							</Show>
 							</Show>
 						</>
 					)}
 				</Show>
 			</div>
-			<div class="dialog__footer">
+			<DialogFooter>
 				<Button variant="cancel" onClick={props.onClose}>
 					Close
 				</Button>
-			</div>
+			</DialogFooter>
 		</Modal>
 	);
 }

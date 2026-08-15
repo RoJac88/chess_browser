@@ -13,14 +13,6 @@
 	cursor: col-resize;
 }
 
-.game-viewer__loading {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	height: 100vh;
-	font-size: 1.1rem;
-}
-
 .game-viewer__error {
 	height: 100vh;
 	margin: 0;

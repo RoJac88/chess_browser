@@ -3,12 +3,6 @@
 	gap: var(--spacing-md);
 }
 
-.annotation-dialog__title {
-	margin: 0;
-	font-size: var(--font-size-lg);
-	font-family: monospace;
-}
-
 .annotation-dialog__body {
 	display: flex;
 	flex-direction: column;
@@ -19,12 +13,6 @@
 .annotation-dialog__hint {
 	font-size: var(--font-size-xs);
 	color: var(--color-text-secondary);
-}
-
-.annotation-dialog__actions {
-	display: flex;
-	align-items: center;
-	gap: var(--spacing-sm);
 }
 
 .annotation-dialog__spacer {
