@@ -27,6 +27,8 @@ import {
 	FaSolidMagnifyingGlass,
 	FaSolidMicrochip,
 	FaSolidPalette,
+	FaSolidPause,
+	FaSolidPlay,
 	FaSolidPaste,
 	FaSolidPenToSquare,
 	FaSolidPlus,
@@ -194,6 +196,14 @@ export function ClipboardPlusIcon(props: IconProps) {
 
 export function GearIcon(props: IconProps) {
 	return <FaSolidGear {...props} />;
+}
+
+export function PauseIcon(props: IconProps) {
+	return <FaSolidPause {...props} />;
+}
+
+export function PlayIcon(props: IconProps) {
+	return <FaSolidPlay {...props} />;
 }
 
 export function PaletteIcon(props: IconProps) {

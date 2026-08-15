@@ -512,6 +512,10 @@ export function engineContinue(label: string): Promise<void> {
 	return request<void>("engine_continue", { label }, { silent: true });
 }
 
+export function enginePause(label: string): Promise<void> {
+	return request<void>("engine_pause", { label }, { silent: true });
+}
+
 export function engineStop(label: string): Promise<void> {
 	return request<void>("engine_stop", { label }, { silent: true });
 }

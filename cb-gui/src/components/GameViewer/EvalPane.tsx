@@ -9,7 +9,7 @@ import type {
 	EngineLine,
 	GameTreeNode,
 } from "../../types";
-import { GearIcon, NewGameIcon } from "../icons";
+import { GearIcon, PauseIcon, PlayIcon } from "../icons";
 import { IconButton } from "../ui/IconButton";
 import "./EvalPane.css";
 
@@ -133,6 +133,11 @@ export function EvalPane(props: EvalPaneProps) {
 	});
 
 	const stopped = createMemo(() => info()?.status === "stopped");
+	const paused = createMemo(() => info()?.status === "paused");
+	const togglePaused = () => {
+		if (paused()) engine.continueAnalysis();
+		else engine.pauseAnalysis();
+	};
 
 	return (
 		<div class="eval-pane" aria-label="Engine evaluation">
@@ -163,27 +168,29 @@ export function EvalPane(props: EvalPaneProps) {
 					</span>
 					<span class="eval-pane__info-detail">
 						<span>{stopped() ? "engine stopped" : depthText()}</span>
-						<Show when={info()?.status === "paused"}>
-							<IconButton
-								size="sm"
-								class="eval-pane__resume"
-								title="Continue analyzing indefinitely"
-								aria-label="Continue analyzing indefinitely"
-								onClick={engine.continueAnalysis}
-							>
-								<NewGameIcon size={10} />
-							</IconButton>
-						</Show>
 					</span>
 				</div>
 
-				<IconButton
-					title="Engine settings"
-					aria-label="Engine settings"
-					onClick={props.onOpenSettings}
-				>
-					<GearIcon size={14} />
-				</IconButton>
+				<div class="eval-pane__right">
+					<Show when={engine.enabled() && !stopped()}>
+						<IconButton
+							title={paused() ? "Resume analysis" : "Pause analysis"}
+							aria-label={paused() ? "Resume analysis" : "Pause analysis"}
+							onClick={togglePaused}
+						>
+							<Show when={paused()} fallback={<PauseIcon size={14} />}>
+								<PlayIcon size={14} />
+							</Show>
+						</IconButton>
+					</Show>
+					<IconButton
+						title="Engine settings"
+						aria-label="Engine settings"
+						onClick={props.onOpenSettings}
+					>
+						<GearIcon size={14} />
+					</IconButton>
+				</div>
 			</div>
 
 			<Show when={engine.enabled()}>

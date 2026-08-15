@@ -196,6 +196,7 @@ static NEXT_TASK_ID: AtomicU64 = AtomicU64::new(1);
 
 pub enum EngineCommand {
     SetPosition { fen: String },
+    Pause,
     Continue,
     Quit,
 }
@@ -464,6 +465,12 @@ async fn run_engine_task(
                         .await;
                         emit_info(&on_info, &fen, 0, false, 0, &lines, "searching");
                     }
+                    Some(EngineCommand::Pause) => {
+                        if searching && !stop_requested {
+                            let _ = analysis_send(&stdin, &UciMessage::Stop).await;
+                            stop_requested = true;
+                        }
+                    }
                     Some(EngineCommand::Continue) => {
                         unlimited = true;
                         if !searching {
@@ -679,6 +686,25 @@ pub async fn engine_set_position(
         .map(|entry| entry.tx.clone());
     if let Some(tx) = tx {
         tx.send(EngineCommand::SetPosition { fen })
+            .await
+            .map_err(|e| format!("Engine is not running: {}", e))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn engine_pause(
+    label: String,
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<(), String> {
+    let tx = state
+        .engine_tasks
+        .lock()
+        .unwrap()
+        .get(&label)
+        .map(|entry| entry.tx.clone());
+    if let Some(tx) = tx {
+        tx.send(EngineCommand::Pause)
             .await
             .map_err(|e| format!("Engine is not running: {}", e))?;
     }

@@ -1,6 +1,7 @@
 import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import {
 	engineContinue,
+	enginePause,
 	engineSetPosition,
 	engineStart,
 	engineStop,
@@ -75,6 +76,11 @@ export function useEngineAnalysis(options: UseEngineAnalysisOptions) {
 		if (label) engineContinue(label).catch(() => {});
 	};
 
+	const pauseAnalysis = () => {
+		const label = options.label();
+		if (label) enginePause(label).catch(() => {});
+	};
+
 	onCleanup(() => {
 		const label = options.label();
 		if (label) engineStop(label).catch(() => {});
@@ -85,6 +91,7 @@ export function useEngineAnalysis(options: UseEngineAnalysisOptions) {
 		info,
 		startError,
 		toggleEnabled,
+		pauseAnalysis,
 		continueAnalysis,
 	};
 }

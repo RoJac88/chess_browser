@@ -103,6 +103,7 @@ pub fn run() {
             filesystem::get_file_properties,
             engine::engine_handshake,
             engine::engine_start,
+            engine::engine_pause,
             engine::engine_set_position,
             engine::engine_continue,
             engine::engine_stop,

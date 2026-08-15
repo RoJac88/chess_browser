@@ -16,6 +16,12 @@
 	gap: var(--spacing-sm);
 }
 
+.eval-pane__right {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-xs);
+}
+
 .eval-pane__controls {
 	display: flex;
 	flex-wrap: wrap;
@@ -89,7 +95,7 @@
 
 .eval-pane__eval {
 	font-family: "Menlo", "Consolas", "Monaco", monospace;
-	font-size: calc(var(--font-size-base) * 1.6);
+	font-size: calc(var(--font-size-base) * 1.5);
 	font-weight: var(--font-weight-bold);
 	color: var(--color-text-primary);
 	min-width: 3.5ch;
@@ -133,10 +139,6 @@
 	align-items: center;
 	gap: var(--spacing-xs);
 	white-space: nowrap;
-}
-
-.eval-pane__resume {
-	pointer-events: auto;
 }
 
 .eval-pane__lines {
