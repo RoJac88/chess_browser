@@ -63,6 +63,7 @@ struct MoveCollector {
     board: Option<BoardState>,
     board_before_last_san: Option<BoardState>,
     variation_board_stack: Vec<BoardState>,
+    variation_before_last_san_stack: Vec<Option<BoardState>>,
     game_result: Option<CollectedGame>,
     tags: GameTags,
     raw_tags: Vec<(String, String)>,
@@ -87,6 +88,7 @@ impl MoveCollector {
             board: None,
             board_before_last_san: None,
             variation_board_stack: Vec::new(),
+            variation_before_last_san_stack: Vec::new(),
             game_result: None,
             tags: GameTags::default(),
             raw_tags: Vec::new(),
@@ -219,6 +221,8 @@ impl Visitor for MoveCollector {
         self.board = Some(board);
         self.tags = tags.game_tags;
         self.move_stack = vec![Vec::new()];
+        self.variation_board_stack.clear();
+        self.variation_before_last_san_stack.clear();
         self.initial_comment = None;
         self.initial_tags = Vec::new();
         self.partial_comment_buffer = Vec::new();
@@ -325,6 +329,8 @@ impl Visitor for MoveCollector {
 
         let current_board = self.board.as_ref().unwrap().clone();
         self.variation_board_stack.push(current_board.clone());
+        self.variation_before_last_san_stack
+            .push(self.board_before_last_san.clone());
 
         // A variation is played from the position before the previous move.
         // Before the first move there is no previous move, so the variation
@@ -348,6 +354,7 @@ impl Visitor for MoveCollector {
         if let Some(restored) = self.variation_board_stack.pop() {
             self.board = Some(restored);
         }
+        self.board_before_last_san = self.variation_before_last_san_stack.pop().flatten();
 
         if let Some(branch) = self.move_stack.last_mut() {
             if let Some(last_move) = branch.last_mut() {
@@ -542,6 +549,11 @@ pub(crate) fn game_starts(bytes: &[u8]) -> Vec<usize> {
         }
         is_new_line = b == b'\n';
         i += 1;
+    }
+    if starts.is_empty() {
+        if let Some(start) = bytes.iter().position(|b| !b.is_ascii_whitespace()) {
+            starts.push(start);
+        }
     }
     starts
 }
@@ -1124,6 +1136,21 @@ mod tests {
     }
 
     #[test]
+    fn test_sibling_variations_restore_parent_context() {
+        let pgn = r#"1. d4 (1. e4 e5 2. Nf3 (2. Nc3 Nc6) 2... g6) (1. c4 e6 2. Nf3 d5) 1... Nf6 2. Nf3 *"#;
+        let path = write_pgn(pgn);
+        let (games, errors) = collect_games(&path).unwrap();
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].moves.len(), 3);
+
+        let annotations = games[0].annotations.as_ref().unwrap();
+        assert_eq!(annotations.moves[0].variations.len(), 2);
+        assert_eq!(annotations.moves[0].variations[0][0].san, "e4");
+        assert_eq!(annotations.moves[0].variations[1][0].san, "c4");
+    }
+
+    #[test]
     fn test_chess960_twic_fen_imports() {
         let pgn = r#"[Event "TWIC 960"]
 [White "A"]
@@ -1248,6 +1275,12 @@ mod tests {
     #[test]
     fn test_game_starts_empty() {
         assert!(game_starts(b"").is_empty());
+    }
+
+    #[test]
+    fn test_game_starts_tagless_game() {
+        let pgn = "\n  1. e4 e5 *\n";
+        assert_eq!(game_starts(pgn.as_bytes()), vec![3]);
     }
 
     #[test]

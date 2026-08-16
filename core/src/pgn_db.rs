@@ -611,6 +611,16 @@ mod tests {
     }
 
     #[test]
+    fn test_open_lists_tagless_game() {
+        let path = write_pgn("\n1. e4 e5 2. Nf3 *\n");
+        let db = PgnDatabase::open(&path).unwrap();
+
+        assert!(db.errors().is_empty(), "{:?}", db.errors());
+        assert_eq!(db.game_count(), 1);
+        assert_eq!(db.get_game(0).unwrap().moves.len(), 3);
+    }
+
+    #[test]
     fn test_get_game_and_annotations() {
         let path = write_pgn(THREE_GAMES);
         let db = PgnDatabase::open(&path).unwrap();
