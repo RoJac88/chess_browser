@@ -40,13 +40,17 @@ export function EngineDialog(props: EngineDialogProps) {
 
 	const [name, setName] = createSignal(props.engine?.name ?? "");
 	const [path, setPath] = createSignal(props.engine?.path ?? "");
-	const [threads, setThreads] = createSignal(initial.threads);
-	const [hash, setHash] = createSignal(initial.hash);
-	const [multiPv, setMultiPv] = createSignal(initial.multiPv);
-	const [moveOverhead, setMoveOverhead] = createSignal(initial.moveOverhead);
-	const [ponder, setPonder] = createSignal(initial.ponder);
-	const [ownBook, setOwnBook] = createSignal(initial.ownBook);
-	const [limitStrength, setLimitStrength] = createSignal(initial.limitStrength);
+	const [threads, setThreads] = createSignal<number | null>(initial.threads);
+	const [hash, setHash] = createSignal<number | null>(initial.hash);
+	const [multiPv, setMultiPv] = createSignal<number | null>(initial.multiPv);
+	const [moveOverhead, setMoveOverhead] = createSignal<number | null>(
+		initial.moveOverhead,
+	);
+	const [ponder, setPonder] = createSignal<boolean | null>(initial.ponder);
+	const [ownBook, setOwnBook] = createSignal<boolean | null>(initial.ownBook);
+	const [limitStrength, setLimitStrength] = createSignal<boolean | null>(
+		initial.limitStrength,
+	);
 	const [handshake, setHandshake] = createSignal<HandshakeStatus>("idle");
 	const [handshakeError, setHandshakeError] = createSignal("");
 	const [identifiedName, setIdentifiedName] = createSignal("");
@@ -62,6 +66,72 @@ export function EngineDialog(props: EngineDialogProps) {
 				option.type !== "button" && !COMMON_OPTION_NAMES.has(option.name),
 		),
 	);
+
+	const commonOption = (name: string) =>
+		detectedOptions().find((option) => option.name === name);
+	const commonOptionUnavailable = (name: string) =>
+		handshake() === "success" && commonOption(name) == null;
+
+	const optionNumberDefault = (name: string): number | null => {
+		const value = commonOption(name)?.default;
+		return typeof value === "number" ? value : null;
+	};
+	const optionBooleanDefault = (name: string): boolean | null => {
+		const value = commonOption(name)?.default;
+		return typeof value === "boolean" ? value : null;
+	};
+
+	const applyHandshakeDefaults = () => {
+		setThreads(
+			commonOption("Threads")
+				? props.engine
+					? initial.threads
+					: optionNumberDefault("Threads")
+				: null,
+		);
+		setHash(
+			commonOption("Hash")
+				? props.engine
+					? initial.hash
+					: optionNumberDefault("Hash")
+				: null,
+		);
+		setMultiPv(
+			commonOption("MultiPV")
+				? props.engine
+					? initial.multiPv
+					: optionNumberDefault("MultiPV")
+				: null,
+		);
+		setMoveOverhead(
+			commonOption("Move Overhead")
+				? props.engine
+					? initial.moveOverhead
+					: optionNumberDefault("Move Overhead")
+				: null,
+		);
+		setPonder(
+			commonOption("Ponder")
+				? props.engine
+					? initial.ponder
+					: optionBooleanDefault("Ponder")
+				: null,
+		);
+		setOwnBook(
+			commonOption("OwnBook")
+				? props.engine
+					? initial.ownBook
+					: optionBooleanDefault("OwnBook")
+				: null,
+		);
+		setLimitStrength(
+			commonOption("UCI_LimitStrength")
+				? props.engine
+					? initial.limitStrength
+					: optionBooleanDefault("UCI_LimitStrength")
+				: null,
+		);
+	};
 
 	const advancedOverrideCount = createMemo(() => {
 		let count = 0;
@@ -91,6 +161,7 @@ export function EngineDialog(props: EngineDialogProps) {
 			setIdentifiedName(result.name);
 			setDetectedOptions(result.options);
 			setHandshake("success");
+			applyHandshakeDefaults();
 		} catch (e) {
 			setHandshakeError(extractError(e).message);
 			setHandshake("error");
@@ -120,13 +191,13 @@ export function EngineDialog(props: EngineDialogProps) {
 			name: name().trim(),
 			path: path().trim(),
 			settings: {
-				threads: threads(),
-				hash: hash(),
-				multiPv: multiPv(),
-				moveOverhead: moveOverhead(),
-				ponder: ponder(),
-				ownBook: ownBook(),
-				limitStrength: limitStrength(),
+				threads: threads() ?? initial.threads,
+				hash: hash() ?? initial.hash,
+				multiPv: multiPv() ?? initial.multiPv,
+				moveOverhead: moveOverhead() ?? initial.moveOverhead,
+				ponder: ponder() ?? initial.ponder,
+				ownBook: ownBook() ?? initial.ownBook,
+				limitStrength: limitStrength() ?? initial.limitStrength,
 			},
 			advanced: buildAdvancedOverrides(),
 		});
@@ -256,33 +327,43 @@ export function EngineDialog(props: EngineDialogProps) {
 					<div class="engine-dialog__settings-grid">
 						<FormField label="Threads">
 							<NumberInput
-								defaultValue={String(threads())}
+								defaultValue={threads() == null ? "" : String(threads())}
+								value={threads() == null ? "" : String(threads())}
 								min={1}
-								onInput={(value) => setThreads(Number(value))}
+								disabled={commonOptionUnavailable("Threads")}
+								onInput={(value) => setThreads(value === "" ? null : Number(value))}
 								ariaLabel="Threads"
 							/>
 						</FormField>
 						<FormField label="Hash (MB)">
 							<NumberInput
-								defaultValue={String(hash())}
+								defaultValue={hash() == null ? "" : String(hash())}
+								value={hash() == null ? "" : String(hash())}
 								min={1}
-								onInput={(value) => setHash(Number(value))}
+								disabled={commonOptionUnavailable("Hash")}
+								onInput={(value) => setHash(value === "" ? null : Number(value))}
 								ariaLabel="Hash in megabytes"
 							/>
 						</FormField>
 						<FormField label="MultiPV (lines)">
 							<NumberInput
-								defaultValue={String(multiPv())}
+								defaultValue={multiPv() == null ? "" : String(multiPv())}
+								value={multiPv() == null ? "" : String(multiPv())}
 								min={1}
-								onInput={(value) => setMultiPv(Number(value))}
+								disabled={commonOptionUnavailable("MultiPV")}
+								onInput={(value) => setMultiPv(value === "" ? null : Number(value))}
 								ariaLabel="MultiPV lines"
 							/>
 						</FormField>
 						<FormField label="Move overhead (ms)">
 							<NumberInput
-								defaultValue={String(moveOverhead())}
+								defaultValue={moveOverhead() == null ? "" : String(moveOverhead())}
+								value={moveOverhead() == null ? "" : String(moveOverhead())}
 								min={0}
-								onInput={(value) => setMoveOverhead(Number(value))}
+								disabled={commonOptionUnavailable("Move Overhead")}
+								onInput={(value) =>
+									setMoveOverhead(value === "" ? null : Number(value))
+								}
 								ariaLabel="Move overhead in milliseconds"
 							/>
 						</FormField>
@@ -291,10 +372,21 @@ export function EngineDialog(props: EngineDialogProps) {
 
 				<Section class="section--stacked" title="Options">
 					<div class="checkbox-list checkbox-list--inline">
-						<CheckboxRow checked={ponder()} onChange={setPonder} label="Ponder" />
-						<CheckboxRow checked={ownBook()} onChange={setOwnBook} label="Own book" />
 						<CheckboxRow
-							checked={limitStrength()}
+							checked={ponder() ?? false}
+							disabled={commonOptionUnavailable("Ponder")}
+							onChange={setPonder}
+							label="Ponder"
+						/>
+						<CheckboxRow
+							checked={ownBook() ?? false}
+							disabled={commonOptionUnavailable("OwnBook")}
+							onChange={setOwnBook}
+							label="Own book"
+						/>
+						<CheckboxRow
+							checked={limitStrength() ?? false}
+							disabled={commonOptionUnavailable("UCI_LimitStrength")}
 							onChange={setLimitStrength}
 							label="Limit strength"
 						/>
@@ -326,9 +418,11 @@ export function EngineDialog(props: EngineDialogProps) {
 							<Show
 								when={handshake() === "success" && advancedOptions().length > 0}
 								fallback={
-									<p class="engine-dialog__advanced-empty">
-										Run a successful handshake to load the engine options.
-									</p>
+										<p class="engine-dialog__advanced-empty">
+											{handshake() === "success"
+												? "This engine does not provide any additional options."
+												: "Run a successful handshake to load the engine options."}
+										</p>
 								}
 							>
 								<div class="engine-dialog__advanced-list">

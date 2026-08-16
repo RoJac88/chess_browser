@@ -14,6 +14,7 @@ interface NumberInputProps {
 	size?: "default" | "numeric" | "date";
 	placeholder?: string;
 	ariaLabel: string;
+	disabled?: boolean;
 }
 
 export function NumberInput(props: NumberInputProps) {
@@ -28,6 +29,7 @@ export function NumberInput(props: NumberInputProps) {
 			changeOnWheel={false}
 			format={false}
 			aria-label={props.ariaLabel}
+			disabled={props.disabled}
 		>
 			<NumberField.Input
 				ref={props.ref}

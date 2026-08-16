@@ -7,6 +7,11 @@
 	user-select: none;
 }
 
+.checkbox-row[data-disabled] {
+	cursor: not-allowed;
+	opacity: 0.55;
+}
+
 .checkbox-row__input {
 	/* Visually hidden native input; Kobalte handles focus/aria */
 }
