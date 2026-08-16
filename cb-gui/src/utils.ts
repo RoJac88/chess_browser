@@ -186,13 +186,13 @@ export function sortGames(games: GameRecord[], sort: SortState): GameRecord[] {
 		const aVal = a[sort.column];
 		const bVal = b[sort.column];
 		let cmp = 0;
-		if (aVal == null && bVal == null) cmp = 0;
-		else if (aVal == null) cmp = 1;
-		else if (bVal == null) cmp = -1;
+		const numeric =
+			typeof aVal === "number" ||
+			typeof bVal === "number" ||
+			(aVal == null && bVal == null);
+		if (numeric) cmp = ((aVal ?? 0) as number) - ((bVal ?? 0) as number);
 		else if (typeof aVal === "string" && typeof bVal === "string")
 			cmp = aVal.localeCompare(bVal);
-		else if (typeof aVal === "number" && typeof bVal === "number")
-			cmp = aVal - bVal;
 		else cmp = String(aVal).localeCompare(String(bVal));
 		return sort.direction === "asc" ? cmp : -cmp;
 	});
