@@ -37,10 +37,18 @@
 	min-height: 0;
 }
 
-.game-viewer__board-area .chessboard {
-	width: min(100%, calc(100vh - 48px));
-	aspect-ratio: 1;
+.game-viewer__board-wrap {
+	display: flex;
+	gap: 1px;
+	align-items: flex-end;
+	width: min(100%, calc(100vh - 48px + 36px));
 	max-width: 100%;
+}
+
+.game-viewer__board-wrap .chessboard {
+	width: min(calc(100% - 36px), calc(100vh - 48px));
+	aspect-ratio: 1;
+	flex: 0 1 auto;
 }
 
 .game-viewer__divider {

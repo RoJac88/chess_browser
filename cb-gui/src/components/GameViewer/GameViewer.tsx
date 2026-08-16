@@ -76,6 +76,8 @@ import {
 	EraserIcon,
 	EyeSlashIcon,
 } from "../icons";
+import { BoardSettingsModal } from "./BoardSettingsModal";
+import { BoardViewToolbar } from "./BoardViewToolbar";
 import { Chessboard } from "./Chessboard";
 import { ClearAnnotationsDialog } from "./ClearAnnotationsDialog";
 import { Clocks, hasClockAnnotations } from "./Clocks";
@@ -163,6 +165,11 @@ export function GameViewer(props: GameViewerProps) {
 	const [clocksHidden, setClocksHidden] = createSignal(false);
 	const [clocksShowSeconds, setClocksShowSeconds] = createSignal(true);
 	const [clocksShowFractional, setClocksShowFractional] = createSignal(true);
+	const [boardOrientation, setBoardOrientation] = createSignal<
+		"white" | "black"
+	>("white");
+	const [showDrawingShapes, setShowDrawingShapes] = createSignal(true);
+	const [showBoardSettings, setShowBoardSettings] = createSignal(false);
 	const [editTarget, setEditTarget] = createSignal<{
 		path: number[];
 		comment: string;
@@ -1206,6 +1213,7 @@ export function GameViewer(props: GameViewerProps) {
 			pendingPaste() ||
 			showClearDialog() ||
 			showEngineSettings() ||
+			showBoardSettings() ||
 			showUnsavedDialog()
 		)
 			return;
@@ -1338,17 +1346,33 @@ export function GameViewer(props: GameViewerProps) {
 			<Show when={gameData() && !loading()}>
 				<div class="game-viewer__content" ref={contentElement}>
 					<div class="game-viewer__board-area" onWheel={handleWheel}>
-						<Chessboard
-							fen={currentFen()}
-							turnColor={currentTurnColor()}
-							isCheck={currentIsCheck()}
-							lastMove={currentLastMove()}
-							legalMoves={currentLegalMoves()}
-							drawingShapes={currentDrawingShapes()}
-							onUserMove={handleUserMove}
-							onDrawingChange={handleDrawingChange}
-							boardResizeKey={boardResizeKey()}
-						/>
+						<div class="game-viewer__board-wrap">
+							<Chessboard
+								fen={currentFen()}
+								orientation={boardOrientation()}
+								turnColor={currentTurnColor()}
+								isCheck={currentIsCheck()}
+								lastMove={currentLastMove()}
+								legalMoves={currentLegalMoves()}
+								drawingShapes={currentDrawingShapes()}
+								showDrawingShapes={showDrawingShapes()}
+								onUserMove={handleUserMove}
+								onDrawingChange={handleDrawingChange}
+								boardResizeKey={boardResizeKey()}
+							/>
+							<BoardViewToolbar
+								showDrawingShapes={showDrawingShapes()}
+								onToggleDrawingShapes={() =>
+									setShowDrawingShapes((visible) => !visible)
+								}
+								onFlip={() =>
+									setBoardOrientation((orientation) =>
+										orientation === "white" ? "black" : "white",
+									)
+								}
+								onOpenSettings={() => setShowBoardSettings(true)}
+							/>
+						</div>
 					</div>
 					<div class="game-viewer__divider" onMouseDown={startResize} />
 					<div
@@ -1524,7 +1548,9 @@ export function GameViewer(props: GameViewerProps) {
 									removeDrawings();
 								}}
 							>
-								<span class="game-viewer__context-menu-icon"><EraserIcon size={14} /></span>
+								<span class="game-viewer__context-menu-icon">
+									<EraserIcon size={14} />
+								</span>
 								Remove all drawings
 							</div>
 						</Show>
@@ -1536,7 +1562,9 @@ export function GameViewer(props: GameViewerProps) {
 									openCommentEditor();
 								}}
 							>
-								<span class="game-viewer__context-menu-icon"><EditIcon size={14} /></span>
+								<span class="game-viewer__context-menu-icon">
+									<EditIcon size={14} />
+								</span>
 								Edit comment...
 							</div>
 							<div
@@ -1556,7 +1584,9 @@ export function GameViewer(props: GameViewerProps) {
 									removeComment();
 								}}
 							>
-								<span class="game-viewer__context-menu-icon"><DeleteIcon size={14} /></span>
+								<span class="game-viewer__context-menu-icon">
+									<DeleteIcon size={14} />
+								</span>
 								Remove comment
 							</div>
 							<div
@@ -1566,7 +1596,9 @@ export function GameViewer(props: GameViewerProps) {
 									openAnnotationEditor();
 								}}
 							>
-								<span class="game-viewer__context-menu-icon"><EditIcon size={14} /></span>
+								<span class="game-viewer__context-menu-icon">
+									<EditIcon size={14} />
+								</span>
 								Edit annotations...
 							</div>
 							<div
@@ -1586,7 +1618,9 @@ export function GameViewer(props: GameViewerProps) {
 									deleteVariation();
 								}}
 							>
-								<span class="game-viewer__context-menu-icon"><DeleteIcon size={14} /></span>
+								<span class="game-viewer__context-menu-icon">
+									<DeleteIcon size={14} />
+								</span>
 								Delete variation
 							</div>
 							<div
@@ -1606,7 +1640,9 @@ export function GameViewer(props: GameViewerProps) {
 									promoteVariation();
 								}}
 							>
-								<span class="game-viewer__context-menu-icon"><ArrowUpIcon size={14} /></span>
+								<span class="game-viewer__context-menu-icon">
+									<ArrowUpIcon size={14} />
+								</span>
 								Promote variation
 							</div>
 							<div
@@ -1616,7 +1652,9 @@ export function GameViewer(props: GameViewerProps) {
 									deleteFromHere();
 								}}
 							>
-								<span class="game-viewer__context-menu-icon"><DeleteIcon size={14} /></span>
+								<span class="game-viewer__context-menu-icon">
+									<DeleteIcon size={14} />
+								</span>
 								Delete from here
 							</div>
 						</Show>
@@ -1686,6 +1724,9 @@ export function GameViewer(props: GameViewerProps) {
 						onCancel={() => setShowUnsavedDialog(false)}
 					/>
 				</Show>
+			</Show>
+			<Show when={showBoardSettings()}>
+				<BoardSettingsModal onClose={() => setShowBoardSettings(false)} />
 			</Show>
 		</div>
 	);

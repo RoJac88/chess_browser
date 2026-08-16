@@ -12,11 +12,13 @@ type CgApi = ReturnType<typeof Chessground>;
 
 interface ChessboardProps {
 	fen: string;
+	orientation: "white" | "black";
 	turnColor: "white" | "black";
 	isCheck: boolean;
 	lastMove: [string, string] | null;
 	legalMoves: Record<string, string[]>;
 	drawingShapes: DrawShape[];
+	showDrawingShapes: boolean;
 	onUserMove: (from: string, to: string) => void;
 	onDrawingChange: (shapes: DrawShape[]) => void;
 	boardResizeKey?: number;
@@ -37,6 +39,7 @@ export function Chessboard(props: ChessboardProps) {
 	let boardEl!: HTMLDivElement;
 	let api: CgApi | null = null;
 	let lastFen = "";
+	let lastOrientation: ChessboardProps["orientation"] | undefined;
 	let prevResizeKey: number | undefined;
 
 	const afterCallback = (orig: Key, dest: Key) => {
@@ -61,7 +64,7 @@ export function Chessboard(props: ChessboardProps) {
 
 		api = Chessground(boardEl, {
 			fen: props.fen,
-			orientation: "white",
+			orientation: props.orientation,
 			turnColor: props.turnColor,
 			check: props.isCheck,
 			lastMove: props.lastMove
@@ -91,15 +94,17 @@ export function Chessboard(props: ChessboardProps) {
 			},
 			drawable: {
 				enabled: true,
+				// Keep the drawing layer mounted; visibility is controlled by its shapes.
 				visible: true,
 				shapes: props.drawingShapes,
-				onChange: (shapes) => props.onDrawingChange(shapes),
+					onChange: (shapes) => props.onDrawingChange(shapes),
 			},
 		});
 		// Chessground's asynchronous setup can race the first reactive effect.
 		// Set shapes explicitly after construction so loaded annotations render.
-		api.setShapes(props.drawingShapes);
+		api.setShapes(props.showDrawingShapes ? props.drawingShapes : []);
 		prevResizeKey = props.boardResizeKey;
+		lastOrientation = props.orientation;
 
 		onCleanup(() => {
 			if (api) {
@@ -111,11 +116,13 @@ export function Chessboard(props: ChessboardProps) {
 
 	createEffect(() => {
 		const fen = props.fen;
+		const orientation = props.orientation;
 		const turnColor = props.turnColor;
 		const isCheck = props.isCheck;
 		const lastMove = props.lastMove;
 		const legalMoves = props.legalMoves;
 		const drawingShapes = props.drawingShapes;
+		const showDrawingShapes = props.showDrawingShapes;
 		const resizeKey = props.boardResizeKey;
 
 		if (api) {
@@ -125,9 +132,10 @@ export function Chessboard(props: ChessboardProps) {
 				lastFen = fen;
 				return;
 			}
-			if (fen !== lastFen) {
+			if (fen !== lastFen || orientation !== lastOrientation) {
 				api.set({
 					fen,
+					orientation,
 					turnColor,
 					check: isCheck,
 					lastMove: lastMove
@@ -143,9 +151,10 @@ export function Chessboard(props: ChessboardProps) {
 					},
 				});
 				lastFen = fen;
+				lastOrientation = orientation;
 			}
 			// api.set({ fen }) clears drawable.shapes, so this must be last.
-			api.setShapes(drawingShapes);
+			api.setShapes(showDrawingShapes ? drawingShapes : []);
 		}
 	});
 
