@@ -1,7 +1,8 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crate::dto::{Config, ExplorerSortConfig};
+use crate::dto::{Config, ConfigDiagnostic, ExplorerSortConfig, StyleCatalog};
+use std::collections::HashMap;
 
 const DEFAULT_MAX_DEPTH: u32 = 18;
 const DEFAULT_WRITE_EVAL_POLICY: &str = "never";
@@ -59,6 +60,16 @@ fn load_config() -> Config {
 }
 
 fn default_config() -> Config {
+    let mut piece_sets = HashMap::new();
+    piece_sets.insert("cburnett".into(), crate::dto::PieceSetConfig {
+        builtin: Some("cburnett".into()),
+        ..Default::default()
+    });
+    let mut boards = HashMap::new();
+    boards.insert("brown".into(), crate::dto::BoardStyleConfig {
+        builtin: Some("brown".into()),
+        ..Default::default()
+    });
     Config {
         favorites: vec![],
         default_directory: None,
@@ -71,6 +82,10 @@ fn default_config() -> Config {
         light_theme: None,
         dark_theme: None,
         themes: None,
+        piece_set: Some("cburnett".into()),
+        board_style: Some("brown".into()),
+        piece_sets: Some(piece_sets),
+        boards: Some(boards),
         engines: None,
         max_depth: Some(DEFAULT_MAX_DEPTH),
         write_eval_policy: Some(DEFAULT_WRITE_EVAL_POLICY.into()),
@@ -79,6 +94,72 @@ fn default_config() -> Config {
             direction: DEFAULT_EXPLORER_SORT_DIRECTION.into(),
         }),
     }
+}
+
+pub fn style_catalog() -> StyleCatalog {
+    StyleCatalog {
+        // These are the complete board and piece CSS assets shipped by the
+        // currently installed Chessground package.
+        piece_sets: vec!["cburnett".into()],
+        board_styles: vec!["brown".into()],
+    }
+}
+
+pub fn config_diagnostics(config: &Config) -> Vec<ConfigDiagnostic> {
+    let mut diagnostics = Vec::new();
+    if let Some(name) = config.piece_set.as_deref() {
+        if !config.piece_sets.as_ref().is_some_and(|sets| sets.contains_key(name)) {
+            diagnostics.push(ConfigDiagnostic {
+                category: "pieceSet".into(),
+                name: Some(name.into()),
+                key: None,
+                message: "Piece set is not defined; using cburnett.".into(),
+            });
+        }
+    }
+    if let Some(name) = config.board_style.as_deref() {
+        if !config.boards.as_ref().is_some_and(|boards| boards.contains_key(name)) {
+            diagnostics.push(ConfigDiagnostic {
+                category: "boardStyle".into(),
+                name: Some(name.into()),
+                key: None,
+                message: "Board style is not defined; using brown.".into(),
+            });
+        }
+    }
+    diagnostics
+}
+
+fn validate_style_structure(config: &Config) -> Result<(), String> {
+    if let Some(sets) = &config.piece_sets {
+        for (name, set) in sets {
+            if set.builtin.is_none()
+                && [
+                    &set.wp, &set.wn, &set.wb, &set.wr, &set.wq, &set.wk, &set.bp, &set.bn,
+                    &set.bb, &set.br, &set.bq, &set.bk,
+                ]
+                .iter()
+                .any(|asset| asset.is_none())
+            {
+                return Err(format!("Piece set '{name}' must define all 12 piece assets"));
+            }
+        }
+    }
+    if let Some(boards) = &config.boards {
+        for (name, board) in boards {
+            if board.builtin.is_none() && board.background.is_none() && (board.light.is_none() || board.dark.is_none()) {
+                return Err(format!("Board style '{name}' must define a background or both light and dark values"));
+            }
+            if board.squares.keys().any(|square| {
+                square.len() != 2
+                    || !square.as_bytes()[0].is_ascii_lowercase()
+                    || !(b'1'..=b'8').contains(&square.as_bytes()[1])
+            }) {
+                return Err(format!("Board style '{name}' contains an invalid square key"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn write_config_file(config: &Config) -> Result<(), String> {
@@ -99,14 +180,46 @@ pub fn get_config() -> Config {
 }
 
 #[tauri::command]
+pub fn get_config_directory() -> String {
+    config_path()
+        .parent()
+        .expect("config path has a parent")
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[tauri::command]
+pub fn get_style_catalog() -> StyleCatalog {
+    style_catalog()
+}
+
+#[tauri::command]
+pub fn get_config_diagnostics() -> Vec<ConfigDiagnostic> {
+    let path = config_path();
+    let Some(content) = fs::read_to_string(path).ok() else {
+        return Vec::new();
+    };
+    match toml::from_str::<Config>(&content) {
+        Ok(config) => config_diagnostics(&config),
+        Err(error) => vec![ConfigDiagnostic {
+            category: "parse".into(),
+            name: None,
+            key: None,
+            message: format!("config.toml could not be parsed: {error}; using defaults."),
+        }],
+    }
+}
+
+#[tauri::command]
 pub fn save_config(config: Config) -> Result<(), String> {
+    validate_style_structure(&config)?;
     write_config_file(&config)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dto::{EngineConfig, EngineSettings};
+    use crate::dto::{BoardStyleConfig, EngineConfig, EngineSettings, PieceSetConfig};
     use std::collections::HashMap;
 
     fn sample_config() -> Config {
@@ -126,6 +239,10 @@ mod tests {
             light_theme: None,
             dark_theme: None,
             themes: None,
+            piece_set: Some("cburnett".into()),
+            board_style: Some("brown".into()),
+            piece_sets: None,
+            boards: None,
             engines: Some(vec![EngineConfig {
                 name: "Stockfish 18".into(),
                 path: "/usr/bin/stockfish".into(),
@@ -221,6 +338,49 @@ mod tests {
         let config = Config { engines: None, ..Default::default() };
         let toml_str = toml::to_string(&config).expect("serialize config");
         assert!(!toml_str.contains("engines"));
+    }
+
+    #[test]
+    fn config_toml_round_trips_custom_board_and_piece_styles() {
+        let mut piece_sets = HashMap::new();
+        piece_sets.insert(
+            "custom".into(),
+            PieceSetConfig {
+                wn: Some("url('data:image/png;base64,abc')".into()),
+                bk: Some("pieces/black-king.svg".into()),
+                ..Default::default()
+            },
+        );
+        let mut boards = HashMap::new();
+        let mut squares = HashMap::new();
+        squares.insert("a1".into(), "textures/a1.svg".into());
+        boards.insert(
+            "custom".into(),
+            BoardStyleConfig {
+                background: Some("boards/horsey.svg".into()),
+                background_size: Some("cover".into()),
+                squares,
+                ..Default::default()
+            },
+        );
+        let config = Config {
+            piece_set: Some("custom".into()),
+            board_style: Some("custom".into()),
+            piece_sets: Some(piece_sets),
+            boards: Some(boards),
+            ..Default::default()
+        };
+
+        let toml_str = toml::to_string(&config).expect("serialize styles");
+        assert!(toml_str.contains("[pieceSets.custom]"));
+        assert!(toml_str.contains("wn = \"url('data:image/png;base64,abc')\""));
+        assert!(toml_str.contains("[boards.custom]"));
+        assert!(toml_str.contains("[boards.custom.squares]"));
+
+        let parsed: Config = toml::from_str(&toml_str).expect("parse styles");
+        assert_eq!(parsed.piece_set.as_deref(), Some("custom"));
+        assert_eq!(parsed.piece_sets.unwrap()["custom"].wn.as_deref(), Some("url('data:image/png;base64,abc')"));
+        assert_eq!(parsed.boards.unwrap()["custom"].squares["a1"], "textures/a1.svg");
     }
 
     #[test]

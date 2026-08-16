@@ -284,10 +284,51 @@ export interface Config {
 	lightTheme: string | null;
 	darkTheme: string | null;
 	themes: Record<string, Record<string, string>> | null;
+	pieceSet: string | null;
+	boardStyle: string | null;
+	pieceSets: Record<string, PieceSetConfig> | null;
+	boards: Record<string, BoardStyleConfig> | null;
 	engines: EngineConfig[] | null;
 	maxDepth: number | null;
 	writeEvalPolicy: string | null;
 	explorerSort: ExplorerSortConfig | null;
+}
+
+export interface PieceSetConfig {
+	builtin: string | null;
+	wp: string | null;
+	wn: string | null;
+	wb: string | null;
+	wr: string | null;
+	wq: string | null;
+	wk: string | null;
+	bp: string | null;
+	bn: string | null;
+	bb: string | null;
+	br: string | null;
+	bq: string | null;
+	bk: string | null;
+}
+
+export interface BoardStyleConfig {
+	builtin: string | null;
+	background: string | null;
+	backgroundSize: string | null;
+	light: string | null;
+	dark: string | null;
+	squares: Record<string, string>;
+}
+
+export interface StyleCatalog {
+	pieceSets: string[];
+	boardStyles: string[];
+}
+
+export interface ConfigDiagnostic {
+	category: string;
+	name: string | null;
+	key: string | null;
+	message: string;
 }
 
 export interface UciOption {

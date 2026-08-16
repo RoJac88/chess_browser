@@ -1,6 +1,6 @@
 import { List as ToastList, Region as ToastRegion } from "@kobalte/core/toast";
 import { createSignal, onMount, Show } from "solid-js";
-import { getConfig } from "./commands";
+import { getConfig, getConfigDiagnostics } from "./commands";
 import { ClipboardPane } from "./components/ClipboardPane/ClipboardPane";
 import { DatabaseHeader } from "./components/DatabasePane/DatabaseHeader";
 import { DatabasePane } from "./components/DatabasePane/DatabasePane";
@@ -10,6 +10,7 @@ import { ChessIcon, NewGameIcon } from "./components/icons";
 import { Button } from "./components/ui/Button";
 import type { ClipboardPaneKind, DbKind, OpenDatabase } from "./types";
 import { applyUiPreferences } from "./uiPreferences";
+import { showError } from "./notify";
 import { loadSidebarWidth, saveSidebarWidth } from "./utils";
 import { closeCurrentWindow, openGameWindow } from "./webview";
 import "./App.css";
@@ -105,7 +106,12 @@ export function App() {
 
 	onMount(async () => {
 		try {
-			applyUiPreferences(await getConfig());
+			const config = await getConfig();
+			await applyUiPreferences(config);
+			const diagnostics = await getConfigDiagnostics();
+			for (const diagnostic of diagnostics) {
+				showError("Configuration fallback", diagnostic.message);
+			}
 		} catch {
 			// use defaults
 		}

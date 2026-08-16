@@ -257,10 +257,60 @@ pub struct Config {
     pub light_theme: Option<String>,
     pub dark_theme: Option<String>,
     pub themes: Option<HashMap<String, HashMap<String, String>>>,
+    pub piece_set: Option<String>,
+    pub board_style: Option<String>,
+    pub piece_sets: Option<HashMap<String, PieceSetConfig>>,
+    pub boards: Option<HashMap<String, BoardStyleConfig>>,
     pub engines: Option<Vec<EngineConfig>>,
     pub max_depth: Option<u32>,
     pub write_eval_policy: Option<String>,
     pub explorer_sort: Option<ExplorerSortConfig>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PieceSetConfig {
+    pub builtin: Option<String>,
+    pub wp: Option<String>,
+    pub wn: Option<String>,
+    pub wb: Option<String>,
+    pub wr: Option<String>,
+    pub wq: Option<String>,
+    pub wk: Option<String>,
+    pub bp: Option<String>,
+    pub bn: Option<String>,
+    pub bb: Option<String>,
+    pub br: Option<String>,
+    pub bq: Option<String>,
+    pub bk: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardStyleConfig {
+    pub builtin: Option<String>,
+    pub background: Option<String>,
+    pub background_size: Option<String>,
+    pub light: Option<String>,
+    pub dark: Option<String>,
+    #[serde(default)]
+    pub squares: HashMap<String, String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StyleCatalog {
+    pub piece_sets: Vec<String>,
+    pub board_styles: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigDiagnostic {
+    pub category: String,
+    pub name: Option<String>,
+    pub key: Option<String>,
+    pub message: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]

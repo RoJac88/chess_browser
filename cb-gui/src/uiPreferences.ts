@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import { applyThemeConfig } from "./themes";
+import { applyBoardStyles } from "./boardStyles";
 import type { Config } from "./types";
 
 export type IconSize = "small" | "medium" | "large";
@@ -30,8 +31,9 @@ export function setToolbarIconSize(size: IconSize): void {
 	setIconSize(size);
 }
 
-export function applyUiPreferences(config: Config): void {
+export async function applyUiPreferences(config: Config): Promise<void> {
 	applyThemeConfig(config);
+	await applyBoardStyles(config);
 
 	if (config.fontSize != null && config.fontSize > 0) {
 		document.documentElement.style.setProperty(
