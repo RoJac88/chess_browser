@@ -2,8 +2,10 @@ use std::path::Path;
 
 use chess_browser_core::Database;
 
-use crate::dto::{FilterDto, GameRecordDto, to_dto, filter_to_metadata_query, filter_to_board_filter};
-use crate::error::{CommandError, cmd_error};
+use crate::dto::{
+    filter_to_board_filter, filter_to_metadata_query, to_dto, FilterDto, GameRecordDto,
+};
+use crate::error::{cmd_error, CommandError};
 
 #[tauri::command]
 pub async fn list_games(
@@ -23,14 +25,21 @@ pub async fn list_games(
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
 
-    let json = serde_json::to_string(&games)
-        .map_err(|e| CommandError::new("serialization_error", format!("Failed to serialize games: {e}")))?;
+    let json = serde_json::to_string(&games).map_err(|e| {
+        CommandError::new(
+            "serialization_error",
+            format!("Failed to serialize games: {e}"),
+        )
+    })?;
     state.games_cache.lock().unwrap().insert(path, json.clone());
     Ok(tauri::ipc::Response::new(json))
 }
 
 #[tauri::command]
-pub async fn filter_games(path: String, filter: FilterDto) -> Result<Vec<GameRecordDto>, CommandError> {
+pub async fn filter_games(
+    path: String,
+    filter: FilterDto,
+) -> Result<Vec<GameRecordDto>, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut db = Database::open_existing(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
         let query = filter_to_metadata_query(&filter);
@@ -43,7 +52,9 @@ pub async fn filter_games(path: String, filter: FilterDto) -> Result<Vec<GameRec
 }
 
 #[tauri::command]
-pub async fn list_players(path: String) -> Result<Vec<chess_browser_core::PlayerEntry>, CommandError> {
+pub async fn list_players(
+    path: String,
+) -> Result<Vec<chess_browser_core::PlayerEntry>, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let db = Database::open_existing(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
         db.list_players().map_err(cmd_error)
@@ -53,7 +64,9 @@ pub async fn list_players(path: String) -> Result<Vec<chess_browser_core::Player
 }
 
 #[tauri::command]
-pub async fn list_events(path: String) -> Result<Vec<chess_browser_core::EventEntry>, CommandError> {
+pub async fn list_events(
+    path: String,
+) -> Result<Vec<chess_browser_core::EventEntry>, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let db = Database::open_existing(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
         db.list_events().map_err(cmd_error)

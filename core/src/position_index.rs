@@ -3,7 +3,7 @@ use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use crate::{format, Result};
+use crate::{Result, format};
 
 type SegmentId = u32;
 
@@ -42,7 +42,11 @@ impl PositionIndex {
         let segments = Self::read_manifest(&dir)?;
         Self::cleanup_orphaned_segments(&dir, &segments)?;
 
-        Ok(Self { dir, segments, kind })
+        Ok(Self {
+            dir,
+            segments,
+            kind,
+        })
     }
 
     pub fn open_existing(db_path: &Path, subdir: &str, kind: IndexKind) -> Result<Self> {
@@ -54,7 +58,11 @@ impl PositionIndex {
             )));
         }
         let segments = Self::read_manifest(&dir)?;
-        Ok(Self { dir, segments, kind })
+        Ok(Self {
+            dir,
+            segments,
+            kind,
+        })
     }
 
     fn manifest_path(dir: &Path) -> PathBuf {
@@ -107,9 +115,10 @@ impl PositionIndex {
         let version = u16::from_le_bytes(buf[4..6].try_into().unwrap());
 
         if magic != &format::MAGIC {
-            return Err(crate::ChessBrowserError::InvalidFormat(
-                format!("segment {} is not a valid chess browser segment", file_type),
-            ));
+            return Err(crate::ChessBrowserError::InvalidFormat(format!(
+                "segment {} is not a valid chess browser segment",
+                file_type
+            )));
         }
         if version != format::CURRENT_VERSION {
             return Err(crate::ChessBrowserError::IncompatibleVersion {

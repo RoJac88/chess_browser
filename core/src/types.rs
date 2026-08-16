@@ -94,10 +94,10 @@ impl std::str::FromStr for GameResult {
 
     fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
         match s.trim() {
-            "1-0"     => Ok(GameResult::WhiteWins),
-            "0-1"     => Ok(GameResult::BlackWins),
+            "1-0" => Ok(GameResult::WhiteWins),
+            "0-1" => Ok(GameResult::BlackWins),
             "1/2-1/2" => Ok(GameResult::Draw),
-            _         => Ok(GameResult::Unknown),
+            _ => Ok(GameResult::Unknown),
         }
     }
 }
@@ -115,9 +115,9 @@ impl GameResult {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GameDate {
-    pub year:  Option<u16>,
+    pub year: Option<u16>,
     pub month: Option<u8>,
-    pub day:   Option<u8>,
+    pub day: Option<u8>,
 }
 
 impl std::str::FromStr for GameDate {
@@ -135,18 +135,27 @@ impl std::str::FromStr for GameDate {
         }
 
         Ok(GameDate {
-            year:  parts.first().and_then(|s| parse_component(s)),
+            year: parts.first().and_then(|s| parse_component(s)),
             month: parts.get(1).and_then(|s| parse_component(s)),
-            day:   parts.get(2).and_then(|s| parse_component(s)),
+            day: parts.get(2).and_then(|s| parse_component(s)),
         })
     }
 }
 
 impl GameDate {
     pub fn to_pgn_string(self) -> String {
-        let year = self.year.map(|v| format!("{v:04}")).unwrap_or_else(|| "????".into());
-        let month = self.month.map(|v| format!("{v:02}")).unwrap_or_else(|| "??".into());
-        let day = self.day.map(|v| format!("{v:02}")).unwrap_or_else(|| "??".into());
+        let year = self
+            .year
+            .map(|v| format!("{v:04}"))
+            .unwrap_or_else(|| "????".into());
+        let month = self
+            .month
+            .map(|v| format!("{v:02}"))
+            .unwrap_or_else(|| "??".into());
+        let day = self
+            .day
+            .map(|v| format!("{v:02}"))
+            .unwrap_or_else(|| "??".into());
         format!("{year}.{month}.{day}")
     }
 
@@ -171,25 +180,25 @@ pub struct RangeFilter<T> {
 
 #[derive(Debug, Clone)]
 pub struct PlayerFilter {
-    pub name:  String,
+    pub name: String,
     pub color: Option<Color>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct MetadataQuery {
-    pub player:        Option<PlayerFilter>,
-    pub white:         Option<String>,
-    pub black:         Option<String>,
+    pub player: Option<PlayerFilter>,
+    pub white: Option<String>,
+    pub black: Option<String>,
     pub ignore_colors: bool,
-    pub white_elo:     Option<RangeFilter<u16>>,
-    pub black_elo:     Option<RangeFilter<u16>>,
-    pub rating_diff:   Option<RangeFilter<i32>>,
-    pub event:         Option<String>,
-    pub site:          Option<String>,
-    pub date:          Option<RangeFilter<GameDate>>,
-    pub result:        Option<GameResult>,
-    pub round:         Option<String>,
-    pub moves:         Option<RangeFilter<u32>>,
+    pub white_elo: Option<RangeFilter<u16>>,
+    pub black_elo: Option<RangeFilter<u16>>,
+    pub rating_diff: Option<RangeFilter<i32>>,
+    pub event: Option<String>,
+    pub site: Option<String>,
+    pub date: Option<RangeFilter<GameDate>>,
+    pub result: Option<GameResult>,
+    pub round: Option<String>,
+    pub moves: Option<RangeFilter<u32>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -238,15 +247,15 @@ pub enum BoardFilter {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GameTags {
-    pub white:     Option<String>,
-    pub black:     Option<String>,
+    pub white: Option<String>,
+    pub black: Option<String>,
     pub white_elo: Option<u16>,
     pub black_elo: Option<u16>,
-    pub event:     Option<String>,
-    pub site:      Option<String>,
-    pub date:      Option<GameDate>,
-    pub round:     Option<String>,
-    pub result:    Option<GameResult>,
+    pub event: Option<String>,
+    pub site: Option<String>,
+    pub date: Option<GameDate>,
+    pub round: Option<String>,
+    pub result: Option<GameResult>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -383,7 +392,10 @@ mod tests {
     #[test]
     fn test_game_result_unknown() {
         assert_eq!("*".parse::<GameResult>().unwrap(), GameResult::Unknown);
-        assert_eq!("garbage".parse::<GameResult>().unwrap(), GameResult::Unknown);
+        assert_eq!(
+            "garbage".parse::<GameResult>().unwrap(),
+            GameResult::Unknown
+        );
     }
 
     #[test]
@@ -398,7 +410,10 @@ mod tests {
 
     #[test]
     fn test_tag_trimming() {
-        assert_eq!("1-0  ".parse::<GameResult>().unwrap(), GameResult::WhiteWins);
+        assert_eq!(
+            "1-0  ".parse::<GameResult>().unwrap(),
+            GameResult::WhiteWins
+        );
         assert_eq!(" 0-1".parse::<GameResult>().unwrap(), GameResult::BlackWins);
 
         let d: GameDate = "  2023.05.14  ".parse().unwrap();

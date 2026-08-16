@@ -3,12 +3,16 @@ use std::path::Path;
 use chess_browser_core::{BoardState, Database, GameId};
 
 use crate::dto::MoveResultDto;
-use crate::error::{CommandError, cmd_error};
+use crate::error::{cmd_error, CommandError};
 
 #[tauri::command]
-pub async fn load_game(path: String, game_id: u32) -> Result<chess_browser_core::GameViewData, String> {
+pub async fn load_game(
+    path: String,
+    game_id: u32,
+) -> Result<chess_browser_core::GameViewData, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let db = Database::open_existing(Path::new(&path).to_path_buf()).map_err(|e| e.to_string())?;
+        let db =
+            Database::open_existing(Path::new(&path).to_path_buf()).map_err(|e| e.to_string())?;
         chess_browser_core::load_game_view(&db, GameId(game_id)).map_err(|e| e.to_string())
     })
     .await
@@ -23,7 +27,8 @@ pub async fn save_game(
 ) -> Result<(), CommandError> {
     let save_path = path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let mut db = Database::open_existing(Path::new(&save_path).to_path_buf()).map_err(cmd_error)?;
+        let mut db =
+            Database::open_existing(Path::new(&save_path).to_path_buf()).map_err(cmd_error)?;
         let annotations = chess_browser_core::AnnotatedGame {
             initial_comment: req.initial_comment,
             initial_tags: req.initial_tags,

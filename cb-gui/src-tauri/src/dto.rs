@@ -11,7 +11,7 @@ pub struct FsEntry {
     #[serde(rename = "entry_type")]
     pub entry_type: FsEntryType,
     #[serde(rename = "size_bytes")]
-    pub size_bytes: u64,
+    pub size_bytes: Option<u64>,
 }
 
 #[derive(Serialize)]

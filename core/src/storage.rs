@@ -3,7 +3,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use crate::{format, pgn::GameMove, Result};
+use crate::{Result, format, pgn::GameMove};
 
 pub(crate) const IDX_ENTRY_SIZE: u64 = 16;
 
@@ -40,7 +40,11 @@ impl Storage {
 
         let known_hashes = Self::load_hashes(&idx_path)?;
 
-        Ok(Self { data_path, idx_path, known_hashes })
+        Ok(Self {
+            data_path,
+            idx_path,
+            known_hashes,
+        })
     }
 
     pub fn open_existing(db_path: &Path) -> Result<Self> {
@@ -50,7 +54,11 @@ impl Storage {
         Self::check_header(&mut data)?;
         let _ = File::open(&idx_path)?;
         let known_hashes = Self::load_hashes(&idx_path)?;
-        Ok(Self { data_path, idx_path, known_hashes })
+        Ok(Self {
+            data_path,
+            idx_path,
+            known_hashes,
+        })
     }
 
     fn check_header(f: &mut File) -> Result<()> {
@@ -556,10 +564,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&path);
     }
 
-    fn appender_write(
-        storage: &mut Storage,
-        games: &[(u32, u64)],
-    ) {
+    fn appender_write(storage: &mut Storage, games: &[(u32, u64)]) {
         let mut appender = storage.begin_append().unwrap();
         for (id, hash) in games {
             appender

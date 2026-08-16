@@ -94,7 +94,10 @@ fn resolve_transfer_ids(
                 Ok(ids)
             }
         }
-        _ => Err(CommandError::new("invalid_transfer", "Unsupported game transfer source")),
+        _ => Err(CommandError::new(
+            "invalid_transfer",
+            "Unsupported game transfer source",
+        )),
     }
 }
 
@@ -504,10 +507,21 @@ pub async fn import_game_transfer(
     let source_descriptors = sources.clone();
     let source_texts = tauri::async_runtime::spawn_blocking({
         let app = app.clone();
-        move || source_descriptors.iter().map(|source| {
-            let ids = resolve_transfer_ids(&app, source)?;
-            extract_transfer_texts(&app, &source.source_kind, &source.source_path, source.source_pane.as_deref(), &ids)
-        }).collect::<Result<Vec<Vec<String>>, CommandError>>()
+        move || {
+            source_descriptors
+                .iter()
+                .map(|source| {
+                    let ids = resolve_transfer_ids(&app, source)?;
+                    extract_transfer_texts(
+                        &app,
+                        &source.source_kind,
+                        &source.source_path,
+                        source.source_pane.as_deref(),
+                        &ids,
+                    )
+                })
+                .collect::<Result<Vec<Vec<String>>, CommandError>>()
+        }
     })
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
@@ -582,7 +596,12 @@ pub async fn import_game_transfer(
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
     state.games_cache.lock().unwrap().remove(&destination_path);
-    let _ = app.emit("games-changed", GamesChangedDto { path: destination_path });
+    let _ = app.emit(
+        "games-changed",
+        GamesChangedDto {
+            path: destination_path,
+        },
+    );
     Ok(reports)
 }
 

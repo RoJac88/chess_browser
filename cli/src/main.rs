@@ -3,24 +3,28 @@ mod cli;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use chess_browser_core::{
+    Color, Database, GameId, MaskConstraint, PieceType, PositionMatch, Result, parse_square,
+};
 use clap::Parser;
-use chess_browser_core::{Color, Database, GameId, MaskConstraint, PieceType, PositionMatch, Result, parse_square};
 
 use crate::cli::{Cli, Command};
 
 fn run_import(db_path: &Path, pgn_file: PathBuf) -> Result<()> {
     if !pgn_file.exists() {
-        return Err(chess_browser_core::ChessBrowserError::Other(
-            format!("File not found: {}", pgn_file.display())
-        ));
+        return Err(chess_browser_core::ChessBrowserError::Other(format!(
+            "File not found: {}",
+            pgn_file.display()
+        )));
     }
 
     if !db_path.exists() {
         if let Some(parent) = db_path.parent() {
             if !parent.exists() {
-                return Err(chess_browser_core::ChessBrowserError::Other(
-                    format!("Cannot create database: parent directory does not exist: {}\nPlease create the parent directory first or choose a different path.", parent.display())
-                ));
+                return Err(chess_browser_core::ChessBrowserError::Other(format!(
+                    "Cannot create database: parent directory does not exist: {}\nPlease create the parent directory first or choose a different path.",
+                    parent.display()
+                )));
             }
         }
     }
@@ -34,14 +38,21 @@ fn run_import(db_path: &Path, pgn_file: PathBuf) -> Result<()> {
 
     if report.errors.is_empty() {
         if report.games_skipped > 0 {
-            println!("Imported {} game(s), skipped {} duplicate(s)", report.games_added, report.games_skipped);
+            println!(
+                "Imported {} game(s), skipped {} duplicate(s)",
+                report.games_added, report.games_skipped
+            );
         } else {
             println!("Imported {} game(s)", report.games_added);
         }
     } else {
         println!("File: {}", report.file.display());
-        println!("Imported {} game(s), skipped {} duplicate(s), {} errors:",
-            report.games_added, report.games_skipped, report.errors.len());
+        println!(
+            "Imported {} game(s), skipped {} duplicate(s), {} errors:",
+            report.games_added,
+            report.games_skipped,
+            report.errors.len()
+        );
         for (game_number, err) in &report.errors {
             println!("  Game {}: {}", game_number, err);
         }
@@ -75,9 +86,9 @@ fn run_show(db_path: &Path, id: u32) -> Result<()> {
     let game = match db.get_game(GameId(id))? {
         Some(g) => g,
         None => {
-            return Err(chess_browser_core::ChessBrowserError::Other(
-                format!("Game {id} not found")
-            ));
+            return Err(chess_browser_core::ChessBrowserError::Other(format!(
+                "Game {id} not found"
+            )));
         }
     };
 
@@ -117,7 +128,10 @@ fn display_matches(matches: &[PositionMatch]) -> Result<()> {
             if is_white {
                 println!("  Game {}, after {move_num}. (ply {})", m.game_id.0, m.ply);
             } else {
-                println!("  Game {}, after {move_num}... (ply {})", m.game_id.0, m.ply);
+                println!(
+                    "  Game {}, after {move_num}... (ply {})",
+                    m.game_id.0, m.ply
+                );
             }
         }
     }
@@ -128,33 +142,37 @@ fn display_matches(matches: &[PositionMatch]) -> Result<()> {
 fn parse_constraint(s: &str) -> Result<MaskConstraint> {
     let b = s.as_bytes();
     if b.len() < 3 {
-        return Err(chess_browser_core::ChessBrowserError::Other(
-            format!("Invalid constraint '{s}': expected format like wNf3 or bKg8"),
-        ));
+        return Err(chess_browser_core::ChessBrowserError::Other(format!(
+            "Invalid constraint '{s}': expected format like wNf3 or bKg8"
+        )));
     }
     let color = match Color::from_pgn_char(b[0]) {
         Some(color) => color,
         None => {
-            return Err(chess_browser_core::ChessBrowserError::Other(
-                format!("Invalid color '{}' in '{s}': expected 'w' or 'b'", b[0] as char),
-            ));
+            return Err(chess_browser_core::ChessBrowserError::Other(format!(
+                "Invalid color '{}' in '{s}': expected 'w' or 'b'",
+                b[0] as char
+            )));
         }
     };
     let piece = match PieceType::from_pgn_char(b[1]) {
         Some(piece) => piece,
         None => {
-            return Err(chess_browser_core::ChessBrowserError::Other(
-                format!("Invalid piece '{}' in '{s}': expected K/Q/R/B/N/P", b[1] as char),
-            ));
+            return Err(chess_browser_core::ChessBrowserError::Other(format!(
+                "Invalid piece '{}' in '{s}': expected K/Q/R/B/N/P",
+                b[1] as char
+            )));
         }
     };
     let sq_str = &s[2..];
     let square = parse_square(sq_str).ok_or_else(|| {
-        chess_browser_core::ChessBrowserError::Other(
-            format!("Invalid square '{sq_str}' in '{s}'"),
-        )
+        chess_browser_core::ChessBrowserError::Other(format!("Invalid square '{sq_str}' in '{s}'"))
     })?;
-    Ok(MaskConstraint { piece, color, square })
+    Ok(MaskConstraint {
+        piece,
+        color,
+        square,
+    })
 }
 
 fn run_query_mask(db_path: &Path, constraints: Vec<String>) -> Result<()> {
@@ -183,7 +201,10 @@ fn main() -> ExitCode {
         Command::List { db_path } => run_list(&db_path),
         Command::Show { db_path, id } => run_show(&db_path, id),
         Command::QueryPosition { db_path, fen } => run_query_position(&db_path, fen),
-        Command::QueryMask { db_path, constraints } => run_query_mask(&db_path, constraints),
+        Command::QueryMask {
+            db_path,
+            constraints,
+        } => run_query_mask(&db_path, constraints),
     };
 
     if let Err(e) = result {

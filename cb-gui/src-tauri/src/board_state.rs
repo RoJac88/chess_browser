@@ -24,7 +24,11 @@ pub fn set_board_state(
     state: tauri::State<'_, AppState>,
     app: tauri::AppHandle,
 ) {
-    state.board_states.lock().unwrap().insert(label, BoardStateEntry { title, fen });
+    state
+        .board_states
+        .lock()
+        .unwrap()
+        .insert(label, BoardStateEntry { title, fen });
     let _ = app.emit("board-states-changed", ());
 }
 
@@ -36,7 +40,10 @@ pub fn remove_board_state(label: String, state: tauri::State<'_, AppState>, app:
 
 #[tauri::command]
 pub fn list_board_states(state: tauri::State<'_, AppState>) -> Vec<BoardStateInfo> {
-    state.board_states.lock().unwrap()
+    state
+        .board_states
+        .lock()
+        .unwrap()
         .iter()
         .map(|(label, entry)| BoardStateInfo {
             label: label.clone(),

@@ -30,6 +30,7 @@ import { toolbarIconSize } from "../uiPreferences";
 import {
 	hashString,
 	loadLastOpenedDir,
+	normalizeExplorerPath,
 	parentPath,
 	pluralize,
 	saveLastOpenedDir,
@@ -181,6 +182,7 @@ export function FileExplorer(props: FileExplorerProps) {
 	} | null>(null);
 
 	const loadDirectory = async (path: string) => {
+		path = normalizeExplorerPath(path);
 		setSelectedIndex(null);
 		setSelectedDbPath(null);
 		setError(null);
@@ -190,7 +192,9 @@ export function FileExplorer(props: FileExplorerProps) {
 		} catch {
 			setEntries([]);
 			setError(`Could not list directory: ${path}`);
+			return false;
 		}
+		return true;
 	};
 
 	onMount(async () => {
@@ -199,7 +203,7 @@ export function FileExplorer(props: FileExplorerProps) {
 			if (validExplorerSort(config.explorerSort)) {
 				setSortConfig(config.explorerSort);
 			}
-			const paths = config.favorites || [];
+			const paths = (config.favorites || []).map(normalizeExplorerPath);
 			setFavoritePaths(paths);
 			if (paths.length > 0) {
 				const resolved = await resolveFavorites(paths);
@@ -212,18 +216,33 @@ export function FileExplorer(props: FileExplorerProps) {
 		try {
 			const lastDir = loadLastOpenedDir();
 			if (lastDir) {
-				setCurrentPath(lastDir);
-				await loadDirectory(lastDir);
-				return;
+				const normalized = normalizeExplorerPath(lastDir);
+				if (await loadDirectory(normalized)) {
+					setCurrentPath(normalized);
+					return;
+				}
 			}
 		} catch {
 			// fall through to default
 		}
 
 		try {
+			const configured = (await getConfig()).defaultDirectory;
+			if (configured) {
+				const normalized = normalizeExplorerPath(configured);
+				if (await loadDirectory(normalized)) {
+					setCurrentPath(normalized);
+					return;
+				}
+			}
+		} catch {
+			// fall through to the home directory
+		}
+
+		try {
 			const home = await getDefaultDirectory();
-			setCurrentPath(home);
-			await loadDirectory(home);
+			const normalized = normalizeExplorerPath(home);
+			if (await loadDirectory(normalized)) setCurrentPath(normalized);
 		} catch {
 			await loadDirectory(FALLBACK_PATH);
 		}
@@ -300,6 +319,7 @@ export function FileExplorer(props: FileExplorerProps) {
 	);
 
 	const navigateTo = async (path: string) => {
+		path = normalizeExplorerPath(path);
 		setCurrentPath(path);
 		await loadDirectory(path);
 		saveLastOpenedDir(path);

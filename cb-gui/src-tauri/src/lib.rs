@@ -36,7 +36,11 @@ pub fn run() {
                 let label = window.label();
                 if label.starts_with("game-") {
                     let app = window.app_handle();
-                    app.state::<AppState>().board_states.lock().unwrap().remove(label);
+                    app.state::<AppState>()
+                        .board_states
+                        .lock()
+                        .unwrap()
+                        .remove(label);
                     engine::kill_engine(&app.state::<AppState>().engine_tasks, label);
                     let _ = app.emit("board-states-changed", ());
                 }

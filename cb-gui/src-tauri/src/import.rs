@@ -11,7 +11,8 @@ pub fn run_import(
     mut on_file_done: impl FnMut(usize, usize, bool, &IngestReportDto) -> Result<(), String>,
 ) -> Result<Vec<IngestReportDto>, String> {
     let path = Path::new(&db_path).to_path_buf();
-    let mut db = Database::open_existing(path).map_err(|e| format!("Failed to open database: {}", e))?;
+    let mut db =
+        Database::open_existing(path).map_err(|e| format!("Failed to open database: {}", e))?;
     let total = pgn_paths.len();
     let mut reports = Vec::new();
     for (index, pgn_path) in pgn_paths.iter().enumerate() {

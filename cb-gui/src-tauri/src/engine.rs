@@ -11,14 +11,10 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::mpsc;
 use tokio::sync::Mutex as AsyncMutex;
 use vampirc_uci::parse_one;
-use vampirc_uci::uci::{
-    UciFen, UciInfoAttribute, UciMessage, UciOptionConfig, UciTimeControl,
-};
+use vampirc_uci::uci::{UciFen, UciInfoAttribute, UciMessage, UciOptionConfig, UciTimeControl};
 use vampirc_uci::Serializable;
 
-use crate::dto::{
-    EngineConfig, EngineHandshakeDto, EngineInfoDto, EngineLineDto, UciOptionDto,
-};
+use crate::dto::{EngineConfig, EngineHandshakeDto, EngineInfoDto, EngineLineDto, UciOptionDto};
 
 const UCIOK_TIMEOUT: Duration = Duration::from_secs(10);
 const READYOK_TIMEOUT: Duration = Duration::from_secs(5);
@@ -94,7 +90,9 @@ impl EngineProcess {
 
         let startup = tokio::time::timeout(UCIOK_TIMEOUT, self.wait_until_uciok())
             .await
-            .map_err(|_| "Handshake timed out - the engine did not respond to \"uci\".".to_string())??;
+            .map_err(|_| {
+                "Handshake timed out - the engine did not respond to \"uci\".".to_string()
+            })??;
         let (name, author, options) = collect_startup(startup);
 
         self.send(&UciMessage::IsReady).await?;
@@ -282,11 +280,14 @@ fn handle_info(
         }
     }
     if let Some(pv) = pv {
-        lines.insert(pv_index, LineAggregate {
-            score_cp,
-            score_mate,
-            pv,
-        });
+        lines.insert(
+            pv_index,
+            LineAggregate {
+                score_cp,
+                score_mate,
+                pv,
+            },
+        );
     }
     depth_changed
 }
@@ -760,7 +761,8 @@ uciok";
 
     #[test]
     fn collect_startup_extracts_identity_and_options() {
-        let (name, author, options) = collect_startup(STOCKFISH_STARTUP.lines().map(str::to_string));
+        let (name, author, options) =
+            collect_startup(STOCKFISH_STARTUP.lines().map(str::to_string));
         assert_eq!(name.as_deref(), Some("Stockfish 18"));
         assert_eq!(
             author.as_deref(),
@@ -871,8 +873,7 @@ uciok";
         assert_eq!(best_depth, 18);
         assert_eq!(nps, 1_234_567);
 
-        let fen =
-            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        let fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
         let dto = build_lines_dto(&lines, fen);
         assert_eq!(dto.len(), 1);
         assert_eq!(dto[0].score_cp, Some(32));

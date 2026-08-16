@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
+use crate::Result;
 use crate::annotation::AnnotatedGame;
 use crate::types::*;
-use crate::Result;
 
 /// SQLite's default bound parameter limit is 999.
 /// We insert candidates in chunks below that limit to stay safe.
@@ -72,12 +72,22 @@ fn row_to_listed_game(row: &rusqlite::Row) -> rusqlite::Result<ListedGame> {
     })
 }
 
-fn push_like(sql: &mut String, params: &mut Vec<Box<dyn rusqlite::types::ToSql>>, column: &str, value: &str) {
+fn push_like(
+    sql: &mut String,
+    params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
+    column: &str,
+    value: &str,
+) {
     sql.push_str(&format!(" AND {} LIKE '%' || ? || '%'", column));
     params.push(Box::new(value.to_string()));
 }
 
-fn push_eq(sql: &mut String, params: &mut Vec<Box<dyn rusqlite::types::ToSql>>, column: &str, value: &str) {
+fn push_eq(
+    sql: &mut String,
+    params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
+    column: &str,
+    value: &str,
+) {
     sql.push_str(&format!(" AND {} = ?", column));
     params.push(Box::new(value.to_string()));
 }
@@ -398,9 +408,9 @@ impl MetadataDb {
     }
 
     pub fn get_annotations(&self, game_id: u32) -> Result<Option<AnnotatedGame>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT tree FROM annotations WHERE game_id = ?",
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT tree FROM annotations WHERE game_id = ?")?;
         let mut rows = stmt.query(rusqlite::params![game_id])?;
         match rows.next()? {
             Some(row) => {
@@ -452,8 +462,9 @@ impl MetadataDb {
     }
 
     pub fn deleted_ids(&self) -> Result<HashSet<u32>> {
-        let mut stmt =
-            self.conn.prepare("SELECT game_id FROM metadata WHERE deleted = 1")?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT game_id FROM metadata WHERE deleted = 1")?;
         let rows = stmt.query_map([], |row| row.get::<_, i64>(0))?;
         let mut ids = HashSet::new();
         for row in rows {
@@ -476,14 +487,15 @@ impl MetadataDb {
         }
 
         let old_ids: Vec<i64> = remap.keys().map(|k| *k as i64).collect();
-        let placeholders: Vec<String> =
-            (0..old_ids.len()).map(|i| format!("?{}", i + 1)).collect();
+        let placeholders: Vec<String> = (0..old_ids.len()).map(|i| format!("?{}", i + 1)).collect();
         let in_clause = placeholders.join(", ");
 
         // Renumbering metadata primary keys mid-transaction would trip the
         // annotations foreign key, so enforcement is disabled for the rewrite
         // and restored afterwards (PRAGMA foreign_keys is a no-op in a tx).
-        let fk_before: i64 = self.conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0))?;
+        let fk_before: i64 = self
+            .conn
+            .query_row("PRAGMA foreign_keys", [], |r| r.get(0))?;
         self.conn.execute_batch("PRAGMA foreign_keys = OFF")?;
 
         let result = (|| -> Result<()> {
@@ -497,9 +509,8 @@ impl MetadataDb {
                 rusqlite::params_from_iter(old_ids.iter()),
             )?;
 
-            let mut stmt = tx.prepare_cached(
-                "UPDATE metadata SET game_id = ? WHERE game_id = ?",
-            )?;
+            let mut stmt =
+                tx.prepare_cached("UPDATE metadata SET game_id = ? WHERE game_id = ?")?;
             for (&old, &new) in remap {
                 if old != new {
                     stmt.execute(rusqlite::params![-(new as i64) - 1, old])?;
@@ -512,9 +523,8 @@ impl MetadataDb {
             }
             drop(stmt);
 
-            let mut stmt = tx.prepare_cached(
-                "UPDATE annotations SET game_id = ? WHERE game_id = ?",
-            )?;
+            let mut stmt =
+                tx.prepare_cached("UPDATE annotations SET game_id = ? WHERE game_id = ?")?;
             for (&old, &new) in remap {
                 if old != new {
                     stmt.execute(rusqlite::params![-(new as i64) - 1, old])?;
@@ -563,9 +573,7 @@ impl MetadataDb {
         let tx = self.conn.transaction()?;
 
         if use_temp_table {
-            tx.execute_batch(
-                "CREATE TEMPORARY TABLE _candidates (game_id INTEGER PRIMARY KEY)",
-            )?;
+            tx.execute_batch("CREATE TEMPORARY TABLE _candidates (game_id INTEGER PRIMARY KEY)")?;
             for chunk in candidates.chunks(CANDIDATE_BATCH_SIZE) {
                 let placeholders = (0..chunk.len())
                     .map(|_| "(?)")
@@ -616,9 +624,7 @@ impl MetadataDb {
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
             param_values.iter().map(|p| p.as_ref()).collect();
         let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map(param_refs.as_slice(), |row| {
-            row_to_listed_game(row)
-        })?;
+        let rows = stmt.query_map(param_refs.as_slice(), |row| row_to_listed_game(row))?;
 
         let mut games = Vec::new();
         for row in rows {
@@ -632,9 +638,7 @@ impl MetadataDb {
             return Ok(Vec::new());
         }
 
-        let placeholders: Vec<String> = (0..ids.len())
-            .map(|i| format!("?{}", i + 1))
-            .collect();
+        let placeholders: Vec<String> = (0..ids.len()).map(|i| format!("?{}", i + 1)).collect();
         let sql = format!(
             "SELECT game_id, white, black, white_elo, black_elo, \
                     event, site, date_year, date_month, date_day, \
@@ -644,11 +648,11 @@ impl MetadataDb {
         );
 
         let mut stmt = self.conn.prepare(&sql)?;
-        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-            ids.iter().map(|id| &id.0 as &dyn rusqlite::types::ToSql).collect();
-        let rows = stmt.query_map(param_refs.as_slice(), |row| {
-            row_to_listed_game(row)
-        })?;
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> = ids
+            .iter()
+            .map(|id| &id.0 as &dyn rusqlite::types::ToSql)
+            .collect();
+        let rows = stmt.query_map(param_refs.as_slice(), |row| row_to_listed_game(row))?;
 
         let mut games = Vec::new();
         for row in rows {
@@ -658,9 +662,9 @@ impl MetadataDb {
     }
 
     pub fn len(&self) -> Result<u32> {
-        let count: i64 =
-            self.conn
-                .query_row("SELECT COUNT(*) FROM metadata", [], |row| row.get(0))?;
+        let count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM metadata", [], |row| row.get(0))?;
         Ok(count as u32)
     }
 
@@ -1108,10 +1112,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(
-            db.search(&query, None).unwrap(),
-            vec![GameId(0), GameId(1)]
-        );
+        assert_eq!(db.search(&query, None).unwrap(), vec![GameId(0), GameId(1)]);
 
         let query = MetadataQuery {
             player: Some(PlayerFilter {
@@ -1208,7 +1209,9 @@ mod tests {
         db.append(2, &sample_tags(), 80).unwrap();
 
         let candidates = [GameId(0), GameId(2)];
-        let results = db.search(&MetadataQuery::default(), Some(&candidates)).unwrap();
+        let results = db
+            .search(&MetadataQuery::default(), Some(&candidates))
+            .unwrap();
         assert_eq!(results, vec![GameId(0), GameId(2)]);
     }
 

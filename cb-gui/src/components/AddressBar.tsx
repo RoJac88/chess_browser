@@ -2,6 +2,7 @@ import { TextField } from "@kobalte/core/text-field";
 import { Tooltip } from "@kobalte/core/tooltip";
 import { createEffect, createSignal } from "solid-js";
 import { toolbarIconSize } from "../uiPreferences";
+import { normalizeExplorerPath } from "../utils";
 import { ArrowUpIcon } from "./icons";
 import "./AddressBar.css";
 
@@ -22,7 +23,7 @@ export function AddressBar(props: AddressBarProps) {
 
 	const handleKeyDown = (e: KeyboardEvent) => {
 		if (e.key === "Enter") {
-			props.onNavigate(inputValue());
+			props.onNavigate(normalizeExplorerPath(inputValue()));
 		}
 	};
 

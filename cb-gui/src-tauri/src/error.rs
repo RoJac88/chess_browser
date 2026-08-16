@@ -9,7 +9,10 @@ pub struct CommandError {
 
 impl CommandError {
     pub fn new(code: &str, message: impl Into<String>) -> Self {
-        Self { code: code.to_string(), message: message.into() }
+        Self {
+            code: code.to_string(),
+            message: message.into(),
+        }
     }
 }
 
@@ -23,9 +26,7 @@ pub fn cmd_error(e: chess_browser_core::ChessBrowserError) -> CommandError {
                  this app requires version {supported}. It cannot be opened."
             ),
         ),
-        ChessBrowserError::InvalidFormat(msg) => {
-            CommandError::new("invalid_database", msg)
-        }
+        ChessBrowserError::InvalidFormat(msg) => CommandError::new("invalid_database", msg),
         ChessBrowserError::Io(e) => match e.kind() {
             std::io::ErrorKind::NotFound => CommandError::new(
                 "database_not_found",
@@ -53,9 +54,7 @@ pub fn cmd_error(e: chess_browser_core::ChessBrowserError) -> CommandError {
 
 pub fn paste_error(e: chess_browser_core::ChessBrowserError) -> CommandError {
     let msg = e.to_string();
-    if msg.starts_with("Could not parse pasted PGN")
-        || msg.starts_with("No moves found")
-    {
+    if msg.starts_with("Could not parse pasted PGN") || msg.starts_with("No moves found") {
         CommandError::new("invalid_pgn", msg)
     } else {
         cmd_error(chess_browser_core::ChessBrowserError::Other(msg))

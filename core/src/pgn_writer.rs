@@ -67,11 +67,7 @@ pub fn serialize_game_with_initial_tags(
     out.push('\n');
 
     if initial_comment.is_some() || !initial_tags.is_empty() {
-        emit_annotation_comment(
-            &mut out,
-            initial_comment.unwrap_or_default(),
-            initial_tags,
-        );
+        emit_annotation_comment(&mut out, initial_comment.unwrap_or_default(), initial_tags);
         out.push('\n');
     }
 

@@ -1,8 +1,11 @@
-use std::path::PathBuf;
 use clap::{Parser, Subcommand};
+use std::path::PathBuf;
 
 #[derive(Parser)]
-#[command(name = "chess_browser", about = "A CLI tool for processing chess PGN files")]
+#[command(
+    name = "chess_browser",
+    about = "A CLI tool for processing chess PGN files"
+)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,

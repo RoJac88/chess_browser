@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
-use shakmaty::{fen::Fen, san::San, uci::UciMove, CastlingMode, Chess, Position as _};
+use shakmaty::{CastlingMode, Chess, Position as _, fen::Fen, san::San, uci::UciMove};
 
-use crate::types::{Color, PieceType, Square};
 use crate::Result;
+use crate::types::{Color, PieceType, Square};
 
 #[derive(Clone)]
 pub struct BoardState {
@@ -22,7 +22,10 @@ impl BoardState {
             }
             None => (Chess::default(), CastlingMode::Standard),
         };
-        Ok(Self { chess, castling_mode })
+        Ok(Self {
+            chess,
+            castling_mode,
+        })
     }
 
     pub fn apply_san_with_uci(&mut self, san: &str) -> Result<String> {
@@ -54,7 +57,9 @@ impl BoardState {
     }
 
     pub fn hash(&self) -> u64 {
-        self.chess.zobrist_hash::<shakmaty::zobrist::Zobrist64>(shakmaty::EnPassantMode::Legal).0
+        self.chess
+            .zobrist_hash::<shakmaty::zobrist::Zobrist64>(shakmaty::EnPassantMode::Legal)
+            .0
     }
 
     pub fn fen(&self) -> String {

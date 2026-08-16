@@ -3,11 +3,16 @@ use std::path::Path;
 
 use chess_browser_core::{Database, PgnDatabase};
 
-use crate::dto::{FavoriteEntry, FavoriteStatus, FsEntry, FsEntryType, FilePropertiesDto, ImportedFileDto, IndexDto};
+use crate::dto::{
+    FavoriteEntry, FavoriteStatus, FilePropertiesDto, FsEntry, FsEntryType, ImportedFileDto,
+    IndexDto,
+};
 use crate::error::cmd_error;
 
 fn directory_size(path: &Path) -> u64 {
-    let Ok(entries) = fs::read_dir(path) else { return 0 };
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
     entries
         .filter_map(Result::ok)
         .map(|entry| {
@@ -25,8 +30,14 @@ fn entry_size(path: &Path) -> u64 {
     if path.is_dir() {
         directory_size(path)
     } else {
-        fs::metadata(path).map(|metadata| metadata.len()).unwrap_or(0)
+        fs::metadata(path)
+            .map(|metadata| metadata.len())
+            .unwrap_or(0)
     }
+}
+
+fn display_path(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
 }
 
 #[tauri::command]
@@ -49,11 +60,11 @@ pub fn list_directory(path: String) -> Result<Vec<FsEntry>, String> {
         }
 
         let entry_path = entry.path();
-        let full_path = entry_path.to_string_lossy().to_string();
+        let full_path = display_path(&entry_path);
 
         if entry_path.is_dir() {
-            let is_db = entry_path.join("games.idx").exists()
-                && entry_path.join("games.dat").exists();
+            let is_db =
+                entry_path.join("games.idx").exists() && entry_path.join("games.dat").exists();
             entries.push(FsEntry {
                 name,
                 path: full_path,
@@ -62,14 +73,15 @@ pub fn list_directory(path: String) -> Result<Vec<FsEntry>, String> {
                 } else {
                     FsEntryType::Directory
                 },
-                size_bytes: entry_size(&entry_path),
+                // Recursive directory sizes make every navigation scan the entire subtree.
+                size_bytes: None,
             });
         } else if name.ends_with(".pgn") {
             entries.push(FsEntry {
                 name,
                 path: full_path,
                 entry_type: FsEntryType::PgnFile,
-                size_bytes: entry_size(&entry_path),
+                size_bytes: Some(entry_size(&entry_path)),
             });
         }
     }
@@ -95,7 +107,7 @@ pub fn list_directory(path: String) -> Result<Vec<FsEntry>, String> {
 #[tauri::command]
 pub fn get_default_directory() -> Result<String, String> {
     dirs::home_dir()
-        .map(|p| p.to_string_lossy().to_string())
+        .map(|p| display_path(&p))
         .ok_or_else(|| "Could not determine home directory".to_string())
 }
 
@@ -103,7 +115,9 @@ pub fn get_default_directory() -> Result<String, String> {
 pub async fn open_database(path: String) -> Result<(), crate::error::CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let db_path = Path::new(&path).to_path_buf();
-        Database::open_existing(db_path).map(|_| ()).map_err(cmd_error)
+        Database::open_existing(db_path)
+            .map(|_| ())
+            .map_err(cmd_error)
     })
     .await
     .map_err(|e| crate::error::CommandError::new("task_failed", format!("Task panicked: {e}")))?
@@ -115,8 +129,11 @@ pub fn create_database(parent_path: String, name: String) -> Result<FsEntry, Str
     if name.is_empty() {
         return Err("Database name cannot be empty".to_string());
     }
-    if name == "." || name == ".." || name.starts_with('.')
-        || name.contains('/') || name.contains('\\')
+    if name == "."
+        || name == ".."
+        || name.starts_with('.')
+        || name.contains('/')
+        || name.contains('\\')
     {
         return Err(format!("Invalid database name: {}", name));
     }
@@ -131,9 +148,9 @@ pub fn create_database(parent_path: String, name: String) -> Result<FsEntry, Str
 
     Ok(FsEntry {
         name,
-        path: dir.to_string_lossy().to_string(),
+        path: display_path(&dir),
         entry_type: FsEntryType::Database,
-        size_bytes: entry_size(&dir),
+        size_bytes: Some(entry_size(&dir)),
     })
 }
 
@@ -143,8 +160,11 @@ pub fn create_pgn_database(parent_path: String, name: String) -> Result<FsEntry,
     if name.is_empty() {
         return Err("PGN database name cannot be empty".to_string());
     }
-    if name == "." || name == ".." || name.starts_with('.')
-        || name.contains('/') || name.contains('\\')
+    if name == "."
+        || name == ".."
+        || name.starts_with('.')
+        || name.contains('/')
+        || name.contains('\\')
     {
         return Err(format!("Invalid PGN database name: {}", name));
     }
@@ -159,14 +179,13 @@ pub fn create_pgn_database(parent_path: String, name: String) -> Result<FsEntry,
         return Err(format!("{} already exists", name));
     }
 
-    fs::File::create(&path)
-        .map_err(|e| format!("Failed to create PGN database: {}", e))?;
+    fs::File::create(&path).map_err(|e| format!("Failed to create PGN database: {}", e))?;
 
     Ok(FsEntry {
         name,
-        path: path.to_string_lossy().to_string(),
+        path: display_path(&path),
         entry_type: FsEntryType::PgnFile,
-        size_bytes: 0,
+        size_bytes: Some(0),
     })
 }
 
@@ -176,8 +195,11 @@ pub fn create_folder(parent_path: String, name: String) -> Result<FsEntry, Strin
     if name.is_empty() {
         return Err("Folder name cannot be empty".to_string());
     }
-    if name == "." || name == ".." || name.starts_with('.')
-        || name.contains('/') || name.contains('\\')
+    if name == "."
+        || name == ".."
+        || name.starts_with('.')
+        || name.contains('/')
+        || name.contains('\\')
     {
         return Err(format!("Invalid folder name: {}", name));
     }
@@ -187,14 +209,13 @@ pub fn create_folder(parent_path: String, name: String) -> Result<FsEntry, Strin
         return Err(format!("{} already exists", name));
     }
 
-    fs::create_dir(&dir)
-        .map_err(|e| format!("Failed to create folder: {}", e))?;
+    fs::create_dir(&dir).map_err(|e| format!("Failed to create folder: {}", e))?;
 
     Ok(FsEntry {
         name,
-        path: dir.to_string_lossy().to_string(),
+        path: display_path(&dir),
         entry_type: FsEntryType::Directory,
-        size_bytes: 0,
+        size_bytes: Some(0),
     })
 }
 
@@ -208,7 +229,11 @@ pub fn resolve_favorites(paths: Vec<String>) -> Vec<FavoriteEntry> {
             None => continue,
         };
         let is_pgn = path_str.to_ascii_lowercase().ends_with(".pgn");
-        let entry_type = if is_pgn { FsEntryType::PgnFile } else { FsEntryType::Database };
+        let entry_type = if is_pgn {
+            FsEntryType::PgnFile
+        } else {
+            FsEntryType::Database
+        };
         let (status, error) = match fs::metadata(path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => (
                 FavoriteStatus::Missing,
@@ -216,7 +241,10 @@ pub fn resolve_favorites(paths: Vec<String>) -> Vec<FavoriteEntry> {
             ),
             Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => (
                 FavoriteStatus::AccessDenied,
-                Some(format!("Permission denied while accessing {}: {}", path_str, error)),
+                Some(format!(
+                    "Permission denied while accessing {}: {}",
+                    path_str, error
+                )),
             ),
             Err(error) => (
                 FavoriteStatus::AccessDenied,
@@ -239,7 +267,13 @@ pub fn resolve_favorites(paths: Vec<String>) -> Vec<FavoriteEntry> {
                 Some(format!("Favorite path has the wrong type: {}", path_str)),
             ),
         };
-        entries.push(FavoriteEntry { name, path: path_str, entry_type, status, error });
+        entries.push(FavoriteEntry {
+            name,
+            path: display_path(path),
+            entry_type,
+            status,
+            error,
+        });
     }
     entries
 }
@@ -261,8 +295,8 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| path.clone());
 
-        let meta = std::fs::metadata(&path_buf)
-            .map_err(|e| format!("Failed to read metadata: {}", e))?;
+        let meta =
+            std::fs::metadata(&path_buf).map_err(|e| format!("Failed to read metadata: {}", e))?;
         let size_bytes = if meta.is_dir() {
             directory_size(&path_buf)
         } else {
@@ -285,7 +319,8 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
             && path_buf.join("games.dat").exists();
 
         if is_database {
-            let props = chess_browser_core::Database::inspect(&path_buf).map_err(|e| e.to_string())?;
+            let props =
+                chess_browser_core::Database::inspect(&path_buf).map_err(|e| e.to_string())?;
             let imported_files = props
                 .imported_files
                 .into_iter()
@@ -295,7 +330,7 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default(),
-                    path: f.path.to_string_lossy().to_string(),
+                    path: display_path(&f.path),
                     exists: f.exists,
                     size_bytes: f.size_bytes,
                 })
@@ -303,7 +338,10 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
             let indexes = props
                 .indexes
                 .into_iter()
-                .map(|i| IndexDto { name: i.name, size_bytes: i.size_bytes })
+                .map(|i| IndexDto {
+                    name: i.name,
+                    size_bytes: i.size_bytes,
+                })
                 .collect();
             return Ok(FilePropertiesDto {
                 name,
@@ -336,4 +374,41 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
     })
     .await
     .map_err(|e| format!("Task panicked: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn display_path_uses_forward_slashes() {
+        assert_eq!(display_path(Path::new(r"C:\Users\Chess")), "C:/Users/Chess");
+    }
+
+    #[test]
+    fn listing_does_not_calculate_directory_sizes() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock before epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("chess-browser-filesystem-{suffix}"));
+        fs::create_dir(&root).expect("create test directory");
+        fs::create_dir(root.join("nested")).expect("create nested directory");
+        fs::write(root.join("games.pgn"), b"[Event \"Test\"]\n").expect("create test file");
+
+        let entries = list_directory(root.to_string_lossy().into_owned()).expect("list directory");
+        let nested = entries
+            .iter()
+            .find(|entry| entry.name == "nested")
+            .expect("nested entry");
+        let pgn = entries
+            .iter()
+            .find(|entry| entry.name == "games.pgn")
+            .expect("pgn entry");
+        assert_eq!(nested.size_bytes, None);
+        assert!(pgn.size_bytes.is_some_and(|size| size > 0));
+
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
 }

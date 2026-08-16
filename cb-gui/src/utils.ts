@@ -1,11 +1,31 @@
 import type { GameRecord, SortState } from "./types";
 
 export function parentPath(path: string): string {
-	const normalized = path.replace(/\/+$/, "") || "/";
+	const normalized = normalizeExplorerPath(path);
 	if (normalized === "/") return "/";
-	const parts = normalized.split("/");
-	parts.pop();
-	return parts.join("/") || "/";
+	if (/^[A-Za-z]:\/$/.test(normalized)) return normalized;
+	const slash = normalized.lastIndexOf("/");
+	if (slash < 0) return "/";
+	if (slash === 0) return "/";
+	if (slash === 2 && /^[A-Za-z]:/.test(normalized)) return normalized.slice(0, 3);
+	if (normalized.startsWith("//") && slash === normalized.indexOf("/", 2)) {
+		return normalized;
+	}
+	return normalized.slice(0, slash) || "/";
+}
+
+/** Normalize user and filesystem paths for the explorer's display format. */
+export function normalizeExplorerPath(path: string): string {
+	const normalized = path.trim().replace(/\\/g, "/");
+	if (!normalized) return "/";
+	const isUnc = normalized.startsWith("//");
+	const collapsed = isUnc
+		? `//${normalized.slice(2).replace(/\/{2,}/g, "/")}`
+		: normalized.replace(/\/{2,}/g, "/");
+	if (collapsed === "/") return "/";
+	if (/^[A-Za-z]:$/.test(collapsed)) return `${collapsed}/`;
+	if (/^[A-Za-z]:\/$/.test(collapsed) || collapsed === "//") return collapsed;
+	return collapsed.replace(/\/+$/, "");
 }
 
 export function hashString(s: string): string {
