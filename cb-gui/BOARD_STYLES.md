@@ -1,13 +1,198 @@
 # Board Styles
 
-The bundled board and piece styles are reported by the `get_style_catalog`
-command. The current Chessground package provides `brown` and `cburnett`.
-The defaults are selected in `config.toml` with `boardStyle = "brown"` and
-`pieceSet = "cburnett"`.
+Board and piece styles are configured in the user's `config.toml` file. The
+selected names are set at the top level:
 
-Custom piece sets use `wp`, `wn`, `wb`, `wr`, `wq`, `wk`, and the corresponding
-`b*` keys. Values may be inline `data:` URLs, remote URLs, absolute paths, or
-paths relative to the directory containing `config.toml`.
+```toml
+pieceSet = "cburnett"
+boardStyle = "brown"
+```
 
-Custom boards may provide a complete `background` texture, `light` and `dark`
-colors, or per-square assets under `[boards.name.squares]`.
+The available built-in styles are reported by the `get_style_catalog` command.
+The current Chessground package provides the `cburnett` piece set and the
+`brown` board style. These are also the application defaults.
+
+## Configuration Shape
+
+Named piece sets are tables below `pieceSets`, and named board styles are
+tables below `boards`:
+
+```toml
+pieceSet = "myPieces"
+boardStyle = "myBoard"
+
+[pieceSets.myPieces]
+wp = "..."
+wn = "..."
+# ...the remaining ten pieces...
+
+[boards.myBoard]
+background = "..."
+```
+
+Names are user-defined. The value of `pieceSet` must match a table under
+`pieceSets`, and the value of `boardStyle` must match a table under `boards`.
+
+## Built-In Styles
+
+Built-in styles refer to assets bundled with the application. They do not need
+to duplicate their image or CSS data in `config.toml`:
+
+```toml
+pieceSet = "cburnett"
+boardStyle = "brown"
+
+[pieceSets.cburnett]
+builtin = "cburnett"
+
+[boards.brown]
+builtin = "brown"
+```
+
+The `builtin` name must refer to a style included in the application's style
+catalog. Built-in styles are preferred for complex themes because they can
+include complete Chessground CSS, including coordinates and move, check,
+selection, and premove highlights.
+
+## Custom Piece Sets
+
+Custom piece sets require all 12 piece keys. The keys are:
+
+```text
+wp white pawn       bp black pawn
+wn white knight     bn black knight
+wb white bishop     bb black bishop
+wr white rook       br black rook
+wq white queen      bq black queen
+wk white king       bk black king
+```
+
+Each value may be:
+
+- An inline `data:` URL, optionally wrapped in `url(...)`
+- An `http://` or `https://` URL
+- An absolute local filesystem path
+- A path relative to the directory containing `config.toml`
+
+For example, a set using local files:
+
+```toml
+pieceSet = "localPieces"
+
+[pieceSets.localPieces]
+wp = "pieces/white-pawn.svg"
+wn = "pieces/white-knight.svg"
+wb = "pieces/white-bishop.svg"
+wr = "pieces/white-rook.svg"
+wq = "pieces/white-queen.svg"
+wk = "pieces/white-king.svg"
+bp = "pieces/black-pawn.svg"
+bn = "pieces/black-knight.svg"
+bb = "pieces/black-bishop.svg"
+br = "pieces/black-rook.svg"
+bq = "pieces/black-queen.svg"
+bk = "pieces/black-king.svg"
+```
+
+The same set can use remote assets or inline data URLs:
+
+```toml
+[pieceSets.mixedPieces]
+wp = "https://example.com/pieces/wp.svg"
+wn = "url('data:image/png;base64,...')"
+wb = "/home/user/pieces/wb.svg"
+wr = "pieces/wr.svg"
+wq = "pieces/wq.svg"
+wk = "pieces/wk.svg"
+bp = "https://example.com/pieces/bp.svg"
+bn = "pieces/bn.svg"
+bb = "pieces/bb.svg"
+br = "pieces/br.svg"
+bq = "pieces/bq.svg"
+bk = "pieces/bk.svg"
+```
+
+The entire set is validated before it is applied. If one asset is missing or
+cannot be loaded, no pieces from that set are applied and the bundled default
+piece set is used instead.
+
+## Custom Board Styles
+
+There are several levels of board customization.
+
+### Solid Colors
+
+A simple board only needs `light` and `dark` colors:
+
+```toml
+boardStyle = "blue"
+
+[boards.blue]
+light = "#dceaf7"
+dark = "#5b82a8"
+```
+
+### Complete Board Texture
+
+A complete board texture is useful for wood grain, paper, patterned, or
+Horsey-style boards. The asset represents the entire 8x8 board, so individual
+light and dark squares can have different variations:
+
+```toml
+boardStyle = "horsey"
+
+[boards.horsey]
+background = "boards/horsey.svg"
+backgroundSize = "cover"
+```
+
+Textures may also be inline or remote:
+
+```toml
+[boards.inlineTexture]
+background = "url('data:image/svg+xml;base64,...')"
+backgroundSize = "cover"
+```
+
+### Per-Square Assets
+
+For separately supplied square textures, use the `squares` subtable. Square
+names must be valid chess squares from `a1` through `h8`:
+
+```toml
+[boards.squareTexture]
+light = "#eee"
+dark = "#777"
+
+[boards.squareTexture.squares]
+a1 = "textures/a1.png"
+a2 = "textures/a2.png"
+h7 = "textures/h7.png"
+h8 = "textures/h8.png"
+```
+
+Per-square assets override the normal board background for the squares they
+define. This allows a style to provide only a few special squares while using
+colors or a complete texture for the rest.
+
+The board source precedence is:
+
+1. Per-square assets
+2. Complete `background` texture
+3. `light` and `dark` colors
+
+A board must provide a complete background texture or both valid `light` and
+`dark` values. Invalid colors, missing files, failed remote assets, and invalid
+square names reject the complete board style rather than producing a partially
+broken board.
+
+## Fallbacks and Errors
+
+Styles are loaded atomically. When a selected style cannot be loaded, the
+application keeps the user's TOML unchanged, uses the bundled `cburnett`
+piece set or `brown` board, and displays a diagnostic describing the failed
+style and asset. The application never applies only part of a piece set.
+
+For local paths, absolute paths are used as written. Relative paths are
+resolved relative to the actual directory containing `config.toml`, not the
+application's working directory.

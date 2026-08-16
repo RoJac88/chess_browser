@@ -355,6 +355,10 @@ export function getConfigDirectory(): Promise<string> {
 	return request<string>("get_config_directory", {});
 }
 
+export function resolveConfigAsset(path: string): Promise<string> {
+	return request<string>("resolve_config_asset", { path }, { silent: true });
+}
+
 export function getStyleCatalog(): Promise<StyleCatalog> {
 	return request<StyleCatalog>("get_style_catalog", {});
 }

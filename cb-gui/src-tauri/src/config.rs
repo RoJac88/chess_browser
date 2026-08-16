@@ -1,6 +1,7 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use crate::dto::{Config, ConfigDiagnostic, ExplorerSortConfig, StyleCatalog};
 use std::collections::HashMap;
 
@@ -186,6 +187,50 @@ pub fn get_config_directory() -> String {
         .expect("config path has a parent")
         .to_string_lossy()
         .into_owned()
+}
+
+fn image_mime_type(path: &Path) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "svg" => Some("image/svg+xml"),
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        _ => None,
+    }
+}
+
+fn resolve_asset_path(config_file: &Path, configured: &Path) -> PathBuf {
+    if configured.is_absolute() {
+        configured.to_path_buf()
+    } else {
+        config_file
+            .parent()
+            .expect("config path has a parent")
+            .join(configured)
+    }
+}
+
+#[tauri::command]
+pub fn resolve_config_asset(path: String) -> Result<String, String> {
+    let configured = Path::new(&path);
+    let candidate = resolve_asset_path(&config_path(), configured);
+    let resolved = candidate.canonicalize().map_err(|error| {
+        format!(
+            "could not resolve '{}' to '{}': {}",
+            path,
+            candidate.display(),
+            error
+        )
+    })?;
+    if !resolved.is_file() {
+        return Err(format!("resolved path '{}' is not a regular file", resolved.display()));
+    }
+    let mime = image_mime_type(&resolved)
+        .ok_or_else(|| format!("unsupported image type for '{}'", resolved.display()))?;
+    let bytes = fs::read(&resolved)
+        .map_err(|error| format!("could not read '{}': {}", resolved.display(), error))?;
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
 #[tauri::command]
@@ -387,6 +432,20 @@ mod tests {
     fn config_defaults_max_depth_to_18() {
         let config = default_config();
         assert_eq!(config.max_depth, Some(18));
+    }
+
+    #[test]
+    fn relative_asset_paths_resolve_from_config_directory() {
+        let config = Path::new("/home/user/.config/chess_browser/config.toml");
+        let resolved = resolve_asset_path(config, Path::new("../../Pictures/chess/board.png"));
+        assert_eq!(resolved, Path::new("/home/user/.config/chess_browser/../../Pictures/chess/board.png"));
+    }
+
+    #[test]
+    fn image_mime_type_accepts_supported_extensions() {
+        assert_eq!(image_mime_type(Path::new("board.PNG")), Some("image/png"));
+        assert_eq!(image_mime_type(Path::new("board.svg")), Some("image/svg+xml"));
+        assert_eq!(image_mime_type(Path::new("board.bmp")), None);
     }
 
     #[test]

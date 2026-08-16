@@ -1,5 +1,4 @@
-import { convertFileSrc } from "@tauri-apps/api/core";
-import { getConfigDirectory } from "./commands";
+import { resolveConfigAsset } from "./commands";
 import type { BoardStyleConfig, Config, PieceSetConfig } from "./types";
 import { showError } from "./notify";
 
@@ -28,10 +27,6 @@ function isRemote(value: string): boolean {
 	return /^(https?:|data:|blob:)/i.test(value.trim());
 }
 
-function isAbsolutePath(value: string): boolean {
-	return value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value);
-}
-
 function unwrap(value: string): string {
 	const trimmed = value.trim();
 	if (!isWrappedUrl(trimmed)) return trimmed;
@@ -41,35 +36,17 @@ function unwrap(value: string): string {
 		.replace(/^(['"])(.*)\1$/, "$2");
 }
 
-function resolveSource(value: string, configDirectory: string): string {
+async function resolveAsset(value: string): Promise<string> {
 	const trimmed = unwrap(value);
-	if (isRemote(trimmed)) return `url(${JSON.stringify(trimmed)})`;
-
-	const path = isAbsolutePath(trimmed)
-		? trimmed
-		: `${configDirectory.replace(/[\\/]$/, "")}/${trimmed}`;
-	return `url(${JSON.stringify(convertFileSrc(path))})`;
+	return isRemote(trimmed) ? trimmed : resolveConfigAsset(trimmed);
 }
 
-function sourceUrl(value: string, configDirectory: string): string {
-	const trimmed = unwrap(value);
-	return JSON.stringify(
-		isRemote(trimmed)
-			? trimmed
-			: convertFileSrc(
-					isAbsolutePath(trimmed)
-						? trimmed
-						: `${configDirectory.replace(/[\\/]$/, "")}/${trimmed}`,
-				),
-	);
-}
-
-function loadImage(value: string, configDirectory: string): Promise<void> {
+function loadImage(source: string): Promise<void> {
 	return new Promise((resolve, reject) => {
 		const image = new Image();
 		image.onload = () => resolve();
 		image.onerror = () => reject(new Error("asset could not be loaded"));
-		image.src = sourceUrl(value, configDirectory).replace(/^['"]|['"]$/g, "");
+		image.src = source;
 	});
 }
 
@@ -77,18 +54,25 @@ function validColor(value: string | null): boolean {
 	return value != null && CSS.supports("color", value);
 }
 
-function customPieceCss(set: PieceSetConfig, configDirectory: string): string {
+function cssImage(source: string): string {
+	return `url(${JSON.stringify(source)})`;
+}
+
+function customPieceCss(set: Record<string, string>): string {
 	return PIECES.map(([key, selector]) => {
-		const value = set[key];
-		return `.cg-wrap piece.${selector} { background-image: ${resolveSource(value!, configDirectory)}; }`;
+		return `.cg-wrap piece.${selector} { background-image: ${cssImage(set[key])}; }`;
 	}).join("\n");
 }
 
-function customBoardCss(board: BoardStyleConfig, configDirectory: string): string {
+function customBoardCss(
+	board: BoardStyleConfig,
+	background: string | null,
+	squares: Record<string, string>,
+): string {
 	const rules: string[] = [];
-	if (board.background) {
+	if (background) {
 		rules.push(
-			`cg-board { background-image: ${resolveSource(board.background, configDirectory)}; background-size: ${board.backgroundSize ?? "cover"}; background-repeat: no-repeat; }`,
+			`cg-board { background-image: ${cssImage(background)}; background-size: ${board.backgroundSize ?? "cover"}; background-repeat: no-repeat; }`,
 		);
 	} else if (board.light && board.dark) {
 		rules.push(`cg-board { background-color: ${board.light}; }`);
@@ -104,51 +88,62 @@ function customBoardCss(board: BoardStyleConfig, configDirectory: string): strin
 			`${darkSquares.map((square) => `cg-board square.${square}`).join(", ")} { background-color: ${board.dark}; }`,
 		);
 	}
-	for (const [square, value] of Object.entries(board.squares)) {
-		rules.push(`cg-board square.${square} { background-image: ${resolveSource(value, configDirectory)}; }`);
+	for (const [square, value] of Object.entries(squares)) {
+		rules.push(`cg-board square.${square} { background-image: ${cssImage(value)}; }`);
 	}
 	return rules.join("\n");
 }
 
-async function validatePieceSet(
+async function resolvePieceSet(
 	set: PieceSetConfig,
-	configDirectory: string,
-): Promise<string | null> {
+): Promise<{ sources: Record<string, string> | null; error: string | null }> {
+	const sources: Record<string, string> = {};
 	for (const [key] of PIECES) {
 		const value = set[key];
-		if (!value) return `missing piece asset '${key}'`;
+		if (!value) return { sources: null, error: `missing piece asset '${key}'` };
 		try {
-			await loadImage(value, configDirectory);
-		} catch {
-			return `piece asset '${key}' could not be loaded`;
+			const source = await resolveAsset(value);
+			await loadImage(source);
+			sources[key] = source;
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : String(error);
+			return { sources: null, error: `piece asset '${key}' could not be loaded: ${reason}` };
 		}
 	}
-	return null;
+	return { sources, error: null };
 }
 
 async function validateBoard(
 	board: BoardStyleConfig,
-	configDirectory: string,
-): Promise<string | null> {
+): Promise<{ background: string | null; squares: Record<string, string> | null; error: string | null }> {
 	if (!board.background && (!validColor(board.light) || !validColor(board.dark))) {
-		return "board must define a valid background or valid light and dark colors";
+		return { background: null, squares: null, error: "board must define a valid background or valid light and dark colors" };
 	}
+	let background: string | null = null;
 	if (board.background) {
 		try {
-			await loadImage(board.background, configDirectory);
-		} catch {
-			return "board background could not be loaded";
+			background = await resolveAsset(board.background);
+			await loadImage(background);
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : String(error);
+			return { background: null, squares: null, error: `board background could not be loaded: ${reason}` };
 		}
 	}
+	const squares: Record<string, string> = {};
 	for (const [square, value] of Object.entries(board.squares)) {
-		if (!/^[a-h][1-8]$/.test(square)) return `invalid square '${square}'`;
+		if (!/^[a-h][1-8]$/.test(square)) {
+			return { background: null, squares: null, error: `invalid square '${square}'` };
+		}
 		try {
-			await loadImage(value, configDirectory);
-		} catch {
-			return `board asset '${square}' could not be loaded`;
+			const source = await resolveAsset(value);
+			await loadImage(source);
+			squares[square] = source;
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : String(error);
+			return { background: null, squares: null, error: `board asset '${square}' could not be loaded: ${reason}` };
 		}
 	}
-	return null;
+	return { background, squares, error: null };
 }
 
 function setCustomCss(css: string): void {
@@ -161,7 +156,6 @@ function setCustomCss(css: string): void {
 }
 
 export async function applyBoardStyles(config: Config): Promise<void> {
-	const configDirectory = await getConfigDirectory();
 	const pieceName = config.pieceSet ?? "cburnett";
 	const boardName = config.boardStyle ?? "brown";
 	const pieceSet = config.pieceSets?.[pieceName];
@@ -170,14 +164,14 @@ export async function applyBoardStyles(config: Config): Promise<void> {
 	let css = "";
 
 	if (pieceSet && !pieceSet.builtin) {
-		const error = await validatePieceSet(pieceSet, configDirectory);
-		if (error) errors.push(`Piece set '${pieceName}': ${error}; using cburnett.`);
-		else css += customPieceCss(pieceSet, configDirectory);
+		const result = await resolvePieceSet(pieceSet);
+		if (result.error) errors.push(`Piece set '${pieceName}': ${result.error}; using cburnett.`);
+		else css += customPieceCss(result.sources!);
 	}
 	if (board && !board.builtin) {
-		const error = await validateBoard(board, configDirectory);
-		if (error) errors.push(`Board style '${boardName}': ${error}; using brown.`);
-		else css += customBoardCss(board, configDirectory);
+		const result = await validateBoard(board);
+		if (result.error) errors.push(`Board style '${boardName}': ${result.error}; using brown.`);
+		else css += customBoardCss(board, result.background, result.squares!);
 	}
 
 	setCustomCss(css);

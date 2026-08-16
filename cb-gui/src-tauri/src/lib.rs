@@ -97,6 +97,7 @@ pub fn run() {
             board_state::list_board_states,
             config::get_config,
             config::get_config_directory,
+            config::resolve_config_asset,
             config::get_style_catalog,
             config::get_config_diagnostics,
             config::save_config,

@@ -519,6 +519,7 @@ name = "cb-gui"
 version = "0.1.0"
 dependencies = [
  "arboard",
+ "base64 0.22.1",
  "chess_browser_core",
  "dirs 5.0.1",
  "serde",
