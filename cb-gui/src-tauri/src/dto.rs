@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-use chess_browser_core::{GameDate, GameResult, ListedGame, MaskConstraint, parse_square};
+use chess_browser_core::{parse_square, GameDate, GameResult, ListedGame, MaskConstraint};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,7 +74,11 @@ pub fn format_date(d: &Option<GameDate>) -> String {
 pub fn to_dto(g: ListedGame) -> GameRecordDto {
     let date_str = format_date(&g.date);
     let (date_year, date_month, date_day) = match &g.date {
-        Some(gd) => (gd.year.map(|v| v as i32), gd.month.map(|v| v as i32), gd.day.map(|v| v as i32)),
+        Some(gd) => (
+            gd.year.map(|v| v as i32),
+            gd.month.map(|v| v as i32),
+            gd.day.map(|v| v as i32),
+        ),
         None => (None, None, None),
     };
 
@@ -142,9 +146,10 @@ pub struct BoardPieceDto {
 
 pub fn filter_to_metadata_query(f: &FilterDto) -> chess_browser_core::MetadataQuery {
     use chess_browser_core::{FilterSpec, RangeFilter};
-    let result = f.results.as_ref().and_then(|results| {
-        (results.len() == 1).then(|| parse_result(&results[0]))
-    });
+    let result = f
+        .results
+        .as_ref()
+        .and_then(|results| (results.len() == 1).then(|| parse_result(&results[0])));
     let date = match (&f.date_from, &f.date_to) {
         (Some(from), to) => Some(RangeFilter {
             min: parse_date(from),
@@ -192,7 +197,11 @@ fn numeric_range<T>(min: Option<T>, max: Option<T>) -> Option<chess_browser_core
 
 pub fn filter_to_board_filter(f: &FilterDto) -> Option<chess_browser_core::BoardFilter> {
     match f.board_mode.as_deref() {
-        Some("exact") => f.board_fen.as_ref().filter(|fen| !fen.is_empty()).map(|fen| chess_browser_core::BoardFilter::Exact(fen.clone())),
+        Some("exact") => f
+            .board_fen
+            .as_ref()
+            .filter(|fen| !fen.is_empty())
+            .map(|fen| chess_browser_core::BoardFilter::Exact(fen.clone())),
         Some("mask") => f.board_pieces.as_ref().map(|pieces| {
             chess_browser_core::BoardFilter::Mask(
                 pieces
@@ -205,7 +214,11 @@ pub fn filter_to_board_filter(f: &FilterDto) -> Option<chess_browser_core::Board
                         };
                         let piece = chess_browser_core::PieceType::from_name(&p.piece)?;
                         let square = parse_square(&p.square)?;
-                        Some(MaskConstraint { piece, color, square })
+                        Some(MaskConstraint {
+                            piece,
+                            color,
+                            square,
+                        })
                     })
                     .collect(),
             )
@@ -265,6 +278,329 @@ pub struct Config {
     pub max_depth: Option<u32>,
     pub write_eval_policy: Option<String>,
     pub explorer_sort: Option<ExplorerSortConfig>,
+}
+
+/// The on-disk representation. Keep this separate from the Tauri DTO because
+/// TOML is snake_case while the frontend contract is camelCase.
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct ConfigFile {
+    pub favorites: Vec<String>,
+    pub default_directory: Option<String>,
+    pub max_history: Option<u32>,
+    pub board_animation_duration: Option<u32>,
+    pub font_size: Option<f64>,
+    pub icon_size: Option<String>,
+    pub columns: Option<Vec<ColumnConfigFile>>,
+    pub theme_mode: Option<String>,
+    pub light_theme: Option<String>,
+    pub dark_theme: Option<String>,
+    pub themes: Option<HashMap<String, HashMap<String, String>>>,
+    pub piece_set: Option<String>,
+    pub board_style: Option<String>,
+    pub piece_sets: Option<HashMap<String, PieceSetConfigFile>>,
+    pub boards: Option<HashMap<String, BoardStyleConfigFile>>,
+    pub engines: Option<Vec<EngineConfigFile>>,
+    pub max_depth: Option<u32>,
+    pub write_eval_policy: Option<String>,
+    pub explorer_sort: Option<ExplorerSortConfigFile>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct PieceSetConfigFile {
+    pub builtin: Option<String>,
+    pub wp: Option<String>,
+    pub wn: Option<String>,
+    pub wb: Option<String>,
+    pub wr: Option<String>,
+    pub wq: Option<String>,
+    pub wk: Option<String>,
+    pub bp: Option<String>,
+    pub bn: Option<String>,
+    pub bb: Option<String>,
+    pub br: Option<String>,
+    pub bq: Option<String>,
+    pub bk: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct BoardStyleConfigFile {
+    pub builtin: Option<String>,
+    pub background: Option<String>,
+    pub background_size: Option<String>,
+    pub light: Option<String>,
+    pub dark: Option<String>,
+    #[serde(default)]
+    pub squares: HashMap<String, String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct ExplorerSortConfigFile {
+    pub sort_by: String,
+    pub direction: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct EngineConfigFile {
+    pub name: String,
+    pub path: String,
+    pub settings: EngineSettingsFile,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub advanced: HashMap<String, serde_json::Value>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct EngineSettingsFile {
+    pub threads: i64,
+    pub hash: i64,
+    pub multi_pv: i64,
+    pub move_overhead: i64,
+    pub ponder: bool,
+    pub own_book: bool,
+    pub limit_strength: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct ColumnConfigFile {
+    pub key: String,
+    pub visible: bool,
+    pub width: f64,
+}
+
+impl From<&Config> for ConfigFile {
+    fn from(config: &Config) -> Self {
+        Self {
+            favorites: config.favorites.clone(),
+            default_directory: config.default_directory.clone(),
+            max_history: config.max_history,
+            board_animation_duration: config.board_animation_duration,
+            font_size: config.font_size,
+            icon_size: config.icon_size.clone(),
+            columns: config
+                .columns
+                .as_ref()
+                .map(|columns| columns.iter().map(ColumnConfigFile::from).collect()),
+            theme_mode: config.theme_mode.clone(),
+            light_theme: config.light_theme.clone(),
+            dark_theme: config.dark_theme.clone(),
+            themes: config.themes.clone(),
+            piece_set: config.piece_set.clone(),
+            board_style: config.board_style.clone(),
+            piece_sets: config.piece_sets.as_ref().map(|sets| {
+                sets.iter()
+                    .map(|(name, set)| (name.clone(), set.into()))
+                    .collect()
+            }),
+            boards: config.boards.as_ref().map(|boards| {
+                boards
+                    .iter()
+                    .map(|(name, board)| (name.clone(), board.into()))
+                    .collect()
+            }),
+            engines: config
+                .engines
+                .as_ref()
+                .map(|engines| engines.iter().map(EngineConfigFile::from).collect()),
+            max_depth: config.max_depth,
+            write_eval_policy: config.write_eval_policy.clone(),
+            explorer_sort: config
+                .explorer_sort
+                .as_ref()
+                .map(ExplorerSortConfigFile::from),
+        }
+    }
+}
+
+impl From<ConfigFile> for Config {
+    fn from(config: ConfigFile) -> Self {
+        Self {
+            favorites: config.favorites,
+            default_directory: config.default_directory,
+            max_history: config.max_history,
+            board_animation_duration: config.board_animation_duration,
+            font_size: config.font_size,
+            icon_size: config.icon_size,
+            columns: config
+                .columns
+                .map(|columns| columns.into_iter().map(ColumnConfig::from).collect()),
+            theme_mode: config.theme_mode,
+            light_theme: config.light_theme,
+            dark_theme: config.dark_theme,
+            themes: config.themes,
+            piece_set: config.piece_set,
+            board_style: config.board_style,
+            piece_sets: config.piece_sets.map(|sets| {
+                sets.into_iter()
+                    .map(|(name, set)| (name, set.into()))
+                    .collect()
+            }),
+            boards: config.boards.map(|boards| {
+                boards
+                    .into_iter()
+                    .map(|(name, board)| (name, board.into()))
+                    .collect()
+            }),
+            engines: config
+                .engines
+                .map(|engines| engines.into_iter().map(EngineConfig::from).collect()),
+            max_depth: config.max_depth,
+            write_eval_policy: config.write_eval_policy,
+            explorer_sort: config.explorer_sort.map(ExplorerSortConfig::from),
+        }
+    }
+}
+
+impl From<&ColumnConfig> for ColumnConfigFile {
+    fn from(value: &ColumnConfig) -> Self {
+        Self {
+            key: value.key.clone(),
+            visible: value.visible,
+            width: value.width,
+        }
+    }
+}
+
+impl From<ColumnConfigFile> for ColumnConfig {
+    fn from(value: ColumnConfigFile) -> Self {
+        Self {
+            key: value.key,
+            visible: value.visible,
+            width: value.width,
+        }
+    }
+}
+
+impl From<&PieceSetConfig> for PieceSetConfigFile {
+    fn from(value: &PieceSetConfig) -> Self {
+        Self {
+            builtin: value.builtin.clone(),
+            wp: value.wp.clone(),
+            wn: value.wn.clone(),
+            wb: value.wb.clone(),
+            wr: value.wr.clone(),
+            wq: value.wq.clone(),
+            wk: value.wk.clone(),
+            bp: value.bp.clone(),
+            bn: value.bn.clone(),
+            bb: value.bb.clone(),
+            br: value.br.clone(),
+            bq: value.bq.clone(),
+            bk: value.bk.clone(),
+        }
+    }
+}
+
+impl From<PieceSetConfigFile> for PieceSetConfig {
+    fn from(value: PieceSetConfigFile) -> Self {
+        Self {
+            builtin: value.builtin,
+            wp: value.wp,
+            wn: value.wn,
+            wb: value.wb,
+            wr: value.wr,
+            wq: value.wq,
+            wk: value.wk,
+            bp: value.bp,
+            bn: value.bn,
+            bb: value.bb,
+            br: value.br,
+            bq: value.bq,
+            bk: value.bk,
+        }
+    }
+}
+
+impl From<&BoardStyleConfig> for BoardStyleConfigFile {
+    fn from(value: &BoardStyleConfig) -> Self {
+        Self {
+            builtin: value.builtin.clone(),
+            background: value.background.clone(),
+            background_size: value.background_size.clone(),
+            light: value.light.clone(),
+            dark: value.dark.clone(),
+            squares: value.squares.clone(),
+        }
+    }
+}
+
+impl From<BoardStyleConfigFile> for BoardStyleConfig {
+    fn from(value: BoardStyleConfigFile) -> Self {
+        Self {
+            builtin: value.builtin,
+            background: value.background,
+            background_size: value.background_size,
+            light: value.light,
+            dark: value.dark,
+            squares: value.squares,
+        }
+    }
+}
+
+impl From<&ExplorerSortConfig> for ExplorerSortConfigFile {
+    fn from(value: &ExplorerSortConfig) -> Self {
+        Self {
+            sort_by: value.sort_by.clone(),
+            direction: value.direction.clone(),
+        }
+    }
+}
+
+impl From<ExplorerSortConfigFile> for ExplorerSortConfig {
+    fn from(value: ExplorerSortConfigFile) -> Self {
+        Self {
+            sort_by: value.sort_by,
+            direction: value.direction,
+        }
+    }
+}
+
+impl From<&EngineConfig> for EngineConfigFile {
+    fn from(value: &EngineConfig) -> Self {
+        Self {
+            name: value.name.clone(),
+            path: value.path.clone(),
+            settings: (&value.settings).into(),
+            advanced: value.advanced.clone(),
+        }
+    }
+}
+
+impl From<EngineConfigFile> for EngineConfig {
+    fn from(value: EngineConfigFile) -> Self {
+        Self {
+            name: value.name,
+            path: value.path,
+            settings: value.settings.into(),
+            advanced: value.advanced,
+        }
+    }
+}
+
+impl From<&EngineSettings> for EngineSettingsFile {
+    fn from(value: &EngineSettings) -> Self {
+        Self {
+            threads: value.threads,
+            hash: value.hash,
+            multi_pv: value.multi_pv,
+            move_overhead: value.move_overhead,
+            ponder: value.ponder,
+            own_book: value.own_book,
+            limit_strength: value.limit_strength,
+        }
+    }
+}
+
+impl From<EngineSettingsFile> for EngineSettings {
+    fn from(value: EngineSettingsFile) -> Self {
+        Self {
+            threads: value.threads,
+            hash: value.hash,
+            multi_pv: value.multi_pv,
+            move_overhead: value.move_overhead,
+            ponder: value.ponder,
+            own_book: value.own_book,
+            limit_strength: value.limit_strength,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -419,10 +755,7 @@ pub struct SaveGameTagsDto {
 
 impl SaveGameTagsDto {
     pub fn into_tags(self) -> chess_browser_core::GameTags {
-        let opt = |s: Option<String>| {
-            s.map(|v| v.trim().to_string())
-                .filter(|v| !v.is_empty())
-        };
+        let opt = |s: Option<String>| s.map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
         chess_browser_core::GameTags {
             white: opt(self.white),
             black: opt(self.black),
@@ -432,7 +765,9 @@ impl SaveGameTagsDto {
             site: opt(self.site),
             date: self.date.and_then(|d| d.trim().parse::<GameDate>().ok()),
             round: opt(self.round),
-            result: self.result.and_then(|r| r.trim().parse::<GameResult>().ok()),
+            result: self
+                .result
+                .and_then(|r| r.trim().parse::<GameResult>().ok()),
         }
     }
 }
@@ -477,7 +812,9 @@ pub struct PasteGameRequest {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PasteOutcomeDto {
-    Applied { data: chess_browser_core::GameViewData },
+    Applied {
+        data: chess_browser_core::GameViewData,
+    },
     Conflict {
         ply: usize,
         buffer_san: String,
@@ -602,7 +939,12 @@ impl From<&vampirc_uci::UciOptionConfig> for UciOptionDto {
                 max: None,
                 vars: None,
             },
-            UciOptionConfig::Spin { name, default, min, max } => UciOptionDto {
+            UciOptionConfig::Spin {
+                name,
+                default,
+                min,
+                max,
+            } => UciOptionDto {
                 name: name.clone(),
                 option_type: "spin".into(),
                 default: default.map(serde_json::Value::from),

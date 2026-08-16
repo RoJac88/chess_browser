@@ -4,8 +4,8 @@ Board and piece styles are configured in the user's `config.toml` file. The
 selected names are set at the top level:
 
 ```toml
-pieceSet = "cburnett"
-boardStyle = "brown"
+piece_set = "cburnett"
+board_style = "brown"
 ```
 
 The available built-in styles are reported by the `get_style_catalog` command.
@@ -14,24 +14,24 @@ The current Chessground package provides the `cburnett` piece set and the
 
 ## Configuration Shape
 
-Named piece sets are tables below `pieceSets`, and named board styles are
+Named piece sets are tables below `piece_sets`, and named board styles are
 tables below `boards`:
 
 ```toml
-pieceSet = "myPieces"
-boardStyle = "myBoard"
+piece_set = "my_pieces"
+board_style = "my_board"
 
-[pieceSets.myPieces]
+[piece_sets.my_pieces]
 wp = "..."
 wn = "..."
 # ...the remaining ten pieces...
 
-[boards.myBoard]
+[boards.my_board]
 background = "..."
 ```
 
-Names are user-defined. The value of `pieceSet` must match a table under
-`pieceSets`, and the value of `boardStyle` must match a table under `boards`.
+Names are user-defined. The value of `piece_set` must match a table under
+`piece_sets`, and the value of `board_style` must match a table under `boards`.
 
 ## Built-In Styles
 
@@ -39,10 +39,10 @@ Built-in styles refer to assets bundled with the application. They do not need
 to duplicate their image or CSS data in `config.toml`:
 
 ```toml
-pieceSet = "cburnett"
-boardStyle = "brown"
+piece_set = "cburnett"
+board_style = "brown"
 
-[pieceSets.cburnett]
+[piece_sets.cburnett]
 builtin = "cburnett"
 
 [boards.brown]
@@ -77,9 +77,9 @@ Each value may be:
 For example, a set using local files:
 
 ```toml
-pieceSet = "localPieces"
+piece_set = "local_pieces"
 
-[pieceSets.localPieces]
+[piece_sets.local_pieces]
 wp = "pieces/white-pawn.svg"
 wn = "pieces/white-knight.svg"
 wb = "pieces/white-bishop.svg"
@@ -97,7 +97,7 @@ bk = "pieces/black-king.svg"
 The same set can use remote assets or inline data URLs:
 
 ```toml
-[pieceSets.mixedPieces]
+[piece_sets.mixed_pieces]
 wp = "https://example.com/pieces/wp.svg"
 wn = "url('data:image/png;base64,...')"
 wb = "/home/user/pieces/wb.svg"
@@ -125,7 +125,7 @@ There are several levels of board customization.
 A simple board only needs `light` and `dark` colors:
 
 ```toml
-boardStyle = "blue"
+board_style = "blue"
 
 [boards.blue]
 light = "#dceaf7"
@@ -139,19 +139,19 @@ Horsey-style boards. The asset represents the entire 8x8 board, so individual
 light and dark squares can have different variations:
 
 ```toml
-boardStyle = "horsey"
+board_style = "horsey"
 
 [boards.horsey]
 background = "boards/horsey.svg"
-backgroundSize = "cover"
+background_size = "cover"
 ```
 
 Textures may also be inline or remote:
 
 ```toml
-[boards.inlineTexture]
+[boards.inline_texture]
 background = "url('data:image/svg+xml;base64,...')"
-backgroundSize = "cover"
+background_size = "cover"
 ```
 
 ### Per-Square Assets
@@ -160,11 +160,11 @@ For separately supplied square textures, use the `squares` subtable. Square
 names must be valid chess squares from `a1` through `h8`:
 
 ```toml
-[boards.squareTexture]
+[boards.square_texture]
 light = "#eee"
 dark = "#777"
 
-[boards.squareTexture.squares]
+[boards.square_texture.squares]
 a1 = "textures/a1.png"
 a2 = "textures/a2.png"
 h7 = "textures/h7.png"

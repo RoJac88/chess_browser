@@ -1,8 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::dto::{Config, ConfigDiagnostic, ConfigFile, ExplorerSortConfig, StyleCatalog};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use crate::dto::{Config, ConfigDiagnostic, ExplorerSortConfig, StyleCatalog};
 use std::collections::HashMap;
 
 const DEFAULT_MAX_DEPTH: u32 = 18;
@@ -48,13 +48,55 @@ fn sanitize_config(config: &mut Config) -> bool {
     changed
 }
 
+const LEGACY_KEYS: [&str; 20] = [
+    "defaultDirectory",
+    "maxHistory",
+    "boardAnimationDuration",
+    "fontSize",
+    "iconSize",
+    "themeMode",
+    "lightTheme",
+    "darkTheme",
+    "pieceSet",
+    "boardStyle",
+    "pieceSets",
+    "maxDepth",
+    "writeEvalPolicy",
+    "explorerSort",
+    "backgroundSize",
+    "multiPv",
+    "moveOverhead",
+    "ownBook",
+    "limitStrength",
+    "sortBy",
+];
+
+fn contains_legacy_key(value: &toml::Value) -> bool {
+    match value {
+        toml::Value::Table(table) => table
+            .iter()
+            .any(|(key, value)| LEGACY_KEYS.contains(&key.as_str()) || contains_legacy_key(value)),
+        toml::Value::Array(values) => values.iter().any(contains_legacy_key),
+        _ => false,
+    }
+}
+
+fn parse_config(content: &str) -> Result<(Config, bool), toml::de::Error> {
+    let value = toml::from_str::<toml::Value>(content)?;
+    if contains_legacy_key(&value) {
+        Ok((toml::from_str::<Config>(content)?, true))
+    } else {
+        Ok((toml::from_str::<ConfigFile>(content)?.into(), false))
+    }
+}
+
 fn load_config() -> Config {
     let path = config_path();
-    let mut config = fs::read_to_string(&path)
+    let (mut config, migrated) = fs::read_to_string(&path)
         .ok()
-        .and_then(|content| toml::from_str(&content).ok())
-        .unwrap_or_else(default_config);
-    if sanitize_config(&mut config) {
+        .and_then(|content| parse_config(&content).ok())
+        .unwrap_or_else(|| (default_config(), false));
+    if migrated || sanitize_config(&mut config) {
         let _ = write_config_file(&config);
     }
     config
@@ -62,15 +104,21 @@ fn load_config() -> Config {
 
 fn default_config() -> Config {
     let mut piece_sets = HashMap::new();
-    piece_sets.insert("cburnett".into(), crate::dto::PieceSetConfig {
-        builtin: Some("cburnett".into()),
-        ..Default::default()
-    });
+    piece_sets.insert(
+        "cburnett".into(),
+        crate::dto::PieceSetConfig {
+            builtin: Some("cburnett".into()),
+            ..Default::default()
+        },
+    );
     let mut boards = HashMap::new();
-    boards.insert("brown".into(), crate::dto::BoardStyleConfig {
-        builtin: Some("brown".into()),
-        ..Default::default()
-    });
+    boards.insert(
+        "brown".into(),
+        crate::dto::BoardStyleConfig {
+            builtin: Some("brown".into()),
+            ..Default::default()
+        },
+    );
     Config {
         favorites: vec![],
         default_directory: None,
@@ -109,7 +157,11 @@ pub fn style_catalog() -> StyleCatalog {
 pub fn config_diagnostics(config: &Config) -> Vec<ConfigDiagnostic> {
     let mut diagnostics = Vec::new();
     if let Some(name) = config.piece_set.as_deref() {
-        if !config.piece_sets.as_ref().is_some_and(|sets| sets.contains_key(name)) {
+        if !config
+            .piece_sets
+            .as_ref()
+            .is_some_and(|sets| sets.contains_key(name))
+        {
             diagnostics.push(ConfigDiagnostic {
                 category: "pieceSet".into(),
                 name: Some(name.into()),
@@ -119,7 +171,11 @@ pub fn config_diagnostics(config: &Config) -> Vec<ConfigDiagnostic> {
         }
     }
     if let Some(name) = config.board_style.as_deref() {
-        if !config.boards.as_ref().is_some_and(|boards| boards.contains_key(name)) {
+        if !config
+            .boards
+            .as_ref()
+            .is_some_and(|boards| boards.contains_key(name))
+        {
             diagnostics.push(ConfigDiagnostic {
                 category: "boardStyle".into(),
                 name: Some(name.into()),
@@ -142,21 +198,30 @@ fn validate_style_structure(config: &Config) -> Result<(), String> {
                 .iter()
                 .any(|asset| asset.is_none())
             {
-                return Err(format!("Piece set '{name}' must define all 12 piece assets"));
+                return Err(format!(
+                    "Piece set '{name}' must define all 12 piece assets"
+                ));
             }
         }
     }
     if let Some(boards) = &config.boards {
         for (name, board) in boards {
-            if board.builtin.is_none() && board.background.is_none() && (board.light.is_none() || board.dark.is_none()) {
-                return Err(format!("Board style '{name}' must define a background or both light and dark values"));
+            if board.builtin.is_none()
+                && board.background.is_none()
+                && (board.light.is_none() || board.dark.is_none())
+            {
+                return Err(format!(
+                    "Board style '{name}' must define a background or both light and dark values"
+                ));
             }
             if board.squares.keys().any(|square| {
                 square.len() != 2
                     || !square.as_bytes()[0].is_ascii_lowercase()
                     || !(b'1'..=b'8').contains(&square.as_bytes()[1])
             }) {
-                return Err(format!("Board style '{name}' contains an invalid square key"));
+                return Err(format!(
+                    "Board style '{name}' contains an invalid square key"
+                ));
             }
         }
     }
@@ -169,8 +234,8 @@ fn write_config_file(config: &Config) -> Result<(), String> {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create config directory: {}", e))?;
     }
-    let content =
-        toml::to_string(config).map_err(|e| format!("Failed to serialize config: {}", e))?;
+    let content = toml::to_string(&ConfigFile::from(config))
+        .map_err(|e| format!("Failed to serialize config: {}", e))?;
     fs::write(&path, content).map_err(|e| format!("Failed to write config: {}", e))?;
     Ok(())
 }
@@ -224,7 +289,10 @@ pub fn resolve_config_asset(path: String) -> Result<String, String> {
         )
     })?;
     if !resolved.is_file() {
-        return Err(format!("resolved path '{}' is not a regular file", resolved.display()));
+        return Err(format!(
+            "resolved path '{}' is not a regular file",
+            resolved.display()
+        ));
     }
     let mime = image_mime_type(&resolved)
         .ok_or_else(|| format!("unsupported image type for '{}'", resolved.display()))?;
@@ -244,8 +312,8 @@ pub fn get_config_diagnostics() -> Vec<ConfigDiagnostic> {
     let Some(content) = fs::read_to_string(path).ok() else {
         return Vec::new();
     };
-    match toml::from_str::<Config>(&content) {
-        Ok(config) => config_diagnostics(&config),
+    match parse_config(&content) {
+        Ok((config, _)) => config_diagnostics(&config),
         Err(error) => vec![ConfigDiagnostic {
             category: "parse".into(),
             name: None,
@@ -311,20 +379,22 @@ mod tests {
     #[test]
     fn config_toml_round_trips_engines_and_advanced() {
         let config = sample_config();
-        let toml_str = toml::to_string(&config).expect("serialize config");
+        let toml_str = toml::to_string(&ConfigFile::from(&config)).expect("serialize config");
         assert!(toml_str.contains("[[engines]]"));
         assert!(toml_str.contains("name = \"Stockfish 18\""));
-        assert!(toml_str.contains("multiPv = 1"));
-        assert!(toml_str.contains("moveOverhead = 10"));
-        assert!(toml_str.contains("ownBook = true"));
+        assert!(toml_str.contains("multi_pv = 1"));
+        assert!(toml_str.contains("move_overhead = 10"));
+        assert!(toml_str.contains("own_book = true"));
         assert!(toml_str.contains("[engines.advanced]"));
         assert!(toml_str.contains("\"Skill Level\" = 5"));
         assert!(toml_str.contains("UCI_ShowWDL = true"));
         assert!(toml_str.contains("SyzygyPath = \"/root/syzygy\""));
-        assert!(toml_str.contains("maxDepth = 18"));
-        assert!(toml_str.contains("writeEvalPolicy = \"never\""));
+        assert!(toml_str.contains("max_depth = 18"));
+        assert!(toml_str.contains("write_eval_policy = \"never\""));
 
-        let parsed: Config = toml::from_str(&toml_str).expect("parse config");
+        let parsed: Config = toml::from_str::<ConfigFile>(&toml_str)
+            .expect("parse config")
+            .into();
         assert_eq!(parsed.max_depth, Some(18));
         assert_eq!(parsed.write_eval_policy.as_deref(), Some("never"));
         let engines = parsed.engines.expect("engines present");
@@ -361,10 +431,15 @@ mod tests {
             advanced: HashMap::new(),
         };
         let order = vec![make("c"), make("a"), make("b")];
-        let config = Config { engines: Some(order), ..Default::default() };
-        let toml_str = toml::to_string(&config).expect("serialize config");
+        let config = Config {
+            engines: Some(order),
+            ..Default::default()
+        };
+        let toml_str = toml::to_string(&ConfigFile::from(&config)).expect("serialize config");
 
-        let parsed: Config = toml::from_str(&toml_str).expect("parse config");
+        let parsed: Config = toml::from_str::<ConfigFile>(&toml_str)
+            .expect("parse config")
+            .into();
         let engines = parsed.engines.expect("engines present");
         let names: Vec<_> = engines.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, vec!["c", "a", "b"]);
@@ -374,14 +449,17 @@ mod tests {
     fn config_toml_omits_advanced_table_when_empty() {
         let mut config = sample_config();
         config.engines.as_mut().unwrap()[0].advanced.clear();
-        let toml_str = toml::to_string(&config).expect("serialize config");
+        let toml_str = toml::to_string(&ConfigFile::from(&config)).expect("serialize config");
         assert!(!toml_str.contains("advanced"));
     }
 
     #[test]
     fn config_toml_omits_engines_when_none() {
-        let config = Config { engines: None, ..Default::default() };
-        let toml_str = toml::to_string(&config).expect("serialize config");
+        let config = Config {
+            engines: None,
+            ..Default::default()
+        };
+        let toml_str = toml::to_string(&ConfigFile::from(&config)).expect("serialize config");
         assert!(!toml_str.contains("engines"));
     }
 
@@ -416,16 +494,24 @@ mod tests {
             ..Default::default()
         };
 
-        let toml_str = toml::to_string(&config).expect("serialize styles");
-        assert!(toml_str.contains("[pieceSets.custom]"));
+        let toml_str = toml::to_string(&ConfigFile::from(&config)).expect("serialize styles");
+        assert!(toml_str.contains("[piece_sets.custom]"));
         assert!(toml_str.contains("wn = \"url('data:image/png;base64,abc')\""));
         assert!(toml_str.contains("[boards.custom]"));
         assert!(toml_str.contains("[boards.custom.squares]"));
 
-        let parsed: Config = toml::from_str(&toml_str).expect("parse styles");
+        let parsed: Config = toml::from_str::<ConfigFile>(&toml_str)
+            .expect("parse styles")
+            .into();
         assert_eq!(parsed.piece_set.as_deref(), Some("custom"));
-        assert_eq!(parsed.piece_sets.unwrap()["custom"].wn.as_deref(), Some("url('data:image/png;base64,abc')"));
-        assert_eq!(parsed.boards.unwrap()["custom"].squares["a1"], "textures/a1.svg");
+        assert_eq!(
+            parsed.piece_sets.unwrap()["custom"].wn.as_deref(),
+            Some("url('data:image/png;base64,abc')")
+        );
+        assert_eq!(
+            parsed.boards.unwrap()["custom"].squares["a1"],
+            "textures/a1.svg"
+        );
     }
 
     #[test]
@@ -438,13 +524,19 @@ mod tests {
     fn relative_asset_paths_resolve_from_config_directory() {
         let config = Path::new("/home/user/.config/chess_browser/config.toml");
         let resolved = resolve_asset_path(config, Path::new("../../Pictures/chess/board.png"));
-        assert_eq!(resolved, Path::new("/home/user/.config/chess_browser/../../Pictures/chess/board.png"));
+        assert_eq!(
+            resolved,
+            Path::new("/home/user/.config/chess_browser/../../Pictures/chess/board.png")
+        );
     }
 
     #[test]
     fn image_mime_type_accepts_supported_extensions() {
         assert_eq!(image_mime_type(Path::new("board.PNG")), Some("image/png"));
-        assert_eq!(image_mime_type(Path::new("board.svg")), Some("image/svg+xml"));
+        assert_eq!(
+            image_mime_type(Path::new("board.svg")),
+            Some("image/svg+xml")
+        );
         assert_eq!(image_mime_type(Path::new("board.bmp")), None);
     }
 
@@ -455,15 +547,62 @@ mod tests {
     }
 
     #[test]
+    fn legacy_config_is_detected_and_converted_to_snake_case() {
+        let legacy = r#"
+favorites = ["/tmp/chess"]
+fontSize = 0.95
+pieceSet = "cburnett"
+maxDepth = 22
+
+[[engines]]
+name = "Stockfish"
+path = "/usr/bin/stockfish"
+
+[engines.settings]
+threads = 4
+hash = 128
+multiPv = 2
+moveOverhead = 10
+ponder = false
+ownBook = true
+limitStrength = false
+
+[explorerSort]
+sortBy = "type"
+direction = "asc"
+"#;
+
+        let (config, migrated) = parse_config(legacy).expect("parse legacy config");
+        assert!(migrated);
+        assert_eq!(config.font_size, Some(0.95));
+        assert_eq!(config.max_depth, Some(22));
+        assert_eq!(config.explorer_sort.as_ref().unwrap().sort_by, "type");
+
+        let canonical = toml::to_string(&ConfigFile::from(&config)).expect("serialize config");
+        assert!(canonical.contains("font_size = 0.95"));
+        assert!(canonical.contains("max_depth = 22"));
+        assert!(canonical.contains("[explorer_sort]"));
+        assert!(canonical.contains("sort_by = \"type\""));
+        assert!(!canonical.contains("fontSize"));
+        assert!(!canonical.contains("explorerSort"));
+    }
+
+    #[test]
     fn sanitize_config_defaults_missing_max_depth() {
-        let mut config = Config { max_depth: None, ..Default::default() };
+        let mut config = Config {
+            max_depth: None,
+            ..Default::default()
+        };
         assert!(sanitize_config(&mut config));
         assert_eq!(config.max_depth, Some(DEFAULT_MAX_DEPTH));
     }
 
     #[test]
     fn sanitize_config_defaults_invalid_max_depth() {
-        let mut config = Config { max_depth: Some(0), ..Default::default() };
+        let mut config = Config {
+            max_depth: Some(0),
+            ..Default::default()
+        };
         assert!(sanitize_config(&mut config));
         assert_eq!(config.max_depth, Some(DEFAULT_MAX_DEPTH));
     }
@@ -485,15 +624,20 @@ mod tests {
 
     #[test]
     fn sanitize_config_defaults_missing_policy() {
-        let mut config = Config { write_eval_policy: None, ..Default::default() };
+        let mut config = Config {
+            write_eval_policy: None,
+            ..Default::default()
+        };
         assert!(sanitize_config(&mut config));
         assert_eq!(config.write_eval_policy.as_deref(), Some("never"));
     }
 
     #[test]
     fn sanitize_config_defaults_invalid_policy() {
-        let mut config =
-            Config { write_eval_policy: Some("sometimes".into()), ..Default::default() };
+        let mut config = Config {
+            write_eval_policy: Some("sometimes".into()),
+            ..Default::default()
+        };
         assert!(sanitize_config(&mut config));
         assert_eq!(config.write_eval_policy.as_deref(), Some("never"));
     }
