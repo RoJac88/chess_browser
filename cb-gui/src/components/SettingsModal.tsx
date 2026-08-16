@@ -1,12 +1,13 @@
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
 import type { Config, EngineConfig } from "../commands";
-import { getConfig, saveConfig } from "../commands";
+import { getConfig, getStyleCatalog, saveConfig } from "../commands";
 import { showError } from "../notify";
 import { applyThemeConfig, getThemeNames, isThemeMode } from "../themes";
 import { isIconSize, setToolbarIconSize } from "../uiPreferences";
 import { capitalize } from "../utils";
 import { EnginesSection } from "./Engines/EnginesSection";
-import { EngineIcon, PaletteIcon, WrenchIcon } from "./icons";
+import { BoardStylesSection } from "./BoardStylesSection";
+import { ChessIcon, EngineIcon, PaletteIcon, WrenchIcon } from "./icons";
 import { DialogHeader } from "./ui/DialogHeader";
 import { Field } from "./ui/Field";
 import { Modal } from "./ui/Modal";
@@ -22,16 +23,21 @@ interface SettingsModalProps {
 const DEFAULT_FONT_SIZE = 0.95;
 const DEFAULT_ICON_SIZE = "medium";
 
-type SettingsTab = "appearance" | "engines" | "advanced";
+type SettingsTab = "appearance" | "board" | "engines" | "advanced";
 
 const SETTINGS_TABS = [
 	{ id: "appearance", label: "Appearance", Icon: PaletteIcon },
+	{ id: "board", label: "Board & Pieces", Icon: ChessIcon },
 	{ id: "engines", label: "Engines", Icon: EngineIcon },
 	{ id: "advanced", label: "Advanced", Icon: WrenchIcon },
 ] as const;
 
 export function SettingsModal(props: SettingsModalProps) {
 	const [config, setConfig] = createSignal<Config | null>(null);
+	const [styleCatalog, setStyleCatalog] = createSignal({
+		pieceSets: [] as string[],
+		boardStyles: [] as string[],
+	});
 	const [originalTheme, setOriginalTheme] = createSignal<{
 		themeMode: Config["themeMode"];
 		lightTheme: string | null;
@@ -48,8 +54,9 @@ export function SettingsModal(props: SettingsModalProps) {
 
 	onMount(async () => {
 		try {
-			const cfg = await getConfig();
+			const [cfg, catalog] = await Promise.all([getConfig(), getStyleCatalog()]);
 			setConfig(cfg);
+			setStyleCatalog(catalog);
 			setOriginalTheme({
 				themeMode: cfg.themeMode,
 				lightTheme: cfg.lightTheme,
@@ -258,7 +265,7 @@ export function SettingsModal(props: SettingsModalProps) {
 					<div class="spinner" />
 				</div>
 			</Show>
-			<Show when={!loading()}>
+		<Show when={!loading()}>
 				<DialogHeader title="Settings" close={props.onClose} />
 
 				<div class="settings-modal__body">
@@ -308,6 +315,13 @@ export function SettingsModal(props: SettingsModalProps) {
 								canResetTheme={canResetTheme()}
 								canResetFontSize={originalFontSize() !== currentFontSize()}
 								canResetIconSize={originalIconSize() !== currentIconSize()}
+							/>
+						</Show>
+						<Show when={activeTab() === "board"}>
+							<BoardStylesSection
+								config={config()}
+								catalog={styleCatalog()}
+								onConfigChange={setConfig}
 							/>
 						</Show>
 						<Show when={activeTab() === "engines"}>

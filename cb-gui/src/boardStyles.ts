@@ -3,6 +3,15 @@ import type { BoardStyleConfig, Config, PieceSetConfig } from "./types";
 import { showError } from "./notify";
 
 const STYLE_ELEMENT_ID = "chess-browser-custom-board-styles";
+const BUILTIN_PIECE_SETS = new Set(["cburnett"]);
+const BUILTIN_BOARD_STYLES = new Set(["brown"]);
+
+export interface StyleApplyResult {
+	applied: boolean;
+	pieceSet: string;
+	boardStyle: string;
+	diagnostics: string[];
+}
 
 const PIECES: Array<[keyof PieceSetConfig, string]> = [
 	["wp", "pawn.white"],
@@ -155,13 +164,19 @@ function setCustomCss(css: string): void {
 	document.head.appendChild(element);
 }
 
-export async function applyBoardStyles(config: Config): Promise<void> {
+export async function applyBoardStyles(config: Config): Promise<StyleApplyResult> {
 	const pieceName = config.pieceSet ?? "cburnett";
 	const boardName = config.boardStyle ?? "brown";
 	const pieceSet = config.pieceSets?.[pieceName];
 	const board = config.boards?.[boardName];
 	const errors: string[] = [];
 	let css = "";
+	if (!pieceSet && !BUILTIN_PIECE_SETS.has(pieceName)) {
+		errors.push(`Piece set '${pieceName}' is not defined; using cburnett.`);
+	}
+	if (!board && !BUILTIN_BOARD_STYLES.has(boardName)) {
+		errors.push(`Board style '${boardName}' is not defined; using brown.`);
+	}
 
 	if (pieceSet && !pieceSet.builtin) {
 		const result = await resolvePieceSet(pieceSet);
@@ -178,4 +193,14 @@ export async function applyBoardStyles(config: Config): Promise<void> {
 	if (errors.length > 0) {
 		showError("Board style fallback", errors.join("\n"));
 	}
+	return {
+		applied: errors.length === 0,
+		pieceSet: pieceSet && !errors.some((error) => error.startsWith(`Piece set '${pieceName}'`))
+			? pieceName
+			: "cburnett",
+		boardStyle: board && !errors.some((error) => error.startsWith(`Board style '${boardName}'`))
+			? boardName
+			: "brown",
+		diagnostics: errors,
+	};
 }
