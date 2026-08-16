@@ -283,6 +283,12 @@ impl MetadataDb {
         })
     }
 
+    /// Reclaims SQLite pages left behind by permanently deleted metadata.
+    pub fn vacuum(&self) -> Result<()> {
+        self.conn.execute_batch("PRAGMA optimize; VACUUM;")?;
+        Ok(())
+    }
+
     pub fn append(&self, game_id: u32, tags: &GameTags, moves: u16) -> Result<()> {
         let (date_year, date_month, date_day) = match &tags.date {
             Some(gd) => (

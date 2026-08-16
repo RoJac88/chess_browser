@@ -217,6 +217,16 @@ impl Database {
         Ok(hasher.digest())
     }
 
+    fn source_is_complete(&self, hashes: &HashSet<u64>) -> Result<bool> {
+        let deleted = self.metadata_db.deleted_ids()?;
+        let stored = self.storage.read_all_games()?;
+        Ok(hashes.iter().all(|hash| {
+            stored
+                .iter()
+                .any(|game| game.game_hash == *hash && !deleted.contains(&game.id))
+        }))
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -224,17 +234,31 @@ impl Database {
     pub fn ingest_pgn(&mut self, path: &Path) -> Result<IngestReport> {
         let file_hash = Self::hash_file(path)?;
 
+        let (games, parse_errors) = pgn::collect_games(path)?;
         if self.ingested_files.contains_key(&file_hash) {
-            return Ok(IngestReport {
-                file: path.to_path_buf(),
-                games_added: 0,
-                games_restored: 0,
-                games_skipped: 0,
-                errors: vec![(0, "File already ingested".to_string())],
-            });
+            let source_hashes: HashSet<u64> = games
+                .iter()
+                .map(|game| {
+                    pgn::game_identity(
+                        &game.initial_fen,
+                        game.tags.white.as_deref().unwrap_or_default(),
+                        game.tags.black.as_deref().unwrap_or_default(),
+                        game.tags.date.and_then(|date| date.year),
+                        &game.moves,
+                    )
+                })
+                .collect();
+            if self.source_is_complete(&source_hashes)? {
+                return Ok(IngestReport {
+                    file: path.to_path_buf(),
+                    games_added: 0,
+                    games_restored: 0,
+                    games_skipped: 0,
+                    errors: vec![(0, "File already ingested".to_string())],
+                });
+            }
         }
 
-        let (games, parse_errors) = pgn::collect_games(path)?;
         let report = self.ingest_parsed_games(&games, parse_errors, path.to_path_buf())?;
         self.register_file(file_hash, path)?;
         Ok(report)
@@ -912,6 +936,7 @@ impl Database {
         } else {
             self.metadata_db.purge(&remap)?;
         }
+        self.metadata_db.vacuum()?;
         self.rebuild_indexes()?;
         let _ = std::fs::remove_file(self.dirty_marker_path());
 
@@ -2935,6 +2960,46 @@ mod tests {
         assert_eq!(db.game_count().unwrap(), 0);
         assert!(db.list_games().unwrap().is_empty());
         assert!(db.get_game(GameId(0)).unwrap().is_none());
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_purge_allows_reimporting_the_same_source_file() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        write_pgn(&pgn_path);
+
+        assert_eq!(db.ingest_pgn(&pgn_path).unwrap().games_added, 1);
+        db.delete_game(GameId(0)).unwrap();
+        assert_eq!(db.purge_deleted().unwrap(), 1);
+
+        let report = db.ingest_pgn(&pgn_path).unwrap();
+        assert_eq!(report.games_added, 1);
+        assert!(report.errors.is_empty());
+        assert_eq!(db.game_count().unwrap(), 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_import_registry_tracks_partial_purge() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+
+        assert_eq!(db.ingest_pgn(&pgn_path).unwrap().games_added, 2);
+        db.delete_game(GameId(0)).unwrap();
+        assert_eq!(db.purge_deleted().unwrap(), 1);
+
+        let report = db.ingest_pgn(&pgn_path).unwrap();
+        assert_eq!(report.games_added, 1);
+        assert_eq!(report.games_skipped, 1);
+        assert_eq!(db.game_count().unwrap(), 2);
+
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
     }
