@@ -914,6 +914,13 @@ uciok";
     }
 
     #[test]
+    fn pv_to_san_converts_standard_castling_uci() {
+        let fen = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1";
+        assert_eq!(pv_to_san(fen, &["e1g1".into()]), vec!["O-O"]);
+        assert_eq!(pv_to_san(fen, &["e1c1".into()]), vec!["O-O-O"]);
+    }
+
+    #[test]
     fn build_lines_dto_inverts_scores_when_black_to_move() {
         let mut lines = HashMap::new();
         lines.insert(

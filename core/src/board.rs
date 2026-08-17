@@ -86,8 +86,8 @@ impl BoardState {
     pub fn legal_moves_map(&self) -> HashMap<String, Vec<String>> {
         let mut map: HashMap<String, Vec<String>> = HashMap::new();
         for m in self.chess.legal_moves() {
-            if let Some(from_sq) = m.from() {
-                let to_sq = m.to();
+            let uci = UciMove::from_move(m, self.castling_mode);
+            if let (Some(from_sq), Some(to_sq)) = (uci.from(), uci.to()) {
                 map.entry(crate::types::square_name(Square(from_sq as u8)))
                     .or_default()
                     .push(crate::types::square_name(Square(to_sq as u8)));
@@ -173,5 +173,32 @@ mod tests {
             .map(|m| board.apply_san_with_uci(m).unwrap())
             .collect();
         assert_eq!(ucis.last().unwrap(), "e1g1");
+    }
+
+    #[test]
+    fn test_standard_castling_legal_destinations_are_king_squares() {
+        let board = BoardState::new(Some("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1")).unwrap();
+        let moves = board.legal_moves_map();
+        let king_moves = moves.get("e1").unwrap();
+
+        assert!(king_moves.contains(&"g1".to_string()));
+        assert!(king_moves.contains(&"c1".to_string()));
+        assert!(!king_moves.contains(&"h1".to_string()));
+        assert!(!king_moves.contains(&"a1".to_string()));
+    }
+
+    #[test]
+    fn test_standard_castling_uci_is_accepted_for_both_sides() {
+        let mut white = BoardState::new(Some("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1")).unwrap();
+        assert_eq!(white.try_move("e1g1").unwrap().san, "O-O");
+
+        let mut white = BoardState::new(Some("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1")).unwrap();
+        assert_eq!(white.try_move("e1c1").unwrap().san, "O-O-O");
+
+        let mut black = BoardState::new(Some("r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1")).unwrap();
+        assert_eq!(black.try_move("e8g8").unwrap().san, "O-O");
+
+        let mut black = BoardState::new(Some("r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1")).unwrap();
+        assert_eq!(black.try_move("e8c8").unwrap().san, "O-O-O");
     }
 }
