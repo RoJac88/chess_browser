@@ -145,7 +145,7 @@ export function FileExplorer(props: FileExplorerProps) {
 	const [newPgnOpen, setNewPgnOpen] = createSignal(false);
 	const [newFolderOpen, setNewFolderOpen] = createSignal(false);
 	const [settingsOpen, setSettingsOpen] = createSignal(false);
-	const [selectedDbPath, setSelectedDbPath] = createSignal<string | null>(null);
+	const [selectedFavoritePath, setSelectedFavoritePath] = createSignal<string | null>(null);
 	const [selectedIndices, setSelectedIndices] = createSignal<Set<number>>(
 		new Set(),
 	);
@@ -184,7 +184,7 @@ export function FileExplorer(props: FileExplorerProps) {
 	const loadDirectory = async (path: string) => {
 		path = normalizeExplorerPath(path);
 		setSelectedIndex(null);
-		setSelectedDbPath(null);
+		setSelectedFavoritePath(null);
 		setError(null);
 		try {
 			const result = await listDirectory(path);
@@ -299,10 +299,10 @@ export function FileExplorer(props: FileExplorerProps) {
 
 		if (code === "database_not_found") {
 			setEntries((current) => current.filter((entry) => entry.path !== path));
-			if (selectedDbPath() === path && !favoritePaths().includes(path)) {
-				setSelectedDbPath(null);
+			if (selectedFavoritePath() === path && !favoritePaths().includes(path)) {
+				setSelectedFavoritePath(null);
 				setSelectedIndex(null);
-			} else if (selectedDbPath() === path) {
+			} else if (selectedFavoritePath() === path) {
 				setSelectedIndex(null);
 			}
 		}
@@ -350,7 +350,7 @@ export function FileExplorer(props: FileExplorerProps) {
 	const handleActivate = async (entry: FsEntry) => {
 		if (entry.entry_type === "database") {
 			clearFavoriteStatus(entry.path);
-			setSelectedDbPath(entry.path);
+			setSelectedFavoritePath(entry.path);
 			const idx = entries().findIndex((e) => e.path === entry.path);
 			if (idx >= 0) setSelectedIndex(idx);
 			props.onDatabaseOpen?.({
@@ -359,7 +359,7 @@ export function FileExplorer(props: FileExplorerProps) {
 				kind: "chess_browser",
 			});
 		} else if (entry.entry_type === "pgn_file") {
-			setSelectedDbPath(entry.path);
+			setSelectedFavoritePath(entry.path);
 			const idx = entries().findIndex((e) => e.path === entry.path);
 			if (idx >= 0) setSelectedIndex(idx);
 			props.onDatabaseOpen?.({
@@ -407,7 +407,7 @@ export function FileExplorer(props: FileExplorerProps) {
 		if (entry.entry_type !== "database" && entry.entry_type !== "pgn_file")
 			return;
 		clearFavoriteStatus(entry.path);
-		setSelectedDbPath(entry.path);
+		setSelectedFavoritePath(entry.path);
 		const idx = entries().findIndex((e) => e.path === entry.path);
 		if (idx >= 0) setSelectedIndex(idx);
 
@@ -821,7 +821,6 @@ export function FileExplorer(props: FileExplorerProps) {
 
 	createEffect(() => {
 		if (props.activeDbPath == null) {
-			setSelectedDbPath(null);
 			setSelectedIndex(null);
 			setLastClickedIndex(null);
 		}
@@ -870,7 +869,8 @@ export function FileExplorer(props: FileExplorerProps) {
 			<Separator class="file-explorer__separator" />
 			<FavoritesList
 				favorites={favorites()}
-				selectedPath={selectedDbPath()}
+				selectedPath={selectedFavoritePath()}
+				activePath={props.activeDbPath}
 				dragOverPath={dragOverPath()}
 				onActivate={handleActivate}
 				onOpenInWindow={handleOpenInWindow}
@@ -900,6 +900,7 @@ export function FileExplorer(props: FileExplorerProps) {
 			<EntryList
 				entries={entries()}
 				selectedIndex={selectedIndex()}
+				activePath={props.activeDbPath}
 				onSelect={handleSelect}
 				onActivate={handleActivate}
 				onOpenInWindow={handleOpenInWindow}

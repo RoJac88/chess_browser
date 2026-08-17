@@ -30,6 +30,7 @@
 .game-viewer__board-area {
 	flex: 1 1 auto;
 	display: flex;
+	flex-direction: column;
 	align-items: center;
 	justify-content: center;
 	padding: var(--spacing-xl);
@@ -41,12 +42,12 @@
 	display: flex;
 	gap: 1px;
 	align-items: flex-end;
-	width: min(100%, calc(100vh - 48px + 36px));
+	width: min(100%, calc(100vh - 134px + 36px));
 	max-width: 100%;
 }
 
 .game-viewer__board-wrap .chessboard {
-	width: min(calc(100% - 36px), calc(100vh - 48px));
+	width: min(calc(100% - 36px), calc(100vh - 134px));
 	aspect-ratio: 1;
 	flex: 0 1 auto;
 }

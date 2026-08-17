@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
-import type { Config, EngineConfig } from "../commands";
+import type { Config, EngineConfig, GameViewerConfig } from "../commands";
 import { getConfig, getStyleCatalog, saveConfig } from "../commands";
 import { showError } from "../notify";
 import { applyThemeConfig, getThemeNames, isThemeMode } from "../themes";
@@ -8,9 +8,11 @@ import { capitalize } from "../utils";
 import { EnginesSection } from "./Engines/EnginesSection";
 import { BoardStylesSection } from "./BoardStylesSection";
 import { ChessIcon, EngineIcon, PaletteIcon, WrenchIcon } from "./icons";
+import { CheckboxRow } from "./ui/CheckboxRow";
 import { DialogHeader } from "./ui/DialogHeader";
 import { Field } from "./ui/Field";
 import { Modal } from "./ui/Modal";
+import { NumberInput } from "./ui/NumberInput";
 import { SelectField } from "./ui/SelectField";
 import { Section } from "./ui/Section";
 import { Button } from "./ui/Button";
@@ -23,13 +25,13 @@ interface SettingsModalProps {
 const DEFAULT_FONT_SIZE = 0.95;
 const DEFAULT_ICON_SIZE = "medium";
 
-type SettingsTab = "appearance" | "board" | "engines" | "advanced";
+type SettingsTab = "appearance" | "board" | "engines" | "gameViewer";
 
 const SETTINGS_TABS = [
 	{ id: "appearance", label: "Appearance", Icon: PaletteIcon },
 	{ id: "board", label: "Board & Pieces", Icon: ChessIcon },
 	{ id: "engines", label: "Engines", Icon: EngineIcon },
-	{ id: "advanced", label: "Advanced", Icon: WrenchIcon },
+	{ id: "gameViewer", label: "Game Viewer", Icon: WrenchIcon },
 ] as const;
 
 export function SettingsModal(props: SettingsModalProps) {
@@ -221,6 +223,33 @@ export function SettingsModal(props: SettingsModalProps) {
 		);
 	};
 
+	const handleGameViewerChange = async (patch: Partial<GameViewerConfig>) => {
+		const previous = config();
+		if (!previous) return;
+
+		const current: GameViewerConfig = previous.gameViewer ?? {
+			mouseWheel: "mainline",
+			boardOrientation: "last_used",
+			clockPane: "when_available",
+			enginePane: "always",
+			showNavigationButtons: false,
+			autoplayIntervalMs: 3000,
+		};
+		const updated = { ...current, ...patch };
+		const newConfig = { ...previous, gameViewer: updated };
+		setConfig(newConfig);
+
+		try {
+			await saveConfig(newConfig);
+		} catch (err) {
+			showError(
+				"Failed to save game viewer settings",
+				err instanceof Error ? err.message : String(err),
+			);
+			setConfig(previous);
+		}
+	};
+
 	const themes = createMemo(() => config()?.themes ?? null);
 	const themeOptions = createMemo(() => {
 		const t = themes();
@@ -334,10 +363,20 @@ export function SettingsModal(props: SettingsModalProps) {
 								onWriteEvalPolicyChange={handleWriteEvalPolicyChange}
 							/>
 						</Show>
-						<Show when={activeTab() === "advanced"}>
-							<div class="settings-modal__placeholder">
-								<p>Advanced settings are not available yet.</p>
-							</div>
+						<Show when={activeTab() === "gameViewer"}>
+							<GameViewerTab
+								config={
+									config()?.gameViewer ?? {
+										mouseWheel: "mainline",
+										boardOrientation: "last_used",
+										clockPane: "when_available",
+										enginePane: "always",
+										showNavigationButtons: false,
+										autoplayIntervalMs: 3000,
+									}
+								}
+								onChange={handleGameViewerChange}
+							/>
 						</Show>
 					</div>
 				</div>
@@ -462,6 +501,140 @@ function AppearanceTab(props: {
 							onChange={props.onIconSizeChange}
 							ariaLabel="Select icon size"
 						/>
+				</Field>
+			</Section>
+		</div>
+	);
+}
+
+function GameViewerTab(props: {
+	config: GameViewerConfig;
+	onChange: (patch: Partial<GameViewerConfig>) => void;
+}) {
+	const mouseWheelOptions: GameViewerConfig["mouseWheel"][] = [
+		"mainline",
+		"prompt",
+		"none",
+	];
+	const boardOrientationOptions: GameViewerConfig["boardOrientation"][] = [
+		"white",
+		"black",
+		"last_used",
+	];
+	const paneOptions: GameViewerConfig["clockPane"][] = [
+		"always",
+		"when_available",
+		"never",
+	];
+
+	return (
+		<div>
+			<Section
+				title="Navigation"
+				description="Control how the board navigates through moves."
+			>
+				<Field label="Mouse wheel">
+					<SelectField
+						options={mouseWheelOptions}
+						optionValue={(opt) => opt}
+						optionLabel={(opt) =>
+							opt === "mainline"
+								? "Mainline"
+								: opt === "prompt"
+									? "Prompt"
+									: "None"
+						}
+						placeholder="Select behavior"
+						value={props.config.mouseWheel}
+						onChange={(v) => v && props.onChange({ mouseWheel: v })}
+						ariaLabel="Select mouse wheel behavior"
+					/>
+				</Field>
+
+				<Field label="Board orientation">
+					<SelectField
+						options={boardOrientationOptions}
+						optionValue={(opt) => opt}
+						optionLabel={(opt) =>
+							opt === "white"
+								? "White"
+								: opt === "black"
+									? "Black"
+									: "Last Used"
+						}
+						placeholder="Select orientation"
+						value={props.config.boardOrientation}
+						onChange={(v) => v && props.onChange({ boardOrientation: v })}
+						ariaLabel="Select board orientation"
+					/>
+				</Field>
+
+				<Field label="Navigation buttons">
+					<CheckboxRow
+						checked={props.config.showNavigationButtons}
+						onChange={(v) => props.onChange({ showNavigationButtons: v })}
+						label="Show navigation buttons below the board"
+					/>
+				</Field>
+			</Section>
+
+			<Section title="Panels" description="Control when side panels are displayed.">
+				<Field label="Clock pane">
+					<SelectField
+						options={paneOptions}
+						optionValue={(opt) => opt}
+						optionLabel={(opt) =>
+							opt === "always"
+								? "Always"
+								: opt === "when_available"
+									? "When Available"
+									: "Never"
+						}
+						placeholder="Select visibility"
+						value={props.config.clockPane}
+						onChange={(v) => v && props.onChange({ clockPane: v })}
+						ariaLabel="Select clock pane visibility"
+					/>
+				</Field>
+
+				<Field label="Engine pane">
+					<SelectField
+						options={paneOptions}
+						optionValue={(opt) => opt}
+						optionLabel={(opt) =>
+							opt === "always"
+								? "Always"
+								: opt === "when_available"
+									? "When Available"
+									: "Never"
+						}
+						placeholder="Select visibility"
+						value={props.config.enginePane}
+						onChange={(v) => v && props.onChange({ enginePane: v })}
+						ariaLabel="Select engine pane visibility"
+					/>
+				</Field>
+			</Section>
+
+			<Section
+				title="Autoplay"
+				description="Interval between moves when using the play button."
+			>
+				<Field label="Interval (ms)">
+					<NumberInput
+						defaultValue={String(props.config.autoplayIntervalMs)}
+						value={String(props.config.autoplayIntervalMs)}
+						min={500}
+						max={10000}
+						step={100}
+						ariaLabel="Autoplay interval in milliseconds"
+						onInput={(v) => {
+							const n = Number(v);
+							if (!Number.isNaN(n)) {
+								props.onChange({ autoplayIntervalMs: n });
+							}
+						}}
+					/>
 				</Field>
 			</Section>
 		</div>

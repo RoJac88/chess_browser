@@ -30,7 +30,7 @@ import type {
 	PgnListResult,
 } from "./types";
 
-export type { ColumnConfig, Config, ConfigDiagnostic, EngineConfig, StyleCatalog, ThemeMode } from "./types";
+export type { ColumnConfig, Config, ConfigDiagnostic, EngineConfig, GameViewerConfig, StyleCatalog, ThemeMode } from "./types";
 
 export interface CommandError {
 	code: string;

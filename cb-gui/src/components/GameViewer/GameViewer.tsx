@@ -77,6 +77,7 @@ import {
 	EyeSlashIcon,
 } from "../icons";
 import { BoardSettingsModal } from "./BoardSettingsModal";
+import { MoveNavigator } from "./MoveNavigator";
 import { BoardViewToolbar } from "./BoardViewToolbar";
 import { Chessboard } from "./Chessboard";
 import { ClearAnnotationsDialog } from "./ClearAnnotationsDialog";
@@ -227,9 +228,43 @@ export function GameViewer(props: GameViewerProps) {
 	const [redoStack, setRedoStack] = createSignal<HistoryEntry[]>([]);
 	const canUndo = createMemo(() => undoStack().length > 0);
 	const canRedo = createMemo(() => redoStack().length > 0);
+
+	let playTimer: ReturnType<typeof setInterval> | null = null;
+	const [isPlaying, setIsPlaying] = createSignal(false);
+	const [autoplayIntervalMs, setAutoplayIntervalMs] = createSignal(3000);
+	const [clockPaneMode, setClockPaneMode] = createSignal<
+		"always" | "when_available" | "never"
+	>("when_available");
+	const [enginePaneMode, setEnginePaneMode] = createSignal<
+		"always" | "when_available" | "never"
+	>("always");
+	const [mouseWheelMode, setMouseWheelMode] = createSignal<
+		"mainline" | "prompt" | "none"
+	>("mainline");
+
 	const hasClocks = createMemo(() => {
 		const data = gameData();
 		return data !== null && hasClockAnnotations(data.tree);
+	});
+	const showClocks = createMemo(() => {
+		switch (clockPaneMode()) {
+			case "never":
+				return false;
+			case "always":
+				return true;
+			case "when_available":
+				return hasClocks();
+		}
+	});
+	const showEnginePane = createMemo(() => {
+		switch (enginePaneMode()) {
+			case "never":
+				return false;
+			case "always":
+				return true;
+			case "when_available":
+				return selectedEngine() !== null;
+		}
 	});
 	const saveDbLabel = () =>
 		props.format === "clipboard"
@@ -324,6 +359,16 @@ export function GameViewer(props: GameViewerProps) {
 			setWriteEvalPolicy(config.writeEvalPolicy ?? "never");
 			const primaryMultiPv = engines[0]?.settings.multiPv ?? 1;
 			setLines(Math.max(1, Math.min(12, primaryMultiPv)));
+			const gv = config.gameViewer;
+			if (gv?.autoplayIntervalMs != null && gv.autoplayIntervalMs > 0) {
+				setAutoplayIntervalMs(gv.autoplayIntervalMs);
+			}
+			if (gv?.clockPane) setClockPaneMode(gv.clockPane);
+			if (gv?.enginePane) setEnginePaneMode(gv.enginePane);
+			if (gv?.mouseWheel) setMouseWheelMode(gv.mouseWheel);
+			if (gv?.boardOrientation && gv.boardOrientation !== "last_used") {
+				setBoardOrientation(gv.boardOrientation);
+			}
 		} catch {
 			// use default
 		}
@@ -390,6 +435,11 @@ export function GameViewer(props: GameViewerProps) {
 		if (!uci || uci.length < 4) return null;
 		return [uci.substring(0, 2), uci.substring(2, 4)];
 	});
+
+	const canGoBack = createMemo(() => currentPath().length > 0);
+	const canGoForward = createMemo(
+		() => (currentNode()?.children.length ?? 0) > 0,
+	);
 
 	// Number of non-mainline child steps in the current path: how deep a new
 	// variation inserted here would sit inside the variation tree.
@@ -488,7 +538,34 @@ export function GameViewer(props: GameViewerProps) {
 		});
 	}
 
+	function stopPlay() {
+		if (playTimer !== null) {
+			clearInterval(playTimer);
+			playTimer = null;
+		}
+		setIsPlaying(false);
+	}
+
+	function togglePlay() {
+		if (isPlaying()) {
+			stopPlay();
+		} else {
+			const node = currentNode();
+			if (!node || node.children.length === 0) return;
+			setIsPlaying(true);
+			playTimer = setInterval(() => {
+				const n = currentNode();
+				if (!n || n.children.length === 0) {
+					stopPlay();
+					return;
+				}
+				setCurrentPath((prev) => [...prev, 0]);
+			}, autoplayIntervalMs());
+		}
+	}
+
 	function goForward(mainlineOnly: boolean = false) {
+		stopPlay();
 		const node = currentNode();
 		if (!node || node.children.length === 0) return;
 
@@ -502,16 +579,19 @@ export function GameViewer(props: GameViewerProps) {
 	}
 
 	function goBackward() {
+		stopPlay();
 		const path = currentPath();
 		if (path.length === 0) return;
 		setCurrentPath(path.slice(0, -1));
 	}
 
 	function goToStart() {
+		stopPlay();
 		setCurrentPath([]);
 	}
 
 	function goToEnd() {
+		stopPlay();
 		const data = gameData();
 		if (!data) return;
 
@@ -526,6 +606,7 @@ export function GameViewer(props: GameViewerProps) {
 
 	function jumpToPly(path?: number[]) {
 		if (path !== undefined) {
+			stopPlay();
 			setCurrentPath(path);
 		}
 	}
@@ -535,6 +616,7 @@ export function GameViewer(props: GameViewerProps) {
 		const branchPath = pendingForwardPath();
 		if (branchPath === null) return;
 
+		stopPlay();
 		setCurrentPath([...branchPath, childIndex]);
 		setPendingForwardPath(null);
 	}
@@ -545,6 +627,7 @@ export function GameViewer(props: GameViewerProps) {
 	}
 
 	async function handleUserMove(from: string, to: string) {
+		stopPlay();
 		const data = gameData();
 		if (!data) return;
 
@@ -1290,7 +1373,9 @@ export function GameViewer(props: GameViewerProps) {
 		}
 		e.preventDefault();
 		if (e.deltaY > 0) {
-			goForward(true);
+			const mode = mouseWheelMode();
+			if (mode === "none") return;
+			goForward(mode === "mainline");
 		} else if (e.deltaY < 0) {
 			goBackward();
 		}
@@ -1310,6 +1395,7 @@ export function GameViewer(props: GameViewerProps) {
 		window.addEventListener("mousemove", handleMouseMove);
 		window.addEventListener("mouseup", endResize);
 		onCleanup(() => {
+			stopPlay();
 			window.removeEventListener("keydown", handleKeyDown);
 			window.removeEventListener("mousemove", handleMouseMove);
 			window.removeEventListener("mouseup", endResize);
@@ -1373,6 +1459,16 @@ export function GameViewer(props: GameViewerProps) {
 								onOpenSettings={() => setShowBoardSettings(true)}
 							/>
 						</div>
+						<MoveNavigator
+							onGoToStart={goToStart}
+							onGoBack={goBackward}
+							onPlayPause={togglePlay}
+							onGoForward={() => goForward()}
+							onGoToEnd={goToEnd}
+							canGoBack={canGoBack()}
+							canGoForward={canGoForward()}
+							isPlaying={isPlaying()}
+						/>
 					</div>
 					<div class="game-viewer__divider" onMouseDown={startResize} />
 					<div
@@ -1401,7 +1497,7 @@ export function GameViewer(props: GameViewerProps) {
 								{gameData()!.initial_comment}
 							</div>
 						</Show>
-						<Show when={hasClocks()}>
+						<Show when={showClocks()}>
 							<Clocks
 								tree={gameData()!.tree}
 								path={currentPath()}
@@ -1425,19 +1521,21 @@ export function GameViewer(props: GameViewerProps) {
 							onContextMenu={handleContextMenu}
 							onDrawingContextMenu={handleDrawingContextMenu}
 						/>
-						<EvalPane
-							tree={gameData()!.tree}
-							currentPath={currentPath()}
-							windowLabel={windowLabel()}
-							fen={currentFen()}
-							initialTags={gameData()!.initial_tags}
-							engine={selectedEngine()}
-							maxDepth={maxDepth()}
-							stopAtMaxDepth={stopAtMaxDepth()}
-							lines={lines()}
-							onInfo={handleEngineInfo}
-							onOpenSettings={() => setShowEngineSettings(true)}
-						/>
+						<Show when={showEnginePane()}>
+							<EvalPane
+								tree={gameData()!.tree}
+								currentPath={currentPath()}
+								windowLabel={windowLabel()}
+								fen={currentFen()}
+								initialTags={gameData()!.initial_tags}
+								engine={selectedEngine()}
+								maxDepth={maxDepth()}
+								stopAtMaxDepth={stopAtMaxDepth()}
+								lines={lines()}
+								onInfo={handleEngineInfo}
+								onOpenSettings={() => setShowEngineSettings(true)}
+							/>
+						</Show>
 					</div>
 				</div>
 				<Show when={clockMenu()}>

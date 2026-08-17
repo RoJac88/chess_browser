@@ -7,6 +7,8 @@ import {
 	FaSolidArrowDown,
 	FaSolidArrowUp,
 	FaSolidArrowUpRightFromSquare,
+	FaSolidBackward,
+	FaSolidBackwardStep,
 	FaSolidChessKnight,
 	FaSolidCircleInfo,
 	FaSolidCircleExclamation,
@@ -22,6 +24,8 @@ import {
 	FaSolidFilterCircleXmark,
 	FaSolidFloppyDisk,
 	FaSolidFolder,
+	FaSolidForward,
+	FaSolidForwardStep,
 	FaSolidGear,
 	FaSolidLock,
 	FaSolidMagnifyingGlass,
@@ -224,4 +228,20 @@ export function MoveIcon(props: IconProps) {
 
 export function EngineIcon(props: IconProps) {
 	return <FaSolidMicrochip {...props} />;
+}
+
+export function BackwardStepIcon(props: IconProps) {
+	return <FaSolidBackwardStep {...props} />;
+}
+
+export function BackwardIcon(props: IconProps) {
+	return <FaSolidBackward {...props} />;
+}
+
+export function ForwardIcon(props: IconProps) {
+	return <FaSolidForward {...props} />;
+}
+
+export function ForwardStepIcon(props: IconProps) {
+	return <FaSolidForwardStep {...props} />;
 }

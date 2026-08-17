@@ -7,6 +7,7 @@ import "./EntryList.css";
 interface EntryListProps {
 	entries: FsEntry[];
 	selectedIndex: number | null;
+	activePath?: string | null;
 	onSelect: (index: number) => void;
 	onActivate: (entry: FsEntry) => void;
 	onOpenInWindow?: (entry: FsEntry) => void;
@@ -53,6 +54,7 @@ export function EntryList(props: EntryListProps) {
 					<EntryRow
 						entry={entry}
 						selected={props.selectedIndex === index()}
+						active={entry.path === props.activePath}
 						multiSelected={props.multiSelected?.(index())}
 						dragOver={props.dragOverPath === entry.path}
 						dragging={props.draggingPath === entry.path}

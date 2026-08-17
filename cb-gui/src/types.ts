@@ -16,6 +16,15 @@ export interface ExplorerSortConfig {
 	direction: ExplorerSortDirection;
 }
 
+export interface GameViewerConfig {
+	mouseWheel: "mainline" | "prompt" | "none";
+	boardOrientation: "white" | "black" | "last_used";
+	clockPane: "always" | "when_available" | "never";
+	enginePane: "always" | "when_available" | "never";
+	showNavigationButtons: boolean;
+	autoplayIntervalMs: number;
+}
+
 export type FavoriteStatus =
 	| "available"
 	| "missing"
@@ -292,6 +301,7 @@ export interface Config {
 	maxDepth: number | null;
 	writeEvalPolicy: string | null;
 	explorerSort: ExplorerSortConfig | null;
+	gameViewer: GameViewerConfig | null;
 }
 
 export interface PieceSetConfig {

@@ -1,9 +1,10 @@
 .list-row {
 	display: flex;
 	align-items: center;
-	gap: var(--spacing-sm);
+	gap: var(--spacing-xs);
 	width: 100%;
 	padding: var(--spacing-xs) var(--spacing-md);
+	margin-left: var(--spacing-xs);
 	border: none;
 	border-radius: 0;
 	background: transparent;
@@ -28,6 +29,11 @@
 .list-row--selected:hover,
 .list-row--multi-selected:hover {
 	background: var(--color-selection-bg);
+}
+
+.list-row.list-row--active {
+	border-left: 3px solid var(--color-accent);
+	padding-left: calc(var(--spacing-md) - 3px);
 }
 
 .list-row--drag-over {

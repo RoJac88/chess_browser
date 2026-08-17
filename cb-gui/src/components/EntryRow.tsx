@@ -5,6 +5,7 @@ import { ListRow } from "./ui/ListRow";
 interface EntryRowProps {
 	entry: FsEntry;
 	selected: boolean;
+	active?: boolean;
 	multiSelected?: boolean;
 	dragOver?: boolean;
 	dragging?: boolean;
@@ -99,6 +100,7 @@ export function EntryRow(props: EntryRowProps) {
 			<ListRow
 				{...common}
 				selected={props.selected}
+				active={props.active}
 				multiSelected={props.multiSelected}
 				dragOver={props.dragOver}
 				dragging={props.dragging}
@@ -115,6 +117,7 @@ export function EntryRow(props: EntryRowProps) {
 		<ListRow
 			{...common}
 			selected={props.selected}
+			active={props.active}
 			multiSelected={props.multiSelected}
 			dragOver={props.dragOver}
 			dragging={props.dragging}

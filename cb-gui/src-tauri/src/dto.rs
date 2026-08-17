@@ -310,6 +310,7 @@ pub struct Config {
     pub max_depth: Option<u32>,
     pub write_eval_policy: Option<String>,
     pub explorer_sort: Option<ExplorerSortConfig>,
+    pub game_viewer: Option<GameViewerConfig>,
 }
 
 /// The on-disk representation. Keep this separate from the Tauri DTO because
@@ -335,6 +336,7 @@ pub struct ConfigFile {
     pub max_depth: Option<u32>,
     pub write_eval_policy: Option<String>,
     pub explorer_sort: Option<ExplorerSortConfigFile>,
+    pub game_viewer: Option<GameViewerConfigFile>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -369,6 +371,75 @@ pub struct BoardStyleConfigFile {
 pub struct ExplorerSortConfigFile {
     pub sort_by: String,
     pub direction: String,
+}
+
+fn default_mouse_wheel() -> String {
+    "mainline".into()
+}
+fn default_board_orientation() -> String {
+    "last_used".into()
+}
+fn default_clock_pane() -> String {
+    "when_available".into()
+}
+fn default_engine_pane() -> String {
+    "always".into()
+}
+fn default_autoplay_interval_ms() -> u32 {
+    3000
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct GameViewerConfigFile {
+    #[serde(default = "default_mouse_wheel")]
+    pub mouse_wheel: String,
+    #[serde(default = "default_board_orientation")]
+    pub board_orientation: String,
+    #[serde(default = "default_clock_pane")]
+    pub clock_pane: String,
+    #[serde(default = "default_engine_pane")]
+    pub engine_pane: String,
+    #[serde(default)]
+    pub show_navigation_buttons: bool,
+    #[serde(default = "default_autoplay_interval_ms")]
+    pub autoplay_interval_ms: u32,
+}
+
+impl Default for GameViewerConfigFile {
+    fn default() -> Self {
+        Self {
+            mouse_wheel: default_mouse_wheel(),
+            board_orientation: default_board_orientation(),
+            clock_pane: default_clock_pane(),
+            engine_pane: default_engine_pane(),
+            show_navigation_buttons: false,
+            autoplay_interval_ms: default_autoplay_interval_ms(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GameViewerConfig {
+    pub mouse_wheel: String,
+    pub board_orientation: String,
+    pub clock_pane: String,
+    pub engine_pane: String,
+    pub show_navigation_buttons: bool,
+    pub autoplay_interval_ms: u32,
+}
+
+impl Default for GameViewerConfig {
+    fn default() -> Self {
+        Self {
+            mouse_wheel: default_mouse_wheel(),
+            board_orientation: default_board_orientation(),
+            clock_pane: default_clock_pane(),
+            engine_pane: default_engine_pane(),
+            show_navigation_buttons: false,
+            autoplay_interval_ms: default_autoplay_interval_ms(),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -438,6 +509,7 @@ impl From<&Config> for ConfigFile {
                 .explorer_sort
                 .as_ref()
                 .map(ExplorerSortConfigFile::from),
+            game_viewer: config.game_viewer.as_ref().map(GameViewerConfigFile::from),
         }
     }
 }
@@ -477,6 +549,7 @@ impl From<ConfigFile> for Config {
             max_depth: config.max_depth,
             write_eval_policy: config.write_eval_policy,
             explorer_sort: config.explorer_sort.map(ExplorerSortConfig::from),
+            game_viewer: config.game_viewer.map(GameViewerConfig::from),
         }
     }
 }
@@ -581,6 +654,32 @@ impl From<ExplorerSortConfigFile> for ExplorerSortConfig {
         Self {
             sort_by: value.sort_by,
             direction: value.direction,
+        }
+    }
+}
+
+impl From<&GameViewerConfig> for GameViewerConfigFile {
+    fn from(value: &GameViewerConfig) -> Self {
+        Self {
+            mouse_wheel: value.mouse_wheel.clone(),
+            board_orientation: value.board_orientation.clone(),
+            clock_pane: value.clock_pane.clone(),
+            engine_pane: value.engine_pane.clone(),
+            show_navigation_buttons: value.show_navigation_buttons,
+            autoplay_interval_ms: value.autoplay_interval_ms,
+        }
+    }
+}
+
+impl From<GameViewerConfigFile> for GameViewerConfig {
+    fn from(value: GameViewerConfigFile) -> Self {
+        Self {
+            mouse_wheel: value.mouse_wheel,
+            board_orientation: value.board_orientation,
+            clock_pane: value.clock_pane,
+            engine_pane: value.engine_pane,
+            show_navigation_buttons: value.show_navigation_buttons,
+            autoplay_interval_ms: value.autoplay_interval_ms,
         }
     }
 }

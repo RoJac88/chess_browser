@@ -7,6 +7,7 @@ interface ListRowProps {
 	element?: "button" | "div";
 	dataEntryType?: string;
 	selected?: boolean;
+	active?: boolean;
 	multiSelected?: boolean;
 	dragOver?: boolean;
 	dragging?: boolean;
@@ -29,16 +30,6 @@ interface ListRowProps {
 
 function rowClass(props: ListRowProps): string {
 	return `list-row ${props.class ?? ""}`.trim();
-}
-
-function rowClassList(props: ListRowProps) {
-	return {
-		"list-row--selected": props.selected,
-		"list-row--multi-selected": props.multiSelected,
-		"list-row--drag-over": props.dragOver,
-		"list-row--dragging": props.dragging,
-		"list-row--unavailable": props.unavailable,
-	};
 }
 
 function RowContent(props: ListRowProps) {
@@ -71,14 +62,28 @@ export function ListRow(props: ListRowProps) {
 
 	if (props.element === "div") {
 		return (
-			<div {...common} classList={rowClassList(props)}>
+			<div {...common} classList={{
+				get "list-row--selected"() { return props.selected; },
+				get "list-row--active"() { return props.active; },
+				get "list-row--multi-selected"() { return props.multiSelected; },
+				get "list-row--drag-over"() { return props.dragOver; },
+				get "list-row--dragging"() { return props.dragging; },
+				get "list-row--unavailable"() { return props.unavailable; },
+			}}>
 				<RowContent {...props} />
 			</div>
 		);
 	}
 
 	return (
-		<Button {...common} classList={rowClassList(props)}>
+		<Button {...common} classList={{
+			get "list-row--selected"() { return props.selected; },
+			get "list-row--active"() { return props.active; },
+			get "list-row--multi-selected"() { return props.multiSelected; },
+			get "list-row--drag-over"() { return props.dragOver; },
+			get "list-row--dragging"() { return props.dragging; },
+			get "list-row--unavailable"() { return props.unavailable; },
+		}}>
 			<RowContent {...props} />
 		</Button>
 	);

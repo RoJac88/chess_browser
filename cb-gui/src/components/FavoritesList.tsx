@@ -9,6 +9,7 @@ import "./FavoritesList.css";
 interface FavoritesListProps {
 	favorites: FavoriteEntry[];
 	selectedPath?: string | null;
+	activePath?: string | null;
 	dragOverPath?: string | null;
 	onActivate: (entry: FavoriteEntry) => void;
 	onOpenInWindow?: (entry: FavoriteEntry) => void;
@@ -49,6 +50,7 @@ export function FavoritesList(props: FavoritesListProps) {
 						<ListRow
 							dataEntryType={entry.entry_type}
 							selected={entry.path === props.selectedPath}
+							active={entry.path === props.activePath}
 							dragOver={props.dragOverPath === entry.path}
 							dragging={props.draggingPath === entry.path}
 							unavailable={entry.status !== "available"}

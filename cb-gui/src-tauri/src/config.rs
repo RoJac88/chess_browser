@@ -142,6 +142,7 @@ fn default_config() -> Config {
             sort_by: DEFAULT_EXPLORER_SORT_BY.into(),
             direction: DEFAULT_EXPLORER_SORT_DIRECTION.into(),
         }),
+        game_viewer: Some(crate::dto::GameViewerConfig::default()),
     }
 }
 
