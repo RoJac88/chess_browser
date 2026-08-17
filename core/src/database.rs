@@ -342,7 +342,7 @@ impl Database {
                 games_skipped += 1;
                 continue;
             }
-            if !self.storage.has_game(game_hash) {
+            if !self.storage.has_game(game_hash)? {
                 new_games.push((game, game_hash));
                 continue;
             }
@@ -471,14 +471,18 @@ impl Database {
     where
         I: IntoIterator<Item = crate::position_index::PositionPosting>,
     {
+        let postings: Vec<_> = postings.into_iter().collect();
+        let games = self
+            .storage
+            .read_game_headers(postings.iter().map(|posting| posting.game_id))?;
         let mut results = Vec::new();
         for posting in postings {
-            if let Some(stored_game) = self.storage.read_game(posting.game_id)? {
+            if let Some(stored_game) = games.get(&posting.game_id) {
                 results.push(PositionMatch {
                     game_id: posting.game_id,
                     ply: posting.ply,
                     game_hash: stored_game.game_hash,
-                    initial_fen: stored_game.initial_fen,
+                    initial_fen: stored_game.initial_fen.clone(),
                 });
             }
         }
@@ -2295,8 +2299,8 @@ mod tests {
             &["e2e4", "e7e5"],
         );
         assert_ne!(old_hash, new_hash);
-        assert!(!db.storage.has_game(old_hash));
-        assert!(db.storage.has_game(new_hash));
+        assert!(!db.storage.has_game(old_hash).unwrap());
+        assert!(db.storage.has_game(new_hash).unwrap());
         assert_eq!(
             db.storage
                 .read_game(CbdbGameId(0))
@@ -2411,8 +2415,8 @@ mod tests {
             &["g1f3", "e7e5"],
         );
         assert_ne!(old_hash, new_hash);
-        assert!(!db.storage.has_game(old_hash));
-        assert!(db.storage.has_game(new_hash));
+        assert!(!db.storage.has_game(old_hash).unwrap());
+        assert!(db.storage.has_game(new_hash).unwrap());
         assert_eq!(
             db.storage
                 .read_game(CbdbGameId(0))

@@ -10,7 +10,7 @@ pub(crate) const IDX_ENTRY_SIZE: u64 = 16;
 pub struct Storage {
     data_path: PathBuf,
     idx_path: PathBuf,
-    known_hashes: HashSet<u64>,
+    known_hashes: Option<HashSet<u64>>,
 }
 
 #[derive(Debug)]
@@ -19,6 +19,12 @@ pub struct StoredGame {
     pub game_hash: u64,
     pub initial_fen: String,
     pub moves: Vec<String>,
+}
+
+#[derive(Debug)]
+pub struct StoredGameHeader {
+    pub game_hash: u64,
+    pub initial_fen: String,
 }
 
 impl Storage {
@@ -38,12 +44,10 @@ impl Storage {
             File::create(&idx_path)?;
         }
 
-        let known_hashes = Self::load_hashes(&idx_path)?;
-
         Ok(Self {
             data_path,
             idx_path,
-            known_hashes,
+            known_hashes: None,
         })
     }
 
@@ -53,11 +57,10 @@ impl Storage {
         let mut data = File::open(&data_path)?;
         Self::check_header(&mut data)?;
         let _ = File::open(&idx_path)?;
-        let known_hashes = Self::load_hashes(&idx_path)?;
         Ok(Self {
             data_path,
             idx_path,
-            known_hashes,
+            known_hashes: None,
         })
     }
 
@@ -114,8 +117,14 @@ impl Storage {
         Ok((len / IDX_ENTRY_SIZE) as u32)
     }
 
-    pub fn has_game(&self, game_hash: u64) -> bool {
-        self.known_hashes.contains(&game_hash)
+    pub fn has_game(&mut self, game_hash: u64) -> Result<bool> {
+        if self.known_hashes.is_none() {
+            self.known_hashes = Some(Self::load_hashes(&self.idx_path)?);
+        }
+        Ok(self
+            .known_hashes
+            .as_ref()
+            .is_some_and(|hashes| hashes.contains(&game_hash)))
     }
 
     pub fn begin_append(&mut self) -> Result<StorageAppender<'_>> {
@@ -200,10 +209,12 @@ impl Storage {
         std::fs::rename(&data_tmp, &self.data_path)?;
         std::fs::rename(&idx_tmp, &self.idx_path)?;
 
+        self.ensure_hashes()?;
+        let hashes = self.known_hashes.as_mut().unwrap();
         if let Some(old) = old_hash {
-            self.known_hashes.remove(&old);
+            hashes.remove(&old);
         }
-        self.known_hashes.insert(game_hash);
+        hashes.insert(game_hash);
 
         Ok(())
     }
@@ -230,8 +241,10 @@ impl Storage {
         idx_file.write_all(&new_hash.to_le_bytes())?;
         idx_file.flush()?;
 
-        self.known_hashes.remove(&old_hash);
-        self.known_hashes.insert(new_hash);
+        self.ensure_hashes()?;
+        let hashes = self.known_hashes.as_mut().unwrap();
+        hashes.remove(&old_hash);
+        hashes.insert(new_hash);
         Ok(())
     }
 
@@ -284,7 +297,7 @@ impl Storage {
         std::fs::rename(&data_tmp, &self.data_path)?;
         std::fs::rename(&idx_tmp, &self.idx_path)?;
 
-        self.known_hashes = Self::load_hashes(&self.idx_path)?;
+        self.known_hashes = Some(Self::load_hashes(&self.idx_path)?);
 
         Ok(remap)
     }
@@ -304,6 +317,13 @@ impl Storage {
         }
     }
 
+    fn ensure_hashes(&mut self) -> Result<()> {
+        if self.known_hashes.is_none() {
+            self.known_hashes = Some(Self::load_hashes(&self.idx_path)?);
+        }
+        Ok(())
+    }
+
     pub fn read_game(&self, id: CbdbGameId) -> Result<Option<StoredGame>> {
         let count = self.game_count()?;
         if id.0 >= count {
@@ -321,6 +341,38 @@ impl Storage {
         let game_hash = u64::from_le_bytes(entry[8..16].try_into().unwrap());
 
         Self::read_game_at(&self.data_path, data_offset, game_hash)
+    }
+
+    /// Reads headers for several games while reusing the opened storage files.
+    pub fn read_game_headers(
+        &self,
+        ids: impl IntoIterator<Item = CbdbGameId>,
+    ) -> Result<HashMap<CbdbGameId, StoredGameHeader>> {
+        let count = self.game_count()?;
+        let mut idx_file = File::open(&self.idx_path)?;
+        let mut data_file = File::open(&self.data_path)?;
+        let mut headers = HashMap::new();
+
+        for id in ids {
+            if id.0 >= count || headers.contains_key(&id) {
+                continue;
+            }
+
+            let offset = id.0 as u64 * IDX_ENTRY_SIZE;
+            idx_file.seek(SeekFrom::Start(offset))?;
+            let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
+            idx_file.read_exact(&mut entry)?;
+            let data_offset = u64::from_le_bytes(entry[0..8].try_into().unwrap());
+            let game_hash = u64::from_le_bytes(entry[8..16].try_into().unwrap());
+
+            if let Some(header) =
+                Self::read_game_header_from(&mut data_file, data_offset, game_hash)?
+            {
+                headers.insert(id, header);
+            }
+        }
+
+        Ok(headers)
     }
 
     pub fn read_all_games(&self) -> Result<Vec<StoredGame>> {
@@ -421,6 +473,28 @@ impl Storage {
             moves,
         }))
     }
+
+    fn read_game_header_from(
+        data_file: &mut File,
+        offset: u64,
+        game_hash: u64,
+    ) -> Result<Option<StoredGameHeader>> {
+        data_file.seek(SeekFrom::Start(offset))?;
+
+        let mut id_bytes = [0u8; 4];
+        data_file.read_exact(&mut id_bytes)?;
+
+        let mut fen_len_bytes = [0u8; 2];
+        data_file.read_exact(&mut fen_len_bytes)?;
+        let fen_len = u16::from_le_bytes(fen_len_bytes) as usize;
+        let mut fen_buf = vec![0u8; fen_len];
+        data_file.read_exact(&mut fen_buf)?;
+
+        Ok(Some(StoredGameHeader {
+            game_hash,
+            initial_fen: String::from_utf8(fen_buf)?,
+        }))
+    }
 }
 
 /// Appends games during an ingest with file handles kept open and each
@@ -474,7 +548,12 @@ impl StorageAppender<'_> {
         entry[8..16].copy_from_slice(&game_hash.to_le_bytes());
         self.idx_file.write_all(&entry)?;
 
-        self.storage.known_hashes.insert(game_hash);
+        self.storage.ensure_hashes()?;
+        self.storage
+            .known_hashes
+            .as_mut()
+            .unwrap()
+            .insert(game_hash);
         self.added_hashes.push(game_hash);
 
         Ok(())
@@ -489,7 +568,9 @@ impl Drop for StorageAppender<'_> {
         let _ = self.data_file.set_len(self.start_data_len);
         let _ = self.idx_file.set_len(self.start_idx_len);
         for hash in &self.added_hashes {
-            self.storage.known_hashes.remove(hash);
+            if let Some(hashes) = self.storage.known_hashes.as_mut() {
+                hashes.remove(hash);
+            }
         }
     }
 }
@@ -537,8 +618,8 @@ mod tests {
         }
 
         assert_eq!(storage.game_count().unwrap(), 0);
-        assert!(!storage.has_game(0x1234));
-        assert!(!storage.has_game(0x5678));
+        assert!(!storage.has_game(0x1234).unwrap());
+        assert!(!storage.has_game(0x5678).unwrap());
 
         let _ = std::fs::remove_dir_all(&path);
     }
@@ -562,7 +643,7 @@ mod tests {
         }
 
         assert_eq!(storage.game_count().unwrap(), 1);
-        assert!(storage.has_game(0x1234));
+        assert!(storage.has_game(0x1234).unwrap());
 
         let _ = std::fs::remove_dir_all(&path);
     }
@@ -606,9 +687,9 @@ mod tests {
             ])
         );
         assert_eq!(storage.game_count().unwrap(), 2);
-        assert!(storage.has_game(0x1111));
-        assert!(!storage.has_game(0x2222));
-        assert!(storage.has_game(0x3333));
+        assert!(storage.has_game(0x1111).unwrap());
+        assert!(!storage.has_game(0x2222).unwrap());
+        assert!(storage.has_game(0x3333).unwrap());
 
         let survivor = storage.read_game(CbdbGameId(1)).unwrap().unwrap();
         assert_eq!(survivor.id, CbdbGameId(1));
@@ -651,7 +732,7 @@ mod tests {
             .unwrap();
         assert!(remap.is_empty());
         assert_eq!(storage.game_count().unwrap(), 0);
-        assert!(!storage.has_game(0x1111));
+        assert!(!storage.has_game(0x1111).unwrap());
 
         // Can still ingest into the emptied database.
         appender_write(&mut storage, &[(CbdbGameId(0), 0x5555)]);
