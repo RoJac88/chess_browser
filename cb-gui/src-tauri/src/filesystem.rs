@@ -40,6 +40,25 @@ fn display_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+fn database_display_name(name: impl Into<String>) -> String {
+    let name = name.into();
+    if name.len() >= 5 && name[name.len() - 5..].eq_ignore_ascii_case(".cbdb") {
+        name[..name.len() - 5].to_string()
+    } else {
+        name
+    }
+}
+
+fn database_path(parent_path: &str, name: &str) -> (String, std::path::PathBuf) {
+    let name = if name.to_ascii_lowercase().ends_with(".cbdb") {
+        name.to_string()
+    } else {
+        format!("{name}.cbdb")
+    };
+    let path = Path::new(parent_path).join(&name);
+    (name, path)
+}
+
 #[tauri::command]
 pub fn list_directory(path: String) -> Result<Vec<FsEntry>, String> {
     let dir = Path::new(&path);
@@ -66,7 +85,11 @@ pub fn list_directory(path: String) -> Result<Vec<FsEntry>, String> {
             let is_db =
                 entry_path.join("games.idx").exists() && entry_path.join("games.dat").exists();
             entries.push(FsEntry {
-                name,
+                name: if is_db {
+                    database_display_name(name)
+                } else {
+                    name
+                },
                 path: full_path,
                 entry_type: if is_db {
                     FsEntryType::Database
@@ -138,7 +161,7 @@ pub fn create_database(parent_path: String, name: String) -> Result<FsEntry, Str
         return Err(format!("Invalid database name: {}", name));
     }
 
-    let dir = Path::new(&parent_path).join(&name);
+    let (name, dir) = database_path(&parent_path, &name);
     if dir.exists() {
         return Err(format!("{} already exists", name));
     }
@@ -147,7 +170,7 @@ pub fn create_database(parent_path: String, name: String) -> Result<FsEntry, Str
         .map_err(|e| format!("Failed to create database: {}", e))?;
 
     Ok(FsEntry {
-        name,
+        name: database_display_name(name),
         path: display_path(&dir),
         entry_type: FsEntryType::Database,
         size_bytes: Some(entry_size(&dir)),
@@ -268,7 +291,11 @@ pub fn resolve_favorites(paths: Vec<String>) -> Vec<FavoriteEntry> {
             ),
         };
         entries.push(FavoriteEntry {
-            name,
+            name: if matches!(entry_type, FsEntryType::Database) {
+                database_display_name(name)
+            } else {
+                name
+            },
             path: display_path(path),
             entry_type,
             status,
@@ -290,7 +317,7 @@ fn favorite_status(message: String) -> (FavoriteStatus, Option<String>) {
 pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path_buf = Path::new(&path).to_path_buf();
-        let name = path_buf
+        let raw_name = path_buf
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| path.clone());
@@ -344,7 +371,7 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
                 })
                 .collect();
             return Ok(FilePropertiesDto {
-                name,
+                name: database_display_name(raw_name),
                 path,
                 entry_type: "database".to_string(),
                 size_bytes,
@@ -355,11 +382,11 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
             });
         }
 
-        if path_buf.is_file() && name.to_lowercase().ends_with(".pgn") {
+        if path_buf.is_file() && raw_name.to_lowercase().ends_with(".pgn") {
             let game_count =
                 chess_browser_core::count_games(&path_buf).map_err(|e| e.to_string())?;
             return Ok(FilePropertiesDto {
-                name,
+                name: raw_name,
                 path,
                 entry_type: "pgn_file".to_string(),
                 size_bytes,
@@ -408,6 +435,59 @@ mod tests {
             .expect("pgn entry");
         assert_eq!(nested.size_bytes, None);
         assert!(pgn.size_bytes.is_some_and(|size| size > 0));
+
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn database_creation_uses_cbdb_suffix_without_duplicates() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock before epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("chess-browser-create-{suffix}"));
+        fs::create_dir(&root).expect("create test directory");
+
+        let created = create_database(root.to_string_lossy().into_owned(), "opening".into())
+            .expect("create database");
+        assert_eq!(created.name, "opening");
+        assert!(root.join("opening.cbdb").is_dir());
+
+        let created = create_database(root.to_string_lossy().into_owned(), "analysis.cbdb".into())
+            .expect("create database with suffix");
+        assert_eq!(created.name, "analysis");
+        assert!(root.join("analysis.cbdb").is_dir());
+
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn listing_hides_cbdb_but_keeps_extensionless_databases() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock before epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("chess-browser-list-{suffix}"));
+        fs::create_dir(&root).expect("create test directory");
+        create_database(root.to_string_lossy().into_owned(), "new-db".into())
+            .expect("create suffixed database");
+        chess_browser_core::Database::create(root.join("legacy"))
+            .expect("create extensionless database");
+
+        let entries = list_directory(root.to_string_lossy().into_owned()).expect("list directory");
+        let suffixed = entries
+            .iter()
+            .find(|entry| entry.path.ends_with("/new-db.cbdb"))
+            .expect("suffixed database entry");
+        assert_eq!(suffixed.name, "new-db");
+        assert!(matches!(suffixed.entry_type, FsEntryType::Database));
+
+        let legacy = entries
+            .iter()
+            .find(|entry| entry.path.ends_with("/legacy"))
+            .expect("legacy database entry");
+        assert_eq!(legacy.name, "legacy");
+        assert!(matches!(legacy.entry_type, FsEntryType::Database));
 
         fs::remove_dir_all(root).expect("remove test directory");
     }

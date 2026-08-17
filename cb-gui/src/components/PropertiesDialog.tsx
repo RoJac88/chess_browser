@@ -40,7 +40,7 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 	});
 
 	const typeLabel = () =>
-		data()?.entryType === "database" ? "Database" : "PGN file";
+		data()?.entryType === "database" ? "Chess Browser Database" : "PGN file";
 
 	const createdAtLabel = () => {
 		const d = data();
