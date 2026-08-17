@@ -9,10 +9,20 @@ interface InsertMoveDialogProps {
 }
 
 export function InsertMoveDialog(props: InsertMoveDialogProps) {
+	const moveLabel = (() => {
+		const uci = props.uci;
+		const from = uci.substring(0, 2);
+		const to = uci.substring(2, 4);
+		if (uci.length > 4) {
+			return `${from}-${to}=${uci.substring(4).toUpperCase()}`;
+		}
+		return `${from}-${to}`;
+	})();
+
 	return (
 		<ChoiceDialog
 			class="choice-dialog--mono-title"
-			title={`Insert move: ${props.uci.substring(0, 2)}-${props.uci.substring(2, 4)}`}
+			title={`Insert move: ${moveLabel}`}
 			ariaLabel="Insert move"
 			onClose={props.onCancel}
 			options={[

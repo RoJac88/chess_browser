@@ -22,11 +22,13 @@ interface ChessboardProps {
 	onUserMove: (from: string, to: string) => void;
 	onDrawingChange: (shapes: DrawShape[]) => void;
 	boardResizeKey?: number;
+	boardResetKey?: number;
 	showDests?: boolean;
 	draggable?: boolean;
 	highlightLastMove?: boolean;
 	highlightCheck?: boolean;
 	showCoordinates?: boolean;
+	onPromotionNeeded?: (from: string, to: string) => void;
 }
 
 function toDests(legalMoves: Record<string, string[]>): Dests {
@@ -40,15 +42,50 @@ function toDests(legalMoves: Record<string, string[]>): Dests {
 	return map;
 }
 
+function pieceAtSquare(fen: string, square: string): string | null {
+	const boardPart = fen.split(" ")[0];
+	const file = square.charCodeAt(0) - 97;
+	const rank = parseInt(square[1]) - 1;
+	const rankIndex = 7 - rank;
+	let currentRank = 0;
+	let currentFile = 0;
+	for (const ch of boardPart) {
+		if (ch === "/") {
+			currentRank++;
+			currentFile = 0;
+			continue;
+		}
+		if (ch >= "1" && ch <= "8") {
+			currentFile += parseInt(ch);
+			continue;
+		}
+		if (currentRank === rankIndex && currentFile === file) {
+			return ch;
+		}
+		currentFile++;
+	}
+	return null;
+}
+
 export function Chessboard(props: ChessboardProps) {
 	let boardEl!: HTMLDivElement;
 	let api: CgApi | null = null;
 	let lastFen = "";
 	let lastOrientation: ChessboardProps["orientation"] | undefined;
 	let prevResizeKey: number | undefined;
+	let prevResetKey: number | undefined;
 
 	const afterCallback = (orig: Key, dest: Key) => {
-		props.onUserMove(orig, dest);
+		const piece = pieceAtSquare(props.fen, orig);
+		const isPromotion =
+			piece &&
+			(piece === "P" || piece === "p") &&
+			(dest[1] === "1" || dest[1] === "8");
+		if (isPromotion && props.onPromotionNeeded) {
+			props.onPromotionNeeded(orig, dest);
+		} else {
+			props.onUserMove(orig, dest);
+		}
 	};
 
 	const DEFAULT_ANIMATION_DURATION = 150;
@@ -130,6 +167,7 @@ export function Chessboard(props: ChessboardProps) {
 		const drawingShapes = props.drawingShapes;
 		const showDrawingShapes = props.showDrawingShapes;
 		const resizeKey = props.boardResizeKey;
+		const resetKey = props.boardResetKey;
 		const showDests = props.showDests ?? true;
 		const draggable = props.draggable ?? true;
 		const highlightLastMove = props.highlightLastMove ?? true;
@@ -142,6 +180,14 @@ export function Chessboard(props: ChessboardProps) {
 				api.redrawAll();
 				lastFen = fen;
 				return;
+			}
+			if (resetKey !== prevResetKey) {
+				prevResetKey = resetKey;
+				if (resetKey !== undefined) {
+					api.set({ fen });
+					lastFen = fen;
+					return;
+				}
 			}
 			if (fen !== lastFen || orientation !== lastOrientation) {
 				api.set({

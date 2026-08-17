@@ -1,0 +1,42 @@
+.promotion-dialog .dialog__title {
+	text-align: center;
+}
+
+.promotion-dialog__grid {
+	display: grid;
+	grid-template-columns: repeat(4, 1fr);
+	gap: var(--spacing-sm);
+	margin-top: var(--spacing-md);
+	justify-items: center;
+}
+
+.promotion-dialog__piece {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 64px;
+	height: 64px;
+	padding: 0;
+	border: 2px solid var(--color-border);
+	border-radius: var(--border-radius);
+	background: var(--color-bg-secondary);
+	cursor: pointer;
+	transition:
+		border-color 0.15s,
+		background 0.15s;
+}
+
+.promotion-dialog__piece:hover {
+	border-color: var(--color-selection-bg);
+	background: var(--color-bg-hover);
+}
+
+.promotion-dialog__piece:focus-visible {
+	outline: 2px solid var(--color-focus);
+	outline-offset: 2px;
+}
+
+.promotion-dialog__piece piece {
+	width: 48px;
+	height: 48px;
+}

@@ -87,6 +87,7 @@ import { EngineSettingsModal } from "./EngineSettingsModal";
 import { EvalPane } from "./EvalPane";
 import { GameToolbar } from "./GameToolbar";
 import { InsertMoveDialog } from "./InsertMoveDialog";
+import { PromotionDialog } from "./PromotionDialog";
 import { MoveList } from "./MoveList";
 import { PasteConflictDialog } from "./PasteConflictDialog";
 import { SaveGameDialog } from "./SaveGameDialog";
@@ -153,6 +154,10 @@ export function GameViewer(props: GameViewerProps) {
 	);
 	const [pendingInsertResult, setPendingInsertResult] =
 		createSignal<MoveResultDto | null>(null);
+	const [showPromotionDialog, setShowPromotionDialog] = createSignal(false);
+	const [promotionFrom, setPromotionFrom] = createSignal<string | null>(null);
+	const [promotionTo, setPromotionTo] = createSignal<string | null>(null);
+	const [boardResetKey, setBoardResetKey] = createSignal(0);
 	const [contextMenu, setContextMenu] = createSignal<{
 		x: number;
 		y: number;
@@ -641,12 +646,12 @@ export function GameViewer(props: GameViewerProps) {
 		setPendingForwardPath(null);
 	}
 
-	async function handleUserMove(from: string, to: string) {
+	async function handleUserMove(from: string, to: string, promotion?: string) {
 		stopPlay();
 		const data = gameData();
 		if (!data) return;
 
-		const uci = from + to;
+		const uci = from + to + (promotion ?? "");
 		const path = currentPath();
 		const node = getNodeAt(data.tree, path);
 
@@ -670,6 +675,31 @@ export function GameViewer(props: GameViewerProps) {
 		} catch {
 			return;
 		}
+	}
+
+	function handlePromotionNeeded(from: string, to: string) {
+		setPromotionFrom(from);
+		setPromotionTo(to);
+		setShowPromotionDialog(true);
+	}
+
+	function handlePromotionSelect(role: "queen" | "rook" | "bishop" | "knight") {
+	 setShowPromotionDialog(false);
+		const from = promotionFrom();
+		const to = promotionTo();
+		setPromotionFrom(null);
+		setPromotionTo(null);
+		if (!from || !to) return;
+		const suffix =
+			role === "queen" ? "q" : role === "rook" ? "r" : role === "bishop" ? "b" : "n";
+		void handleUserMove(from, to, suffix);
+	}
+
+	function handlePromotionCancel() {
+		setShowPromotionDialog(false);
+		setPromotionFrom(null);
+		setPromotionTo(null);
+		setBoardResetKey((k) => k + 1);
 	}
 
 	function handleDrawingChange(shapes: DrawShape[]) {
@@ -1460,11 +1490,13 @@ export function GameViewer(props: GameViewerProps) {
 								onUserMove={handleUserMove}
 								onDrawingChange={handleDrawingChange}
 								boardResizeKey={boardResizeKey()}
+								boardResetKey={boardResetKey()}
 								showDests={showDests()}
 								draggable={draggable()}
 								highlightLastMove={highlightLastMove()}
 								highlightCheck={highlightCheck()}
 								showCoordinates={showCoordinates()}
+								onPromotionNeeded={handlePromotionNeeded}
 							/>
 							<BoardViewToolbar
 								showDrawingShapes={showDrawingShapes()}
@@ -1628,6 +1660,14 @@ export function GameViewer(props: GameViewerProps) {
 						onInsertAsMainline={confirmInsertAsMainline}
 						onInsertAsVariation={confirmInsertAsVariation}
 						onCancel={cancelInsertDialog}
+					/>
+				</Show>
+				<Show when={showPromotionDialog()}>
+					<PromotionDialog
+						color={currentTurnColor()}
+						destSquare={promotionTo()!}
+						onSelect={handlePromotionSelect}
+						onCancel={handlePromotionCancel}
 					/>
 				</Show>
 				<Show when={pendingPaste()}>
