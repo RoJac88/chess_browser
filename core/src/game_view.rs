@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::Result;
 use crate::annotation::{AnnotatedGame, AnnotatedMove};
 use crate::board::BoardState;
-use crate::types::{Color, GameDate, GameId, GameTags};
+use crate::types::{CbdbGameId, Color, GameDate, GameTags};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GameTreeNode {
@@ -66,7 +66,7 @@ impl GameTagsDto {
     }
 }
 
-pub fn load_game_view(db: &crate::Database, id: GameId) -> Result<GameViewData> {
+pub fn load_game_view(db: &crate::Database, id: CbdbGameId) -> Result<GameViewData> {
     let game_info = db
         .get_game(id)?
         .ok_or_else(|| crate::ChessBrowserError::Other(format!("Game {} not found", id.0)))?;

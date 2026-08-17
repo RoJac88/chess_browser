@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use chess_browser_core::{BoardState, Database, GameId};
+use chess_browser_core::{BoardState, CbdbGameId, Database};
 
 use crate::dto::MoveResultDto;
 use crate::error::{cmd_error, CommandError};
@@ -13,7 +13,7 @@ pub async fn load_game(
     tauri::async_runtime::spawn_blocking(move || {
         let db =
             Database::open_existing(Path::new(&path).to_path_buf()).map_err(|e| e.to_string())?;
-        chess_browser_core::load_game_view(&db, GameId(game_id)).map_err(|e| e.to_string())
+        chess_browser_core::load_game_view(&db, CbdbGameId(game_id)).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| format!("Task panicked: {e}"))?
@@ -34,7 +34,7 @@ pub async fn save_game(
             initial_tags: req.initial_tags,
             moves: req.annotations,
         };
-        db.save_game(GameId(req.game_id), &req.tags.into_tags(), &annotations)
+        db.save_game(CbdbGameId(req.game_id), &req.tags.into_tags(), &annotations)
             .map_err(cmd_error)
     })
     .await

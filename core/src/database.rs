@@ -4,7 +4,7 @@ use crate::{
     board::BoardState,
     metadata_db::MetadataDb,
     pgn,
-    position_index::{IndexKind, PositionIndex, pack_mask_posting},
+    position_index::{ExactPosting, IndexKind, MaskPosting, PositionIndex},
     storage::Storage,
     types::*,
 };
@@ -29,6 +29,44 @@ pub struct DatabaseProperties {
     pub game_count: u64,
     pub indexes: Vec<IndexInfo>,
     pub imported_files: Vec<ImportedFileInfo>,
+}
+
+fn position_postings(
+    initial_fen: &str,
+    moves: &[pgn::GameMove],
+    game_id: u32,
+) -> Result<(Vec<ExactPosting>, Vec<MaskPosting>)> {
+    let mut board = BoardState::new(Some(initial_fen))?;
+    let mut exact = Vec::with_capacity(moves.len() + 1);
+    let mut mask = Vec::new();
+
+    exact.push(ExactPosting {
+        hash: board.hash(),
+        game_id,
+        ply: 0,
+    });
+    mask.extend(board.piece_keys().into_iter().map(|key| MaskPosting {
+        key: key as u16,
+        game_id,
+        ply: 0,
+    }));
+
+    for (ply, mv) in moves.iter().enumerate() {
+        board.apply_uci(&mv.uci)?;
+        let ply = (ply + 1) as u32;
+        exact.push(ExactPosting {
+            hash: board.hash(),
+            game_id,
+            ply,
+        });
+        mask.extend(board.piece_keys().into_iter().map(|key| MaskPosting {
+            key: key as u16,
+            game_id,
+            ply: ply as u16,
+        }));
+    }
+
+    Ok((exact, mask))
 }
 
 pub struct Database {
@@ -335,8 +373,8 @@ impl Database {
 
         let start_id = self.storage.game_count()?;
         let mut games_added = 0;
-        let mut exact_postings = Vec::new();
-        let mut mask_postings: Vec<u64> = Vec::new();
+        let mut exact_postings: Vec<ExactPosting> = Vec::new();
+        let mut mask_postings: Vec<MaskPosting> = Vec::new();
 
         let tx = self.metadata_db.begin_transaction()?;
 
@@ -356,21 +394,10 @@ impl Database {
             }
             games_added += 1;
 
-            exact_postings.push((game.initial_hash, game_id, 0));
-            for &key in &game.initial_piece_keys {
-                mask_postings.push(pack_mask_posting(key as u16, game_id, 0));
-            }
-
-            for (ply_idx, mv) in game.moves.iter().enumerate() {
-                exact_postings.push((mv.hash, game_id, (ply_idx + 1) as u32));
-                for &key in &mv.piece_keys {
-                    mask_postings.push(pack_mask_posting(
-                        key as u16,
-                        game_id,
-                        (ply_idx + 1) as u16,
-                    ));
-                }
-            }
+            let (mut game_exact, mut game_mask) =
+                position_postings(&game.initial_fen, &game.moves, game_id)?;
+            exact_postings.append(&mut game_exact);
+            mask_postings.append(&mut game_mask);
         }
 
         appender.finish();
@@ -458,7 +485,7 @@ impl Database {
         Ok(results)
     }
 
-    pub fn get_game(&self, id: GameId) -> Result<Option<GameInfo>> {
+    pub fn get_game(&self, id: CbdbGameId) -> Result<Option<GameInfo>> {
         if self.metadata_db.is_deleted(id.0)? {
             return Ok(None);
         }
@@ -475,7 +502,7 @@ impl Database {
         }
     }
 
-    pub fn get_game_annotations(&self, id: GameId) -> Result<Option<AnnotatedGame>> {
+    pub fn get_game_annotations(&self, id: CbdbGameId) -> Result<Option<AnnotatedGame>> {
         self.metadata_db.get_annotations(id.0)
     }
 
@@ -485,7 +512,7 @@ impl Database {
     /// Returns `None` for soft-deleted or missing games. Custom (non-standard)
     /// tags are not preserved: the database format only stores the standard
     /// roster.
-    pub fn game_pgn_text(&self, id: GameId) -> Result<Option<String>> {
+    pub fn game_pgn_text(&self, id: CbdbGameId) -> Result<Option<String>> {
         let Some(info) = self.get_game(id)? else {
             return Ok(None);
         };
@@ -505,7 +532,7 @@ impl Database {
         Ok(Some(text))
     }
 
-    pub fn game_pgn_texts(&self, ids: &[GameId]) -> Result<Vec<String>> {
+    pub fn game_pgn_texts(&self, ids: &[CbdbGameId]) -> Result<Vec<String>> {
         ids.iter()
             .map(|id| self.game_pgn_text(*id))
             .collect::<Result<Vec<_>>>()
@@ -526,7 +553,7 @@ impl Database {
     /// annotations row is removed so the game reloads as unannotated. In that
     /// case the payload only needs to identify the game; the mainline replay
     /// check is skipped since there is nothing to persist.
-    pub fn save_game_annotations(&self, id: GameId, annotations: &AnnotatedGame) -> Result<()> {
+    pub fn save_game_annotations(&self, id: CbdbGameId, annotations: &AnnotatedGame) -> Result<()> {
         if self.metadata_db.is_deleted(id.0)? {
             return Err(game_deleted_error(id));
         }
@@ -598,7 +625,7 @@ impl Database {
     /// length.
     pub fn save_game(
         &mut self,
-        id: GameId,
+        id: CbdbGameId,
         tags: &GameTags,
         annotations: &AnnotatedGame,
     ) -> Result<()> {
@@ -704,25 +731,37 @@ impl Database {
         let initial_hash = board.hash();
         let initial_keys = board.piece_keys();
         let mut moves: Vec<pgn::GameMove> = Vec::with_capacity(mainline.len());
-        let mut exact_postings = Vec::with_capacity(mainline.len() + 1);
-        let mut mask_postings: Vec<u64> =
+        let mut exact_postings: Vec<ExactPosting> = Vec::with_capacity(mainline.len() + 1);
+        let mut mask_postings: Vec<MaskPosting> =
             Vec::with_capacity(mainline.len() * 8 + initial_keys.len());
-        exact_postings.push((initial_hash, game_id, 0));
+        exact_postings.push(ExactPosting {
+            hash: initial_hash,
+            game_id,
+            ply: 0,
+        });
         for &key in &initial_keys {
-            mask_postings.push(pack_mask_posting(key as u16, game_id, 0));
+            mask_postings.push(MaskPosting {
+                key: key as u16,
+                game_id,
+                ply: 0,
+            });
         }
         for (i, uci) in mainline.iter().enumerate() {
             board.apply_uci(uci)?;
             let hash = board.hash();
             let keys = board.piece_keys();
-            moves.push(pgn::GameMove {
-                uci: uci.clone(),
+            moves.push(pgn::GameMove { uci: uci.clone() });
+            exact_postings.push(ExactPosting {
                 hash,
-                piece_keys: keys.clone(),
+                game_id,
+                ply: (i + 1) as u32,
             });
-            exact_postings.push((hash, game_id, (i + 1) as u32));
             for &key in &keys {
-                mask_postings.push(pack_mask_posting(key as u16, game_id, (i + 1) as u16));
+                mask_postings.push(MaskPosting {
+                    key: key as u16,
+                    game_id,
+                    ply: (i + 1) as u16,
+                });
             }
         }
 
@@ -758,21 +797,37 @@ impl Database {
     fn rebuild_indexes(&mut self) -> Result<()> {
         let games = self.storage.read_all_games()?;
 
-        let mut exact_postings = Vec::new();
-        let mut mask_postings = Vec::new();
+        let mut exact_postings: Vec<ExactPosting> = Vec::new();
+        let mut mask_postings: Vec<MaskPosting> = Vec::new();
 
         for g in &games {
             let mut board = BoardState::new(Some(&g.initial_fen))?;
-            exact_postings.push((board.hash(), g.id, 0));
+            exact_postings.push(ExactPosting {
+                hash: board.hash(),
+                game_id: g.id,
+                ply: 0,
+            });
             for &key in &board.piece_keys() {
-                mask_postings.push(pack_mask_posting(key as u16, g.id, 0));
+                mask_postings.push(MaskPosting {
+                    key: key as u16,
+                    game_id: g.id,
+                    ply: 0,
+                });
             }
 
             for (ply_idx, uci) in g.moves.iter().enumerate() {
                 board.apply_uci(uci)?;
-                exact_postings.push((board.hash(), g.id, (ply_idx + 1) as u32));
+                exact_postings.push(ExactPosting {
+                    hash: board.hash(),
+                    game_id: g.id,
+                    ply: (ply_idx + 1) as u32,
+                });
                 for &key in &board.piece_keys() {
-                    mask_postings.push(pack_mask_posting(key as u16, g.id, (ply_idx + 1) as u16));
+                    mask_postings.push(MaskPosting {
+                        key: key as u16,
+                        game_id: g.id,
+                        ply: (ply_idx + 1) as u16,
+                    });
                 }
             }
         }
@@ -856,7 +911,7 @@ impl Database {
         crate::game_view::validate_annotated_move(board, mv, variation_depth)
     }
 
-    pub fn search_by_metadata(&mut self, query: &MetadataQuery) -> Result<Vec<GameId>> {
+    pub fn search_by_metadata(&mut self, query: &MetadataQuery) -> Result<Vec<CbdbGameId>> {
         self.metadata_db.search(query, None)
     }
 
@@ -870,13 +925,13 @@ impl Database {
             return Ok(Vec::new());
         }
 
-        let candidate_ids: Vec<GameId> = position_matches.iter().map(|pm| pm.game_id).collect();
+        let candidate_ids: Vec<CbdbGameId> = position_matches.iter().map(|pm| pm.game_id).collect();
         let metadata_ids = self.metadata_db.search(query, Some(&candidate_ids))?;
         if metadata_ids.is_empty() {
             return Ok(Vec::new());
         }
 
-        let metadata_set: HashSet<GameId> = metadata_ids.into_iter().collect();
+        let metadata_set: HashSet<CbdbGameId> = metadata_ids.into_iter().collect();
         Ok(position_matches
             .into_iter()
             .filter(|pm| metadata_set.contains(&pm.game_id))
@@ -894,11 +949,11 @@ impl Database {
     /// error is returned if the game does not exist; deleting an already
     /// deleted game is a no-op. Use [`Database::purge_deleted`] to physically
     /// remove deleted games.
-    pub fn delete_game(&self, id: GameId) -> Result<()> {
+    pub fn delete_game(&self, id: CbdbGameId) -> Result<()> {
         self.metadata_db.soft_delete(id.0)
     }
 
-    pub fn delete_games(&self, ids: &[GameId]) -> Result<u32> {
+    pub fn delete_games(&self, ids: &[CbdbGameId]) -> Result<u32> {
         for id in ids {
             self.delete_game(*id)?;
         }
@@ -906,11 +961,11 @@ impl Database {
     }
 
     /// Clears the soft-delete flag so a deleted game is live again.
-    pub fn restore_game(&self, id: GameId) -> Result<()> {
+    pub fn restore_game(&self, id: CbdbGameId) -> Result<()> {
         self.metadata_db.restore(id.0)
     }
 
-    pub fn restore_games(&self, ids: &[GameId]) -> Result<u32> {
+    pub fn restore_games(&self, ids: &[CbdbGameId]) -> Result<u32> {
         for id in ids {
             self.restore_game(*id)?;
         }
@@ -1095,7 +1150,7 @@ impl Database {
         metadata: &MetadataQuery,
     ) -> Result<Vec<ListedGame>> {
         let mut seen = HashSet::new();
-        let matched_ids: Vec<GameId> = matches
+        let matched_ids: Vec<CbdbGameId> = matches
             .into_iter()
             .map(|pm| pm.game_id)
             .filter(|id| seen.insert(*id))
@@ -1145,7 +1200,7 @@ fn existing_open_error(path: &Path, error: crate::ChessBrowserError) -> crate::C
     }
 }
 
-fn game_deleted_error(id: GameId) -> crate::ChessBrowserError {
+fn game_deleted_error(id: CbdbGameId) -> crate::ChessBrowserError {
     crate::ChessBrowserError::Other(format!("Game {} has been deleted", id.0))
 }
 

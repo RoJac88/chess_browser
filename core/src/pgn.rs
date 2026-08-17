@@ -1,5 +1,5 @@
 use regex::Regex;
-use std::{ops::ControlFlow, path::Path};
+use std::{ops::ControlFlow, path::Path, sync::OnceLock};
 
 use pgn_reader::{KnownOutcome, Nag, Outcome, RawComment, Reader, SanPlus, Skip, Visitor};
 
@@ -10,16 +10,11 @@ use crate::{ChessBrowserError, Result};
 
 pub(crate) struct GameMove {
     pub uci: String,
-    pub hash: u64,
-    pub piece_keys: Vec<u64>,
 }
 
 struct CollectedGame {
     pub moves: Vec<GameMove>,
     pub initial_fen: String,
-    pub initial_hash: u64,
-    pub initial_piece_keys: Vec<u64>,
-    pub annotations: Option<AnnotatedGame>,
 }
 
 fn map_outcome(outcome: Outcome) -> GameResult {
@@ -45,7 +40,9 @@ struct MoveNode {
 }
 
 fn parse_comment(text: &str) -> (String, Vec<CommentTag>) {
-    let re = Regex::new(r"\[\s*(%[A-Za-z][A-Za-z0-9_]*)\s+([^\]]*?)\s*\]").unwrap();
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re =
+        RE.get_or_init(|| Regex::new(r"\[\s*(%[A-Za-z][A-Za-z0-9_]*)\s+([^\]]*?)\s*\]").unwrap());
     let mut tags = Vec::new();
     let mut prose = String::with_capacity(text.len());
     let mut end = 0;
@@ -215,9 +212,6 @@ impl Visitor for MoveCollector {
         };
 
         let initial_fen = board.fen();
-        let initial_hash = board.hash();
-        let initial_piece_keys = board.piece_keys();
-
         self.board = Some(board);
         self.tags = tags.game_tags;
         self.move_stack = vec![Vec::new()];
@@ -231,9 +225,6 @@ impl Visitor for MoveCollector {
         self.game_result = Some(CollectedGame {
             moves: Vec::new(),
             initial_fen,
-            initial_hash,
-            initial_piece_keys,
-            annotations: None,
         });
 
         ControlFlow::Continue(())
@@ -264,12 +255,7 @@ impl Visitor for MoveCollector {
         // `move_stack`, but they must not pollute the mainline UCI list
         // (games.dat), the game hash, or the position indexes.
         if self.move_stack.len() == 1 {
-            let hash = board.hash();
-            game_result.moves.push(GameMove {
-                uci: uci.clone(),
-                hash,
-                piece_keys: board.piece_keys(),
-            });
+            game_result.moves.push(GameMove { uci: uci.clone() });
         }
 
         if let Some(branch) = self.move_stack.last_mut() {
@@ -399,8 +385,6 @@ impl Visitor for MoveCollector {
             Ok(GameWithMoves {
                 moves: result.moves,
                 initial_fen: result.initial_fen,
-                initial_hash: result.initial_hash,
-                initial_piece_keys: result.initial_piece_keys,
                 tags: std::mem::take(&mut self.tags),
                 raw_tags: std::mem::take(&mut self.raw_tags),
                 outcome: self.outcome.take(),
@@ -413,8 +397,6 @@ impl Visitor for MoveCollector {
 pub(crate) struct GameWithMoves {
     pub moves: Vec<GameMove>,
     pub initial_fen: String,
-    pub initial_hash: u64,
-    pub initial_piece_keys: Vec<u64>,
     pub tags: GameTags,
     pub raw_tags: Vec<(String, String)>,
     pub outcome: Option<GameResult>,
@@ -452,6 +434,127 @@ pub(crate) fn collect_games_bytes(
             Err(e) => {
                 return Err(e.into());
             }
+        }
+    }
+
+    Ok((games, errors))
+}
+
+/// The data needed to render a PGN database list. This deliberately does not
+/// construct boards, UCI moves, annotations, hashes, or piece indexes.
+pub(crate) struct GameSummary {
+    pub tags: GameTags,
+    pub outcome: Option<GameResult>,
+    pub moves: u32,
+}
+
+#[derive(Default)]
+struct SummaryTags {
+    game_tags: GameTags,
+    fen: Option<String>,
+}
+
+struct SummaryVisitor {
+    outcome: Option<GameResult>,
+    tags: GameTags,
+}
+
+impl Visitor for SummaryVisitor {
+    type Tags = SummaryTags;
+    type Movetext = (BoardState, u32);
+    type Output = Result<GameSummary>;
+
+    fn begin_tags(&mut self) -> ControlFlow<Self::Output, Self::Tags> {
+        self.outcome = None;
+        self.tags = GameTags::default();
+        ControlFlow::Continue(SummaryTags::default())
+    }
+
+    fn tag(
+        &mut self,
+        tags: &mut Self::Tags,
+        name: &[u8],
+        value: pgn_reader::RawTag<'_>,
+    ) -> ControlFlow<Self::Output> {
+        let value = String::from_utf8_lossy(value.as_bytes());
+        let value = value.trim();
+        match name {
+            b"White" => tags.game_tags.white = Some(value.to_string()),
+            b"Black" => tags.game_tags.black = Some(value.to_string()),
+            b"WhiteElo" => tags.game_tags.white_elo = value.parse().ok(),
+            b"BlackElo" => tags.game_tags.black_elo = value.parse().ok(),
+            b"Event" => tags.game_tags.event = Some(value.to_string()),
+            b"Site" => tags.game_tags.site = Some(value.to_string()),
+            b"Date" => tags.game_tags.date = value.parse().ok(),
+            b"Round" => tags.game_tags.round = Some(value.to_string()),
+            b"Result" => tags.game_tags.result = value.parse().ok(),
+            b"FEN" => tags.fen = Some(value.to_string()),
+            _ => {}
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn begin_movetext(&mut self, tags: Self::Tags) -> ControlFlow<Self::Output, Self::Movetext> {
+        self.tags = tags.game_tags;
+        match BoardState::new(tags.fen.as_deref()) {
+            Ok(board) => ControlFlow::Continue((board, 0)),
+            Err(error) => ControlFlow::Break(Err(ChessBrowserError::from(format!(
+                "Failed to initialize board from FEN: {error}"
+            )))),
+        }
+    }
+
+    fn san(&mut self, moves: &mut Self::Movetext, san_plus: SanPlus) -> ControlFlow<Self::Output> {
+        let san = san_plus.san.to_string();
+        if let Err(error) = moves.0.apply_san_with_uci(&san) {
+            return ControlFlow::Break(Err(ChessBrowserError::from(format!(
+                "Failed to apply move: {error}"
+            ))));
+        }
+        moves.1 += 1;
+        ControlFlow::Continue(())
+    }
+
+    fn outcome(
+        &mut self,
+        _moves: &mut Self::Movetext,
+        outcome: Outcome,
+    ) -> ControlFlow<Self::Output> {
+        self.outcome = Some(map_outcome(outcome));
+        ControlFlow::Continue(())
+    }
+
+    fn end_game(&mut self, moves: Self::Movetext) -> Self::Output {
+        Ok(GameSummary {
+            tags: self.tags.clone(),
+            outcome: self.outcome,
+            moves: moves.1,
+        })
+    }
+}
+
+/// Collects only metadata and mainline move counts for a PGN list. Variations
+/// are skipped by the default visitor implementation.
+pub(crate) fn collect_game_summaries_bytes(
+    bytes: &[u8],
+) -> Result<(Vec<GameSummary>, Vec<(usize, String)>)> {
+    let mut reader = Reader::new(bytes);
+    let mut visitor = SummaryVisitor {
+        outcome: None,
+        tags: GameTags::default(),
+    };
+    let mut games = Vec::new();
+    let mut errors = Vec::new();
+    let mut section = 0usize;
+
+    loop {
+        let outcome = reader.read_game(&mut visitor);
+        section += 1;
+        match outcome {
+            Ok(None) => break,
+            Ok(Some(Ok(game))) => games.push(game),
+            Ok(Some(Err(error))) => errors.push((section, error.to_string())),
+            Err(error) => return Err(error.into()),
         }
     }
 

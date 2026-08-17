@@ -3,7 +3,7 @@ use std::path::Path;
 use chess_browser_core::PgnDatabase;
 use tauri::Emitter;
 
-use crate::dto::{to_dto, GameRecordDto, PgnErrorDto, PgnListGamesDto};
+use crate::dto::{pgn_to_dto, GameRecordDto, PgnErrorDto, PgnListGamesDto};
 use crate::error::{cmd_error, CommandError};
 
 #[tauri::command]
@@ -11,7 +11,7 @@ pub async fn pgn_list_games(path: String) -> Result<tauri::ipc::Response, Comman
     let open_path = Path::new(&path).to_path_buf();
     let dto: PgnListGamesDto = tauri::async_runtime::spawn_blocking(move || {
         let db = PgnDatabase::open_existing(open_path).map_err(cmd_error)?;
-        let games: Vec<GameRecordDto> = db.list_games().into_iter().map(to_dto).collect();
+        let games: Vec<GameRecordDto> = db.list_games().into_iter().map(pgn_to_dto).collect();
         let errors: Vec<PgnErrorDto> = db
             .errors()
             .iter()

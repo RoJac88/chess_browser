@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use chess_browser_core::{
-    Color, Database, GameId, MaskConstraint, PieceType, PositionMatch, Result, parse_square,
+    CbdbGameId, Color, Database, MaskConstraint, PieceType, PositionMatch, Result, parse_square,
 };
 use clap::Parser;
 
@@ -70,7 +70,7 @@ fn run_list(db_path: &Path) -> Result<()> {
     println!();
 
     for id in 0..count {
-        if let Some(game) = db.get_game(GameId(id))? {
+        if let Some(game) = db.get_game(CbdbGameId(id))? {
             println!("Game {}:", game.id.0);
             println!("  Initial FEN: {}", game.initial_fen);
             println!("  Moves: {}", game.moves.len());
@@ -83,7 +83,7 @@ fn run_list(db_path: &Path) -> Result<()> {
 fn run_show(db_path: &Path, id: u32) -> Result<()> {
     let db = Database::open_existing(db_path.to_path_buf())?;
 
-    let game = match db.get_game(GameId(id))? {
+    let game = match db.get_game(CbdbGameId(id))? {
         Some(g) => g,
         None => {
             return Err(chess_browser_core::ChessBrowserError::Other(format!(

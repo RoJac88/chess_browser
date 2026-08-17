@@ -17,11 +17,20 @@ const DAT_POSTING_SIZE: u64 = 6; // game_id u32 + ply u16
 const EXACT_IDX_ENTRY_SIZE: usize = 16; // hash u64 + offset u32 + count u32
 const MASK_IDX_ENTRY_SIZE: usize = 10; // key u16 + offset u32 + count u32
 
-/// Packs a piece-square mask posting. The key space is only 768 values, so
-/// key, game_id and ply fit in a single u64; sorting by the packed value
-/// orders postings by `(key, game_id, ply)`.
-pub(crate) fn pack_mask_posting(key: u16, game_id: u32, ply: u16) -> u64 {
-    ((key as u64) << 48) | ((game_id as u64) << 16) | (ply as u64)
+pub(crate) struct ExactPosting {
+    pub hash: u64,
+    pub game_id: u32,
+    pub ply: u32,
+}
+
+pub(crate) struct MaskPosting {
+    pub key: u16,
+    pub game_id: u32,
+    pub ply: u16,
+}
+
+fn pack_mask_posting(posting: &MaskPosting) -> u64 {
+    ((posting.key as u64) << 48) | ((posting.game_id as u64) << 16) | (posting.ply as u64)
 }
 
 fn unpack_mask_posting(v: u64) -> (u16, u32, u16) {
@@ -229,9 +238,9 @@ impl PositionIndex {
     }
 
     /// Appends a segment for the exact-position index.
-    /// `postings` is `(zobrist hash, game_id, ply)`; it is sorted in place.
-    pub fn append_exact_segment(&mut self, postings: &mut [(u64, u32, u32)]) -> Result<()> {
-        postings.sort_unstable_by_key(|p| p.0);
+    /// Postings are sorted in place by position hash.
+    pub fn append_exact_segment(&mut self, postings: &mut [ExactPosting]) -> Result<()> {
+        postings.sort_unstable_by_key(|p| p.hash);
 
         let seg_id = self.next_segment_id();
         self.write_segment(seg_id, |dat| {
@@ -242,11 +251,11 @@ impl PositionIndex {
             let mut posting_buf = [0u8; DAT_POSTING_SIZE as usize];
 
             while i < n {
-                let key = postings[i].0;
+                let key = postings[i].hash;
                 let mut count = 0u32;
-                while i < n && postings[i].0 == key {
-                    posting_buf[0..4].copy_from_slice(&postings[i].1.to_le_bytes());
-                    posting_buf[4..6].copy_from_slice(&(postings[i].2 as u16).to_le_bytes());
+                while i < n && postings[i].hash == key {
+                    posting_buf[0..4].copy_from_slice(&postings[i].game_id.to_le_bytes());
+                    posting_buf[4..6].copy_from_slice(&(postings[i].ply as u16).to_le_bytes());
                     dat.write_all(&posting_buf)?;
                     count += 1;
                     i += 1;
@@ -259,11 +268,9 @@ impl PositionIndex {
         })
     }
 
-    /// Appends a segment for the piece-square mask index. `postings` is
-    /// packed via [`pack_mask_posting`]; it is sorted in place, which orders
-    /// the postings by `(key, game_id, ply)`.
-    pub fn append_mask_segment(&mut self, postings: &mut [u64]) -> Result<()> {
-        postings.sort_unstable();
+    /// Appends a segment for the piece-square mask index.
+    pub fn append_mask_segment(&mut self, postings: &mut [MaskPosting]) -> Result<()> {
+        postings.sort_unstable_by_key(|p| (p.key, p.game_id, p.ply));
 
         let seg_id = self.next_segment_id();
         self.write_segment(seg_id, |dat| {
@@ -274,10 +281,11 @@ impl PositionIndex {
             let mut posting_buf = [0u8; DAT_POSTING_SIZE as usize];
 
             while i < n {
-                let key = postings[i] >> 48;
+                let key = postings[i].key as u64;
                 let mut count = 0u32;
-                while i < n && postings[i] >> 48 == key {
-                    let (_, game_id, ply) = unpack_mask_posting(postings[i]);
+                while i < n && postings[i].key as u64 == key {
+                    let packed = pack_mask_posting(&postings[i]);
+                    let (_, game_id, ply) = unpack_mask_posting(packed);
                     posting_buf[0..4].copy_from_slice(&game_id.to_le_bytes());
                     posting_buf[4..6].copy_from_slice(&ply.to_le_bytes());
                     dat.write_all(&posting_buf)?;

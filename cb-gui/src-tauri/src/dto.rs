@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-use chess_browser_core::{parse_square, GameDate, GameResult, ListedGame, MaskConstraint};
+use chess_browser_core::{
+    parse_square, GameDate, GameResult, ListedGame, MaskConstraint, PgnListedGame,
+};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -98,6 +100,36 @@ pub fn to_dto(g: ListedGame) -> GameRecordDto {
         result: game_result_str(&g.result).to_string(),
         moves: g.moves as u32,
         deleted: g.deleted,
+    }
+}
+
+pub fn pgn_to_dto(g: PgnListedGame) -> GameRecordDto {
+    let date_str = format_date(&g.date);
+    let (date_year, date_month, date_day) = match &g.date {
+        Some(gd) => (
+            gd.year.map(|v| v as i32),
+            gd.month.map(|v| v as i32),
+            gd.day.map(|v| v as i32),
+        ),
+        None => (None, None, None),
+    };
+
+    GameRecordDto {
+        id: g.id.0,
+        white: g.white.unwrap_or_default(),
+        black: g.black.unwrap_or_default(),
+        white_elo: g.white_elo.map(|v| v as i32),
+        black_elo: g.black_elo.map(|v| v as i32),
+        event: g.event.unwrap_or_default(),
+        site: g.site.unwrap_or_default(),
+        date: date_str,
+        date_year,
+        date_month,
+        date_day,
+        round: g.round.unwrap_or_default(),
+        result: game_result_str(&g.result).to_string(),
+        moves: g.moves,
+        deleted: false,
     }
 }
 

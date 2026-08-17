@@ -1,20 +1,47 @@
 use std::path::{Path, PathBuf};
 
 use crate::annotation::AnnotatedGame;
-use crate::types::{GameId, GameInfo, GameResult, GameTags, ListedGame};
+use crate::types::{GameResult, GameTags};
 use crate::{ChessBrowserError, GameViewData, Result, build_game_view, game_view};
+
+/// Ordinal identity of a game inside one PGN file. It is not a CBDB record ID
+/// and becomes unstable when earlier games are removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PgnGameIndex(pub u32);
+
+#[derive(Debug, Clone)]
+pub struct PgnListedGame {
+    pub id: PgnGameIndex,
+    pub white: Option<String>,
+    pub black: Option<String>,
+    pub white_elo: Option<u16>,
+    pub black_elo: Option<u16>,
+    pub event: Option<String>,
+    pub site: Option<String>,
+    pub date: Option<crate::types::GameDate>,
+    pub round: Option<String>,
+    pub result: Option<GameResult>,
+    pub moves: u32,
+}
+
+#[derive(Debug, Clone)]
+pub struct PgnGameInfo {
+    pub id: PgnGameIndex,
+    pub initial_fen: String,
+    pub moves: Vec<String>,
+    pub tags: GameTags,
+}
 
 /// A game parsed from a PGN file, addressed by its 0-based ordinal index.
 #[derive(Debug, Clone)]
 pub struct PgnGame {
     /// Byte offset of the game's first tag in the file.
     pub start: usize,
-    pub raw_tags: Vec<(String, String)>,
+    /// Byte offset immediately before the next PGN section.
+    pub end: usize,
     pub tags: GameTags,
     pub outcome: Option<GameResult>,
-    pub initial_fen: String,
-    pub mainline_ucis: Vec<String>,
-    pub annotations: Option<AnnotatedGame>,
+    pub moves: u32,
 }
 
 /// The fully editable payload of one game, as passed to [`PgnDatabase::save_game`].
@@ -37,14 +64,10 @@ pub struct GameEdit {
 
 /// An in-memory, PGN-backed game collection.
 ///
-/// The whole file is parsed into memory on open (games are small; simplicity
-/// wins). Game identity is the 0-based ordinal index in the file. Saving an
-/// edited game re-serializes just that game and rewrites the file atomically,
-/// leaving every other game's bytes untouched so their indexes stay stable.
-/// The database is re-parsed from the rewritten file afterwards. Inserting a
-/// brand-new game (e.g. from an arbitrary FEN) is a roadmap item; it will reuse
-/// the same serialize/validate/splice machinery as [`Self::save_game`], and
-/// nothing in the current API blocks it.
+/// Opening builds a lightweight metadata catalog. Full move trees are parsed
+/// only when a game is viewed or edited. Game identity is the 0-based ordinal
+/// index in the file. Saving an edited game re-serializes just that game and
+/// rewrites the file atomically, leaving every other game's bytes untouched.
 pub struct PgnDatabase {
     path: PathBuf,
     file_bytes: Vec<u8>,
@@ -83,7 +106,7 @@ impl PgnDatabase {
 
     fn from_bytes(path: PathBuf, file_bytes: Vec<u8>) -> Result<Self> {
         let starts = crate::pgn::game_starts(&file_bytes);
-        let (collected, errors) = crate::pgn::collect_games_bytes(&file_bytes)?;
+        let (collected, errors) = crate::pgn::collect_game_summaries_bytes(&file_bytes)?;
 
         // The parser consumes one `[`-section per outcome, so the error
         // `game_number` values (1-based section ordinals) tell us which
@@ -100,12 +123,10 @@ impl PgnDatabase {
             };
             games.push(PgnGame {
                 start,
-                raw_tags: g.raw_tags,
+                end: starts.get(i + 1).copied().unwrap_or(file_bytes.len()),
                 tags: g.tags,
                 outcome: g.outcome,
-                initial_fen: g.initial_fen,
-                mainline_ucis: g.moves.iter().map(|m| m.uci.clone()).collect(),
-                annotations: g.annotations,
+                moves: g.moves,
             });
         }
 
@@ -122,6 +143,26 @@ impl PgnDatabase {
         &self.path
     }
 
+    fn game_bytes(&self, index: u32) -> Result<&[u8]> {
+        let game = self
+            .games
+            .get(index as usize)
+            .ok_or_else(|| game_not_found(index))?;
+        Ok(&self.file_bytes[game.start..game.end])
+    }
+
+    fn load_game(&self, index: u32) -> Result<crate::pgn::GameWithMoves> {
+        let bytes = self.game_bytes(index)?;
+        let (games, errors) = crate::pgn::collect_games_bytes(bytes)?;
+        if let Some((_, error)) = errors.first() {
+            return Err(ChessBrowserError::Other(error.clone()));
+        }
+        games
+            .into_iter()
+            .next()
+            .ok_or_else(|| game_not_found(index))
+    }
+
     /// Parse errors reported while reading the file, as `(1-based game-section
     /// ordinal, message)` pairs. The ordinal counts every `[`-tag section in
     /// the file, so it can skip numbers when sections failed to parse. Errored
@@ -134,12 +175,12 @@ impl PgnDatabase {
         self.games.len() as u32
     }
 
-    pub fn list_games(&self) -> Vec<ListedGame> {
+    pub fn list_games(&self) -> Vec<PgnListedGame> {
         self.games
             .iter()
             .enumerate()
-            .map(|(i, g)| ListedGame {
-                id: GameId(i as u32),
+            .map(|(i, g)| PgnListedGame {
+                id: PgnGameIndex(i as u32),
                 white: g.tags.white.clone(),
                 black: g.tags.black.clone(),
                 white_elo: g.tags.white_elo,
@@ -149,57 +190,51 @@ impl PgnDatabase {
                 date: g.tags.date,
                 round: g.tags.round.clone(),
                 result: g.tags.result,
-                moves: g.mainline_ucis.len() as u16,
-                deleted: false,
+                moves: g.moves,
             })
             .collect()
     }
 
-    pub fn get_game(&self, index: u32) -> Option<GameInfo> {
-        self.games.get(index as usize).map(|g| GameInfo {
-            id: GameId(index),
-            initial_fen: g.initial_fen.clone(),
-            moves: g.mainline_ucis.clone(),
+    pub fn get_game(&self, index: u32) -> Option<PgnGameInfo> {
+        let g = self.load_game(index).ok()?;
+        Some(PgnGameInfo {
+            id: PgnGameIndex(index),
+            initial_fen: g.initial_fen,
+            moves: g.moves.into_iter().map(|m| m.uci).collect(),
             tags: g.tags.clone(),
         })
     }
 
     pub fn get_game_annotations(&self, index: u32) -> Option<AnnotatedGame> {
-        self.games
-            .get(index as usize)
-            .and_then(|g| g.annotations.clone())
+        self.load_game(index).ok()?.annotations
     }
 
     pub fn load_game_view(&self, index: u32) -> Result<GameViewData> {
-        let g = self
-            .games
-            .get(index as usize)
-            .ok_or_else(|| game_not_found(index))?;
+        let g = self.load_game(index)?;
         build_game_view(
             index,
-            g.initial_fen.clone(),
-            &g.mainline_ucis,
+            g.initial_fen,
+            &g.moves.iter().map(|m| m.uci.clone()).collect::<Vec<_>>(),
             g.annotations.as_ref(),
             &g.tags,
         )
     }
 
     /// The stored custom tags of a game, preserving file order.
-    pub fn get_game_raw_tags(&self, index: u32) -> Option<&[(String, String)]> {
-        self.games
-            .get(index as usize)
-            .map(|g| g.raw_tags.as_slice())
+    pub fn get_game_raw_tags(&self, index: u32) -> Option<Vec<(String, String)>> {
+        self.load_game(index).ok().map(|game| game.raw_tags)
     }
 
     /// The full editable payload of a stored game: custom tags, standard
     /// tags, and its annotations (or a plain mainline derived from the stored
     /// moves when the game had no NAGs/comments/variations).
     pub fn get_game_edit(&self, index: u32) -> Option<GameEdit> {
-        let g = self.games.get(index as usize)?;
+        let g = self.load_game(index).ok()?;
         let annotations = match g.annotations.clone() {
             Some(a) => a,
             None => {
-                crate::annotation::annotated_from_ucis(&g.initial_fen, &g.mainline_ucis).ok()?
+                let ucis: Vec<String> = g.moves.iter().map(|m| m.uci.clone()).collect();
+                crate::annotation::annotated_from_ucis(&g.initial_fen, &ucis).ok()?
             }
         };
         Some(GameEdit {
@@ -225,11 +260,7 @@ impl PgnDatabase {
     /// by another process), saving is refused and nothing is written.
     pub fn save_game(&mut self, index: u32, edit: &GameEdit) -> Result<()> {
         let annotations = edit.annotations.normalized();
-        let game = self
-            .games
-            .get(index as usize)
-            .cloned()
-            .ok_or_else(|| game_not_found(index))?;
+        let game = self.load_game(index)?;
 
         let mut board = crate::board::BoardState::new(Some(&game.initial_fen))?;
         for mv in &annotations.moves {
@@ -286,7 +317,11 @@ impl PgnDatabase {
             ));
         }
 
-        let start = game.start;
+        let start = self
+            .games
+            .get(index as usize)
+            .ok_or_else(|| game_not_found(index))?
+            .start;
         let end = self
             .games
             .get(index as usize + 1)
@@ -626,7 +661,7 @@ mod tests {
         let db = PgnDatabase::open(&path).unwrap();
 
         let g = db.get_game(1).unwrap();
-        assert_eq!(g.id, GameId(1));
+        assert_eq!(g.id, PgnGameIndex(1));
         assert_eq!(g.moves, vec!["d2d4", "d7d5", "c2c4", "e7e6"]);
         assert!(db.get_game(99).is_none());
         assert!(db.get_game_annotations(0).is_none());
@@ -676,7 +711,7 @@ mod tests {
         };
 
         let tags = db.games[0].tags.clone();
-        let raw_tags = db.games[0].raw_tags.clone();
+        let raw_tags = db.get_game_edit(0).unwrap().raw_tags;
         db.save_game(
             0,
             &GameEdit {
@@ -720,7 +755,7 @@ mod tests {
         };
 
         let tags = db.games[0].tags.clone();
-        let raw_tags = db.games[0].raw_tags.clone();
+        let raw_tags = db.get_game_edit(0).unwrap().raw_tags;
         db.save_game(
             0,
             &GameEdit {
@@ -865,7 +900,7 @@ mod tests {
             moves: vec![mv("d4", "d2d4"), mv("d5", "d7d5")],
         };
         let tags = db.games[1].tags.clone();
-        let raw_tags = db.games[1].raw_tags.clone();
+        let raw_tags = db.get_game_edit(1).unwrap().raw_tags;
         db.save_game(
             1,
             &GameEdit {
@@ -896,8 +931,10 @@ mod tests {
         let annotations = crate::AnnotatedGame {
             initial_comment: None,
             initial_tags: Vec::new(),
-            moves: db.games[2]
-                .mainline_ucis
+            moves: db
+                .get_game(2)
+                .unwrap()
+                .moves
                 .iter()
                 .map(|uci| {
                     let san = board.san_for_uci(uci).unwrap();
@@ -906,7 +943,7 @@ mod tests {
                 })
                 .collect(),
         };
-        let raw_tags = db.games[2].raw_tags.clone();
+        let raw_tags = db.get_game_edit(2).unwrap().raw_tags;
         db.save_game(
             2,
             &GameEdit {
@@ -1040,8 +1077,10 @@ mod tests {
         let annotations = crate::AnnotatedGame {
             initial_comment: None,
             initial_tags: Vec::new(),
-            moves: db.games[0]
-                .mainline_ucis
+            moves: db
+                .get_game(0)
+                .unwrap()
+                .moves
                 .iter()
                 .map(|uci| {
                     let san = board.san_for_uci(uci).unwrap();
@@ -1051,7 +1090,7 @@ mod tests {
                 .collect(),
         };
         let tags = db.games[0].tags.clone();
-        let raw_tags = db.games[0].raw_tags.clone();
+        let raw_tags = db.get_game_edit(0).unwrap().raw_tags;
         db.save_game(
             0,
             &GameEdit {
@@ -1127,7 +1166,7 @@ mod tests {
                 })
                 .collect(),
         };
-        let raw_tags = db.games[0].raw_tags.clone();
+        let raw_tags = db.get_game_edit(0).unwrap().raw_tags;
         db.save_game(
             0,
             &GameEdit {
@@ -1207,7 +1246,7 @@ mod tests {
                     })
                     .collect(),
             };
-            let raw_tags = db.games[i as usize].raw_tags.clone();
+            let raw_tags = db.get_game_edit(i).unwrap().raw_tags;
             db.save_game(
                 i,
                 &GameEdit {
@@ -1271,7 +1310,7 @@ mod tests {
                 })
                 .collect(),
         };
-        let raw_tags = db.games[0].raw_tags.clone();
+        let raw_tags = db.get_game_edit(0).unwrap().raw_tags;
         db.save_game(
             0,
             &GameEdit {
@@ -1322,7 +1361,7 @@ mod tests {
                 })
                 .collect(),
         };
-        let raw_tags = db.games[0].raw_tags.clone();
+        let raw_tags = db.get_game_edit(0).unwrap().raw_tags;
         db.save_game(
             0,
             &GameEdit {
@@ -1345,7 +1384,7 @@ mod tests {
         let path = write_pgn(THREE_GAMES);
         let mut db = PgnDatabase::open(&path).unwrap();
         let tags = db.games[1].tags.clone();
-        let raw_tags = db.games[1].raw_tags.clone();
+        let raw_tags = db.get_game_edit(1).unwrap().raw_tags;
         let annotations = crate::AnnotatedGame {
             initial_comment: None,
             initial_tags: Vec::new(),
@@ -1405,7 +1444,7 @@ mod tests {
         let view = db.load_game_view(2).unwrap();
         let annotations = annotated_game_from_tree(view.initial_comment.clone(), &view.tree);
         let tags = db.games[2].tags.clone();
-        let raw_tags = db.games[2].raw_tags.clone();
+        let raw_tags = db.get_game_edit(2).unwrap().raw_tags;
         db.save_game(
             2,
             &GameEdit {

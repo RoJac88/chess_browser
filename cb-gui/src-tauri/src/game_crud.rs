@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use chess_browser_core::{Database, GameId};
+use chess_browser_core::{CbdbGameId, Database};
 use tauri::Emitter;
 
 use crate::dto::GamesChangedDto;
@@ -46,7 +46,7 @@ pub async fn delete_game(
     let result = tauri::async_runtime::spawn_blocking(move || {
         let db =
             Database::open_existing(Path::new(&delete_path).to_path_buf()).map_err(cmd_error)?;
-        db.delete_game(GameId(game_id)).map_err(cmd_error)
+        db.delete_game(CbdbGameId(game_id)).map_err(cmd_error)
     })
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
@@ -68,7 +68,7 @@ pub async fn delete_games(
     let result = tauri::async_runtime::spawn_blocking(move || {
         let db =
             Database::open_existing(Path::new(&delete_path).to_path_buf()).map_err(cmd_error)?;
-        db.delete_games(&ids.iter().copied().map(GameId).collect::<Vec<_>>())
+        db.delete_games(&ids.iter().copied().map(CbdbGameId).collect::<Vec<_>>())
             .map_err(cmd_error)
     })
     .await
@@ -92,7 +92,7 @@ pub async fn restore_games(
     let result = tauri::async_runtime::spawn_blocking(move || {
         let db =
             Database::open_existing(Path::new(&restore_path).to_path_buf()).map_err(cmd_error)?;
-        db.restore_games(&ids.iter().copied().map(GameId).collect::<Vec<_>>())
+        db.restore_games(&ids.iter().copied().map(CbdbGameId).collect::<Vec<_>>())
             .map_err(cmd_error)
     })
     .await

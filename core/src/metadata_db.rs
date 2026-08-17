@@ -565,8 +565,8 @@ impl MetadataDb {
     pub fn search(
         &mut self,
         query: &MetadataQuery,
-        candidates: Option<&[GameId]>,
-    ) -> Result<Vec<GameId>> {
+        candidates: Option<&[CbdbGameId]>,
+    ) -> Result<Vec<CbdbGameId>> {
         let candidates = match candidates {
             Some(slice) if slice.is_empty() => return Ok(Vec::new()),
             Some(slice) => slice,
@@ -639,7 +639,7 @@ impl MetadataDb {
         Ok(games)
     }
 
-    pub fn list_by_ids(&self, ids: &[GameId]) -> Result<Vec<ListedGame>> {
+    pub fn list_by_ids(&self, ids: &[CbdbGameId]) -> Result<Vec<ListedGame>> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }

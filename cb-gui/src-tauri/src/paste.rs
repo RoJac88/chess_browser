@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chess_browser_core::{Database, GameId, PgnDatabase};
+use chess_browser_core::{CbdbGameId, Database, PgnDatabase};
 use tauri::Emitter;
 
 use crate::dto::{
@@ -16,7 +16,7 @@ fn extract_game_texts(path: &str, format: &str, ids: &[u32]) -> Result<Vec<Strin
         Ok(db.raw_games_text(ids))
     } else {
         let db = Database::open_existing(Path::new(path).to_path_buf()).map_err(cmd_error)?;
-        let game_ids = ids.iter().copied().map(GameId).collect::<Vec<_>>();
+        let game_ids = ids.iter().copied().map(CbdbGameId).collect::<Vec<_>>();
         Ok(db
             .game_pgn_texts(&game_ids)
             .map_err(cmd_error)?

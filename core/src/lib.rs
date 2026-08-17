@@ -31,9 +31,9 @@ pub use paste::{
     pgn_identity_hashes, serialize_buffer_to_pgn,
 };
 pub use pgn::count_games;
-pub use pgn_db::{GameEdit, PgnDatabase, PgnGame};
+pub use pgn_db::{GameEdit, PgnDatabase, PgnGame, PgnGameIndex, PgnGameInfo, PgnListedGame};
 pub use types::{
-    BoardFilter, Color, EventEntry, FilterSpec, GameDate, GameId, GameInfo, GameResult, GameTags,
-    IngestReport, ListedGame, MaskConstraint, MetadataQuery, PieceType, PlayerEntry, PlayerFilter,
-    PositionMatch, RangeFilter, Square, parse_square, piece_square_key, square_name,
+    BoardFilter, CbdbGameId, Color, EventEntry, FilterSpec, GameDate, GameId, GameInfo, GameResult,
+    GameTags, IngestReport, ListedGame, MaskConstraint, MetadataQuery, PieceType, PlayerEntry,
+    PlayerFilter, PositionMatch, RangeFilter, Square, parse_square, piece_square_key, square_name,
 };

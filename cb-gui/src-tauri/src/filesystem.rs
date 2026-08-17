@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use chess_browser_core::{Database, PgnDatabase};
+use chess_browser_core::Database;
 
 use crate::dto::{
     FavoriteEntry, FavoriteStatus, FilePropertiesDto, FsEntry, FsEntryType, ImportedFileDto,
@@ -273,12 +273,7 @@ pub fn resolve_favorites(paths: Vec<String>) -> Vec<FavoriteEntry> {
                 FavoriteStatus::AccessDenied,
                 Some(format!("Could not access {}: {}", path_str, error)),
             ),
-            Ok(metadata) if is_pgn && metadata.is_file() => {
-                match PgnDatabase::open_existing(path) {
-                    Ok(_) => (FavoriteStatus::Available, None),
-                    Err(error) => favorite_status(error.to_string()),
-                }
-            }
+            Ok(metadata) if is_pgn && metadata.is_file() => (FavoriteStatus::Available, None),
             Ok(metadata) if !is_pgn && metadata.is_dir() => {
                 match Database::open_existing(path.to_path_buf()) {
                     Ok(_) => (FavoriteStatus::Available, None),

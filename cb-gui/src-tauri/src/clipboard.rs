@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use chess_browser_core::PgnDatabase;
 use tauri::{Emitter, Manager};
 
-use crate::dto::to_dto;
+use crate::dto::pgn_to_dto;
 use crate::dto::{
     ClipboardChangedDto, ClipboardDbDto, ClipboardMoveDto, ClipboardSourceDto,
     ClipboardWriteBackDto, GameRecordDto, GamesChangedDto, PgnErrorDto,
@@ -94,7 +94,7 @@ pub fn open_scratch_pane(app: &tauri::AppHandle) -> Result<PgnDatabase, CommandE
 }
 
 fn build_source(text: &str, db: &PgnDatabase) -> ClipboardSourceDto {
-    let games: Vec<GameRecordDto> = db.list_games().into_iter().map(to_dto).collect();
+    let games: Vec<GameRecordDto> = db.list_games().into_iter().map(pgn_to_dto).collect();
     let errors: Vec<PgnErrorDto> = db
         .errors()
         .iter()
