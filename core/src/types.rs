@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 /// Persistent identifier used by the CBDB storage and metadata layers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CbdbGameId(pub u32);
 
 #[derive(Debug, Clone)]

@@ -3,7 +3,7 @@ use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use crate::{Result, format};
+use crate::{Result, format, types::CbdbGameId};
 
 type SegmentId = u32;
 
@@ -19,22 +19,28 @@ const MASK_IDX_ENTRY_SIZE: usize = 10; // key u16 + offset u32 + count u32
 
 pub(crate) struct ExactPosting {
     pub hash: u64,
-    pub game_id: u32,
+    pub game_id: CbdbGameId,
     pub ply: u32,
 }
 
 pub(crate) struct MaskPosting {
     pub key: u16,
-    pub game_id: u32,
+    pub game_id: CbdbGameId,
     pub ply: u16,
 }
 
-fn pack_mask_posting(posting: &MaskPosting) -> u64 {
-    ((posting.key as u64) << 48) | ((posting.game_id as u64) << 16) | (posting.ply as u64)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct PositionPosting {
+    pub game_id: CbdbGameId,
+    pub ply: u32,
 }
 
-fn unpack_mask_posting(v: u64) -> (u16, u32, u16) {
-    (((v >> 48) as u16), ((v >> 16) as u32), (v as u16))
+fn pack_mask_posting(posting: &MaskPosting) -> u64 {
+    ((posting.key as u64) << 48) | ((posting.game_id.0 as u64) << 16) | (posting.ply as u64)
+}
+
+fn unpack_mask_posting(v: u64) -> (u16, CbdbGameId, u16) {
+    (((v >> 48) as u16), CbdbGameId((v >> 16) as u32), (v as u16))
 }
 
 pub struct PositionIndex {
@@ -254,7 +260,7 @@ impl PositionIndex {
                 let key = postings[i].hash;
                 let mut count = 0u32;
                 while i < n && postings[i].hash == key {
-                    posting_buf[0..4].copy_from_slice(&postings[i].game_id.to_le_bytes());
+                    posting_buf[0..4].copy_from_slice(&postings[i].game_id.0.to_le_bytes());
                     posting_buf[4..6].copy_from_slice(&(postings[i].ply as u16).to_le_bytes());
                     dat.write_all(&posting_buf)?;
                     count += 1;
@@ -286,7 +292,7 @@ impl PositionIndex {
                 while i < n && postings[i].key as u64 == key {
                     let packed = pack_mask_posting(&postings[i]);
                     let (_, game_id, ply) = unpack_mask_posting(packed);
-                    posting_buf[0..4].copy_from_slice(&game_id.to_le_bytes());
+                    posting_buf[0..4].copy_from_slice(&game_id.0.to_le_bytes());
                     posting_buf[4..6].copy_from_slice(&ply.to_le_bytes());
                     dat.write_all(&posting_buf)?;
                     count += 1;
@@ -310,7 +316,7 @@ impl PositionIndex {
         buf.extend_from_slice(&count.to_le_bytes());
     }
 
-    pub fn query(&self, key: u64) -> Result<Vec<(u32, u32)>> {
+    pub fn query(&self, key: u64) -> Result<Vec<PositionPosting>> {
         let mut results = Vec::new();
 
         for &seg_id in &self.segments {
@@ -320,7 +326,7 @@ impl PositionIndex {
         Ok(results)
     }
 
-    fn query_segment(&self, seg_id: SegmentId, key: u64) -> Result<Vec<(u32, u32)>> {
+    fn query_segment(&self, seg_id: SegmentId, key: u64) -> Result<Vec<PositionPosting>> {
         let idx_path = self.segment_idx_path(seg_id);
         let dat_path = self.segment_dat_path(seg_id);
 
@@ -400,9 +406,12 @@ impl PositionIndex {
         let mut posting_buf = [0u8; DAT_POSTING_SIZE as usize];
         for _ in 0..count {
             dat.read_exact(&mut posting_buf)?;
-            let game_id = u32::from_le_bytes(posting_buf[0..4].try_into().unwrap());
+            let game_id = CbdbGameId(u32::from_le_bytes(posting_buf[0..4].try_into().unwrap()));
             let ply = u16::from_le_bytes(posting_buf[4..6].try_into().unwrap());
-            results.push((game_id, ply as u32));
+            results.push(PositionPosting {
+                game_id,
+                ply: ply as u32,
+            });
         }
 
         Ok(results)

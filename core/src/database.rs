@@ -34,7 +34,7 @@ pub struct DatabaseProperties {
 fn position_postings(
     initial_fen: &str,
     moves: &[pgn::GameMove],
-    game_id: u32,
+    game_id: CbdbGameId,
 ) -> Result<(Vec<ExactPosting>, Vec<MaskPosting>)> {
     let mut board = BoardState::new(Some(initial_fen))?;
     let mut exact = Vec::with_capacity(moves.len() + 1);
@@ -261,7 +261,7 @@ impl Database {
         Ok(hashes.iter().all(|hash| {
             stored
                 .iter()
-                .any(|game| game.game_hash == *hash && !deleted.contains(&game.id))
+                .any(|game| game.game_hash == *hash && !deleted.contains(&game.id.0))
         }))
     }
 
@@ -327,7 +327,7 @@ impl Database {
         // their identity hash they are brought back to life instead of being
         // skipped: the game clearly exists, so the user wants it back.
         let deleted = self.metadata_db.deleted_ids()?;
-        let mut id_by_hash: Option<HashMap<u64, Vec<u32>>> = None;
+        let mut id_by_hash: Option<HashMap<u64, Vec<CbdbGameId>>> = None;
         let mut to_restore = Vec::new();
 
         for game in games {
@@ -348,7 +348,7 @@ impl Database {
             }
 
             let map = id_by_hash.get_or_insert_with(|| {
-                let mut m: HashMap<u64, Vec<u32>> = HashMap::new();
+                let mut m: HashMap<u64, Vec<CbdbGameId>> = HashMap::new();
                 for g in self.storage.read_all_games().unwrap_or_default() {
                     m.entry(g.game_hash).or_default().push(g.id);
                 }
@@ -358,7 +358,7 @@ impl Database {
             let mut restored = false;
             if let Some(ids) = map.get(&game_hash) {
                 for &id in ids {
-                    if deleted.contains(&id) {
+                    if deleted.contains(&id.0) {
                         to_restore.push(id);
                         restored = true;
                     }
@@ -371,7 +371,7 @@ impl Database {
             }
         }
 
-        let start_id = self.storage.game_count()?;
+        let start_id = CbdbGameId(self.storage.game_count()?);
         let mut games_added = 0;
         let mut exact_postings: Vec<ExactPosting> = Vec::new();
         let mut mask_postings: Vec<MaskPosting> = Vec::new();
@@ -379,18 +379,18 @@ impl Database {
         let tx = self.metadata_db.begin_transaction()?;
 
         for id in &to_restore {
-            self.metadata_db.restore(*id)?;
+            self.metadata_db.restore(id.0)?;
         }
 
         let mut appender = self.storage.begin_append()?;
 
         for (i, (game, game_hash)) in new_games.iter().enumerate() {
-            let game_id = start_id + i as u32;
+            let game_id = CbdbGameId(start_id.0 + i as u32);
             appender.write_game(game_id, &game.initial_fen, &game.moves, *game_hash)?;
             self.metadata_db
-                .append(game_id, &game.tags, game.moves.len() as u16)?;
+                .append(game_id.0, &game.tags, game.moves.len() as u16)?;
             if let Some(ref annotations) = game.annotations {
-                self.metadata_db.write_annotations(game_id, annotations)?;
+                self.metadata_db.write_annotations(game_id.0, annotations)?;
             }
             games_added += 1;
 
@@ -451,17 +451,17 @@ impl Database {
             .map(|c| piece_square_key(c.piece, c.color, c.square))
             .collect();
 
-        let mut lists: Vec<Vec<(u32, u32)>> = Vec::with_capacity(keys.len());
+        let mut lists = Vec::with_capacity(keys.len());
         for &key in &keys {
             lists.push(self.mask_index.query(key)?);
         }
 
         lists.sort_by_key(|l| l.len());
 
-        let mut candidates: HashSet<(u32, u32)> = lists[0].iter().copied().collect();
+        let mut candidates: HashSet<_> = lists[0].iter().copied().collect();
         for list in &lists[1..] {
-            let next: HashSet<(u32, u32)> = list.iter().copied().collect();
-            candidates.retain(|pair| next.contains(pair));
+            let next: HashSet<_> = list.iter().copied().collect();
+            candidates.retain(|posting| next.contains(posting));
         }
 
         self.postings_to_matches(candidates.into_iter())
@@ -469,14 +469,14 @@ impl Database {
 
     fn postings_to_matches<I>(&self, postings: I) -> Result<Vec<PositionMatch>>
     where
-        I: IntoIterator<Item = (u32, u32)>,
+        I: IntoIterator<Item = crate::position_index::PositionPosting>,
     {
         let mut results = Vec::new();
-        for (game_id, ply) in postings {
-            if let Some(stored_game) = self.storage.read_game(game_id)? {
+        for posting in postings {
+            if let Some(stored_game) = self.storage.read_game(posting.game_id)? {
                 results.push(PositionMatch {
-                    game_id: CbdbGameId(game_id),
-                    ply,
+                    game_id: posting.game_id,
+                    ply: posting.ply,
                     game_hash: stored_game.game_hash,
                     initial_fen: stored_game.initial_fen,
                 });
@@ -489,7 +489,7 @@ impl Database {
         if self.metadata_db.is_deleted(id.0)? {
             return Ok(None);
         }
-        if let Some(stored_game) = self.storage.read_game(id.0)? {
+        if let Some(stored_game) = self.storage.read_game(id)? {
             let tags = self.metadata_db.get_by_id(id.0)?.unwrap_or_default();
             Ok(Some(GameInfo {
                 id,
@@ -560,7 +560,7 @@ impl Database {
         let annotations = annotations.normalized();
         let stored = self
             .storage
-            .read_game(id.0)?
+            .read_game(id)?
             .ok_or_else(|| crate::ChessBrowserError::Other(format!("Game {} not found", id.0)))?;
 
         if annotations.is_empty() {
@@ -635,7 +635,7 @@ impl Database {
         let annotations = annotations.normalized();
         let stored = self
             .storage
-            .read_game(id.0)?
+            .read_game(id)?
             .ok_or_else(|| crate::ChessBrowserError::Other(format!("Game {} not found", id.0)))?;
 
         let mut board = BoardState::new(Some(&stored.initial_fen))?;
@@ -679,11 +679,11 @@ impl Database {
 
         if mainline_changed {
             self.storage
-                .rewrite_game(id.0, &stored.initial_fen, &new_mainline, new_hash)?;
+                .rewrite_game(id, &stored.initial_fen, &new_mainline, new_hash)?;
             self.mark_indexes_dirty()?;
         } else if hash_changed {
             self.storage
-                .update_game_hash(id.0, stored.game_hash, new_hash)?;
+                .update_game_hash(id, stored.game_hash, new_hash)?;
         }
 
         Ok(())
@@ -725,7 +725,7 @@ impl Database {
             &mainline,
         );
 
-        let game_id = self.storage.game_count()?;
+        let game_id = CbdbGameId(self.storage.game_count()?);
 
         let mut board = BoardState::new(Some(initial_fen))?;
         let initial_hash = board.hash();
@@ -772,9 +772,10 @@ impl Database {
             appender.finish();
         }
         self.metadata_db
-            .append(game_id, tags, mainline.len() as u16)?;
+            .append(game_id.0, tags, mainline.len() as u16)?;
         if !annotations.is_empty() {
-            self.metadata_db.write_annotations(game_id, &annotations)?;
+            self.metadata_db
+                .write_annotations(game_id.0, &annotations)?;
         }
         tx.commit()?;
 
@@ -786,7 +787,7 @@ impl Database {
             self.mask_index.append_mask_segment(&mut mask_postings)?;
         }
 
-        Ok(game_id)
+        Ok(game_id.0)
     }
 
     /// Rebuilds the exact-position and piece-square mask indexes from scratch
@@ -980,7 +981,8 @@ impl Database {
     ///
     /// Returns the number of games removed (0 when nothing is deleted).
     pub fn purge_deleted(&mut self) -> Result<u32> {
-        let deleted = self.metadata_db.deleted_ids()?;
+        let deleted_ids = self.metadata_db.deleted_ids()?;
+        let deleted: HashSet<CbdbGameId> = deleted_ids.into_iter().map(CbdbGameId).collect();
         if deleted.is_empty() {
             return Ok(0);
         }
@@ -989,7 +991,9 @@ impl Database {
         if remap.is_empty() {
             self.metadata_db.purge_all()?;
         } else {
-            self.metadata_db.purge(&remap)?;
+            let raw_remap: HashMap<u32, u32> =
+                remap.into_iter().map(|(old, new)| (old.0, new.0)).collect();
+            self.metadata_db.purge(&raw_remap)?;
         }
         self.metadata_db.vacuum()?;
         self.rebuild_indexes()?;
@@ -1207,7 +1211,7 @@ fn game_deleted_error(id: CbdbGameId) -> crate::ChessBrowserError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::CbdbGameId as GameId;
+    use crate::types::CbdbGameId;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static TEST_COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -1290,7 +1294,7 @@ mod tests {
         assert_eq!(report.games_added, 1);
         assert!(report.errors.is_empty());
 
-        let view = crate::load_game_view(&db, GameId(0)).unwrap();
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
         assert_eq!(
             view.initial_fen,
             "rk1r3b/pppppppp/8/8/8/8/PPPPPPPP/RK1R3B w KQkq - 0 1"
@@ -1741,11 +1745,12 @@ mod tests {
         let pgn_path = db_path.join("plain.pgn");
         write_pgn(&pgn_path);
         db.ingest_pgn(&pgn_path).unwrap();
-        assert!(db.get_game_annotations(GameId(0)).unwrap().is_none());
+        assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_none());
 
-        db.save_game_annotations(GameId(0), &plain_ann()).unwrap();
+        db.save_game_annotations(CbdbGameId(0), &plain_ann())
+            .unwrap();
 
-        let saved = db.get_game_annotations(GameId(0)).unwrap().unwrap();
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(saved.initial_comment.as_deref(), Some("sharp"));
         assert_eq!(saved.moves.len(), 2);
         assert_eq!(saved.moves[0].nags, vec![1]);
@@ -1753,7 +1758,7 @@ mod tests {
         assert_eq!(saved.moves[0].variations.len(), 1);
         assert_eq!(saved.moves[0].variations[0][1].san, "d5");
 
-        let view = crate::load_game_view(&db, GameId(0)).unwrap();
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
         assert_eq!(view.initial_comment.as_deref(), Some("sharp"));
         assert_eq!(view.tree.children.len(), 2);
         assert_eq!(view.tree.children[0].san, "e4");
@@ -1787,14 +1792,14 @@ mod tests {
         edited.moves[0].nags = vec![3];
         edited.moves[0].variations.clear();
         edited.moves[0].comment = Some("revised".into());
-        db.save_game_annotations(GameId(0), &edited).unwrap();
+        db.save_game_annotations(CbdbGameId(0), &edited).unwrap();
 
-        let saved = db.get_game_annotations(GameId(0)).unwrap().unwrap();
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(saved.moves[0].nags, vec![3]);
         assert_eq!(saved.moves[0].comment.as_deref(), Some("revised"));
         assert!(saved.moves[0].variations.is_empty());
 
-        let view = crate::load_game_view(&db, GameId(0)).unwrap();
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
         assert_eq!(view.tree.children.len(), 1);
         assert_eq!(view.tree.children[0].nags, vec![3]);
 
@@ -1824,17 +1829,17 @@ mod tests {
         .unwrap();
         db.ingest_pgn(&pgn_path).unwrap();
 
-        let imported = db.get_game_annotations(GameId(0)).unwrap().unwrap();
+        let imported = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(imported.moves[0].nags, vec![2, 3]);
 
-        let view = crate::load_game_view(&db, GameId(0)).unwrap();
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
         assert_eq!(view.tree.children[0].nags, vec![2, 3]);
         let from_tree = crate::annotated_game_from_tree(view.initial_comment.clone(), &view.tree);
         assert_eq!(from_tree.moves[0].nags, vec![2, 3]);
 
-        let tags = db.get_game(GameId(0)).unwrap().unwrap().tags;
-        db.save_game(GameId(0), &tags, &from_tree).unwrap();
-        let saved = db.get_game_annotations(GameId(0)).unwrap().unwrap();
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        db.save_game(CbdbGameId(0), &tags, &from_tree).unwrap();
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(saved.moves[0].nags, vec![2, 3]);
 
         db.close().unwrap();
@@ -1859,18 +1864,18 @@ mod tests {
         )
         .unwrap();
         db.ingest_pgn(&pgn_path).unwrap();
-        assert!(db.get_game_annotations(GameId(0)).unwrap().is_some());
+        assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_some());
 
         let empty = AnnotatedGame {
             initial_comment: None,
             initial_tags: Vec::new(),
             moves: vec![empty_move(), empty_move()],
         };
-        db.save_game_annotations(GameId(0), &empty).unwrap();
+        db.save_game_annotations(CbdbGameId(0), &empty).unwrap();
 
-        assert!(db.get_game_annotations(GameId(0)).unwrap().is_none());
+        assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_none());
 
-        let view = crate::load_game_view(&db, GameId(0)).unwrap();
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
         assert!(view.initial_comment.is_none());
         assert_eq!(view.tree.children.len(), 1);
         assert_eq!(view.tree.children[0].children.len(), 1);
@@ -1897,10 +1902,10 @@ mod tests {
             tags: vec![],
             variations: vec![],
         };
-        assert!(db.save_game_annotations(GameId(0), &changed).is_err());
-        assert!(db.get_game_annotations(GameId(0)).unwrap().is_none());
+        assert!(db.save_game_annotations(CbdbGameId(0), &changed).is_err());
+        assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_none());
 
-        let view = crate::load_game_view(&db, GameId(0)).unwrap();
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
         assert_eq!(view.tree.children[0].uci, "e2e4");
         assert_eq!(view.tree.children[0].children[0].uci, "e7e5");
 
@@ -1926,8 +1931,8 @@ mod tests {
             tags: vec![],
             variations: vec![],
         }]];
-        assert!(db.save_game_annotations(GameId(0), &bad).is_err());
-        assert!(db.get_game_annotations(GameId(0)).unwrap().is_none());
+        assert!(db.save_game_annotations(CbdbGameId(0), &bad).is_err());
+        assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_none());
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
@@ -1942,12 +1947,13 @@ mod tests {
             let pgn_path = db_path.join("plain.pgn");
             write_pgn(&pgn_path);
             db.ingest_pgn(&pgn_path).unwrap();
-            db.save_game_annotations(GameId(0), &plain_ann()).unwrap();
+            db.save_game_annotations(CbdbGameId(0), &plain_ann())
+                .unwrap();
             db.close().unwrap();
         }
 
         let db = Database::open(db_path.clone()).unwrap();
-        let saved = db.get_game_annotations(GameId(0)).unwrap().unwrap();
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(saved.moves[0].nags, vec![1]);
         assert_eq!(saved.moves[0].variations.len(), 1);
 
@@ -1992,7 +1998,7 @@ mod tests {
         assert_eq!(id, 0);
         assert_eq!(db.game_count().unwrap(), 1);
 
-        let view = crate::load_game_view(&db, GameId(0)).unwrap();
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
         assert_eq!(view.tags.white, "Alice");
         assert_eq!(view.tree.children.len(), 0);
         assert_eq!(view.tree.legal_moves.len(), 10); // 8 pawn files + 2 knight squares
@@ -2012,7 +2018,7 @@ mod tests {
         let id = create_test_game(&mut db, &plain_ann());
         assert_eq!(id, 0);
 
-        let view = crate::load_game_view(&db, GameId(0)).unwrap();
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
         assert_eq!(view.tags.white, "Alice");
         assert_eq!(view.initial_comment.as_deref(), Some("sharp"));
         assert_eq!(view.tree.children.len(), 2); // mainline e4 + variation d4
@@ -2021,9 +2027,9 @@ mod tests {
         assert_eq!(view.tree.children[1].children[0].uci, "d7d5");
 
         // Mainline stored in games.dat, annotations persisted.
-        let stored = db.storage.read_game(0).unwrap().unwrap();
+        let stored = db.storage.read_game(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(stored.moves, vec!["e2e4", "e7e5"]);
-        let saved = db.get_game_annotations(GameId(0)).unwrap().unwrap();
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(saved.moves[0].nags, vec![1]);
 
         // Found by position search: both start and after-e4 positions.
@@ -2047,9 +2053,9 @@ mod tests {
 
         let db = Database::open(db_path.clone()).unwrap();
         assert_eq!(db.game_count().unwrap(), 1);
-        let g = db.get_game(GameId(0)).unwrap().unwrap();
+        let g = db.get_game(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(g.moves, vec!["e2e4", "e7e5"]);
-        let saved = db.get_game_annotations(GameId(0)).unwrap().unwrap();
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(saved.moves[0].variations.len(), 1);
 
         db.close().unwrap();
@@ -2077,7 +2083,7 @@ mod tests {
         .unwrap();
         db.ingest_pgn(&pgn_path).unwrap();
 
-        let view = crate::load_game_view(&db, GameId(0)).unwrap();
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
         let mut tree = view.tree.clone();
 
         // The fixed tree renders e4's variation as a sibling at the root
@@ -2099,9 +2105,9 @@ mod tests {
         });
 
         let ann = annotated_game_from_tree(view.initial_comment.clone(), &tree);
-        db.save_game_annotations(GameId(0), &ann).unwrap();
+        db.save_game_annotations(CbdbGameId(0), &ann).unwrap();
 
-        let reloaded = crate::load_game_view(&db, GameId(0)).unwrap();
+        let reloaded = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
         assert_eq!(reloaded.tree.children.len(), 2);
         let e4 = &reloaded.tree.children[0];
         assert_eq!(e4.children.len(), 2);
@@ -2109,7 +2115,7 @@ mod tests {
         assert_eq!(e4.children[1].san, "c5");
         assert_eq!(e4.children[1].uci, "c7c5");
 
-        let saved = db.get_game_annotations(GameId(0)).unwrap().unwrap();
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
         let has_c5 = saved
             .moves
             .iter()
@@ -2142,7 +2148,7 @@ mod tests {
         .unwrap();
         db.ingest_pgn(&pgn_path).unwrap();
 
-        let view = crate::load_game_view(&db, GameId(0)).unwrap();
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
         // The d4 line renders as a root sibling; its nested 1.c4! line is an
         // alternative to 1.d4 (same ply), so it becomes a sibling too.
         assert_eq!(view.tree.children.len(), 3);
@@ -2160,10 +2166,10 @@ mod tests {
 
         // Roundtrip the tree through annotations and save.
         let ann = annotated_game_from_tree(view.initial_comment.clone(), &view.tree);
-        db.save_game_annotations(GameId(0), &ann).unwrap();
+        db.save_game_annotations(CbdbGameId(0), &ann).unwrap();
 
         // Reloading yields the same tree, and the stored JSON is idempotent.
-        let reloaded = crate::load_game_view(&db, GameId(0)).unwrap();
+        let reloaded = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
         assert_eq!(reloaded.tree.children.len(), 3);
         assert_eq!(reloaded.tree.children[1].san, "d4");
         let rc4 = &reloaded.tree.children[2];
@@ -2174,7 +2180,7 @@ mod tests {
         assert!(reloaded.tree.children[1].children[0].children.is_empty());
         assert!(rc4.children[0].children.is_empty());
 
-        let saved = db.get_game_annotations(GameId(0)).unwrap().unwrap();
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(saved.moves[0].variations.len(), 2);
         assert_eq!(saved.moves[0].variations[0][0].san, "d4");
         assert_eq!(saved.moves[0].variations[1][0].san, "c4");
@@ -2222,10 +2228,11 @@ mod tests {
         write_pgn(&pgn_path);
         db.ingest_pgn(&pgn_path).unwrap();
 
-        let tags = db.get_game(GameId(0)).unwrap().unwrap().tags;
-        db.save_game(GameId(0), &tags, &bare_mainline()).unwrap();
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        db.save_game(CbdbGameId(0), &tags, &bare_mainline())
+            .unwrap();
 
-        let info = db.get_game(GameId(0)).unwrap().unwrap();
+        let info = db.get_game(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(info.moves, vec!["e2e4", "e7e5"]);
         assert_eq!(db.game_count().unwrap(), 1);
 
@@ -2242,7 +2249,12 @@ mod tests {
         write_pgn(&pgn_path);
         db.ingest_pgn(&pgn_path).unwrap();
 
-        let old_hash = db.storage.read_game(0).unwrap().unwrap().game_hash;
+        let old_hash = db
+            .storage
+            .read_game(CbdbGameId(0))
+            .unwrap()
+            .unwrap()
+            .game_hash;
 
         let tags = GameTags {
             white: Some("Carlsen, Magnus".into()),
@@ -2260,16 +2272,16 @@ mod tests {
             result: Some(GameResult::Draw),
         };
         let ann = plain_ann();
-        db.save_game(GameId(0), &tags, &ann).unwrap();
+        db.save_game(CbdbGameId(0), &tags, &ann).unwrap();
 
-        let info = db.get_game(GameId(0)).unwrap().unwrap();
+        let info = db.get_game(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(info.tags.white.as_deref(), Some("Carlsen, Magnus"));
         assert_eq!(info.tags.white_elo, Some(2850));
         assert_eq!(info.tags.date.map(|d| d.year), Some(Some(2024)));
         assert_eq!(info.tags.result, Some(GameResult::Draw));
         assert_eq!(info.moves, vec!["e2e4", "e7e5"]);
 
-        let saved = db.get_game_annotations(GameId(0)).unwrap().unwrap();
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(saved.initial_comment.as_deref(), Some("sharp"));
         assert_eq!(saved.moves[0].variations[0][0].uci, "d2d4");
 
@@ -2286,7 +2298,11 @@ mod tests {
         assert!(!db.storage.has_game(old_hash));
         assert!(db.storage.has_game(new_hash));
         assert_eq!(
-            db.storage.read_game(0).unwrap().unwrap().game_hash,
+            db.storage
+                .read_game(CbdbGameId(0))
+                .unwrap()
+                .unwrap()
+                .game_hash,
             new_hash
         );
 
@@ -2295,7 +2311,11 @@ mod tests {
         let mut b = start.clone();
         b.apply_uci("e2e4").unwrap();
         let matches = db.search_by_position(&b.fen()).unwrap();
-        assert!(matches.iter().any(|m| m.game_id == GameId(0) && m.ply == 1));
+        assert!(
+            matches
+                .iter()
+                .any(|m| m.game_id == CbdbGameId(0) && m.ply == 1)
+        );
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
@@ -2310,8 +2330,13 @@ mod tests {
         write_pgn(&pgn_path);
         db.ingest_pgn(&pgn_path).unwrap();
 
-        let old_hash = db.storage.read_game(0).unwrap().unwrap().game_hash;
-        let tags = db.get_game(GameId(0)).unwrap().unwrap().tags;
+        let old_hash = db
+            .storage
+            .read_game(CbdbGameId(0))
+            .unwrap()
+            .unwrap()
+            .game_hash;
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
 
         let edited = AnnotatedGame {
             initial_comment: None,
@@ -2335,18 +2360,18 @@ mod tests {
                 },
             ],
         };
-        db.save_game(GameId(0), &tags, &edited).unwrap();
+        db.save_game(CbdbGameId(0), &tags, &edited).unwrap();
 
         // The indexes are flagged dirty but not rebuilt yet.
         assert!(db_path.join("indexes.dirty").exists());
 
-        let info = db.get_game(GameId(0)).unwrap().unwrap();
+        let info = db.get_game(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(info.moves, vec!["g1f3", "e7e5"]);
-        let ann = db.get_game_annotations(GameId(0)).unwrap().unwrap();
+        let ann = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(ann.moves[0].uci, "g1f3");
         assert_eq!(ann.moves[0].nags, vec![1]);
 
-        let view = crate::load_game_view(&db, GameId(0)).unwrap();
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
         assert_eq!(view.tree.children[0].uci, "g1f3");
         assert_eq!(view.tree.children[0].children[0].uci, "e7e5");
 
@@ -2361,7 +2386,11 @@ mod tests {
         let mut new_pos = start.clone();
         new_pos.apply_uci("g1f3").unwrap();
         let matches = db.search_by_position(&new_pos.fen()).unwrap();
-        assert!(matches.iter().any(|m| m.game_id == GameId(0) && m.ply == 1));
+        assert!(
+            matches
+                .iter()
+                .any(|m| m.game_id == CbdbGameId(0) && m.ply == 1)
+        );
 
         // Mask index rebuilt: a white knight on f3 now matches game 0.
         let mask = db
@@ -2371,7 +2400,7 @@ mod tests {
                 square: parse_square("f3").unwrap(),
             }])
             .unwrap();
-        assert!(mask.iter().any(|m| m.game_id == GameId(0)));
+        assert!(mask.iter().any(|m| m.game_id == CbdbGameId(0)));
 
         // Dedup hash follows the new mainline.
         let new_hash = crate::pgn::game_identity_from_ucis(
@@ -2385,7 +2414,11 @@ mod tests {
         assert!(!db.storage.has_game(old_hash));
         assert!(db.storage.has_game(new_hash));
         assert_eq!(
-            db.storage.read_game(0).unwrap().unwrap().game_hash,
+            db.storage
+                .read_game(CbdbGameId(0))
+                .unwrap()
+                .unwrap()
+                .game_hash,
             new_hash
         );
 
@@ -2402,8 +2435,8 @@ mod tests {
             let pgn_path = db_path.join("plain.pgn");
             write_pgn(&pgn_path);
             db.ingest_pgn(&pgn_path).unwrap();
-            let tags = db.get_game(GameId(0)).unwrap().unwrap().tags;
-            db.save_game(GameId(0), &tags, &nf3_mainline()).unwrap();
+            let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+            db.save_game(CbdbGameId(0), &tags, &nf3_mainline()).unwrap();
             assert!(db_path.join("indexes.dirty").exists());
             db.close().unwrap();
         }
@@ -2415,7 +2448,11 @@ mod tests {
         let mut pos = BoardState::new(None).unwrap();
         pos.apply_uci("g1f3").unwrap();
         let matches = db.search_by_position(&pos.fen()).unwrap();
-        assert!(matches.iter().any(|m| m.game_id == GameId(0) && m.ply == 1));
+        assert!(
+            matches
+                .iter()
+                .any(|m| m.game_id == CbdbGameId(0) && m.ply == 1)
+        );
         assert!(!db_path.join("indexes.dirty").exists());
 
         db.close().unwrap();
@@ -2431,8 +2468,8 @@ mod tests {
         write_pgn(&pgn_path);
         db.ingest_pgn(&pgn_path).unwrap();
 
-        let tags = db.get_game(GameId(0)).unwrap().unwrap().tags;
-        db.save_game(GameId(0), &tags, &nf3_mainline()).unwrap();
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        db.save_game(CbdbGameId(0), &tags, &nf3_mainline()).unwrap();
         assert!(db_path.join("indexes.dirty").exists());
 
         // A mask search is the first index consumer and pays for the rebuild.
@@ -2443,7 +2480,7 @@ mod tests {
                 square: parse_square("f3").unwrap(),
             }])
             .unwrap();
-        assert!(mask.iter().any(|m| m.game_id == GameId(0)));
+        assert!(mask.iter().any(|m| m.game_id == CbdbGameId(0)));
         assert!(!db_path.join("indexes.dirty").exists());
 
         db.close().unwrap();
@@ -2483,7 +2520,7 @@ mod tests {
         let pgn_path = db_path.join("plain.pgn");
         write_pgn(&pgn_path);
         db.ingest_pgn(&pgn_path).unwrap();
-        let tags = db.get_game(GameId(0)).unwrap().unwrap().tags;
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
 
         let bad = AnnotatedGame {
             initial_comment: None,
@@ -2497,11 +2534,11 @@ mod tests {
                 variations: vec![],
             }],
         };
-        assert!(db.save_game(GameId(0), &tags, &bad).is_err());
+        assert!(db.save_game(CbdbGameId(0), &tags, &bad).is_err());
 
-        let info = db.get_game(GameId(0)).unwrap().unwrap();
+        let info = db.get_game(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(info.moves, vec!["e2e4", "e7e5"]);
-        assert!(db.get_game_annotations(GameId(0)).unwrap().is_none());
+        assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_none());
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
@@ -2525,16 +2562,17 @@ mod tests {
         )
         .unwrap();
         db.ingest_pgn(&pgn_path).unwrap();
-        assert!(db.get_game_annotations(GameId(0)).unwrap().is_some());
+        assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_some());
 
-        let tags = db.get_game(GameId(0)).unwrap().unwrap().tags;
-        db.save_game(GameId(0), &tags, &bare_mainline()).unwrap();
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        db.save_game(CbdbGameId(0), &tags, &bare_mainline())
+            .unwrap();
 
-        assert!(db.get_game_annotations(GameId(0)).unwrap().is_none());
-        let info = db.get_game(GameId(0)).unwrap().unwrap();
+        assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_none());
+        let info = db.get_game(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(info.moves, vec!["e2e4", "e7e5"]);
 
-        let view = crate::load_game_view(&db, GameId(0)).unwrap();
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
         assert_eq!(view.tree.children.len(), 1);
         assert_eq!(view.tree.children[0].san, "e4");
         assert_eq!(view.tree.children[0].children[0].san, "e5");
@@ -2552,13 +2590,13 @@ mod tests {
             let pgn_path = db_path.join("plain.pgn");
             write_pgn(&pgn_path);
             db.ingest_pgn(&pgn_path).unwrap();
-            let tags = db.get_game(GameId(0)).unwrap().unwrap().tags;
-            db.save_game(GameId(0), &tags, &plain_ann()).unwrap();
+            let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+            db.save_game(CbdbGameId(0), &tags, &plain_ann()).unwrap();
             db.close().unwrap();
         }
 
         let db = Database::open(db_path.clone()).unwrap();
-        let saved = db.get_game_annotations(GameId(0)).unwrap().unwrap();
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(saved.moves[0].nags, vec![1]);
 
         db.close().unwrap();
@@ -2614,7 +2652,7 @@ mod tests {
         write_pgn(&pgn_path);
         db.ingest_pgn(&pgn_path).unwrap();
 
-        let tags = db.get_game(GameId(0)).unwrap().unwrap().tags;
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
         let mut moves = knight_shuffle_mainline(400);
         // A shallow variation on the very first move keeps the test honest.
         moves[0].variations = vec![vec![AnnotatedMove {
@@ -2627,7 +2665,7 @@ mod tests {
         }]];
 
         db.save_game(
-            GameId(0),
+            CbdbGameId(0),
             &tags,
             &AnnotatedGame {
                 initial_comment: None,
@@ -2637,10 +2675,10 @@ mod tests {
         )
         .unwrap();
 
-        let info = db.get_game(GameId(0)).unwrap().unwrap();
+        let info = db.get_game(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(info.moves.len(), 400);
 
-        let view = crate::load_game_view(&db, GameId(0)).unwrap();
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
         let mut node = &view.tree;
         let mut depth = 0usize;
         while let Some(c) = node.children.first() {
@@ -2652,7 +2690,7 @@ mod tests {
         // Roundtrip: convert the 400-deep tree back and re-save (no-op).
         let roundtrip = crate::annotated_game_from_tree(view.initial_comment.clone(), &view.tree);
         assert_eq!(roundtrip.moves.len(), 400);
-        db.save_game(GameId(0), &tags, &roundtrip).unwrap();
+        db.save_game(CbdbGameId(0), &tags, &roundtrip).unwrap();
 
         // The late mainline position is indexed for position search.
         let start = BoardState::new(Some(&info.initial_fen)).unwrap();
@@ -2664,7 +2702,7 @@ mod tests {
         assert!(
             matches
                 .iter()
-                .any(|m| m.game_id == GameId(0) && m.ply == 400)
+                .any(|m| m.game_id == CbdbGameId(0) && m.ply == 400)
         );
 
         db.close().unwrap();
@@ -2696,7 +2734,7 @@ mod tests {
         write_pgn(&pgn_path);
         db.ingest_pgn(&pgn_path).unwrap();
 
-        let tags = db.get_game(GameId(0)).unwrap().unwrap().tags;
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
 
         // Legal one-move variation chains, each nested one level deeper. The
         // position used by each chain is legal from the previous chain's move.
@@ -2718,14 +2756,14 @@ mod tests {
         // Nesting at exactly MAX_VARIATION_DEPTH is accepted.
         let mut ok = bare_mainline();
         ok.moves[0].variations = vec![nested_chain(1, crate::MAX_VARIATION_DEPTH)];
-        db.save_game(GameId(0), &tags, &ok).unwrap();
-        let saved = db.get_game_annotations(GameId(0)).unwrap().unwrap();
+        db.save_game(CbdbGameId(0), &tags, &ok).unwrap();
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(saved.moves[0].variations.len(), 1);
 
         // One level deeper is rejected and writes nothing.
         let mut too_deep = bare_mainline();
         too_deep.moves[0].variations = vec![nested_chain(1, crate::MAX_VARIATION_DEPTH + 1)];
-        let err = db.save_game(GameId(0), &tags, &too_deep).unwrap_err();
+        let err = db.save_game(CbdbGameId(0), &tags, &too_deep).unwrap_err();
         assert!(
             err.to_string().contains(&format!(
                 "exceeds the maximum depth of {}",
@@ -2733,7 +2771,7 @@ mod tests {
             )),
             "unexpected error: {err}"
         );
-        let info = db.get_game(GameId(0)).unwrap().unwrap();
+        let info = db.get_game(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(info.moves, vec!["e2e4", "e7e5"]);
 
         db.close().unwrap();
@@ -2781,10 +2819,10 @@ mod tests {
                 },
             ],
         };
-        let tags = db.get_game(GameId(0)).unwrap().unwrap().tags;
-        db.save_game(GameId(0), &tags, &ann).unwrap();
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        db.save_game(CbdbGameId(0), &tags, &ann).unwrap();
 
-        let view = crate::load_game_view(&db, GameId(0)).unwrap();
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
         let d4 = &view.tree.children[0];
         assert_eq!(d4.children.len(), 2);
         assert_eq!(d4.children[0].san, "Nf6");
@@ -2818,9 +2856,9 @@ mod tests {
         assert_eq!(roundtrip.moves[1].variations.len(), 1);
         assert_eq!(roundtrip.moves[1].variations[0].len(), 1);
         assert_eq!(roundtrip.moves[1].variations[0][0].san, "d5");
-        db.save_game(GameId(0), &tags, &roundtrip).unwrap();
+        db.save_game(CbdbGameId(0), &tags, &roundtrip).unwrap();
 
-        let reloaded = crate::load_game_view(&db, GameId(0)).unwrap();
+        let reloaded = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
         let rd5 = &reloaded.tree.children[0].children[1];
         assert_eq!(rd5.san, "d5");
         assert!(rd5.children.is_empty());
@@ -2859,26 +2897,29 @@ mod tests {
         write_pgn(&pgn_path);
         db.ingest_pgn(&pgn_path).unwrap();
 
-        db.delete_game(GameId(0)).unwrap();
+        db.delete_game(CbdbGameId(0)).unwrap();
 
         let listed = db.list_games().unwrap();
         assert_eq!(listed.len(), 1);
         assert!(listed[0].deleted);
 
         // Cannot open a deleted game.
-        assert!(db.get_game(GameId(0)).unwrap().is_none());
-        assert!(crate::load_game_view(&db, GameId(0)).is_err());
+        assert!(db.get_game(CbdbGameId(0)).unwrap().is_none());
+        assert!(crate::load_game_view(&db, CbdbGameId(0)).is_err());
 
         // Cannot edit a deleted game.
         assert!(
-            db.save_game(GameId(0), &GameTags::default(), &plain_ann())
+            db.save_game(CbdbGameId(0), &GameTags::default(), &plain_ann())
                 .is_err()
         );
-        assert!(db.save_game_annotations(GameId(0), &plain_ann()).is_err());
+        assert!(
+            db.save_game_annotations(CbdbGameId(0), &plain_ann())
+                .is_err()
+        );
 
         // Deleting twice is a no-op; a missing game errors.
-        db.delete_game(GameId(0)).unwrap();
-        assert!(db.delete_game(GameId(99)).is_err());
+        db.delete_game(CbdbGameId(0)).unwrap();
+        assert!(db.delete_game(CbdbGameId(99)).is_err());
 
         // The flag survives a reopen.
         db.close().unwrap();
@@ -2897,7 +2938,7 @@ mod tests {
         let p1 = db_path.join("g1.pgn");
         write_pgn(&p1);
         assert_eq!(db.ingest_pgn(&p1).unwrap().games_added, 1);
-        db.delete_game(GameId(0)).unwrap();
+        db.delete_game(CbdbGameId(0)).unwrap();
 
         // A different file carrying the same game brings it back to life.
         // The [Event] tag differs so the file hash differs, but the game
@@ -2910,7 +2951,7 @@ mod tests {
         assert_eq!(report.games_skipped, 0);
         assert_eq!(db.game_count().unwrap(), 1);
         assert!(!db.list_games().unwrap()[0].deleted);
-        assert!(db.get_game(GameId(0)).unwrap().is_some());
+        assert!(db.get_game(CbdbGameId(0)).unwrap().is_some());
 
         // A live duplicate is still just skipped.
         let p3 = db_path.join("g3.pgn");
@@ -2933,7 +2974,7 @@ mod tests {
         let report = db.ingest_pgn(&pgn_path).unwrap();
         assert_eq!(report.games_added, 2);
 
-        db.delete_game(GameId(0)).unwrap();
+        db.delete_game(CbdbGameId(0)).unwrap();
         assert_eq!(db.purge_deleted().unwrap(), 1);
 
         // The survivor was renumbered to 0 and the deleted game is gone.
@@ -2942,14 +2983,14 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert!(!listed[0].deleted);
         assert_eq!(listed[0].white.as_deref(), Some("Carol"));
-        assert!(db.get_game(GameId(0)).unwrap().is_some());
-        assert!(db.get_game(GameId(1)).unwrap().is_none());
+        assert!(db.get_game(CbdbGameId(0)).unwrap().is_some());
+        assert!(db.get_game(CbdbGameId(1)).unwrap().is_none());
 
         // Position index was rebuilt: the purged game no longer matches.
         let initial = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
         let matches = db.search_by_position(initial).unwrap();
         assert_eq!(matches.len(), 1);
-        assert_eq!(matches[0].game_id, GameId(0));
+        assert_eq!(matches[0].game_id, CbdbGameId(0));
 
         // The purged game's identity hash is freed: re-import adds it fresh.
         let again = db_path.join("again.pgn");
@@ -3002,20 +3043,20 @@ mod tests {
             moves: vec![],
         };
         db.metadata_db.write_annotations(0, &annotation).unwrap();
-        db.delete_games(&[GameId(0), GameId(1)]).unwrap();
+        db.delete_games(&[CbdbGameId(0), CbdbGameId(1)]).unwrap();
 
         assert_eq!(db.purge_deleted().unwrap(), 2);
         assert_eq!(db.game_count().unwrap(), 0);
         assert!(db.list_games().unwrap().is_empty());
         assert!(db.metadata_db.deleted_ids().unwrap().is_empty());
         assert!(db.metadata_db.get_annotations(0).unwrap().is_none());
-        assert!(db.get_game(GameId(0)).unwrap().is_none());
+        assert!(db.get_game(CbdbGameId(0)).unwrap().is_none());
 
         db.close().unwrap();
         let db = Database::open_existing(db_path.clone()).unwrap();
         assert_eq!(db.game_count().unwrap(), 0);
         assert!(db.list_games().unwrap().is_empty());
-        assert!(db.get_game(GameId(0)).unwrap().is_none());
+        assert!(db.get_game(CbdbGameId(0)).unwrap().is_none());
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
     }
@@ -3028,7 +3069,7 @@ mod tests {
         write_pgn(&pgn_path);
 
         assert_eq!(db.ingest_pgn(&pgn_path).unwrap().games_added, 1);
-        db.delete_game(GameId(0)).unwrap();
+        db.delete_game(CbdbGameId(0)).unwrap();
         assert_eq!(db.purge_deleted().unwrap(), 1);
 
         let report = db.ingest_pgn(&pgn_path).unwrap();
@@ -3048,7 +3089,7 @@ mod tests {
         two_game_pgn(&pgn_path);
 
         assert_eq!(db.ingest_pgn(&pgn_path).unwrap().games_added, 2);
-        db.delete_game(GameId(0)).unwrap();
+        db.delete_game(CbdbGameId(0)).unwrap();
         assert_eq!(db.purge_deleted().unwrap(), 1);
 
         let report = db.ingest_pgn(&pgn_path).unwrap();
@@ -3096,7 +3137,7 @@ mod tests {
         assert_eq!(second.games_restored, 0);
         assert_eq!(db.game_count().unwrap(), 2);
 
-        db.delete_game(GameId(0)).unwrap();
+        db.delete_game(CbdbGameId(0)).unwrap();
         let third = db
             .ingest_pgn_text(pasted, PathBuf::from("Clipboard"))
             .unwrap();
@@ -3121,15 +3162,18 @@ mod tests {
         write_pgn(&pgn_path);
         db.ingest_pgn(&pgn_path).unwrap();
 
-        let text = db.game_pgn_text(GameId(0)).unwrap().expect("game exists");
+        let text = db
+            .game_pgn_text(CbdbGameId(0))
+            .unwrap()
+            .expect("game exists");
         assert!(text.contains("[Event \"Test\"]"));
         assert!(text.contains("[White \"A\"]"));
         assert!(text.contains("1. e4 e5 1-0"));
         assert!(text.trim_end().ends_with("1-0"));
 
-        db.delete_game(GameId(0)).unwrap();
-        assert!(db.game_pgn_text(GameId(0)).unwrap().is_none());
-        assert!(db.game_pgn_text(GameId(99)).unwrap().is_none());
+        db.delete_game(CbdbGameId(0)).unwrap();
+        assert!(db.game_pgn_text(CbdbGameId(0)).unwrap().is_none());
+        assert!(db.game_pgn_text(CbdbGameId(99)).unwrap().is_none());
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);

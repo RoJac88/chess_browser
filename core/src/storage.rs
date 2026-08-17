@@ -3,7 +3,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use crate::{Result, format, pgn::GameMove};
+use crate::{Result, format, pgn::GameMove, types::CbdbGameId};
 
 pub(crate) const IDX_ENTRY_SIZE: u64 = 16;
 
@@ -15,7 +15,7 @@ pub struct Storage {
 
 #[derive(Debug)]
 pub struct StoredGame {
-    pub id: u32,
+    pub id: CbdbGameId,
     pub game_hash: u64,
     pub initial_fen: String,
     pub moves: Vec<String>,
@@ -151,7 +151,7 @@ impl Storage {
     /// new one inserted.
     pub fn rewrite_game(
         &mut self,
-        id: u32,
+        id: CbdbGameId,
         initial_fen: &str,
         moves: &[String],
         game_hash: u64,
@@ -160,7 +160,7 @@ impl Storage {
         if !games.iter().any(|g| g.id == id) {
             return Err(crate::ChessBrowserError::Other(format!(
                 "Game {} not found",
-                id
+                id.0
             )));
         }
 
@@ -212,16 +212,16 @@ impl Storage {
     /// that is part of the game identity (White, Black or Year) changes while
     /// the mainline stays the same: the record itself is untouched, only the
     /// fixed-size hash slot and the dedup set are updated.
-    pub fn update_game_hash(&mut self, id: u32, old_hash: u64, new_hash: u64) -> Result<()> {
+    pub fn update_game_hash(&mut self, id: CbdbGameId, old_hash: u64, new_hash: u64) -> Result<()> {
         let count = self.game_count()?;
-        if id >= count {
+        if id.0 >= count {
             return Err(crate::ChessBrowserError::Other(format!(
                 "Game {} not found",
-                id
+                id.0
             )));
         }
 
-        let offset = id as u64 * IDX_ENTRY_SIZE + 8;
+        let offset = id.0 as u64 * IDX_ENTRY_SIZE + 8;
         let mut idx_file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -245,7 +245,10 @@ impl Storage {
     /// rewritten index, so the purged games' hashes are freed for re-import.
     ///
     /// Returns the old id -> new id map for every surviving game.
-    pub fn purge_games(&mut self, deleted: &HashSet<u32>) -> Result<HashMap<u32, u32>> {
+    pub fn purge_games(
+        &mut self,
+        deleted: &HashSet<CbdbGameId>,
+    ) -> Result<HashMap<CbdbGameId, CbdbGameId>> {
         let games = self.read_all_games()?;
 
         let data_tmp = self.data_path.with_extension("dat.tmp");
@@ -263,7 +266,7 @@ impl Storage {
                 if deleted.contains(&g.id) {
                     continue;
                 }
-                let new_id = remap.len() as u32;
+                let new_id = CbdbGameId(remap.len() as u32);
                 remap.insert(g.id, new_id);
 
                 Self::serialize_record(&mut record, new_id, &g.initial_fen, &g.moves);
@@ -288,9 +291,9 @@ impl Storage {
 
     /// Appends the wire bytes of one game record to `buf`. Mirrors the layout
     /// produced by [`StorageAppender::write_game`].
-    fn serialize_record(buf: &mut Vec<u8>, id: u32, initial_fen: &str, moves: &[String]) {
+    fn serialize_record(buf: &mut Vec<u8>, id: CbdbGameId, initial_fen: &str, moves: &[String]) {
         buf.clear();
-        buf.extend_from_slice(&id.to_le_bytes());
+        buf.extend_from_slice(&id.0.to_le_bytes());
         buf.extend_from_slice(&(initial_fen.len() as u16).to_le_bytes());
         buf.extend_from_slice(initial_fen.as_bytes());
         buf.extend_from_slice(&(moves.len() as u16).to_le_bytes());
@@ -301,13 +304,13 @@ impl Storage {
         }
     }
 
-    pub fn read_game(&self, id: u32) -> Result<Option<StoredGame>> {
+    pub fn read_game(&self, id: CbdbGameId) -> Result<Option<StoredGame>> {
         let count = self.game_count()?;
-        if id >= count {
+        if id.0 >= count {
             return Ok(None);
         }
 
-        let offset = id as u64 * IDX_ENTRY_SIZE;
+        let offset = id.0 as u64 * IDX_ENTRY_SIZE;
         let mut idx_file = File::open(&self.idx_path)?;
         idx_file.seek(SeekFrom::Start(offset))?;
 
@@ -363,7 +366,7 @@ impl Storage {
             idx_file.read_exact(&mut entry)?;
             let game_hash = u64::from_le_bytes(entry[8..16].try_into().unwrap());
 
-            let stored_id = u32::from_le_bytes(id_bytes);
+            let stored_id = CbdbGameId(u32::from_le_bytes(id_bytes));
 
             games.push(StoredGame {
                 id: stored_id,
@@ -386,7 +389,7 @@ impl Storage {
 
         let mut id_bytes = [0u8; 4];
         data_file.read_exact(&mut id_bytes)?;
-        let stored_id = u32::from_le_bytes(id_bytes);
+        let stored_id = CbdbGameId(u32::from_le_bytes(id_bytes));
 
         let mut fen_len_bytes = [0u8; 2];
         data_file.read_exact(&mut fen_len_bytes)?;
@@ -446,14 +449,14 @@ impl StorageAppender<'_> {
 
     pub fn write_game(
         &mut self,
-        id: u32,
+        id: CbdbGameId,
         initial_fen: &str,
         moves: &[GameMove],
         game_hash: u64,
     ) -> Result<()> {
         let buffer = &mut self.buffer;
         buffer.clear();
-        buffer.extend_from_slice(&id.to_le_bytes());
+        buffer.extend_from_slice(&id.0.to_le_bytes());
         buffer.extend_from_slice(&(initial_fen.len() as u16).to_le_bytes());
         buffer.extend_from_slice(initial_fen.as_bytes());
         buffer.extend_from_slice(&(moves.len() as u16).to_le_bytes());
@@ -517,7 +520,7 @@ mod tests {
             let mut appender = storage.begin_append().unwrap();
             appender
                 .write_game(
-                    0,
+                    CbdbGameId(0),
                     "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
                     &[],
                     0x1234,
@@ -525,7 +528,7 @@ mod tests {
                 .unwrap();
             appender
                 .write_game(
-                    1,
+                    CbdbGameId(1),
                     "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
                     &[],
                     0x5678,
@@ -549,7 +552,7 @@ mod tests {
             let mut appender = storage.begin_append().unwrap();
             appender
                 .write_game(
-                    0,
+                    CbdbGameId(0),
                     "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
                     &[],
                     0x1234,
@@ -564,7 +567,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&path);
     }
 
-    fn appender_write(storage: &mut Storage, games: &[(u32, u64)]) {
+    fn appender_write(storage: &mut Storage, games: &[(CbdbGameId, u64)]) {
         let mut appender = storage.begin_append().unwrap();
         for (id, hash) in games {
             appender
@@ -583,27 +586,52 @@ mod tests {
     fn test_purge_games_compacts_and_renumbers() {
         let path = temp_path();
         let mut storage = Storage::open(&path).unwrap();
-        appender_write(&mut storage, &[(0, 0x1111), (1, 0x2222), (2, 0x3333)]);
+        appender_write(
+            &mut storage,
+            &[
+                (CbdbGameId(0), 0x1111),
+                (CbdbGameId(1), 0x2222),
+                (CbdbGameId(2), 0x3333),
+            ],
+        );
 
-        let remap = storage.purge_games(&HashSet::from([1])).unwrap();
-        assert_eq!(remap, HashMap::from([(0, 0), (2, 1)]));
+        let remap = storage
+            .purge_games(&HashSet::from([CbdbGameId(1)]))
+            .unwrap();
+        assert_eq!(
+            remap,
+            HashMap::from([
+                (CbdbGameId(0), CbdbGameId(0)),
+                (CbdbGameId(2), CbdbGameId(1))
+            ])
+        );
         assert_eq!(storage.game_count().unwrap(), 2);
         assert!(storage.has_game(0x1111));
         assert!(!storage.has_game(0x2222));
         assert!(storage.has_game(0x3333));
 
-        let survivor = storage.read_game(1).unwrap().unwrap();
-        assert_eq!(survivor.id, 1);
+        let survivor = storage.read_game(CbdbGameId(1)).unwrap().unwrap();
+        assert_eq!(survivor.id, CbdbGameId(1));
         assert_eq!(survivor.game_hash, 0x3333);
 
         // A fresh append continues the compacted sequence.
-        appender_write(&mut storage, &[(2, 0x4444)]);
+        appender_write(&mut storage, &[(CbdbGameId(2), 0x4444)]);
         assert_eq!(storage.game_count().unwrap(), 3);
-        assert_eq!(storage.read_game(2).unwrap().unwrap().game_hash, 0x4444);
+        assert_eq!(
+            storage.read_game(CbdbGameId(2)).unwrap().unwrap().game_hash,
+            0x4444
+        );
 
         // Purge nothing leaves the files untouched.
         let remap = storage.purge_games(&HashSet::new()).unwrap();
-        assert_eq!(remap, HashMap::from([(0, 0), (1, 1), (2, 2)]));
+        assert_eq!(
+            remap,
+            HashMap::from([
+                (CbdbGameId(0), CbdbGameId(0)),
+                (CbdbGameId(1), CbdbGameId(1)),
+                (CbdbGameId(2), CbdbGameId(2))
+            ])
+        );
         assert_eq!(storage.game_count().unwrap(), 3);
 
         let _ = std::fs::remove_dir_all(&path);
@@ -613,15 +641,20 @@ mod tests {
     fn test_purge_all_games_leaves_empty_database() {
         let path = temp_path();
         let mut storage = Storage::open(&path).unwrap();
-        appender_write(&mut storage, &[(0, 0x1111), (1, 0x2222)]);
+        appender_write(
+            &mut storage,
+            &[(CbdbGameId(0), 0x1111), (CbdbGameId(1), 0x2222)],
+        );
 
-        let remap = storage.purge_games(&HashSet::from([0, 1])).unwrap();
+        let remap = storage
+            .purge_games(&HashSet::from([CbdbGameId(0), CbdbGameId(1)]))
+            .unwrap();
         assert!(remap.is_empty());
         assert_eq!(storage.game_count().unwrap(), 0);
         assert!(!storage.has_game(0x1111));
 
         // Can still ingest into the emptied database.
-        appender_write(&mut storage, &[(0, 0x5555)]);
+        appender_write(&mut storage, &[(CbdbGameId(0), 0x5555)]);
         assert_eq!(storage.game_count().unwrap(), 1);
 
         let _ = std::fs::remove_dir_all(&path);

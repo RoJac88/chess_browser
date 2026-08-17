@@ -818,7 +818,7 @@ fn encode_result(result: &Option<GameResult>) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::CbdbGameId as GameId;
+    use crate::types::CbdbGameId;
 
     fn setup_db() -> (tempfile::TempDir, MetadataDb) {
         let dir = tempfile::tempdir().unwrap();
@@ -867,7 +867,7 @@ mod tests {
         db.append(0, &sample_tags(), 80).unwrap();
         assert_eq!(db.len().unwrap(), 1);
         let results = db.search(&MetadataQuery::default(), None).unwrap();
-        assert_eq!(results, vec![GameId(0)]);
+        assert_eq!(results, vec![CbdbGameId(0)]);
     }
 
     #[test]
@@ -879,7 +879,7 @@ mod tests {
             white: Some("Carlsen, Magnus".into()),
             ..Default::default()
         };
-        assert_eq!(db.search(&query, None).unwrap(), vec![GameId(0)]);
+        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
 
         let query = MetadataQuery {
             white: Some("No One".into()),
@@ -900,7 +900,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(db.search(&query, None).unwrap(), vec![GameId(0)]);
+        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
 
         let query = MetadataQuery {
             player: Some(PlayerFilter {
@@ -909,7 +909,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(db.search(&query, None).unwrap(), vec![GameId(0)]);
+        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
 
         let query = MetadataQuery {
             player: Some(PlayerFilter {
@@ -933,7 +933,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(db.search(&query, None).unwrap(), vec![GameId(0)]);
+        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
 
         let query = MetadataQuery {
             player: Some(PlayerFilter {
@@ -957,7 +957,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(db.search(&query, None).unwrap(), vec![GameId(0)]);
+        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
 
         let query = MetadataQuery {
             white_elo: Some(RangeFilter {
@@ -975,7 +975,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(db.search(&query, None).unwrap(), vec![GameId(0)]);
+        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
     }
 
     #[test]
@@ -994,7 +994,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(db.search(&query, None).unwrap(), vec![GameId(0)]);
+        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
 
         let query = MetadataQuery {
             date: Some(RangeFilter {
@@ -1026,7 +1026,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(db.search(&query, None).unwrap(), vec![GameId(0)]);
+        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
     }
 
     #[test]
@@ -1049,7 +1049,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(db.search(&query, None).unwrap(), vec![GameId(0)]);
+        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
     }
 
     #[test]
@@ -1061,7 +1061,7 @@ mod tests {
             result: Some(GameResult::WhiteWins),
             ..Default::default()
         };
-        assert_eq!(db.search(&query, None).unwrap(), vec![GameId(0)]);
+        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
 
         let query = MetadataQuery {
             result: Some(GameResult::Draw),
@@ -1080,7 +1080,7 @@ mod tests {
             site: Some("Wijk aan Zee".into()),
             ..Default::default()
         };
-        assert_eq!(db.search(&query, None).unwrap(), vec![GameId(0)]);
+        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
     }
 
     #[test]
@@ -1119,7 +1119,10 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(db.search(&query, None).unwrap(), vec![GameId(0), GameId(1)]);
+        assert_eq!(
+            db.search(&query, None).unwrap(),
+            vec![CbdbGameId(0), CbdbGameId(1)]
+        );
 
         let query = MetadataQuery {
             player: Some(PlayerFilter {
@@ -1129,7 +1132,7 @@ mod tests {
             result: Some(GameResult::WhiteWins),
             ..Default::default()
         };
-        assert_eq!(db.search(&query, None).unwrap(), vec![GameId(0)]);
+        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
     }
 
     #[test]
@@ -1196,7 +1199,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(db.search(&query, None).unwrap(), vec![GameId(0)]);
+        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
     }
 
     #[test]
@@ -1215,11 +1218,11 @@ mod tests {
         db.append(1, &sample_tags(), 80).unwrap();
         db.append(2, &sample_tags(), 80).unwrap();
 
-        let candidates = [GameId(0), GameId(2)];
+        let candidates = [CbdbGameId(0), CbdbGameId(2)];
         let results = db
             .search(&MetadataQuery::default(), Some(&candidates))
             .unwrap();
-        assert_eq!(results, vec![GameId(0), GameId(2)]);
+        assert_eq!(results, vec![CbdbGameId(0), CbdbGameId(2)]);
     }
 
     #[test]
@@ -1244,13 +1247,13 @@ mod tests {
         )
         .unwrap();
 
-        let candidates = [GameId(0), GameId(1)];
+        let candidates = [CbdbGameId(0), CbdbGameId(1)];
         let query = MetadataQuery {
             white: Some("Carlsen, Magnus".into()),
             ..Default::default()
         };
         let results = db.search(&query, Some(&candidates)).unwrap();
-        assert_eq!(results, vec![GameId(0)]);
+        assert_eq!(results, vec![CbdbGameId(0)]);
     }
 
     #[test]
@@ -1271,7 +1274,7 @@ mod tests {
             round: Some("1".into()),
             ..Default::default()
         };
-        assert_eq!(db.search(&query, None).unwrap(), vec![GameId(0)]);
+        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
     }
 
     #[test]
@@ -1280,7 +1283,7 @@ mod tests {
         for i in 0..1001 {
             db.append(i, &GameTags::default(), 0).unwrap();
         }
-        let candidates: Vec<GameId> = (0..1001).map(GameId).collect();
+        let candidates: Vec<CbdbGameId> = (0..1001).map(CbdbGameId).collect();
         let results = db
             .search(&MetadataQuery::default(), Some(&candidates))
             .unwrap();
@@ -1470,7 +1473,7 @@ mod tests {
         assert!(!by_player[0].deleted);
         assert!(by_player[1].deleted);
 
-        let by_ids = db.list_by_ids(&[GameId(0), GameId(1)]).unwrap();
+        let by_ids = db.list_by_ids(&[CbdbGameId(0), CbdbGameId(1)]).unwrap();
         assert_eq!(by_ids[1].deleted, true);
     }
 
