@@ -1,9 +1,10 @@
 import { createMemo, createSignal, Show } from "solid-js";
-import type { Config, StyleCatalog } from "../types";
+import type { BoardBehaviorConfig, Config, StyleCatalog } from "../types";
 import { applyBoardStyles } from "../boardStyles";
 import { saveConfig } from "../commands";
 import { showError } from "../notify";
 import { capitalize } from "../utils";
+import { CheckboxRow } from "./ui/CheckboxRow";
 import { Field } from "./ui/Field";
 import { Section } from "./ui/Section";
 import { SelectField } from "./ui/SelectField";
@@ -65,6 +66,32 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 		}
 	};
 
+	const handleBehaviorChange = async (patch: Partial<BoardBehaviorConfig>) => {
+		const previous = props.config;
+		if (!previous) return;
+
+		const current: BoardBehaviorConfig = previous.boardBehavior ?? {
+			showDests: true,
+			draggable: true,
+			highlightLastMove: true,
+			highlightCheck: true,
+			showCoordinates: true,
+		};
+		const updated = { ...current, ...patch };
+		const next = { ...previous, boardBehavior: updated };
+		props.onConfigChange(next);
+
+		try {
+			await saveConfig(next);
+		} catch (err) {
+			showError(
+				"Failed to save board behavior settings",
+				err instanceof Error ? err.message : String(err),
+			);
+			props.onConfigChange(previous);
+		}
+	};
+
 	return (
 		<div class="board-styles-section">
 			<Section
@@ -73,7 +100,7 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 			>
 				<div class="board-styles-section__layout">
 					<div class="board-styles-section__preview-wrap">
-						<SettingsBoardPreview refreshKey={refreshKey()} />
+						<SettingsBoardPreview refreshKey={refreshKey()} boardBehavior={props.config?.boardBehavior ?? undefined} />
 					</div>
 
 					<div class="board-styles-section__controls">
@@ -112,11 +139,47 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 
 			<Section
 				title="Board Behavior"
-				description="Additional board settings will be added here in the future."
+				description="Control how the board displays and accepts move input."
 			>
-				<div class="settings-modal__placeholder">
-					<p>More board settings coming soon.</p>
-				</div>
+				<Field label="Show destinations">
+					<CheckboxRow
+						checked={props.config?.boardBehavior?.showDests ?? true}
+						onChange={(v) => handleBehaviorChange({ showDests: v })}
+						label="Show legal move indicators when a piece is selected"
+					/>
+				</Field>
+
+				<Field label="Draggable pieces">
+					<CheckboxRow
+						checked={props.config?.boardBehavior?.draggable ?? true}
+						onChange={(v) => handleBehaviorChange({ draggable: v })}
+						label="Allow drag-and-drop to make moves"
+					/>
+				</Field>
+
+				<Field label="Highlight last move">
+					<CheckboxRow
+						checked={props.config?.boardBehavior?.highlightLastMove ?? true}
+						onChange={(v) => handleBehaviorChange({ highlightLastMove: v })}
+						label="Highlight the origin and destination squares of the last move"
+					/>
+				</Field>
+
+				<Field label="Highlight check">
+					<CheckboxRow
+						checked={props.config?.boardBehavior?.highlightCheck ?? true}
+						onChange={(v) => handleBehaviorChange({ highlightCheck: v })}
+						label="Highlight the king square when in check"
+					/>
+				</Field>
+
+				<Field label="Show coordinates">
+					<CheckboxRow
+						checked={props.config?.boardBehavior?.showCoordinates ?? true}
+						onChange={(v) => handleBehaviorChange({ showCoordinates: v })}
+						label="Display file and rank labels on the board"
+					/>
+				</Field>
 			</Section>
 		</div>
 	);

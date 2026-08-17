@@ -25,6 +25,14 @@ export interface GameViewerConfig {
 	autoplayIntervalMs: number;
 }
 
+export interface BoardBehaviorConfig {
+	showDests: boolean;
+	draggable: boolean;
+	highlightLastMove: boolean;
+	highlightCheck: boolean;
+	showCoordinates: boolean;
+}
+
 export type FavoriteStatus =
 	| "available"
 	| "missing"
@@ -302,6 +310,7 @@ export interface Config {
 	writeEvalPolicy: string | null;
 	explorerSort: ExplorerSortConfig | null;
 	gameViewer: GameViewerConfig | null;
+	boardBehavior: BoardBehaviorConfig | null;
 }
 
 export interface PieceSetConfig {

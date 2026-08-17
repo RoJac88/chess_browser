@@ -143,6 +143,7 @@ fn default_config() -> Config {
             direction: DEFAULT_EXPLORER_SORT_DIRECTION.into(),
         }),
         game_viewer: Some(crate::dto::GameViewerConfig::default()),
+        board_behavior: Some(crate::dto::BoardBehaviorConfig::default()),
     }
 }
 
@@ -374,6 +375,8 @@ mod tests {
             max_depth: Some(18),
             write_eval_policy: Some("never".into()),
             explorer_sort: None,
+            game_viewer: None,
+            board_behavior: None,
         }
     }
 

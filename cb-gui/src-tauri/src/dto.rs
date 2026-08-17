@@ -311,6 +311,7 @@ pub struct Config {
     pub write_eval_policy: Option<String>,
     pub explorer_sort: Option<ExplorerSortConfig>,
     pub game_viewer: Option<GameViewerConfig>,
+    pub board_behavior: Option<BoardBehaviorConfig>,
 }
 
 /// The on-disk representation. Keep this separate from the Tauri DTO because
@@ -337,6 +338,7 @@ pub struct ConfigFile {
     pub write_eval_policy: Option<String>,
     pub explorer_sort: Option<ExplorerSortConfigFile>,
     pub game_viewer: Option<GameViewerConfigFile>,
+    pub board_behavior: Option<BoardBehaviorConfigFile>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -371,6 +373,63 @@ pub struct BoardStyleConfigFile {
 pub struct ExplorerSortConfigFile {
     pub sort_by: String,
     pub direction: String,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardBehaviorConfig {
+    #[serde(default = "default_bool_true")]
+    pub show_dests: bool,
+    #[serde(default = "default_bool_true")]
+    pub draggable: bool,
+    #[serde(default = "default_bool_true")]
+    pub highlight_last_move: bool,
+    #[serde(default = "default_bool_true")]
+    pub highlight_check: bool,
+    #[serde(default = "default_bool_true")]
+    pub show_coordinates: bool,
+}
+
+impl Default for BoardBehaviorConfig {
+    fn default() -> Self {
+        Self {
+            show_dests: true,
+            draggable: true,
+            highlight_last_move: true,
+            highlight_check: true,
+            show_coordinates: true,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct BoardBehaviorConfigFile {
+    #[serde(default = "default_bool_true")]
+    pub show_dests: bool,
+    #[serde(default = "default_bool_true")]
+    pub draggable: bool,
+    #[serde(default = "default_bool_true")]
+    pub highlight_last_move: bool,
+    #[serde(default = "default_bool_true")]
+    pub highlight_check: bool,
+    #[serde(default = "default_bool_true")]
+    pub show_coordinates: bool,
+}
+
+impl Default for BoardBehaviorConfigFile {
+    fn default() -> Self {
+        Self {
+            show_dests: true,
+            draggable: true,
+            highlight_last_move: true,
+            highlight_check: true,
+            show_coordinates: true,
+        }
+    }
+}
+
+fn default_bool_true() -> bool {
+    true
 }
 
 fn default_mouse_wheel() -> String {
@@ -510,6 +569,7 @@ impl From<&Config> for ConfigFile {
                 .as_ref()
                 .map(ExplorerSortConfigFile::from),
             game_viewer: config.game_viewer.as_ref().map(GameViewerConfigFile::from),
+            board_behavior: config.board_behavior.as_ref().map(BoardBehaviorConfigFile::from),
         }
     }
 }
@@ -550,6 +610,7 @@ impl From<ConfigFile> for Config {
             write_eval_policy: config.write_eval_policy,
             explorer_sort: config.explorer_sort.map(ExplorerSortConfig::from),
             game_viewer: config.game_viewer.map(GameViewerConfig::from),
+            board_behavior: config.board_behavior.map(BoardBehaviorConfig::from),
         }
     }
 }
@@ -680,6 +741,30 @@ impl From<GameViewerConfigFile> for GameViewerConfig {
             engine_pane: value.engine_pane,
             show_navigation_buttons: value.show_navigation_buttons,
             autoplay_interval_ms: value.autoplay_interval_ms,
+        }
+    }
+}
+
+impl From<&BoardBehaviorConfig> for BoardBehaviorConfigFile {
+    fn from(value: &BoardBehaviorConfig) -> Self {
+        Self {
+            show_dests: value.show_dests,
+            draggable: value.draggable,
+            highlight_last_move: value.highlight_last_move,
+            highlight_check: value.highlight_check,
+            show_coordinates: value.show_coordinates,
+        }
+    }
+}
+
+impl From<BoardBehaviorConfigFile> for BoardBehaviorConfig {
+    fn from(value: BoardBehaviorConfigFile) -> Self {
+        Self {
+            show_dests: value.show_dests,
+            draggable: value.draggable,
+            highlight_last_move: value.highlight_last_move,
+            highlight_check: value.highlight_check,
+            show_coordinates: value.show_coordinates,
         }
     }
 }

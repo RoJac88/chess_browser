@@ -1,5 +1,6 @@
 import { Chessground } from "@lichess-org/chessground";
 import { createEffect, onCleanup, onMount } from "solid-js";
+import type { BoardBehaviorConfig } from "../types";
 import "@lichess-org/chessground/assets/chessground.base.css";
 
 const INITIAL_FEN =
@@ -7,6 +8,7 @@ const INITIAL_FEN =
 
 interface SettingsBoardPreviewProps {
 	refreshKey: number;
+	boardBehavior?: BoardBehaviorConfig;
 }
 
 export function SettingsBoardPreview(props: SettingsBoardPreviewProps) {
@@ -18,7 +20,7 @@ export function SettingsBoardPreview(props: SettingsBoardPreviewProps) {
 			fen: INITIAL_FEN,
 			orientation: "white",
 			viewOnly: true,
-			coordinates: true,
+			coordinates: props.boardBehavior?.showCoordinates ?? true,
 			highlight: {
 				lastMove: false,
 				check: false,
@@ -33,6 +35,8 @@ export function SettingsBoardPreview(props: SettingsBoardPreviewProps) {
 
 	createEffect(() => {
 		props.refreshKey;
+		const coords = props.boardBehavior?.showCoordinates ?? true;
+		api?.set({ coordinates: coords });
 		api?.redrawAll();
 	});
 

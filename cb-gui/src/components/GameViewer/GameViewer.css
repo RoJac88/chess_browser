@@ -36,18 +36,23 @@
 	padding: var(--spacing-xl);
 	min-width: 200px;
 	min-height: 0;
+	--board-overhead: 134px;
+}
+
+.game-viewer__board-area--nav-hidden {
+	--board-overhead: 96px;
 }
 
 .game-viewer__board-wrap {
 	display: flex;
 	gap: 1px;
 	align-items: flex-end;
-	width: min(100%, calc(100vh - 134px + 36px));
+	width: min(100%, calc(100vh - var(--board-overhead) + 36px));
 	max-width: 100%;
 }
 
 .game-viewer__board-wrap .chessboard {
-	width: min(calc(100% - 36px), calc(100vh - 134px));
+	width: min(calc(100% - 36px), calc(100vh - var(--board-overhead)));
 	aspect-ratio: 1;
 	flex: 0 1 auto;
 }

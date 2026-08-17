@@ -22,6 +22,11 @@ interface ChessboardProps {
 	onUserMove: (from: string, to: string) => void;
 	onDrawingChange: (shapes: DrawShape[]) => void;
 	boardResizeKey?: number;
+	showDests?: boolean;
+	draggable?: boolean;
+	highlightLastMove?: boolean;
+	highlightCheck?: boolean;
+	showCoordinates?: boolean;
 }
 
 function toDests(legalMoves: Record<string, string[]>): Dests {
@@ -70,11 +75,11 @@ export function Chessboard(props: ChessboardProps) {
 			lastMove: props.lastMove
 				? [props.lastMove[0] as Key, props.lastMove[1] as Key]
 				: undefined,
-			coordinates: true,
+			coordinates: props.showCoordinates ?? true,
 			autoCastle: true,
 			highlight: {
-				lastMove: true,
-				check: true,
+				lastMove: props.highlightLastMove ?? true,
+				check: props.highlightCheck ?? true,
 			},
 			animation: {
 				enabled: true,
@@ -83,13 +88,14 @@ export function Chessboard(props: ChessboardProps) {
 			movable: {
 				free: false,
 				color: props.turnColor,
-				dests: toDests(props.legalMoves),
+				dests: (props.showDests ?? true) ? toDests(props.legalMoves) : undefined,
+				showDests: props.showDests ?? true,
 				events: {
 					after: afterCallback,
 				},
 			},
 			draggable: {
-				enabled: true,
+				enabled: props.draggable ?? true,
 				showGhost: true,
 			},
 			drawable: {
@@ -124,6 +130,11 @@ export function Chessboard(props: ChessboardProps) {
 		const drawingShapes = props.drawingShapes;
 		const showDrawingShapes = props.showDrawingShapes;
 		const resizeKey = props.boardResizeKey;
+		const showDests = props.showDests ?? true;
+		const draggable = props.draggable ?? true;
+		const highlightLastMove = props.highlightLastMove ?? true;
+		const highlightCheck = props.highlightCheck ?? true;
+		const showCoordinates = props.showCoordinates ?? true;
 
 		if (api) {
 			if (resizeKey !== prevResizeKey) {
@@ -141,13 +152,23 @@ export function Chessboard(props: ChessboardProps) {
 					lastMove: lastMove
 						? [lastMove[0] as Key, lastMove[1] as Key]
 						: undefined,
+					coordinates: showCoordinates,
+					highlight: {
+						lastMove: highlightLastMove,
+						check: highlightCheck,
+					},
 					movable: {
 						free: false,
 						color: turnColor,
-						dests: toDests(legalMoves),
+						dests: showDests ? toDests(legalMoves) : undefined,
+						showDests,
 						events: {
 							after: afterCallback,
 						},
+					},
+					draggable: {
+						enabled: draggable,
+						showGhost: true,
 					},
 				});
 				lastFen = fen;

@@ -241,6 +241,12 @@ export function GameViewer(props: GameViewerProps) {
 	const [mouseWheelMode, setMouseWheelMode] = createSignal<
 		"mainline" | "prompt" | "none"
 	>("mainline");
+	const [showNavButtons, setShowNavButtons] = createSignal(true);
+	const [showDests, setShowDests] = createSignal(true);
+	const [draggable, setDraggable] = createSignal(true);
+	const [highlightLastMove, setHighlightLastMove] = createSignal(true);
+	const [highlightCheck, setHighlightCheck] = createSignal(true);
+	const [showCoordinates, setShowCoordinates] = createSignal(true);
 
 	const hasClocks = createMemo(() => {
 		const data = gameData();
@@ -366,8 +372,17 @@ export function GameViewer(props: GameViewerProps) {
 			if (gv?.clockPane) setClockPaneMode(gv.clockPane);
 			if (gv?.enginePane) setEnginePaneMode(gv.enginePane);
 			if (gv?.mouseWheel) setMouseWheelMode(gv.mouseWheel);
+			if (gv?.showNavigationButtons != null) setShowNavButtons(gv.showNavigationButtons);
 			if (gv?.boardOrientation && gv.boardOrientation !== "last_used") {
 				setBoardOrientation(gv.boardOrientation);
+			}
+			const bb = config.boardBehavior;
+			if (bb) {
+				if (bb.showDests != null) setShowDests(bb.showDests);
+				if (bb.draggable != null) setDraggable(bb.draggable);
+				if (bb.highlightLastMove != null) setHighlightLastMove(bb.highlightLastMove);
+				if (bb.highlightCheck != null) setHighlightCheck(bb.highlightCheck);
+				if (bb.showCoordinates != null) setShowCoordinates(bb.showCoordinates);
 			}
 		} catch {
 			// use default
@@ -1431,7 +1446,7 @@ export function GameViewer(props: GameViewerProps) {
 			</Show>
 			<Show when={gameData() && !loading()}>
 				<div class="game-viewer__content" ref={contentElement}>
-					<div class="game-viewer__board-area" onWheel={handleWheel}>
+					<div class="game-viewer__board-area" classList={{ "game-viewer__board-area--nav-hidden": !showNavButtons() }} onWheel={handleWheel}>
 						<div class="game-viewer__board-wrap">
 							<Chessboard
 								fen={currentFen()}
@@ -1445,6 +1460,11 @@ export function GameViewer(props: GameViewerProps) {
 								onUserMove={handleUserMove}
 								onDrawingChange={handleDrawingChange}
 								boardResizeKey={boardResizeKey()}
+								showDests={showDests()}
+								draggable={draggable()}
+								highlightLastMove={highlightLastMove()}
+								highlightCheck={highlightCheck()}
+								showCoordinates={showCoordinates()}
 							/>
 							<BoardViewToolbar
 								showDrawingShapes={showDrawingShapes()}
@@ -1459,16 +1479,18 @@ export function GameViewer(props: GameViewerProps) {
 								onOpenSettings={() => setShowBoardSettings(true)}
 							/>
 						</div>
-						<MoveNavigator
-							onGoToStart={goToStart}
-							onGoBack={goBackward}
-							onPlayPause={togglePlay}
-							onGoForward={() => goForward()}
-							onGoToEnd={goToEnd}
-							canGoBack={canGoBack()}
-							canGoForward={canGoForward()}
-							isPlaying={isPlaying()}
-						/>
+						<Show when={showNavButtons()}>
+							<MoveNavigator
+								onGoToStart={goToStart}
+								onGoBack={goBackward}
+								onPlayPause={togglePlay}
+								onGoForward={() => goForward()}
+								onGoToEnd={goToEnd}
+								canGoBack={canGoBack()}
+								canGoForward={canGoForward()}
+								isPlaying={isPlaying()}
+							/>
+						</Show>
 					</div>
 					<div class="game-viewer__divider" onMouseDown={startResize} />
 					<div
