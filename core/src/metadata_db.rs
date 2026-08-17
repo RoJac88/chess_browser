@@ -39,7 +39,7 @@ impl Drop for MetadataTx<'_> {
 }
 
 fn row_to_listed_game(row: &rusqlite::Row) -> rusqlite::Result<ListedGame> {
-    let id = GameId(row.get::<_, i64>(0)? as u32);
+    let id = CbdbGameId(row.get::<_, i64>(0)? as u32);
     let date_year: Option<i64> = row.get(7)?;
     let date_month: Option<i64> = row.get(8)?;
     let date_day: Option<i64> = row.get(9)?;
@@ -609,7 +609,7 @@ impl MetadataDb {
 
         let mut ids = Vec::new();
         for row in rows {
-            ids.push(GameId(row? as u32));
+            ids.push(CbdbGameId(row? as u32));
         }
 
         drop(stmt);
@@ -818,6 +818,7 @@ fn encode_result(result: &Option<GameResult>) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::CbdbGameId as GameId;
 
     fn setup_db() -> (tempfile::TempDir, MetadataDb) {
         let dir = tempfile::tempdir().unwrap();

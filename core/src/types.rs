@@ -4,17 +4,6 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CbdbGameId(pub u32);
 
-/// Temporary source-compatibility type alias. New CBDB APIs should use
-/// [`CbdbGameId`] directly.
-pub type GameId = CbdbGameId;
-
-/// Temporary source-compatibility constructor for callers still using
-/// `GameId(value)`. It returns the concrete CBDB identifier type.
-#[allow(non_snake_case)]
-pub const fn GameId(value: u32) -> CbdbGameId {
-    CbdbGameId(value)
-}
-
 #[derive(Debug, Clone)]
 pub struct PositionMatch {
     pub game_id: CbdbGameId,

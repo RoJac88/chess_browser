@@ -475,7 +475,7 @@ impl Database {
         for (game_id, ply) in postings {
             if let Some(stored_game) = self.storage.read_game(game_id)? {
                 results.push(PositionMatch {
-                    game_id: GameId(game_id),
+                    game_id: CbdbGameId(game_id),
                     ply,
                     game_hash: stored_game.game_hash,
                     initial_fen: stored_game.initial_fen,
@@ -1207,6 +1207,7 @@ fn game_deleted_error(id: CbdbGameId) -> crate::ChessBrowserError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::CbdbGameId as GameId;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static TEST_COUNTER: AtomicU32 = AtomicU32::new(0);
