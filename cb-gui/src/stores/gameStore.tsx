@@ -104,7 +104,7 @@ function variationBranch(
 ): { parentPath: number[]; branchIndex: number } | null {
 	for (let i = 0; i < path.length; i++) {
 		if (path[i] > 0) {
-			return { parentPath: path.slice(0, i), branchIndex: i };
+			return { parentPath: path.slice(0, i), branchIndex: path[i] };
 		}
 	}
 	return null;
