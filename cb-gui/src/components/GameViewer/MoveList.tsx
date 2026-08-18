@@ -1,13 +1,12 @@
 import { createMemo, For, Show } from "solid-js";
 import type { GameTreeNode, MoveEntry } from "../../types";
+import { useGameStore } from "../../stores/gameStore";
 import { DrawingIcon } from "../icons";
 import { nagQuality, primaryNagQuality } from "./nagQuality";
 import { nagSymbolStr } from "./nagSymbols";
 import "./MoveList.css";
 
 interface MoveListProps {
-	tree: GameTreeNode;
-	currentPath: number[];
 	onJumpToPly: (path?: number[]) => void;
 	onDoubleClick: (entry: MoveEntry) => void;
 	onContextMenu: (e: MouseEvent, entry: MoveEntry) => void;
@@ -88,12 +87,13 @@ function hasDrawingAnnotations(node: GameTreeNode): boolean {
 }
 
 export function MoveList(props: MoveListProps) {
+	const store = useGameStore();
 	const moveEntries = createMemo(() =>
-		flattenTree(props.tree, [], 0, 1, false),
+		flattenTree(store.gameData()!.tree, [], 0, 1, false),
 	);
 
 	const isCurrentMove = (entry: MoveEntry): boolean => {
-		return pathsMatch(entry.path, props.currentPath);
+		return pathsMatch(entry.path, store.currentPath());
 	};
 
 	const pathsMatch = (a: number[], b: number[]): boolean => {

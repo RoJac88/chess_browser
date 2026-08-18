@@ -7,7 +7,6 @@ import {
 	createPgnDatabase,
 	extractError,
 	type GameTransferReport,
-	getConfig,
 	getDefaultDirectory,
 	importGameTransfer,
 	importPgnsWithProgress,
@@ -15,8 +14,8 @@ import {
 	listDirectory,
 	purgeDeletedGames,
 	resolveFavorites,
-	saveConfig,
 } from "../commands";
+import { useConfig } from "../stores/configStore";
 import { useTauriEvent } from "../lib/composables";
 import { showError, showSuccess } from "../notify";
 import type {
@@ -116,6 +115,7 @@ interface FileExplorerProps {
 }
 
 export function FileExplorer(props: FileExplorerProps) {
+	const configStore = useConfig();
 	const [currentPath, setCurrentPath] = createSignal(FALLBACK_PATH);
 	const [entries, setEntries] = createSignal<FsEntry[]>([]);
 	const [sortConfig, setSortConfig] = createSignal<ExplorerSortConfig>(
@@ -198,19 +198,21 @@ export function FileExplorer(props: FileExplorerProps) {
 	};
 
 	onMount(async () => {
-		try {
-			const config = await getConfig();
+		const config = configStore.config();
+		if (config) {
 			if (validExplorerSort(config.explorerSort)) {
 				setSortConfig(config.explorerSort);
 			}
 			const paths = (config.favorites || []).map(normalizeExplorerPath);
 			setFavoritePaths(paths);
 			if (paths.length > 0) {
-				const resolved = await resolveFavorites(paths);
-				setFavorites(resolved);
+				try {
+					const resolved = await resolveFavorites(paths);
+					setFavorites(resolved);
+				} catch {
+					// ignore
+				}
 			}
-		} catch {
-			// ignore config errors
 		}
 
 		try {
@@ -227,7 +229,7 @@ export function FileExplorer(props: FileExplorerProps) {
 		}
 
 		try {
-			const configured = (await getConfig()).defaultDirectory;
+			const configured = configStore.config()?.defaultDirectory;
 			if (configured) {
 				const normalized = normalizeExplorerPath(configured);
 				if (await loadDirectory(normalized)) {
@@ -249,12 +251,7 @@ export function FileExplorer(props: FileExplorerProps) {
 	});
 
 	const saveFavorites = async (paths: string[]) => {
-		getConfig()
-			.then((cfg) => {
-				cfg.favorites = paths;
-				saveConfig(cfg).catch(() => {});
-			})
-			.catch(() => {});
+		void configStore.save({ favorites: paths }).catch(() => {});
 	};
 
 	const loadFavorites = async () => {
@@ -323,12 +320,7 @@ export function FileExplorer(props: FileExplorerProps) {
 		setCurrentPath(path);
 		await loadDirectory(path);
 		saveLastOpenedDir(path);
-		getConfig()
-			.then((cfg) => {
-				cfg.favorites = favoritePaths();
-				saveConfig(cfg).catch(() => {});
-			})
-			.catch(() => {});
+		void configStore.save({ favorites: favoritePaths() }).catch(() => {});
 	};
 
 	const handleNavigate = async (path: string) => {
@@ -814,9 +806,7 @@ export function FileExplorer(props: FileExplorerProps) {
 		setSortConfig(next);
 		setEntries((current) => sortEntries(current, next));
 		closeEmptyContextMenu();
-		getConfig()
-			.then((config) => saveConfig({ ...config, explorerSort: next }))
-			.catch(() => {});
+		void configStore.save({ explorerSort: next }).catch(() => {});
 	};
 
 	createEffect(() => {

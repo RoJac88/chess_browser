@@ -1,10 +1,11 @@
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
 import type { Config, EngineConfig, GameViewerConfig } from "../commands";
-import { getConfig, getStyleCatalog, saveConfig } from "../commands";
+import { getStyleCatalog } from "../commands";
 import { showError } from "../notify";
 import { applyThemeConfig, getThemeNames, isThemeMode } from "../themes";
 import { isIconSize, setToolbarIconSize } from "../uiPreferences";
 import { capitalize } from "../utils";
+import { useConfig } from "../stores/configStore";
 import { EnginesSection } from "./Engines/EnginesSection";
 import { BoardStylesSection } from "./BoardStylesSection";
 import { ChessIcon, EngineIcon, PaletteIcon, WrenchIcon } from "./icons";
@@ -37,11 +38,12 @@ const SETTINGS_TABS = [
 ] as const;
 
 export function SettingsModal(props: SettingsModalProps) {
-	const [config, setConfig] = createSignal<Config | null>(null);
+	const configStore = useConfig();
 	const [styleCatalog, setStyleCatalog] = createSignal({
 		pieceSets: [] as string[],
 		boardStyles: [] as string[],
 	});
+	const [catalogLoading, setCatalogLoading] = createSignal(true);
 	const [originalTheme, setOriginalTheme] = createSignal<{
 		themeMode: Config["themeMode"];
 		lightTheme: string | null;
@@ -53,27 +55,30 @@ export function SettingsModal(props: SettingsModalProps) {
 	const [originalIconSize, setOriginalIconSize] = createSignal<string | null>(
 		null,
 	);
-	const [loading, setLoading] = createSignal(true);
 	const [activeTab, setActiveTab] = createSignal<SettingsTab>("appearance");
+
+	const loading = () => configStore.loading() || catalogLoading();
 
 	onMount(async () => {
 		try {
-			const [cfg, catalog] = await Promise.all([getConfig(), getStyleCatalog()]);
-			setConfig(cfg);
+			const catalog = await getStyleCatalog();
 			setStyleCatalog(catalog);
-			setOriginalTheme({
-				themeMode: cfg.themeMode,
-				lightTheme: cfg.lightTheme,
-				darkTheme: cfg.darkTheme,
-			});
-			setOriginalFontSize(cfg.fontSize ?? DEFAULT_FONT_SIZE);
-			setOriginalIconSize(
-				isIconSize(cfg.iconSize) ? cfg.iconSize : DEFAULT_ICON_SIZE,
-			);
+			const cfg = configStore.config();
+			if (cfg) {
+				setOriginalTheme({
+					themeMode: cfg.themeMode,
+					lightTheme: cfg.lightTheme,
+					darkTheme: cfg.darkTheme,
+				});
+				setOriginalFontSize(cfg.fontSize ?? DEFAULT_FONT_SIZE);
+				setOriginalIconSize(
+					isIconSize(cfg.iconSize) ? cfg.iconSize : DEFAULT_ICON_SIZE,
+				);
+			}
 		} catch {
-			setConfig(null);
+			// catalog load failed
 		} finally {
-			setLoading(false);
+			setCatalogLoading(false);
 		}
 	});
 
@@ -81,23 +86,21 @@ export function SettingsModal(props: SettingsModalProps) {
 		patch: Partial<Pick<Config, "themeMode" | "lightTheme" | "darkTheme">>,
 		persist = true,
 	) => {
-		if (!config()) return;
+		const prev = configStore.config();
+		if (!prev) return;
 
-		const newConfig = { ...config()!, ...patch };
-		setConfig(newConfig);
-		applyThemeConfig(newConfig);
+		const next = { ...prev, ...patch };
+		applyThemeConfig(next);
 
-		if (!persist) return;
+		if (!persist) {
+			configStore.update(() => next);
+			return;
+		}
 
-		try {
-			await saveConfig(newConfig);
-		} catch (err) {
-			showError(
-				"Failed to save theme",
-				err instanceof Error ? err.message : String(err),
-			);
-			const rollback = { ...config()!, ...originalTheme() };
-			setConfig(rollback);
+		const saved = await configStore.save(patch);
+		if (!saved) {
+			showError("Failed to save theme", "Configuration could not be persisted");
+			const rollback = { ...prev, ...originalTheme() };
 			applyThemeConfig(rollback);
 		}
 	};
@@ -119,10 +122,11 @@ export function SettingsModal(props: SettingsModalProps) {
 	};
 
 	const handleFontSizeChange = async (fontSize: number | null, persist = true) => {
-		if (!config() || fontSize == null) return;
+		const prev = configStore.config();
+		if (!prev || fontSize == null) return;
 
-		const newConfig = { ...config()!, fontSize };
-		setConfig(newConfig);
+		const next = { ...prev, fontSize };
+		configStore.update(() => next);
 
 		document.documentElement.style.setProperty(
 			"--font-size-base",
@@ -131,43 +135,34 @@ export function SettingsModal(props: SettingsModalProps) {
 
 		if (!persist) return;
 
-		try {
-			await saveConfig(newConfig);
-		} catch (err) {
-			showError(
-				"Failed to save font size",
-				err instanceof Error ? err.message : String(err),
-			);
+		const saved = await configStore.save({ fontSize });
+		if (!saved) {
+			showError("Failed to save font size", "Configuration could not be persisted");
 			if (originalFontSize() != null) {
 				document.documentElement.style.setProperty(
 					"--font-size-base",
 					`${originalFontSize()}rem`,
 				);
 			}
-			setConfig(config());
 		}
 	};
 
 	const handleIconSizeChange = async (iconSize: string | null) => {
-		if (!config() || !isIconSize(iconSize)) return;
+		const prev = configStore.config();
+		if (!prev || !isIconSize(iconSize)) return;
 
-		const newConfig = { ...config()!, iconSize };
-		setConfig(newConfig);
+		const next = { ...prev, iconSize };
+		configStore.update(() => next);
 		setToolbarIconSize(iconSize);
 
-		try {
-			await saveConfig(newConfig);
-		} catch (err) {
-			showError(
-				"Failed to save icon size",
-				err instanceof Error ? err.message : String(err),
-			);
+		const saved = await configStore.save({ iconSize });
+		if (!saved) {
+			showError("Failed to save icon size", "Configuration could not be persisted");
 			const originalSize = originalIconSize();
 			const original = isIconSize(originalSize)
 				? originalSize
 				: DEFAULT_ICON_SIZE;
 			setToolbarIconSize(original);
-			setConfig(config());
 		}
 	};
 
@@ -184,20 +179,9 @@ export function SettingsModal(props: SettingsModalProps) {
 	};
 
 	const handleEnginesChange = async (engines: EngineConfig[]) => {
-		const previous = config();
-		if (!previous) return;
-
-		const newConfig = { ...previous, engines };
-		setConfig(newConfig);
-
-		try {
-			await saveConfig(newConfig);
-		} catch (err) {
-			showError(
-				"Failed to save engines",
-				err instanceof Error ? err.message : String(err),
-			);
-			setConfig(previous);
+		const saved = await configStore.save({ engines });
+		if (!saved) {
+			showError("Failed to save engines", "Configuration could not be persisted");
 		}
 	};
 
@@ -205,17 +189,9 @@ export function SettingsModal(props: SettingsModalProps) {
 		patch: Partial<Pick<Config, "maxDepth" | "writeEvalPolicy">>,
 		errorTitle: string,
 	) => {
-		const previous = config();
-		if (!previous) return;
-
-		const newConfig = { ...previous, ...patch };
-		setConfig(newConfig);
-
-		try {
-			await saveConfig(newConfig);
-		} catch (err) {
-			showError(errorTitle, err instanceof Error ? err.message : String(err));
-			setConfig(previous);
+		const saved = await configStore.save(patch);
+		if (!saved) {
+			showError(errorTitle, "Configuration could not be persisted");
 		}
 	};
 
@@ -231,35 +207,43 @@ export function SettingsModal(props: SettingsModalProps) {
 	};
 
 	const handleGameViewerChange = async (patch: Partial<GameViewerConfig>, persist = true) => {
-		const previous = config();
-		if (!previous) return;
+		if (!persist) {
+			const prev = configStore.config();
+			if (!prev) return;
+			const current: GameViewerConfig = prev.gameViewer ?? {
+				mouseWheel: "mainline",
+				boardOrientation: "last_used",
+				clockPane: "when_available",
+				enginePane: "always",
+				showNavigationButtons: false,
+				autoplayIntervalMs: 3000,
+			};
+			configStore.update(() => ({ ...prev, gameViewer: { ...current, ...patch } }));
+			return;
+		}
 
-		const current: GameViewerConfig = previous.gameViewer ?? {
-			mouseWheel: "mainline",
-			boardOrientation: "last_used",
-			clockPane: "when_available",
-			enginePane: "always",
-			showNavigationButtons: false,
-			autoplayIntervalMs: 3000,
-		};
-		const updated = { ...current, ...patch };
-		const newConfig = { ...previous, gameViewer: updated };
-		setConfig(newConfig);
-
-		if (!persist) return;
-
-		try {
-			await saveConfig(newConfig);
-		} catch (err) {
+		const saved = await configStore.save({
+			gameViewer: {
+				...(configStore.config()?.gameViewer ?? {
+					mouseWheel: "mainline",
+					boardOrientation: "last_used",
+					clockPane: "when_available",
+					enginePane: "always",
+					showNavigationButtons: false,
+					autoplayIntervalMs: 3000,
+				}),
+				...patch,
+			},
+		});
+		if (!saved) {
 			showError(
 				"Failed to save game viewer settings",
-				err instanceof Error ? err.message : String(err),
+				"Configuration could not be persisted",
 			);
-			setConfig(previous);
 		}
 	};
 
-	const themes = createMemo(() => config()?.themes ?? null);
+	const themes = createMemo(() => configStore.config()?.themes ?? null);
 	const themeOptions = createMemo(() => {
 		const t = themes();
 		const custom = t
@@ -268,14 +252,14 @@ export function SettingsModal(props: SettingsModalProps) {
 		return ["default", ...custom];
 	});
 	const currentThemeMode = createMemo(() => {
-		const m = config()?.themeMode;
+		const m = configStore.config()?.themeMode;
 		return isThemeMode(m) ? m : "system";
 	});
-	const currentLightTheme = createMemo(() => config()?.lightTheme ?? "default");
-	const currentDarkTheme = createMemo(() => config()?.darkTheme ?? "default");
+	const currentLightTheme = createMemo(() => configStore.config()?.lightTheme ?? "default");
+	const currentDarkTheme = createMemo(() => configStore.config()?.darkTheme ?? "default");
 	const canResetTheme = createMemo(() => {
 		const t = originalTheme();
-		const c = config();
+		const c = configStore.config();
 		if (!c) return false;
 		return (
 			t.themeMode !== (c.themeMode ?? null) ||
@@ -284,10 +268,10 @@ export function SettingsModal(props: SettingsModalProps) {
 		);
 	});
 	const currentFontSize = createMemo(
-		() => config()?.fontSize ?? DEFAULT_FONT_SIZE,
+		() => configStore.config()?.fontSize ?? DEFAULT_FONT_SIZE,
 	);
 	const currentIconSize = createMemo(() => {
-		const s = config()?.iconSize;
+		const s = configStore.config()?.iconSize;
 		return isIconSize(s) ? s : DEFAULT_ICON_SIZE;
 	});
 
@@ -357,17 +341,17 @@ export function SettingsModal(props: SettingsModalProps) {
 						</Show>
 						<Show when={activeTab() === "board"}>
 							<BoardStylesSection
-								config={config()}
+								config={configStore.config()}
 								catalog={styleCatalog()}
-								onConfigChange={setConfig}
+								onConfigChange={(next) => configStore.update(() => next)}
 							/>
 						</Show>
 						<Show when={activeTab() === "engines"}>
 							<EnginesSection
-								engines={config()?.engines ?? []}
+								engines={configStore.config()?.engines ?? []}
 								onEnginesChange={handleEnginesChange}
-								maxDepth={config()?.maxDepth ?? null}
-								writeEvalPolicy={config()?.writeEvalPolicy ?? null}
+								maxDepth={configStore.config()?.maxDepth ?? null}
+								writeEvalPolicy={configStore.config()?.writeEvalPolicy ?? null}
 								onMaxDepthChange={handleMaxDepthChange}
 								onWriteEvalPolicyChange={handleWriteEvalPolicyChange}
 							/>
@@ -375,7 +359,7 @@ export function SettingsModal(props: SettingsModalProps) {
 						<Show when={activeTab() === "gameViewer"}>
 							<GameViewerTab
 								config={
-									config()?.gameViewer ?? {
+									configStore.config()?.gameViewer ?? {
 										mouseWheel: "mainline",
 										boardOrientation: "last_used",
 										clockPane: "when_available",

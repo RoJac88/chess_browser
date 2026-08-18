@@ -3,6 +3,7 @@ import { getConfig, saveConfig } from "../../commands";
 import { showError } from "../../notify";
 import type { EngineConfig } from "../../types";
 import { WRITE_EVAL_POLICIES } from "../../types";
+import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
 import { EngineDialog } from "../Engines/EngineDialog";
 import type { Engine } from "../Engines/types";
 import { GearIcon } from "../icons";
@@ -30,12 +31,6 @@ export interface EngineSettingsPayload {
 }
 
 interface EngineSettingsModalProps {
-	engines: EngineConfig[];
-	selectedIndex: number | null;
-	maxDepth: number;
-	stopAtMaxDepth: boolean;
-	writeEvalPolicy: string | null;
-	lines: number;
 	onSave: (payload: EngineSettingsPayload) => void;
 	onEngineConfigSaved: (engine: EngineConfig, index: number) => void;
 	onClose: () => void;
@@ -54,28 +49,29 @@ function parseLines(raw: string): number {
 }
 
 export function EngineSettingsModal(props: EngineSettingsModalProps) {
+	const configStore = useGameViewerConfig();
 	const [showConfigDialog, setShowConfigDialog] = createSignal(false);
 
 	const [selectedDraftIndex, setSelectedDraftIndex] = createSignal(
-		props.selectedIndex,
+		configStore.selectedEngineIndex(),
 	);
-	const [maxDepthText, setMaxDepthText] = createSignal(String(props.maxDepth));
+	const [maxDepthText, setMaxDepthText] = createSignal(String(configStore.maxDepth()));
 	const [stopAtMaxDepthDraft, setStopAtMaxDepthDraft] = createSignal(
-		props.stopAtMaxDepth,
+		configStore.stopAtMaxDepth(),
 	);
 	const [writeEvalPolicyDraft, setWriteEvalPolicyDraft] = createSignal(
-		props.writeEvalPolicy,
+		configStore.writeEvalPolicy(),
 	);
-	const [linesText, setLinesText] = createSignal(String(props.lines));
+	const [linesText, setLinesText] = createSignal(String(configStore.lines()));
 
 	const engineOptions = createMemo(() =>
-		props.engines.map((engine, index) => ({ engine, index })),
+		configStore.enginesList().map((engine, index) => ({ engine, index })),
 	);
 
 	const selectedEngine = createMemo(() => {
 		const index = selectedDraftIndex();
 		if (index == null) return null;
-		return props.engines[index] ?? null;
+		return configStore.enginesList()[index] ?? null;
 	});
 
 	const handleSave = () => {
@@ -97,6 +93,7 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 			const engines = cfg.engines ?? [];
 			const next = engines.map((engine, i) => (i === index ? data : engine));
 			await saveConfig({ ...cfg, engines: next });
+			configStore.setEnginesList(next);
 			props.onEngineConfigSaved(data, index);
 		} catch (err) {
 			showError(

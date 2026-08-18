@@ -34,27 +34,24 @@ import {
 	formatEvalTag,
 	isWriteEvalPolicy,
 } from "../../lib/evaluation";
-import {
-	drawingShapesToTags,
-	tagsToDrawingShapes,
-} from "../../lib/drawingAnnotations";
-import { useTauriEvent } from "../../lib/composables";
 import { showError, showInfo, showSuccess } from "../../notify";
+import { createGameStore, GameStoreProvider } from "../../stores/gameStore";
+import {
+	createGameViewerConfigStore,
+	GameViewerConfigProvider,
+} from "../../stores/gameViewerConfigStore";
 import type {
 	ClipboardPaneKind,
 	CommentTag,
 	DbKind,
-	EngineConfig,
 	EngineInfo,
 	GameTagsView,
-	GameTreeNode,
 	GameViewData,
 	MoveEntry,
 	MoveResultDto,
 	PasteConflict,
 	PasteMode,
 } from "../../types";
-import type { DrawShape } from "@lichess-org/chessground/draw";
 import {
 	loadMovesWidth,
 	loadMovesWidthPercent,
@@ -82,7 +79,7 @@ import { MoveNavigator } from "./MoveNavigator";
 import { BoardViewToolbar } from "./BoardViewToolbar";
 import { Chessboard } from "./Chessboard";
 import { ClearAnnotationsDialog } from "./ClearAnnotationsDialog";
-import { Clocks, hasClockAnnotations } from "./Clocks";
+import { Clocks } from "./Clocks";
 import { EditMoveDialog, type EditMovePane } from "./EditMoveDialog";
 import { EngineSettingsModal } from "./EngineSettingsModal";
 import { EvalPane } from "./EvalPane";
@@ -104,13 +101,6 @@ interface GameViewerProps {
 	mode?: "view" | "new";
 }
 
-interface HistoryEntry {
-	data: GameViewData;
-	path: number[];
-}
-
-const DEFAULT_MAX_HISTORY = 100;
-
 function buildGameWindowTitle(tags: GameTagsView, gameId: number): string {
 	const white = tags.white.trim();
 	const black = tags.black.trim();
@@ -127,24 +117,12 @@ async function refreshWindowTitle(tags: GameTagsView, gameId: number) {
 	await setCurrentWindowTitle(buildGameWindowTitle(tags, gameId));
 }
 
-function editableGameSnapshot(data: GameViewData): string {
-	return JSON.stringify({
-		initial_comment: data.initial_comment,
-		initial_tags: data.initial_tags,
-		tree: data.tree,
-		tags: data.tags,
-	});
-}
-
 export function GameViewer(props: GameViewerProps) {
-	// Mirrors `MAX_VARIATION_DEPTH` in chess_browser_core::annotation; the
-	// backend enforces the actual limit, this only disables the UI choice.
 	const MAX_VARIATION_DEPTH = 4;
-	const [gameData, setGameData] = createSignal<GameViewData | null>(null);
-	const [savedSnapshot, setSavedSnapshot] = createSignal<string | null>(null);
-	const [currentPath, setCurrentPath] = createSignal<number[]>([]);
-	const [loading, setLoading] = createSignal(true);
-	const [error, setError] = createSignal<string | null>(null);
+
+	const gameStore = createGameStore();
+	const configStore = createGameViewerConfigStore();
+
 	const [showVariationSelector, setShowVariationSelector] = createSignal(false);
 	const [pendingForwardPath, setPendingForwardPath] = createSignal<
 		number[] | null
@@ -169,13 +147,6 @@ export function GameViewer(props: GameViewerProps) {
 		x: number;
 		y: number;
 	} | null>(null);
-	const [clocksHidden, setClocksHidden] = createSignal(false);
-	const [clocksShowSeconds, setClocksShowSeconds] = createSignal(true);
-	const [clocksShowFractional, setClocksShowFractional] = createSignal(true);
-	const [boardOrientation, setBoardOrientation] = createSignal<
-		"white" | "black"
-	>("white");
-	const [showDrawingShapes, setShowDrawingShapes] = createSignal(true);
 	const [showBoardSettings, setShowBoardSettings] = createSignal(false);
 	const [editTarget, setEditTarget] = createSignal<{
 		path: number[];
@@ -187,7 +158,6 @@ export function GameViewer(props: GameViewerProps) {
 	} | null>(null);
 	const [showSaveDialog, setShowSaveDialog] = createSignal(false);
 	const [isSaving, setIsSaving] = createSignal(false);
-	const [createdId, setCreatedId] = createSignal<number | null>(null);
 	const [pendingPaste, setPendingPaste] = createSignal<{
 		pgn: string;
 		conflict: PasteConflict;
@@ -195,27 +165,8 @@ export function GameViewer(props: GameViewerProps) {
 	const [showClearDialog, setShowClearDialog] = createSignal(false);
 	const [showUnsavedDialog, setShowUnsavedDialog] = createSignal(false);
 	const [closingWindow, setClosingWindow] = createSignal(false);
-	const [latestEngineInfo, setLatestEngineInfo] =
-		createSignal<EngineInfo | null>(null);
-	const [maxHistory, setMaxHistory] = createSignal(DEFAULT_MAX_HISTORY);
-	const [maxDepth, setMaxDepth] = createSignal(18);
-	const [enginesList, setEnginesList] = createSignal<EngineConfig[]>([]);
-	const [selectedEngineIndex, setSelectedEngineIndex] = createSignal<
-		number | null
-	>(null);
-	const [stopAtMaxDepth, setStopAtMaxDepth] = createSignal(true);
-	const [writeEvalPolicy, setWriteEvalPolicy] = createSignal<string | null>(
-		null,
-	);
-	const [lines, setLines] = createSignal(1);
 	const [showEngineSettings, setShowEngineSettings] = createSignal(false);
-	const isDirty = createMemo(() => {
-		const data = gameData();
-		const saved = savedSnapshot();
-		return (
-			data !== null && saved !== null && editableGameSnapshot(data) !== saved
-		);
-	});
+
 	const gameId = () => props.gameId ?? 0;
 	let contentElement: HTMLDivElement | undefined;
 	const savedMovesWidthPercent = loadMovesWidthPercent();
@@ -230,130 +181,26 @@ export function GameViewer(props: GameViewerProps) {
 	);
 	const [isResizing, setIsResizing] = createSignal(false);
 	const [boardResizeKey, setBoardResizeKey] = createSignal(0);
-	const [undoStack, setUndoStack] = createSignal<HistoryEntry[]>([]);
-	const [redoStack, setRedoStack] = createSignal<HistoryEntry[]>([]);
-	const canUndo = createMemo(() => undoStack().length > 0);
-	const canRedo = createMemo(() => redoStack().length > 0);
 
 	let playTimer: ReturnType<typeof setInterval> | null = null;
-	const [isPlaying, setIsPlaying] = createSignal(false);
-	const [autoplayIntervalMs, setAutoplayIntervalMs] = createSignal(3000);
-	const [clockPaneMode, setClockPaneMode] = createSignal<
-		"always" | "when_available" | "never"
-	>("when_available");
-	const [enginePaneMode, setEnginePaneMode] = createSignal<
-		"always" | "when_available" | "never"
-	>("always");
-	const [mouseWheelMode, setMouseWheelMode] = createSignal<
-		"mainline" | "prompt" | "none"
-	>("mainline");
-	const [showNavButtons, setShowNavButtons] = createSignal(true);
-	const [showDests, setShowDests] = createSignal(true);
-	const [draggable, setDraggable] = createSignal(true);
-	const [highlightLastMove, setHighlightLastMove] = createSignal(true);
-	const [highlightCheck, setHighlightCheck] = createSignal(true);
-	const [showCoordinates, setShowCoordinates] = createSignal(true);
-	const [animationDuration, setAnimationDuration] = createSignal(150);
 
-	const hasClocks = createMemo(() => {
-		const data = gameData();
-		return data !== null && hasClockAnnotations(data.tree);
-	});
 	const showClocks = createMemo(() => {
-		switch (clockPaneMode()) {
+		switch (configStore.clockPaneMode()) {
 			case "never":
 				return false;
 			case "always":
 				return true;
 			case "when_available":
-				return hasClocks();
+				return gameStore.hasClocks();
 		}
 	});
-	const showEnginePane = createMemo(() => {
-		switch (enginePaneMode()) {
-			case "never":
-				return false;
-			case "always":
-				return true;
-			case "when_available":
-				return selectedEngine() !== null;
-		}
-	});
+
 	const saveDbLabel = () =>
 		props.format === "clipboard"
 			? `Clipboard (${props.pane === "scratch" ? "App scratch" : "System clipboard"})`
 			: props.dbPath;
 
-	const selectedEngine = createMemo(() => {
-		const index = selectedEngineIndex();
-		if (index == null) return null;
-		return enginesList()[index] ?? null;
-	});
-
 	const [windowLabel, setWindowLabel] = createSignal<string | null>(null);
-
-	function pushHistory() {
-		const data = gameData();
-		if (!data) return;
-		setUndoStack((prev) => [
-			...prev.slice(-(maxHistory() - 1)),
-			{ data: structuredClone(data), path: currentPath() },
-		]);
-		setRedoStack([]);
-	}
-
-	function undo() {
-		const stack = undoStack();
-		const entry = stack[stack.length - 1];
-		const current = gameData();
-		if (!entry || !current) return;
-		setUndoStack((prev) => prev.slice(0, -1));
-		setRedoStack((prev) => [
-			...prev,
-			{ data: structuredClone(current), path: currentPath() },
-		]);
-		setGameData(structuredClone(entry.data));
-		setCurrentPath(entry.path);
-	}
-
-	function redo() {
-		const stack = redoStack();
-		const entry = stack[stack.length - 1];
-		const current = gameData();
-		if (!entry || !current) return;
-		setRedoStack((prev) => prev.slice(0, -1));
-		setUndoStack((prev) => [
-			...prev.slice(-(maxHistory() - 1)),
-			{ data: structuredClone(current), path: currentPath() },
-		]);
-		setGameData(structuredClone(entry.data));
-		setCurrentPath(entry.path);
-	}
-
-	function getNodeAt(tree: GameTreeNode, path: number[]): GameTreeNode {
-		let node = tree;
-		for (const i of path) {
-			node = node.children[i];
-		}
-		return node;
-	}
-
-	function clearAnnotationsRecursive(
-		node: GameTreeNode,
-		opts: { nags: boolean; variations: boolean; comments: boolean },
-	) {
-		if (opts.nags) node.nags = [];
-		if (opts.comments) {
-			node.comment = null;
-			node.tags = [];
-		}
-		if (opts.variations && node.children.length > 1) {
-			node.children = [node.children[0]];
-		}
-		for (const child of node.children) {
-			clearAnnotationsRecursive(child, opts);
-		}
-	}
 
 	onMount(async () => {
 		setWindowLabel(await getCurrentWindowLabel());
@@ -361,37 +208,8 @@ export function GameViewer(props: GameViewerProps) {
 		try {
 			const config = await getConfig();
 			if (config.maxHistory != null && config.maxHistory > 0) {
-				setMaxHistory(config.maxHistory);
+				gameStore.setMaxHistory(config.maxHistory);
 			}
-			if (config.maxDepth != null && config.maxDepth > 0) {
-				setMaxDepth(config.maxDepth);
-			}
-			const engines = config.engines ?? [];
-			setEnginesList(engines);
-			setSelectedEngineIndex(engines.length > 0 ? 0 : null);
-			setWriteEvalPolicy(config.writeEvalPolicy ?? "never");
-			const primaryMultiPv = engines[0]?.settings.multiPv ?? 1;
-			setLines(Math.max(1, Math.min(12, primaryMultiPv)));
-			const gv = config.gameViewer;
-			if (gv?.autoplayIntervalMs != null && gv.autoplayIntervalMs > 0) {
-				setAutoplayIntervalMs(gv.autoplayIntervalMs);
-			}
-			if (gv?.clockPane) setClockPaneMode(gv.clockPane);
-			if (gv?.enginePane) setEnginePaneMode(gv.enginePane);
-			if (gv?.mouseWheel) setMouseWheelMode(gv.mouseWheel);
-			if (gv?.showNavigationButtons != null) setShowNavButtons(gv.showNavigationButtons);
-			if (gv?.boardOrientation && gv.boardOrientation !== "last_used") {
-				setBoardOrientation(gv.boardOrientation);
-			}
-			const bb = config.boardBehavior;
-			if (bb) {
-				if (bb.showDests != null) setShowDests(bb.showDests);
-				if (bb.draggable != null) setDraggable(bb.draggable);
-				if (bb.highlightLastMove != null) setHighlightLastMove(bb.highlightLastMove);
-				if (bb.highlightCheck != null) setHighlightCheck(bb.highlightCheck);
-				if (bb.showCoordinates != null) setShowCoordinates(bb.showCoordinates);
-			}
-			if (config.boardAnimationDuration != null) setAnimationDuration(config.boardAnimationDuration);
 		} catch {
 			// use default
 		}
@@ -411,85 +229,22 @@ export function GameViewer(props: GameViewerProps) {
 						: await loadGame(props.dbPath, gameId());
 				await setCurrentWindowTitle(buildGameWindowTitle(data.tags, gameId()));
 			}
-			setGameData(data);
-			setSavedSnapshot(editableGameSnapshot(data));
+			gameStore.setGameData(data);
+			gameStore.setSavedSnapshot(gameStore.editableGameSnapshot(data));
 		} catch (e) {
-			setError(extractError(e).message);
+			gameStore.setError(extractError(e).message);
 		} finally {
-			setLoading(false);
-		}
-	});
-
-	useTauriEvent("config-changed", async () => {
-		try {
-			const config = await getConfig();
-			const bb = config.boardBehavior;
-			if (bb) {
-				if (bb.showDests != null) setShowDests(bb.showDests);
-				if (bb.draggable != null) setDraggable(bb.draggable);
-				if (bb.highlightLastMove != null) setHighlightLastMove(bb.highlightLastMove);
-				if (bb.highlightCheck != null) setHighlightCheck(bb.highlightCheck);
-				if (bb.showCoordinates != null) setShowCoordinates(bb.showCoordinates);
-			}
-			if (config.boardAnimationDuration != null) setAnimationDuration(config.boardAnimationDuration);
-			const gv = config.gameViewer;
-			if (gv?.autoplayIntervalMs != null && gv.autoplayIntervalMs > 0) {
-				setAutoplayIntervalMs(gv.autoplayIntervalMs);
-			}
-		} catch {
-			// ignore
+			gameStore.setLoading(false);
 		}
 	});
 
 	createEffect(() => {
 		const label = windowLabel();
-		const fen = currentFen();
+		const fen = gameStore.currentFen();
 		if (label && fen) {
 			setBoardState(label, document.title, fen);
 		}
 	});
-
-	const currentNode = createMemo(() => {
-		const data = gameData();
-		if (!data) return null;
-		return getNodeAt(data.tree, currentPath());
-	});
-
-	const currentFen = createMemo(() => currentNode()?.fen ?? "");
-	const currentTurnColor = createMemo(
-		() => (currentNode()?.turn_color ?? "white") as "white" | "black",
-	);
-	const currentIsCheck = createMemo(() => currentNode()?.is_check ?? false);
-	const currentLegalMoves = createMemo(
-		() => (currentNode()?.legal_moves ?? {}) as Record<string, string[]>,
-	);
-	const currentDrawingTags = createMemo(() => {
-		const data = gameData();
-		if (!data) return [];
-		return currentPath().length === 0
-			? data.initial_tags
-			: (currentNode()?.tags ?? []);
-	});
-	const currentDrawingShapes = createMemo(() =>
-		tagsToDrawingShapes(currentDrawingTags()),
-	);
-
-	const currentLastMove = createMemo((): [string, string] | null => {
-		const uci = currentNode()?.uci;
-		if (!uci || uci.length < 4) return null;
-		return [uci.substring(0, 2), uci.substring(2, 4)];
-	});
-
-	const canGoBack = createMemo(() => currentPath().length > 0);
-	const canGoForward = createMemo(
-		() => (currentNode()?.children.length ?? 0) > 0,
-	);
-
-	// Number of non-mainline child steps in the current path: how deep a new
-	// variation inserted here would sit inside the variation tree.
-	const currentVariationDepth = createMemo(
-		() => currentPath().filter((i) => i > 0).length,
-	);
 
 	let evalWritePositionKey: string | null = null;
 	let lastEvalDepth = 0;
@@ -501,7 +256,7 @@ export function GameViewer(props: GameViewerProps) {
 
 	const installCloseListener = () => {
 		void listenCurrentWindowCloseRequested((event) => {
-			if (allowWindowClose || !isDirty()) return;
+			if (allowWindowClose || !gameStore.isDirty()) return;
 			event.preventDefault();
 			if (!showUnsavedDialog()) setShowUnsavedDialog(true);
 		})
@@ -522,18 +277,18 @@ export function GameViewer(props: GameViewerProps) {
 	};
 
 	createEffect(() => {
-		const positionKey = `${currentPath().join("/")}|${currentFen()}`;
+		const positionKey = `${gameStore.currentPath().join("/")}|${gameStore.currentFen()}`;
 		if (positionKey === evalWritePositionKey) return;
 		resetEvalWriteCursor();
 		evalWritePositionKey = positionKey;
-		setLatestEngineInfo(null);
+		configStore.setLatestEngineInfo(null);
 	});
 
 	function handleEngineInfo(info: EngineInfo) {
-		setLatestEngineInfo(info);
-		if (!info.fen || info.fen !== currentFen()) return;
+		configStore.setLatestEngineInfo(info);
+		if (!info.fen || info.fen !== gameStore.currentFen()) return;
 
-		const positionKey = `${currentPath().join("/")}|${info.fen}`;
+		const positionKey = `${gameStore.currentPath().join("/")}|${info.fen}`;
 		if (positionKey !== evalWritePositionKey) {
 			resetEvalWriteCursor();
 			evalWritePositionKey = positionKey;
@@ -546,37 +301,39 @@ export function GameViewer(props: GameViewerProps) {
 
 		const depth = Math.max(1, info.depth);
 		if (depth <= lastEvalDepth) return;
-		const policy = writeEvalPolicy();
+		const policy = configStore.writeEvalPolicy();
 		if (!isWriteEvalPolicy(policy)) return;
 		const value = formatEvalTag(info.lines[0], depth);
 		if (value == null) return;
 
-		const data = gameData();
+		const data = gameStore.gameData();
 		if (!data || suppressAutoEvalWrites) return;
 		lastEvalDepth = depth;
-		const path = currentPath();
+		const path = gameStore.currentPath();
 		const currentTags =
-			path.length === 0 ? data.initial_tags : getNodeAt(data.tree, path).tags;
+			path.length === 0
+				? data.initial_tags
+				: gameStore.getNodeAt(data.tree, path).tags;
 		const result = applyEvalPolicy(
 			currentTags,
 			value,
 			depth,
-			Math.max(1, maxDepth()),
+			Math.max(1, configStore.maxDepth()),
 			policy,
 		);
 		if (!result.changed) return;
 
 		if (evalHistoryKey !== positionKey) {
-			pushHistory();
+			gameStore.pushHistory();
 			evalHistoryKey = positionKey;
 		}
-		setGameData((prev) => {
+		gameStore.setGameData((prev) => {
 			if (!prev) return prev;
 			const next = structuredClone(prev);
 			if (path.length === 0) {
 				next.initial_tags = result.tags;
 			} else {
-				getNodeAt(next.tree, path).tags = result.tags;
+				gameStore.getNodeAt(next.tree, path).tags = result.tags;
 			}
 			return next;
 		});
@@ -587,56 +344,56 @@ export function GameViewer(props: GameViewerProps) {
 			clearInterval(playTimer);
 			playTimer = null;
 		}
-		setIsPlaying(false);
+		configStore.setIsPlaying(false);
 	}
 
 	function togglePlay() {
-		if (isPlaying()) {
+		if (configStore.isPlaying()) {
 			stopPlay();
 		} else {
-			const node = currentNode();
+			const node = gameStore.currentNode();
 			if (!node || node.children.length === 0) return;
-			setIsPlaying(true);
+			configStore.setIsPlaying(true);
 			playTimer = setInterval(() => {
-				const n = currentNode();
+				const n = gameStore.currentNode();
 				if (!n || n.children.length === 0) {
 					stopPlay();
 					return;
 				}
-				setCurrentPath((prev) => [...prev, 0]);
-			}, autoplayIntervalMs());
+				gameStore.setCurrentPath((prev) => [...prev, 0]);
+			}, configStore.autoplayIntervalMs());
 		}
 	}
 
 	function goForward(mainlineOnly: boolean = false) {
 		stopPlay();
-		const node = currentNode();
+		const node = gameStore.currentNode();
 		if (!node || node.children.length === 0) return;
 
 		if (!mainlineOnly && node.children.length > 1) {
-			setPendingForwardPath(currentPath());
+			setPendingForwardPath(gameStore.currentPath());
 			setShowVariationSelector(true);
 			return;
 		}
 
-		setCurrentPath((prev) => [...prev, 0]);
+		gameStore.setCurrentPath((prev) => [...prev, 0]);
 	}
 
 	function goBackward() {
 		stopPlay();
-		const path = currentPath();
+		const path = gameStore.currentPath();
 		if (path.length === 0) return;
-		setCurrentPath(path.slice(0, -1));
+		gameStore.setCurrentPath(path.slice(0, -1));
 	}
 
 	function goToStart() {
 		stopPlay();
-		setCurrentPath([]);
+		gameStore.setCurrentPath([]);
 	}
 
 	function goToEnd() {
 		stopPlay();
-		const data = gameData();
+		const data = gameStore.gameData();
 		if (!data) return;
 
 		const path: number[] = [];
@@ -645,13 +402,13 @@ export function GameViewer(props: GameViewerProps) {
 			path.push(0);
 			node = node.children[0];
 		}
-		setCurrentPath(path);
+		gameStore.setCurrentPath(path);
 	}
 
 	function jumpToPly(path?: number[]) {
 		if (path !== undefined) {
 			stopPlay();
-			setCurrentPath(path);
+			gameStore.setCurrentPath(path);
 		}
 	}
 
@@ -661,7 +418,7 @@ export function GameViewer(props: GameViewerProps) {
 		if (branchPath === null) return;
 
 		stopPlay();
-		setCurrentPath([...branchPath, childIndex]);
+		gameStore.setCurrentPath([...branchPath, childIndex]);
 		setPendingForwardPath(null);
 	}
 
@@ -672,16 +429,16 @@ export function GameViewer(props: GameViewerProps) {
 
 	async function handleUserMove(from: string, to: string, promotion?: string) {
 		stopPlay();
-		const data = gameData();
+		const data = gameStore.gameData();
 		if (!data) return;
 
 		const uci = from + to + (promotion ?? "");
-		const path = currentPath();
-		const node = getNodeAt(data.tree, path);
+		const path = gameStore.currentPath();
+		const node = gameStore.getNodeAt(data.tree, path);
 
 		for (let i = 0; i < node.children.length; i++) {
 			if (node.children[i].uci === uci) {
-				setCurrentPath([...path, i]);
+				gameStore.setCurrentPath([...path, i]);
 				return;
 			}
 		}
@@ -690,7 +447,7 @@ export function GameViewer(props: GameViewerProps) {
 			const result = await validateMove(node.fen, uci);
 
 			if (node.children.length === 0) {
-				insertMoveAsMainline(uci, result);
+				gameStore.insertMoveAsMainline(uci, result);
 			} else {
 				setPendingInsertUci(uci);
 				setPendingInsertResult(result);
@@ -708,7 +465,7 @@ export function GameViewer(props: GameViewerProps) {
 	}
 
 	function handlePromotionSelect(role: "queen" | "rook" | "bishop" | "knight") {
-	 setShowPromotionDialog(false);
+		setShowPromotionDialog(false);
 		const from = promotionFrom();
 		const to = promotionTo();
 		setPromotionFrom(null);
@@ -726,113 +483,24 @@ export function GameViewer(props: GameViewerProps) {
 		setBoardResetKey((k) => k + 1);
 	}
 
-	function handleDrawingChange(shapes: DrawShape[]) {
-		const data = gameData();
-		if (!data) return;
-		const path = currentPath();
-		const previousTags = currentDrawingTags();
-		const nextTags = drawingShapesToTags(shapes, previousTags);
-		if (
-			nextTags.length === previousTags.length &&
-			nextTags.every(
-				(tag, index) =>
-					tag.key === previousTags[index]?.key &&
-					tag.value === previousTags[index]?.value,
-			)
-		)
-			return;
-
-		pushHistory();
-		setGameData((prev) => {
-			if (!prev) return prev;
-			const next = structuredClone(prev);
-			if (path.length === 0) next.initial_tags = nextTags;
-			else getNodeAt(next.tree, path).tags = nextTags;
-			return next;
-		});
-	}
-
-	async function confirmInsertAsMainline() {
+	function confirmInsertAsMainline() {
 		const uci = pendingInsertUci();
 		const result = pendingInsertResult();
 		if (!uci || !result) return;
-		insertMoveAsMainline(uci, result);
+		gameStore.insertMoveAsMainline(uci, result);
+		setShowInsertDialog(false);
+		setPendingInsertUci(null);
+		setPendingInsertResult(null);
 	}
 
-	async function confirmInsertAsVariation() {
+	function confirmInsertAsVariation() {
 		const uci = pendingInsertUci();
 		const result = pendingInsertResult();
 		if (!uci || !result) return;
-		insertMoveAsVariation(uci, result);
-	}
-
-	function insertMoveAsMainline(uci: string, result: MoveResultDto) {
-		const path = currentPath();
-		pushHistory();
+		gameStore.insertMoveAsVariation(uci, result);
 		setShowInsertDialog(false);
 		setPendingInsertUci(null);
 		setPendingInsertResult(null);
-
-		setGameData((prev) => {
-			if (!prev) return prev;
-
-			const newTree = structuredClone(prev.tree);
-			const parent = getNodeAt(newTree, path);
-
-			const newNode: GameTreeNode = {
-				fen: result.fen,
-				turn_color: result.turn_color,
-				is_check: result.is_check,
-				legal_moves: result.legal_moves,
-				san: result.san,
-				uci,
-				nags: [],
-				comment: null,
-				tags: [],
-				children: [],
-			};
-
-			parent.children = [newNode, ...parent.children];
-			return { ...prev, tree: newTree };
-		});
-
-		setCurrentPath([...path, 0]);
-	}
-
-	function insertMoveAsVariation(uci: string, result: MoveResultDto) {
-		const path = currentPath();
-		const data = gameData();
-		const prevNode = data ? getNodeAt(data.tree, path) : null;
-		const varIndex = prevNode ? prevNode.children.length : 0;
-
-		pushHistory();
-		setShowInsertDialog(false);
-		setPendingInsertUci(null);
-		setPendingInsertResult(null);
-
-		setGameData((prev) => {
-			if (!prev) return prev;
-
-			const newTree = structuredClone(prev.tree);
-			const parent = getNodeAt(newTree, path);
-
-			parent.children.push({
-				fen: result.fen,
-				turn_color: result.turn_color,
-				is_check: result.is_check,
-				legal_moves: result.legal_moves,
-				san: result.san,
-				uci,
-				nags: [],
-				comment: null,
-				tags: [],
-				children: [],
-			});
-
-			return { ...prev, tree: newTree };
-		});
-
-		setCurrentPath([...path, varIndex]);
 	}
 
 	function cancelInsertDialog() {
@@ -859,77 +527,24 @@ export function GameViewer(props: GameViewerProps) {
 		setClockMenu(null);
 	}
 
-	// For the clicked move, locates the top-level variation branch it belongs
-	// to: the sibling node at the first path index > 0, plus its parent path.
-	function variationBranch(
-		path: number[],
-	): { parentPath: number[]; branchIndex: number } | null {
-		for (let i = 0; i < path.length; i++) {
-			if (path[i] > 0) {
-				return { parentPath: path.slice(0, i), branchIndex: i };
-			}
-		}
-		return null;
-	}
-
 	function deleteVariation() {
 		const menu = contextMenu();
 		if (!menu) return;
-		const branch = variationBranch(menu.entry.path);
-		if (!branch) return;
-
-		const parentPath = branch.parentPath;
-		pushHistory();
-		setGameData((prev) => {
-			if (!prev) return prev;
-			const newTree = structuredClone(prev.tree);
-			const parent = getNodeAt(newTree, parentPath);
-			parent.children.splice(branch.branchIndex, 1);
-			return { ...prev, tree: newTree };
-		});
-
-		setCurrentPath(parentPath);
+		gameStore.deleteVariation(menu.entry.path);
 		closeContextMenu();
 	}
 
 	function promoteVariation() {
 		const menu = contextMenu();
 		if (!menu) return;
-		const branch = variationBranch(menu.entry.path);
-		if (!branch) return;
-
-		const parentPath = branch.parentPath;
-		pushHistory();
-		setGameData((prev) => {
-			if (!prev) return prev;
-			const newTree = structuredClone(prev.tree);
-			const parent = getNodeAt(newTree, parentPath);
-			const [promoted] = parent.children.splice(branch.branchIndex, 1);
-			parent.children.unshift(promoted);
-			return { ...prev, tree: newTree };
-		});
-
-		setCurrentPath([...parentPath, 0]);
+		gameStore.promoteVariation(menu.entry.path);
 		closeContextMenu();
 	}
 
 	function deleteFromHere() {
 		const menu = contextMenu();
 		if (!menu) return;
-
-		const path = menu.entry.path;
-		const parentPath = path.slice(0, -1);
-		const index = path[path.length - 1];
-		pushHistory();
-		setGameData((prev) => {
-			if (!prev) return prev;
-			const newTree = structuredClone(prev.tree);
-			const parent = getNodeAt(newTree, parentPath);
-			parent.children.splice(index, 1);
-			return { ...prev, tree: newTree };
-		});
-
-		setCurrentPath(parentPath);
+		gameStore.deleteFromHere(menu.entry.path);
 		closeContextMenu();
 	}
 
@@ -938,9 +553,9 @@ export function GameViewer(props: GameViewerProps) {
 	}
 
 	function openMoveEditor(entry: MoveEntry, activePane: EditMovePane) {
-		const data = gameData();
+		const data = gameStore.gameData();
 		if (!data) return;
-		const node = getNodeAt(data.tree, entry.path);
+		const node = gameStore.getNodeAt(data.tree, entry.path);
 		setEditTarget({
 			path: entry.path,
 			comment: node.comment ?? "",
@@ -961,36 +576,14 @@ export function GameViewer(props: GameViewerProps) {
 	function removeComment() {
 		const menu = contextMenu();
 		if (!menu || menu.entry.comment == null) return;
-
-		const path = menu.entry.path;
-		pushHistory();
-		setGameData((prev) => {
-			if (!prev) return prev;
-			const newTree = structuredClone(prev.tree);
-			const node = getNodeAt(newTree, path);
-			node.comment = null;
-			node.tags = [];
-			return { ...prev, tree: newTree };
-		});
-
+		gameStore.removeComment(menu.entry.path);
 		closeContextMenu();
 	}
 
 	function removeDrawings() {
 		const menu = contextMenu();
 		if (!menu) return;
-
-		const path = menu.entry.path;
-		pushHistory();
-		setGameData((prev) => {
-			if (!prev) return prev;
-			const next = structuredClone(prev);
-			const node = getNodeAt(next.tree, path);
-			node.tags = node.tags.filter(
-				(tag) => tag.key !== "%csl" && tag.key !== "%cal",
-			);
-			return next;
-		});
+		gameStore.removeDrawings(menu.entry.path);
 		closeContextMenu();
 	}
 
@@ -1007,19 +600,7 @@ export function GameViewer(props: GameViewerProps) {
 	}) {
 		const target = editTarget();
 		if (!target) return;
-
-		pushHistory();
-		setGameData((prev) => {
-			if (!prev) return prev;
-			const newTree = structuredClone(prev.tree);
-			const node = getNodeAt(newTree, target.path);
-			node.comment = result.comment;
-			node.tags = result.tags;
-			node.nags = result.nags;
-			return { ...prev, tree: newTree };
-		});
-
-		setCurrentPath(target.path);
+		gameStore.saveEdit(target.path, result);
 		setEditTarget(null);
 	}
 
@@ -1036,13 +617,7 @@ export function GameViewer(props: GameViewerProps) {
 			setShowClearDialog(false);
 			return;
 		}
-		pushHistory();
-		setGameData((prev) => {
-			if (!prev) return prev;
-			const newTree = structuredClone(prev.tree);
-			clearAnnotationsRecursive(newTree, selections);
-			return { ...prev, tree: newTree };
-		});
+		gameStore.handleClearAnnotations(selections);
 		setShowClearDialog(false);
 	}
 
@@ -1054,63 +629,16 @@ export function GameViewer(props: GameViewerProps) {
 	function closeSaveDialog() {
 		suppressAutoEvalWrites = false;
 		setShowSaveDialog(false);
-		const info = latestEngineInfo();
+		const info = configStore.latestEngineInfo();
 		if (info) handleEngineInfo(info);
 	}
 
 	function isPersistedGame() {
-		return props.mode !== "new" || createdId() !== null;
-	}
-
-	async function discardAndClose() {
-		if (closingWindow()) return;
-		setClosingWindow(true);
-		allowWindowClose = true;
-		unlistenClose?.();
-		unlistenClose = undefined;
-		setShowUnsavedDialog(false);
-		try {
-			await destroyCurrentWindow();
-		} catch (error) {
-			allowWindowClose = false;
-			setClosingWindow(false);
-			setShowUnsavedDialog(true);
-			installCloseListener();
-			showError("Failed to close window", extractError(error).message);
-		}
-	}
-
-	async function saveAndQuit() {
-		if (closingWindow() || isSaving()) return;
-		const data = gameData();
-		if (!data) return;
-		setClosingWindow(true);
-		try {
-			await handleSave(data.tags);
-		} catch (e) {
-			setClosingWindow(false);
-			setShowUnsavedDialog(false);
-			showError("Save failed", extractError(e).message);
-			return;
-		}
-		handleSaved(data.tags);
-		allowWindowClose = true;
-		unlistenClose?.();
-		unlistenClose = undefined;
-		setShowUnsavedDialog(false);
-		try {
-			await destroyCurrentWindow();
-		} catch (e) {
-			allowWindowClose = false;
-			setClosingWindow(false);
-			setShowUnsavedDialog(true);
-			installCloseListener();
-			showError("Failed to close window", extractError(e).message);
-		}
+		return props.mode !== "new" || gameStore.createdId() !== null;
 	}
 
 	async function persistGame(tags: GameTagsView): Promise<void> {
-		const data = gameData();
+		const data = gameStore.gameData();
 		if (!data) return;
 		const isPgn = props.format === "pgn";
 		const isClipboard = props.format === "clipboard";
@@ -1119,7 +647,7 @@ export function GameViewer(props: GameViewerProps) {
 			data.initial_tags,
 			data.tree,
 		);
-		const existingId = createdId();
+		const existingId = gameStore.createdId();
 		if (props.mode === "new" && existingId === null) {
 			const id = isClipboard
 				? await clipboardCreateGame(
@@ -1147,7 +675,7 @@ export function GameViewer(props: GameViewerProps) {
 							annotations.moves,
 							tags,
 						);
-			setCreatedId(id);
+			gameStore.setCreatedId(id);
 		} else {
 			const id = existingId ?? gameId();
 			if (isClipboard) {
@@ -1189,9 +717,21 @@ export function GameViewer(props: GameViewerProps) {
 		}
 	}
 
+	function handleSaved(tags: GameTagsView) {
+		const id = gameStore.createdId() ?? gameId();
+		const current = gameStore.gameData();
+		if (!current) return;
+		gameStore.pushHistory();
+		const saved = { ...current, tags };
+		gameStore.setGameData(saved);
+		gameStore.setSavedSnapshot(gameStore.editableGameSnapshot(saved));
+		void refreshWindowTitle(tags, id);
+		showSuccess("Game saved", `Game #${id} saved successfully.`);
+	}
+
 	async function handleDirectSave() {
 		if (isSaving()) return;
-		const data = gameData();
+		const data = gameStore.gameData();
 		if (!data) return;
 		try {
 			await handleSave(data.tags);
@@ -1209,20 +749,55 @@ export function GameViewer(props: GameViewerProps) {
 		}
 	}
 
-	function handleSaved(tags: GameTagsView) {
-		const id = createdId() ?? gameId();
-		const current = gameData();
-		if (!current) return;
-		pushHistory();
-		const saved = { ...current, tags };
-		setGameData(saved);
-		setSavedSnapshot(editableGameSnapshot(saved));
-		void refreshWindowTitle(tags, id);
-		showSuccess("Game saved", `Game #${id} saved successfully.`);
+	async function discardAndClose() {
+		if (closingWindow()) return;
+		setClosingWindow(true);
+		allowWindowClose = true;
+		unlistenClose?.();
+		unlistenClose = undefined;
+		setShowUnsavedDialog(false);
+		try {
+			await destroyCurrentWindow();
+		} catch (error) {
+			allowWindowClose = false;
+			setClosingWindow(false);
+			setShowUnsavedDialog(true);
+			installCloseListener();
+			showError("Failed to close window", extractError(error).message);
+		}
+	}
+
+	async function saveAndQuit() {
+		if (closingWindow() || isSaving()) return;
+		const data = gameStore.gameData();
+		if (!data) return;
+		setClosingWindow(true);
+		try {
+			await handleSave(data.tags);
+		} catch (e) {
+			setClosingWindow(false);
+			setShowUnsavedDialog(false);
+			showError("Save failed", extractError(e).message);
+			return;
+		}
+		handleSaved(data.tags);
+		allowWindowClose = true;
+		unlistenClose?.();
+		unlistenClose = undefined;
+		setShowUnsavedDialog(false);
+		try {
+			await destroyCurrentWindow();
+		} catch (e) {
+			allowWindowClose = false;
+			setClosingWindow(false);
+			setShowUnsavedDialog(true);
+			installCloseListener();
+			showError("Failed to close window", extractError(e).message);
+		}
 	}
 
 	async function handleCopyGame() {
-		const data = gameData();
+		const data = gameStore.gameData();
 		if (!data) return;
 		const annotations = await treeToAnnotations(
 			data.initial_comment,
@@ -1231,7 +806,7 @@ export function GameViewer(props: GameViewerProps) {
 		);
 		const isPgn = props.format === "pgn";
 		const isClipboard = props.format === "clipboard";
-		const newGame = props.mode === "new" && createdId() === null;
+		const newGame = props.mode === "new" && gameStore.createdId() === null;
 		let pgn: string;
 		try {
 			pgn = isClipboard
@@ -1268,7 +843,7 @@ export function GameViewer(props: GameViewerProps) {
 	}
 
 	async function handlePasteGame() {
-		const data = gameData();
+		const data = gameStore.gameData();
 		if (!data) return;
 		let pgn: string;
 		try {
@@ -1285,7 +860,7 @@ export function GameViewer(props: GameViewerProps) {
 	}
 
 	async function applyPaste(pgn: string, mode: PasteMode): Promise<void> {
-		const data = gameData();
+		const data = gameStore.gameData();
 		if (!data) return;
 		const annotations = await treeToAnnotations(
 			data.initial_comment,
@@ -1309,9 +884,9 @@ export function GameViewer(props: GameViewerProps) {
 		}
 
 		if (outcome.kind === "applied") {
-			pushHistory();
-			setGameData(structuredClone(outcome.data));
-			setCurrentPath([]);
+			gameStore.pushHistory();
+			gameStore.setGameData(structuredClone(outcome.data));
+			gameStore.setCurrentPath([]);
 			void refreshWindowTitle(outcome.data.tags, outcome.data.game_id);
 			showSuccess("Paste game", "Pasted game applied.");
 			return;
@@ -1385,15 +960,15 @@ export function GameViewer(props: GameViewerProps) {
 			if (key === "z") {
 				e.preventDefault();
 				if (e.shiftKey) {
-					redo();
+					gameStore.redo();
 				} else {
-					undo();
+					gameStore.undo();
 				}
 				return;
 			}
 			if (key === "y") {
 				e.preventDefault();
-				redo();
+				gameStore.redo();
 				return;
 			}
 		}
@@ -1425,8 +1000,6 @@ export function GameViewer(props: GameViewerProps) {
 	}
 
 	function handleWheel(e: WheelEvent) {
-		// Shift+wheel always advances moves, taking precedence over scrolling the
-		// moves list.
 		if (!e.shiftKey) {
 			const target = e.target as HTMLElement | null;
 			const scroller = target?.closest(".move-list");
@@ -1442,7 +1015,7 @@ export function GameViewer(props: GameViewerProps) {
 		}
 		e.preventDefault();
 		if (e.deltaY > 0) {
-			const mode = mouseWheelMode();
+			const mode = configStore.mouseWheelMode();
 			if (mode === "none") return;
 			goForward(mode === "mainline");
 		} else if (e.deltaY < 0) {
@@ -1474,448 +1047,418 @@ export function GameViewer(props: GameViewerProps) {
 	});
 
 	return (
-		<div
-			class="game-viewer"
-			classList={{ "game-viewer--resizing": isResizing() }}
-		>
-			<GameToolbar
-				onSave={handleToolbarSave}
-				onEditMetadata={openSaveDialog}
-				isSaving={isSaving()}
-				onUndo={undo}
-				onRedo={redo}
-				canUndo={canUndo()}
-				canRedo={canRedo()}
-				onCopyGame={handleCopyGame}
-				onPasteGame={handlePasteGame}
-				onClearAnnotations={() => setShowClearDialog(true)}
-			/>
-			<Show when={loading()}>
-				<LoadingState class="loading-state--text" label="Loading game..." />
-			</Show>
-			<Show when={error()}>
-				<StatusMessage variant="danger" class="game-viewer__error">
-					{error()}
-				</StatusMessage>
-			</Show>
-			<Show when={gameData() && !loading()}>
-				<div class="game-viewer__content" ref={contentElement}>
-					<div class="game-viewer__board-area" classList={{ "game-viewer__board-area--nav-hidden": !showNavButtons() }} onWheel={handleWheel}>
-						<div class="game-viewer__board-wrap">
-							<Chessboard
-								fen={currentFen()}
-								orientation={boardOrientation()}
-								turnColor={currentTurnColor()}
-								isCheck={currentIsCheck()}
-								lastMove={currentLastMove()}
-								legalMoves={currentLegalMoves()}
-								drawingShapes={currentDrawingShapes()}
-								showDrawingShapes={showDrawingShapes()}
-								onUserMove={handleUserMove}
-								onDrawingChange={handleDrawingChange}
-								boardResizeKey={boardResizeKey()}
-								boardResetKey={boardResetKey()}
-								showDests={showDests()}
-								draggable={draggable()}
-								highlightLastMove={highlightLastMove()}
-								highlightCheck={highlightCheck()}
-							showCoordinates={showCoordinates()}
-							animationDuration={animationDuration()}
-							onPromotionNeeded={handlePromotionNeeded}
-								moveUci={currentNode()?.uci ?? ""}
-							/>
-							<BoardViewToolbar
-								showDrawingShapes={showDrawingShapes()}
-								onToggleDrawingShapes={() =>
-									setShowDrawingShapes((visible) => !visible)
-								}
-								onFlip={() =>
-									setBoardOrientation((orientation) =>
-										orientation === "white" ? "black" : "white",
-									)
-								}
-								onOpenSettings={() => setShowBoardSettings(true)}
-							/>
+		<GameStoreProvider store={gameStore}>
+			<GameViewerConfigProvider store={configStore}>
+				<div
+					class="game-viewer"
+					classList={{ "game-viewer--resizing": isResizing() }}
+				>
+					<GameToolbar
+						onSave={handleToolbarSave}
+						onEditMetadata={openSaveDialog}
+						isSaving={isSaving()}
+						onCopyGame={handleCopyGame}
+						onPasteGame={handlePasteGame}
+						onClearAnnotations={() => setShowClearDialog(true)}
+					/>
+					<Show when={gameStore.loading()}>
+						<LoadingState class="loading-state--text" label="Loading game..." />
+					</Show>
+					<Show when={gameStore.error()}>
+						<StatusMessage variant="danger" class="game-viewer__error">
+							{gameStore.error()}
+						</StatusMessage>
+					</Show>
+					<Show when={gameStore.gameData() && !gameStore.loading()}>
+						<div class="game-viewer__content" ref={contentElement}>
+							<div class="game-viewer__board-area" classList={{ "game-viewer__board-area--nav-hidden": !configStore.showNavButtons() }} onWheel={handleWheel}>
+								<div class="game-viewer__board-wrap">
+									<Chessboard
+										fen={gameStore.currentFen()}
+										orientation={configStore.boardOrientation()}
+										turnColor={gameStore.currentTurnColor()}
+										isCheck={gameStore.currentIsCheck()}
+										lastMove={gameStore.currentLastMove()}
+										legalMoves={gameStore.currentLegalMoves()}
+										drawingShapes={gameStore.currentDrawingShapes()}
+										showDrawingShapes={configStore.showDrawingShapes()}
+										onUserMove={handleUserMove}
+										onDrawingChange={gameStore.handleDrawingChange}
+										boardResizeKey={boardResizeKey()}
+										boardResetKey={boardResetKey()}
+										showDests={configStore.showDests()}
+										draggable={configStore.draggable()}
+										highlightLastMove={configStore.highlightLastMove()}
+										highlightCheck={configStore.highlightCheck()}
+										showCoordinates={configStore.showCoordinates()}
+										animationDuration={configStore.animationDuration()}
+										onPromotionNeeded={handlePromotionNeeded}
+										moveUci={gameStore.currentNode()?.uci ?? ""}
+									/>
+									<BoardViewToolbar
+										onOpenSettings={() => setShowBoardSettings(true)}
+									/>
+								</div>
+								<Show when={configStore.showNavButtons()}>
+									<MoveNavigator
+										onGoToStart={goToStart}
+										onGoBack={goBackward}
+										onPlayPause={togglePlay}
+										onGoForward={() => goForward()}
+										onGoToEnd={goToEnd}
+										canGoBack={gameStore.canGoBack()}
+										canGoForward={gameStore.canGoForward()}
+										isPlaying={configStore.isPlaying()}
+									/>
+								</Show>
+							</div>
+							<div class="game-viewer__divider" onMouseDown={startResize} />
+							<div
+								class="game-viewer__moves-area"
+								style={{ width: `${movesWidth()}%` }}
+								onWheel={handleWheel}
+							>
+								<div class="game-viewer__game-info">
+									<div class="game-viewer__game-info-row1">
+										<span class="game-viewer__players">
+											{gameStore.gameData()!.tags.white} ({gameStore.gameData()!.tags.white_elo}) vs{" "}
+											{gameStore.gameData()!.tags.black} ({gameStore.gameData()!.tags.black_elo})
+										</span>
+										<span class="game-viewer__result">
+											{gameStore.gameData()!.tags.result}
+										</span>
+									</div>
+									<div class="game-viewer__game-info-row2">
+										{gameStore.gameData()!.tags.event}
+										{gameStore.gameData()!.tags.event && gameStore.gameData()!.tags.date ? ", " : ""}
+										{gameStore.gameData()!.tags.date}
+									</div>
+								</div>
+								<Show when={gameStore.gameData()!.initial_comment}>
+									<div class="game-viewer__initial-comment">
+										{gameStore.gameData()!.initial_comment}
+									</div>
+								</Show>
+								<Show when={showClocks()}>
+									<Clocks
+										onContextMenu={(event) => {
+											event.preventDefault();
+											setClockMenu({ x: event.clientX, y: event.clientY });
+										}}
+									/>
+								</Show>
+								<MoveList
+									onJumpToPly={jumpToPly}
+									onDoubleClick={(entry) => {
+										gameStore.setCurrentPath(entry.path);
+										openMoveEditor(entry, "comment");
+									}}
+									onContextMenu={handleContextMenu}
+									onDrawingContextMenu={handleDrawingContextMenu}
+								/>
+								<Show when={configStore.showEnginePane()}>
+									<EvalPane
+										windowLabel={windowLabel()}
+										onInfo={handleEngineInfo}
+										onOpenSettings={() => setShowEngineSettings(true)}
+									/>
+								</Show>
+							</div>
 						</div>
-						<Show when={showNavButtons()}>
-							<MoveNavigator
-								onGoToStart={goToStart}
-								onGoBack={goBackward}
-								onPlayPause={togglePlay}
-								onGoForward={() => goForward()}
-								onGoToEnd={goToEnd}
-								canGoBack={canGoBack()}
-								canGoForward={canGoForward()}
-								isPlaying={isPlaying()}
+						<Show when={clockMenu()}>
+							<ContextMenu
+								x={clockMenu()!.x}
+								y={clockMenu()!.y}
+								onClose={closeClockMenu}
+								class="game-viewer__context-menu game-viewer__clock-context-menu"
+							>
+								<label class="game-viewer__context-menu-item clocks__menu-item">
+									<input
+										type="checkbox"
+										class="clocks__menu-checkbox"
+										checked={configStore.clocksHidden()}
+										onChange={(event) => {
+											configStore.setClocksHidden(event.currentTarget.checked);
+											closeClockMenu();
+										}}
+									/>
+									<span class="game-viewer__context-menu-icon">
+										<EyeSlashIcon size={14} />
+									</span>
+									<span>Hide clocks</span>
+								</label>
+								<label class="game-viewer__context-menu-item clocks__menu-item">
+									<input
+										type="checkbox"
+										class="clocks__menu-checkbox"
+										checked={configStore.clocksShowSeconds()}
+										onChange={(event) => {
+											configStore.setClocksShowSeconds(event.currentTarget.checked);
+											closeClockMenu();
+										}}
+									/>
+									<span class="game-viewer__context-menu-icon">
+										<ClockIcon size={14} />
+									</span>
+									<span>Show seconds</span>
+								</label>
+								<label class="game-viewer__context-menu-item clocks__menu-item">
+									<input
+										type="checkbox"
+										class="clocks__menu-checkbox"
+										checked={configStore.clocksShowFractional()}
+										onChange={(event) => {
+											configStore.setClocksShowFractional(event.currentTarget.checked);
+											closeClockMenu();
+										}}
+									/>
+									<span class="game-viewer__context-menu-icon">
+										<ClockIcon size={14} />
+									</span>
+									<span>Show fractional seconds</span>
+								</label>
+							</ContextMenu>
+						</Show>
+						<Show when={showVariationSelector() && gameStore.currentNode()}>
+							<VariationSelector
+								children={gameStore.currentNode()!.children}
+								onSelect={selectVariation}
+								onCancel={cancelVariationSelector}
 							/>
 						</Show>
-					</div>
-					<div class="game-viewer__divider" onMouseDown={startResize} />
-					<div
-						class="game-viewer__moves-area"
-						style={{ width: `${movesWidth()}%` }}
-						onWheel={handleWheel}
-					>
-						<div class="game-viewer__game-info">
-							<div class="game-viewer__game-info-row1">
-								<span class="game-viewer__players">
-									{gameData()!.tags.white} ({gameData()!.tags.white_elo}) vs{" "}
-									{gameData()!.tags.black} ({gameData()!.tags.black_elo})
-								</span>
-								<span class="game-viewer__result">
-									{gameData()!.tags.result}
-								</span>
-							</div>
-							<div class="game-viewer__game-info-row2">
-								{gameData()!.tags.event}
-								{gameData()!.tags.event && gameData()!.tags.date ? ", " : ""}
-								{gameData()!.tags.date}
-							</div>
-						</div>
-						<Show when={gameData()!.initial_comment}>
-							<div class="game-viewer__initial-comment">
-								{gameData()!.initial_comment}
-							</div>
+						<Show when={showInsertDialog() && pendingInsertUci()}>
+							<InsertMoveDialog
+								uci={pendingInsertUci()!}
+								canInsertVariation={gameStore.currentVariationDepth() < MAX_VARIATION_DEPTH}
+								onInsertAsMainline={confirmInsertAsMainline}
+								onInsertAsVariation={confirmInsertAsVariation}
+								onCancel={cancelInsertDialog}
+							/>
 						</Show>
-						<Show when={showClocks()}>
-							<Clocks
-								tree={gameData()!.tree}
-								path={currentPath()}
-								hidden={clocksHidden()}
-								showSeconds={clocksShowSeconds()}
-								showFractional={clocksShowFractional()}
-								onContextMenu={(event) => {
-									event.preventDefault();
-									setClockMenu({ x: event.clientX, y: event.clientY });
+						<Show when={showPromotionDialog()}>
+							<PromotionDialog
+								color={gameStore.currentTurnColor()}
+								destSquare={promotionTo()!}
+								onSelect={handlePromotionSelect}
+								onCancel={handlePromotionCancel}
+							/>
+						</Show>
+						<Show when={pendingPaste()}>
+							<PasteConflictDialog
+								ply={pendingPaste()!.conflict.ply}
+								bufferSan={pendingPaste()!.conflict.buffer_san}
+								pastedSan={pendingPaste()!.conflict.pasted_san}
+								canInsertVariation={pendingPaste()!.conflict.can_insert_variation}
+								onInsertAsMainline={confirmPasteAsMainline}
+								onInsertAsVariation={confirmPasteAsVariation}
+								onCancel={cancelPasteDialog}
+							/>
+						</Show>
+						<Show when={showSaveDialog()}>
+							<SaveGameDialog
+								dbPath={saveDbLabel()}
+								gameId={props.mode === "new" ? (gameStore.createdId() ?? 0) : gameId()}
+								tags={gameStore.gameData()!.tags}
+								isNew={props.mode === "new" && gameStore.createdId() === null}
+								onSave={handleSave}
+								onSaved={handleSaved}
+								onCancel={closeSaveDialog}
+							/>
+						</Show>
+						<Show when={contextMenu()}>
+							<ContextMenu
+								x={contextMenu()!.x}
+								y={contextMenu()!.y}
+								onClose={closeContextMenu}
+								class="game-viewer__context-menu"
+								onClick={closeContextMenu}
+							>
+								<Show when={contextMenu()!.drawingsOnly}>
+									<div
+										class="game-viewer__context-menu-item"
+										onClick={(e) => {
+											e.stopPropagation();
+											removeDrawings();
+										}}
+									>
+										<span class="game-viewer__context-menu-icon">
+											<EraserIcon size={14} />
+										</span>
+										Remove all drawings
+									</div>
+								</Show>
+								<Show when={!contextMenu()!.drawingsOnly}>
+									<div
+										class="game-viewer__context-menu-item"
+										onClick={(e) => {
+											e.stopPropagation();
+											openCommentEditor();
+										}}
+									>
+										<span class="game-viewer__context-menu-icon">
+											<EditIcon size={14} />
+										</span>
+										Edit comment...
+									</div>
+									<div
+										class="game-viewer__context-menu-item"
+										classList={{
+											"game-viewer__context-menu-item--disabled":
+												contextMenu()!.entry.comment == null,
+										}}
+										title={
+											contextMenu()!.entry.comment == null
+												? "No comment on this move"
+												: undefined
+										}
+										onClick={(e) => {
+											if (contextMenu()!.entry.comment == null) return;
+											e.stopPropagation();
+											removeComment();
+										}}
+									>
+										<span class="game-viewer__context-menu-icon">
+											<DeleteIcon size={14} />
+										</span>
+										Remove comment
+									</div>
+									<div
+										class="game-viewer__context-menu-item"
+										onClick={(e) => {
+											e.stopPropagation();
+											openAnnotationEditor();
+										}}
+									>
+										<span class="game-viewer__context-menu-icon">
+											<EditIcon size={14} />
+										</span>
+										Edit annotations...
+									</div>
+									<div
+										class="game-viewer__context-menu-item"
+										classList={{
+											"game-viewer__context-menu-item--disabled":
+												!contextMenu()!.entry.is_variation,
+										}}
+										title={
+											contextMenu()!.entry.is_variation
+												? undefined
+												: "Not available on the main line"
+										}
+										onClick={(e) => {
+											if (!contextMenu()!.entry.is_variation) return;
+											e.stopPropagation();
+											deleteVariation();
+										}}
+									>
+										<span class="game-viewer__context-menu-icon">
+											<DeleteIcon size={14} />
+										</span>
+										Delete variation
+									</div>
+									<div
+										class="game-viewer__context-menu-item"
+										classList={{
+											"game-viewer__context-menu-item--disabled":
+												!contextMenu()!.entry.is_variation,
+										}}
+										title={
+											contextMenu()!.entry.is_variation
+												? undefined
+												: "Not available on the main line"
+										}
+										onClick={(e) => {
+											if (!contextMenu()!.entry.is_variation) return;
+											e.stopPropagation();
+											promoteVariation();
+										}}
+									>
+										<span class="game-viewer__context-menu-icon">
+											<ArrowUpIcon size={14} />
+										</span>
+										Promote variation
+									</div>
+									<div
+										class="game-viewer__context-menu-item"
+										onClick={(e) => {
+											e.stopPropagation();
+											deleteFromHere();
+										}}
+									>
+										<span class="game-viewer__context-menu-icon">
+											<DeleteIcon size={14} />
+										</span>
+										Delete from here
+									</div>
+								</Show>
+							</ContextMenu>
+						</Show>
+						<Show when={editTarget()}>
+							<EditMoveDialog
+								moveLabel={editTarget()!.moveLabel}
+								initialComment={editTarget()!.comment}
+								tags={editTarget()!.tags}
+								initialNags={editTarget()!.nags}
+								activePane={editTarget()!.activePane}
+								onSave={saveEdit}
+								onCancel={cancelEdit}
+							/>
+						</Show>
+						<Show when={showClearDialog()}>
+							<ClearAnnotationsDialog
+								onConfirm={handleClearAnnotations}
+								onCancel={() => setShowClearDialog(false)}
+							/>
+						</Show>
+						<Show when={showEngineSettings()}>
+							<EngineSettingsModal
+								onSave={(payload) => {
+									const restartAnalysis =
+										payload.selectedIndex !== configStore.selectedEngineIndex() ||
+										payload.maxDepth !== configStore.maxDepth() ||
+										payload.stopAtMaxDepth !== configStore.stopAtMaxDepth() ||
+										payload.lines !== configStore.lines();
+									const policyChanged =
+										payload.writeEvalPolicy !== configStore.writeEvalPolicy();
+									const currentInfo = configStore.latestEngineInfo();
+									resetEvalWriteCursor();
+									configStore.setSelectedEngineIndex(payload.selectedIndex);
+									configStore.setMaxDepth(payload.maxDepth);
+									configStore.setStopAtMaxDepth(payload.stopAtMaxDepth);
+									configStore.setWriteEvalPolicy(payload.writeEvalPolicy);
+									configStore.setLines(payload.lines);
+									if (!restartAnalysis && policyChanged && currentInfo) {
+										handleEngineInfo(currentInfo);
+									}
 								}}
+								onEngineConfigSaved={(engine, index) => {
+									resetEvalWriteCursor();
+									configStore.setEnginesList((prev) => {
+										const next = [...prev];
+										if (index >= 0 && index < next.length) next[index] = engine;
+										return next;
+									});
+								}}
+								onClose={() => setShowEngineSettings(false)}
 							/>
 						</Show>
-						<MoveList
-							tree={gameData()!.tree}
-							currentPath={currentPath()}
-							onJumpToPly={jumpToPly}
-							onDoubleClick={(entry) => {
-								setCurrentPath(entry.path);
-								openMoveEditor(entry, "comment");
-							}}
-							onContextMenu={handleContextMenu}
-							onDrawingContextMenu={handleDrawingContextMenu}
+						<Show when={showUnsavedDialog()}>
+							<UnsavedChangesDialog
+								busy={closingWindow()}
+								saving={isSaving()}
+								onDiscard={discardAndClose}
+								onSaveAndQuit={saveAndQuit}
+								onCancel={() => setShowUnsavedDialog(false)}
+							/>
+						</Show>
+					</Show>
+					<Show when={showBoardSettings()}>
+						<BoardSettingsModal
+							onClose={() => setShowBoardSettings(false)}
 						/>
-						<Show when={showEnginePane()}>
-							<EvalPane
-								tree={gameData()!.tree}
-								currentPath={currentPath()}
-								windowLabel={windowLabel()}
-								fen={currentFen()}
-								initialTags={gameData()!.initial_tags}
-								engine={selectedEngine()}
-								maxDepth={maxDepth()}
-								stopAtMaxDepth={stopAtMaxDepth()}
-								lines={lines()}
-								onInfo={handleEngineInfo}
-								onOpenSettings={() => setShowEngineSettings(true)}
-							/>
-						</Show>
-					</div>
+					</Show>
 				</div>
-				<Show when={clockMenu()}>
-					<ContextMenu
-						x={clockMenu()!.x}
-						y={clockMenu()!.y}
-						onClose={closeClockMenu}
-						class="game-viewer__context-menu game-viewer__clock-context-menu"
-					>
-						<label class="game-viewer__context-menu-item clocks__menu-item">
-							<input
-								type="checkbox"
-								class="clocks__menu-checkbox"
-								checked={clocksHidden()}
-								onChange={(event) => {
-									setClocksHidden(event.currentTarget.checked);
-									closeClockMenu();
-								}}
-							/>
-							<span class="game-viewer__context-menu-icon">
-								<EyeSlashIcon size={14} />
-							</span>
-							<span>Hide clocks</span>
-						</label>
-						<label class="game-viewer__context-menu-item clocks__menu-item">
-							<input
-								type="checkbox"
-								class="clocks__menu-checkbox"
-								checked={clocksShowSeconds()}
-								onChange={(event) => {
-									setClocksShowSeconds(event.currentTarget.checked);
-									closeClockMenu();
-								}}
-							/>
-							<span class="game-viewer__context-menu-icon">
-								<ClockIcon size={14} />
-							</span>
-							<span>Show seconds</span>
-						</label>
-						<label class="game-viewer__context-menu-item clocks__menu-item">
-							<input
-								type="checkbox"
-								class="clocks__menu-checkbox"
-								checked={clocksShowFractional()}
-								onChange={(event) => {
-									setClocksShowFractional(event.currentTarget.checked);
-									closeClockMenu();
-								}}
-							/>
-							<span class="game-viewer__context-menu-icon">
-								<ClockIcon size={14} />
-							</span>
-							<span>Show fractional seconds</span>
-						</label>
-					</ContextMenu>
-				</Show>
-				<Show when={showVariationSelector() && currentNode()}>
-					<VariationSelector
-						children={currentNode()!.children}
-						onSelect={selectVariation}
-						onCancel={cancelVariationSelector}
-					/>
-				</Show>
-				<Show when={showInsertDialog() && pendingInsertUci()}>
-					<InsertMoveDialog
-						uci={pendingInsertUci()!}
-						canInsertVariation={currentVariationDepth() < MAX_VARIATION_DEPTH}
-						onInsertAsMainline={confirmInsertAsMainline}
-						onInsertAsVariation={confirmInsertAsVariation}
-						onCancel={cancelInsertDialog}
-					/>
-				</Show>
-				<Show when={showPromotionDialog()}>
-					<PromotionDialog
-						color={currentTurnColor()}
-						destSquare={promotionTo()!}
-						onSelect={handlePromotionSelect}
-						onCancel={handlePromotionCancel}
-					/>
-				</Show>
-				<Show when={pendingPaste()}>
-					<PasteConflictDialog
-						ply={pendingPaste()!.conflict.ply}
-						bufferSan={pendingPaste()!.conflict.buffer_san}
-						pastedSan={pendingPaste()!.conflict.pasted_san}
-						canInsertVariation={pendingPaste()!.conflict.can_insert_variation}
-						onInsertAsMainline={confirmPasteAsMainline}
-						onInsertAsVariation={confirmPasteAsVariation}
-						onCancel={cancelPasteDialog}
-					/>
-				</Show>
-				<Show when={showSaveDialog()}>
-					<SaveGameDialog
-						dbPath={saveDbLabel()}
-						gameId={props.mode === "new" ? (createdId() ?? 0) : gameId()}
-						tags={gameData()!.tags}
-						isNew={props.mode === "new" && createdId() === null}
-						onSave={handleSave}
-						onSaved={handleSaved}
-						onCancel={closeSaveDialog}
-					/>
-				</Show>
-				<Show when={contextMenu()}>
-					<ContextMenu
-						x={contextMenu()!.x}
-						y={contextMenu()!.y}
-						onClose={closeContextMenu}
-						class="game-viewer__context-menu"
-						onClick={closeContextMenu}
-					>
-						<Show when={contextMenu()!.drawingsOnly}>
-							<div
-								class="game-viewer__context-menu-item"
-								onClick={(e) => {
-									e.stopPropagation();
-									removeDrawings();
-								}}
-							>
-								<span class="game-viewer__context-menu-icon">
-									<EraserIcon size={14} />
-								</span>
-								Remove all drawings
-							</div>
-						</Show>
-						<Show when={!contextMenu()!.drawingsOnly}>
-							<div
-								class="game-viewer__context-menu-item"
-								onClick={(e) => {
-									e.stopPropagation();
-									openCommentEditor();
-								}}
-							>
-								<span class="game-viewer__context-menu-icon">
-									<EditIcon size={14} />
-								</span>
-								Edit comment...
-							</div>
-							<div
-								class="game-viewer__context-menu-item"
-								classList={{
-									"game-viewer__context-menu-item--disabled":
-										contextMenu()!.entry.comment == null,
-								}}
-								title={
-									contextMenu()!.entry.comment == null
-										? "No comment on this move"
-										: undefined
-								}
-								onClick={(e) => {
-									if (contextMenu()!.entry.comment == null) return;
-									e.stopPropagation();
-									removeComment();
-								}}
-							>
-								<span class="game-viewer__context-menu-icon">
-									<DeleteIcon size={14} />
-								</span>
-								Remove comment
-							</div>
-							<div
-								class="game-viewer__context-menu-item"
-								onClick={(e) => {
-									e.stopPropagation();
-									openAnnotationEditor();
-								}}
-							>
-								<span class="game-viewer__context-menu-icon">
-									<EditIcon size={14} />
-								</span>
-								Edit annotations...
-							</div>
-							<div
-								class="game-viewer__context-menu-item"
-								classList={{
-									"game-viewer__context-menu-item--disabled":
-										!contextMenu()!.entry.is_variation,
-								}}
-								title={
-									contextMenu()!.entry.is_variation
-										? undefined
-										: "Not available on the main line"
-								}
-								onClick={(e) => {
-									if (!contextMenu()!.entry.is_variation) return;
-									e.stopPropagation();
-									deleteVariation();
-								}}
-							>
-								<span class="game-viewer__context-menu-icon">
-									<DeleteIcon size={14} />
-								</span>
-								Delete variation
-							</div>
-							<div
-								class="game-viewer__context-menu-item"
-								classList={{
-									"game-viewer__context-menu-item--disabled":
-										!contextMenu()!.entry.is_variation,
-								}}
-								title={
-									contextMenu()!.entry.is_variation
-										? undefined
-										: "Not available on the main line"
-								}
-								onClick={(e) => {
-									if (!contextMenu()!.entry.is_variation) return;
-									e.stopPropagation();
-									promoteVariation();
-								}}
-							>
-								<span class="game-viewer__context-menu-icon">
-									<ArrowUpIcon size={14} />
-								</span>
-								Promote variation
-							</div>
-							<div
-								class="game-viewer__context-menu-item"
-								onClick={(e) => {
-									e.stopPropagation();
-									deleteFromHere();
-								}}
-							>
-								<span class="game-viewer__context-menu-icon">
-									<DeleteIcon size={14} />
-								</span>
-								Delete from here
-							</div>
-						</Show>
-					</ContextMenu>
-				</Show>
-				<Show when={editTarget()}>
-					<EditMoveDialog
-						moveLabel={editTarget()!.moveLabel}
-						initialComment={editTarget()!.comment}
-						tags={editTarget()!.tags}
-						initialNags={editTarget()!.nags}
-						activePane={editTarget()!.activePane}
-						onSave={saveEdit}
-						onCancel={cancelEdit}
-					/>
-				</Show>
-				<Show when={showClearDialog()}>
-					<ClearAnnotationsDialog
-						onConfirm={handleClearAnnotations}
-						onCancel={() => setShowClearDialog(false)}
-					/>
-				</Show>
-				<Show when={showEngineSettings()}>
-					<EngineSettingsModal
-						engines={enginesList()}
-						selectedIndex={selectedEngineIndex()}
-						maxDepth={maxDepth()}
-						stopAtMaxDepth={stopAtMaxDepth()}
-						writeEvalPolicy={writeEvalPolicy()}
-						lines={lines()}
-						onSave={(payload) => {
-							const restartAnalysis =
-								payload.selectedIndex !== selectedEngineIndex() ||
-								payload.maxDepth !== maxDepth() ||
-								payload.stopAtMaxDepth !== stopAtMaxDepth() ||
-								payload.lines !== lines();
-							const policyChanged =
-								payload.writeEvalPolicy !== writeEvalPolicy();
-							const currentInfo = latestEngineInfo();
-							resetEvalWriteCursor();
-							setSelectedEngineIndex(payload.selectedIndex);
-							setMaxDepth(payload.maxDepth);
-							setStopAtMaxDepth(payload.stopAtMaxDepth);
-							setWriteEvalPolicy(payload.writeEvalPolicy);
-							setLines(payload.lines);
-							if (!restartAnalysis && policyChanged && currentInfo) {
-								handleEngineInfo(currentInfo);
-							}
-						}}
-						onEngineConfigSaved={(engine, index) => {
-							resetEvalWriteCursor();
-							setEnginesList((prev) => {
-								const next = [...prev];
-								if (index >= 0 && index < next.length) next[index] = engine;
-								return next;
-							});
-						}}
-						onClose={() => setShowEngineSettings(false)}
-					/>
-				</Show>
-				<Show when={showUnsavedDialog()}>
-					<UnsavedChangesDialog
-						busy={closingWindow()}
-						saving={isSaving()}
-						onDiscard={discardAndClose}
-						onSaveAndQuit={saveAndQuit}
-						onCancel={() => setShowUnsavedDialog(false)}
-					/>
-				</Show>
-			</Show>
-			<Show when={showBoardSettings()}>
-				<BoardSettingsModal
-					onClose={() => setShowBoardSettings(false)}
-				/>
-			</Show>
-		</div>
+			</GameViewerConfigProvider>
+		</GameStoreProvider>
 	);
 }

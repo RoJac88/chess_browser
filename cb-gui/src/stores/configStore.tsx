@@ -1,0 +1,68 @@
+import { createContext, createSignal, type Accessor, type JSX, onMount, useContext } from "solid-js";
+import { getConfig, saveConfig } from "../commands";
+import type { Config } from "../types";
+
+export interface ConfigStoreValue {
+	config: Accessor<Config | null>;
+	loading: Accessor<boolean>;
+	save: (patch: Partial<Config>) => Promise<boolean>;
+	reload: () => Promise<void>;
+	update: (updater: (prev: Config) => Config) => void;
+}
+
+const ConfigContext = createContext<ConfigStoreValue>();
+
+export function useConfig(): ConfigStoreValue {
+	const ctx = useContext(ConfigContext);
+	if (!ctx) throw new Error("useConfig must be used within a ConfigProvider");
+	return ctx;
+}
+
+export function createConfigStore(): ConfigStoreValue {
+	const [config, setConfig] = createSignal<Config | null>(null);
+	const [loading, setLoading] = createSignal(true);
+
+	onMount(async () => {
+		try {
+			setConfig(await getConfig());
+		} catch {
+			// use defaults
+		} finally {
+			setLoading(false);
+		}
+	});
+
+	const save = async (patch: Partial<Config>): Promise<boolean> => {
+		const prev = config();
+		if (!prev) return false;
+		const next = { ...prev, ...patch };
+		setConfig(next);
+		try {
+			await saveConfig(next);
+			return true;
+		} catch {
+			setConfig(prev);
+			return false;
+		}
+	};
+
+	const reload = async () => {
+		try {
+			setConfig(await getConfig());
+		} catch {
+			// ignore
+		}
+	};
+
+	const update = (updater: (prev: Config) => Config) => {
+		const prev = config();
+		if (!prev) return;
+		setConfig(updater(prev));
+	};
+
+	return { config, loading, save, reload, update };
+}
+
+export function ConfigProvider(props: { store: ConfigStoreValue; children: JSX.Element }) {
+	return <ConfigContext.Provider value={props.store}>{props.children}</ConfigContext.Provider>;
+}

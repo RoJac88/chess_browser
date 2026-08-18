@@ -2,9 +2,10 @@ import { Switch } from "@kobalte/core/switch";
 import { createMemo, For, Show } from "solid-js";
 import { useEngineAnalysis } from "../../lib/engine";
 import { parseEvalTag } from "../../lib/evaluation";
+import { useGameStore } from "../../stores/gameStore";
+import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
 import type {
 	CommentTag,
-	EngineConfig,
 	EngineInfo,
 	EngineLine,
 	GameTreeNode,
@@ -14,15 +15,7 @@ import { IconButton } from "../ui/IconButton";
 import "./EvalPane.css";
 
 interface EvalPaneProps {
-	tree: GameTreeNode;
-	currentPath: number[];
 	windowLabel: string | null;
-	fen: string;
-	initialTags: CommentTag[];
-	engine: EngineConfig | null;
-	maxDepth: number;
-	stopAtMaxDepth: boolean;
-	lines: number;
 	onInfo: (info: EngineInfo) => void;
 	onOpenSettings: () => void;
 }
@@ -97,18 +90,21 @@ function formatPv(pv: string[], fen: string): string {
 }
 
 export function EvalPane(props: EvalPaneProps) {
+	const gameStore = useGameStore();
+	const configStore = useGameViewerConfig();
+
 	const engine = useEngineAnalysis({
 		label: () => props.windowLabel,
-		fen: () => props.fen,
-		engine: () => props.engine,
-		maxDepth: () => props.maxDepth,
-		stopAtMaxDepth: () => props.stopAtMaxDepth,
-		lines: () => props.lines,
+		fen: () => gameStore.currentFen(),
+		engine: () => configStore.selectedEngine(),
+		maxDepth: () => configStore.maxDepth(),
+		stopAtMaxDepth: () => configStore.stopAtMaxDepth(),
+		lines: () => configStore.lines(),
 		onInfo: props.onInfo,
 	});
 
 	const pctEval = createMemo(() =>
-		evalAtPath(props.tree, props.currentPath, props.initialTags),
+		evalAtPath(gameStore.gameData()!.tree, gameStore.currentPath(), gameStore.gameData()!.initial_tags),
 	);
 	const info = createMemo(() => engine.info() as EngineInfo | null);
 
@@ -146,7 +142,7 @@ export function EvalPane(props: EvalPaneProps) {
 					<Switch
 						class="eval-pane__switch"
 						checked={engine.enabled()}
-						disabled={!props.engine || stopped()}
+						disabled={!configStore.selectedEngine() || stopped()}
 						onChange={(next) => engine.toggleEnabled(next)}
 					>
 						<Switch.Input class="eval-pane__switch-input" />
@@ -164,7 +160,7 @@ export function EvalPane(props: EvalPaneProps) {
 				</div>
 				<div class="eval-pane__info">
 					<span class="eval-pane__info-name">
-						{props.engine?.name ?? "No engine configured"}
+						{configStore.selectedEngine()?.name ?? "No engine configured"}
 					</span>
 					<span class="eval-pane__info-detail">
 						<span>{stopped() ? "engine stopped" : depthText()}</span>
@@ -203,7 +199,7 @@ export function EvalPane(props: EvalPaneProps) {
 									({formatScore(line) ?? ""})
 								</span>
 								<span class="eval-pane__line-moves">
-									{formatPv(line.pv, props.fen)}
+									{formatPv(line.pv, gameStore.currentFen())}
 								</span>
 							</li>
 						)}

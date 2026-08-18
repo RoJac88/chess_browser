@@ -1,0 +1,214 @@
+import {
+	createContext,
+	createMemo,
+	createSignal,
+	type Accessor,
+	type JSX,
+	type Setter,
+	onMount,
+	useContext,
+} from "solid-js";
+import { getConfig } from "../commands";
+import { useTauriEvent } from "../lib/composables";
+import type { EngineConfig, EngineInfo } from "../types";
+
+export interface GameViewerConfigStoreValue {
+	enginesList: Accessor<EngineConfig[]>;
+	setEnginesList: Setter<EngineConfig[]>;
+	selectedEngineIndex: Accessor<number | null>;
+	setSelectedEngineIndex: Setter<number | null>;
+	selectedEngine: Accessor<EngineConfig | null>;
+	maxDepth: Accessor<number>;
+	setMaxDepth: Setter<number>;
+	stopAtMaxDepth: Accessor<boolean>;
+	setStopAtMaxDepth: Setter<boolean>;
+	writeEvalPolicy: Accessor<string | null>;
+	setWriteEvalPolicy: Setter<string | null>;
+	lines: Accessor<number>;
+	setLines: Setter<number>;
+	latestEngineInfo: Accessor<EngineInfo | null>;
+	setLatestEngineInfo: Setter<EngineInfo | null>;
+
+	showDests: Accessor<boolean>;
+	setShowDests: Setter<boolean>;
+	draggable: Accessor<boolean>;
+	setDraggable: Setter<boolean>;
+	highlightLastMove: Accessor<boolean>;
+	setHighlightLastMove: Setter<boolean>;
+	highlightCheck: Accessor<boolean>;
+	setHighlightCheck: Setter<boolean>;
+	showCoordinates: Accessor<boolean>;
+	setShowCoordinates: Setter<boolean>;
+	animationDuration: Accessor<number>;
+	setAnimationDuration: Setter<number>;
+	boardOrientation: Accessor<"white" | "black">;
+	setBoardOrientation: Setter<"white" | "black">;
+	showDrawingShapes: Accessor<boolean>;
+	setShowDrawingShapes: Setter<boolean>;
+
+	mouseWheelMode: Accessor<"mainline" | "prompt" | "none">;
+	setMouseWheelMode: Setter<"mainline" | "prompt" | "none">;
+	showNavButtons: Accessor<boolean>;
+	setShowNavButtons: Setter<boolean>;
+	clockPaneMode: Accessor<"always" | "when_available" | "never">;
+	setClockPaneMode: Setter<"always" | "when_available" | "never">;
+	enginePaneMode: Accessor<"always" | "when_available" | "never">;
+	setEnginePaneMode: Setter<"always" | "when_available" | "never">;
+	clocksHidden: Accessor<boolean>;
+	setClocksHidden: Setter<boolean>;
+	clocksShowSeconds: Accessor<boolean>;
+	setClocksShowSeconds: Setter<boolean>;
+	clocksShowFractional: Accessor<boolean>;
+	setClocksShowFractional: Setter<boolean>;
+	autoplayIntervalMs: Accessor<number>;
+	setAutoplayIntervalMs: Setter<number>;
+	isPlaying: Accessor<boolean>;
+	setIsPlaying: Setter<boolean>;
+
+	showEnginePane: Accessor<boolean>;
+}
+
+const GameViewerConfigContext = createContext<GameViewerConfigStoreValue>();
+
+export function useGameViewerConfig(): GameViewerConfigStoreValue {
+	const ctx = useContext(GameViewerConfigContext);
+	if (!ctx) throw new Error("useGameViewerConfig must be used within a GameViewerConfigProvider");
+	return ctx;
+}
+
+export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
+	const [enginesList, setEnginesList] = createSignal<EngineConfig[]>([]);
+	const [selectedEngineIndex, setSelectedEngineIndex] = createSignal<number | null>(null);
+	const [maxDepth, setMaxDepth] = createSignal(18);
+	const [stopAtMaxDepth, setStopAtMaxDepth] = createSignal(true);
+	const [writeEvalPolicy, setWriteEvalPolicy] = createSignal<string | null>(null);
+	const [lines, setLines] = createSignal(1);
+	const [latestEngineInfo, setLatestEngineInfo] = createSignal<EngineInfo | null>(null);
+
+	const [showDests, setShowDests] = createSignal(true);
+	const [draggable, setDraggable] = createSignal(true);
+	const [highlightLastMove, setHighlightLastMove] = createSignal(true);
+	const [highlightCheck, setHighlightCheck] = createSignal(true);
+	const [showCoordinates, setShowCoordinates] = createSignal(true);
+	const [animationDuration, setAnimationDuration] = createSignal(150);
+	const [boardOrientation, setBoardOrientation] = createSignal<"white" | "black">("white");
+	const [showDrawingShapes, setShowDrawingShapes] = createSignal(true);
+
+	const [mouseWheelMode, setMouseWheelMode] = createSignal<"mainline" | "prompt" | "none">("mainline");
+	const [showNavButtons, setShowNavButtons] = createSignal(true);
+	const [clockPaneMode, setClockPaneMode] = createSignal<"always" | "when_available" | "never">("when_available");
+	const [enginePaneMode, setEnginePaneMode] = createSignal<"always" | "when_available" | "never">("always");
+	const [clocksHidden, setClocksHidden] = createSignal(false);
+	const [clocksShowSeconds, setClocksShowSeconds] = createSignal(true);
+	const [clocksShowFractional, setClocksShowFractional] = createSignal(true);
+	const [autoplayIntervalMs, setAutoplayIntervalMs] = createSignal(3000);
+	const [isPlaying, setIsPlaying] = createSignal(false);
+
+	const selectedEngine = createMemo(() => {
+		const index = selectedEngineIndex();
+		if (index == null) return null;
+		return enginesList()[index] ?? null;
+	});
+
+	const showEnginePane = createMemo(() => {
+		switch (enginePaneMode()) {
+			case "never":
+				return false;
+			case "always":
+				return true;
+			case "when_available":
+				return selectedEngine() !== null;
+		}
+	});
+
+	onMount(async () => {
+		try {
+			const config = await getConfig();
+			if (config.maxDepth != null && config.maxDepth > 0) {
+				setMaxDepth(config.maxDepth);
+			}
+			const engines = config.engines ?? [];
+			setEnginesList(engines);
+			setSelectedEngineIndex(engines.length > 0 ? 0 : null);
+			setWriteEvalPolicy(config.writeEvalPolicy ?? "never");
+			const primaryMultiPv = engines[0]?.settings.multiPv ?? 1;
+			setLines(Math.max(1, Math.min(12, primaryMultiPv)));
+			const gv = config.gameViewer;
+			if (gv?.autoplayIntervalMs != null && gv.autoplayIntervalMs > 0) {
+				setAutoplayIntervalMs(gv.autoplayIntervalMs);
+			}
+			if (gv?.clockPane) setClockPaneMode(gv.clockPane);
+			if (gv?.enginePane) setEnginePaneMode(gv.enginePane);
+			if (gv?.mouseWheel) setMouseWheelMode(gv.mouseWheel);
+			if (gv?.showNavigationButtons != null) setShowNavButtons(gv.showNavigationButtons);
+			if (gv?.boardOrientation && gv.boardOrientation !== "last_used") {
+				setBoardOrientation(gv.boardOrientation);
+			}
+			const bb = config.boardBehavior;
+			if (bb) {
+				if (bb.showDests != null) setShowDests(bb.showDests);
+				if (bb.draggable != null) setDraggable(bb.draggable);
+				if (bb.highlightLastMove != null) setHighlightLastMove(bb.highlightLastMove);
+				if (bb.highlightCheck != null) setHighlightCheck(bb.highlightCheck);
+				if (bb.showCoordinates != null) setShowCoordinates(bb.showCoordinates);
+			}
+			if (config.boardAnimationDuration != null) setAnimationDuration(config.boardAnimationDuration);
+		} catch {
+			// use defaults
+		}
+	});
+
+	useTauriEvent("config-changed", async () => {
+		try {
+			const config = await getConfig();
+			const bb = config.boardBehavior;
+			if (bb) {
+				if (bb.showDests != null) setShowDests(bb.showDests);
+				if (bb.draggable != null) setDraggable(bb.draggable);
+				if (bb.highlightLastMove != null) setHighlightLastMove(bb.highlightLastMove);
+				if (bb.highlightCheck != null) setHighlightCheck(bb.highlightCheck);
+				if (bb.showCoordinates != null) setShowCoordinates(bb.showCoordinates);
+			}
+			if (config.boardAnimationDuration != null) setAnimationDuration(config.boardAnimationDuration);
+			const gv = config.gameViewer;
+			if (gv?.autoplayIntervalMs != null && gv.autoplayIntervalMs > 0) {
+				setAutoplayIntervalMs(gv.autoplayIntervalMs);
+			}
+		} catch {
+			// ignore
+		}
+	});
+
+	return {
+		enginesList, setEnginesList,
+		selectedEngineIndex, setSelectedEngineIndex,
+		selectedEngine,
+		maxDepth, setMaxDepth,
+		stopAtMaxDepth, setStopAtMaxDepth,
+		writeEvalPolicy, setWriteEvalPolicy,
+		lines, setLines,
+		latestEngineInfo, setLatestEngineInfo,
+		showDests, setShowDests,
+		draggable, setDraggable,
+		highlightLastMove, setHighlightLastMove,
+		highlightCheck, setHighlightCheck,
+		showCoordinates, setShowCoordinates,
+		animationDuration, setAnimationDuration,
+		boardOrientation, setBoardOrientation,
+		showDrawingShapes, setShowDrawingShapes,
+		mouseWheelMode, setMouseWheelMode,
+		showNavButtons, setShowNavButtons,
+		clockPaneMode, setClockPaneMode,
+		enginePaneMode, setEnginePaneMode,
+		clocksHidden, setClocksHidden,
+		clocksShowSeconds, setClocksShowSeconds,
+		clocksShowFractional, setClocksShowFractional,
+		autoplayIntervalMs, setAutoplayIntervalMs,
+		isPlaying, setIsPlaying,
+		showEnginePane,
+	};
+}
+
+export function GameViewerConfigProvider(props: { store: GameViewerConfigStoreValue; children: JSX.Element }) {
+	return <GameViewerConfigContext.Provider value={props.store}>{props.children}</GameViewerConfigContext.Provider>;
+}

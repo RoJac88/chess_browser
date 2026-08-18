@@ -1,4 +1,5 @@
 import { toolbarIconSize } from "../../uiPreferences";
+import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
 import {
 	DrawingIcon,
 	EyeSlashIcon,
@@ -9,30 +10,28 @@ import { IconButton } from "../ui/IconButton";
 import "./BoardViewToolbar.css";
 
 interface BoardViewToolbarProps {
-	showDrawingShapes: boolean;
-	onToggleDrawingShapes: () => void;
-	onFlip: () => void;
 	onOpenSettings: () => void;
 }
 
 export function BoardViewToolbar(props: BoardViewToolbarProps) {
+	const configStore = useGameViewerConfig();
 	return (
 		<div class="board-view-toolbar" aria-label="Board view controls">
 			<IconButton
 				size="sm"
 				title={
-					props.showDrawingShapes
+					configStore.showDrawingShapes()
 						? "Hide board drawings"
 						: "Show board drawings"
 				}
 				aria-label={
-					props.showDrawingShapes
+					configStore.showDrawingShapes()
 						? "Hide board drawings"
 						: "Show board drawings"
 				}
-				onClick={props.onToggleDrawingShapes}
+				onClick={() => configStore.setShowDrawingShapes((v) => !v)}
 			>
-				{props.showDrawingShapes ? (
+				{configStore.showDrawingShapes() ? (
 					<DrawingIcon size={toolbarIconSize(14)} />
 				) : (
 					<EyeSlashIcon size={toolbarIconSize(14)} />
@@ -42,7 +41,7 @@ export function BoardViewToolbar(props: BoardViewToolbarProps) {
 				size="sm"
 				title="Flip board"
 				aria-label="Flip board"
-				onClick={props.onFlip}
+				onClick={() => configStore.setBoardOrientation((o) => o === "white" ? "black" : "white")}
 			>
 				<MoveIcon size={toolbarIconSize(14)} />
 			</IconButton>

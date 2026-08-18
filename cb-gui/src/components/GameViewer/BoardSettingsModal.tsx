@@ -1,6 +1,7 @@
 import { createSignal, onMount, Show } from "solid-js";
-import { getConfig, getStyleCatalog } from "../../commands";
-import type { Config, StyleCatalog } from "../../types";
+import { getStyleCatalog } from "../../commands";
+import type { StyleCatalog } from "../../types";
+import { useConfig } from "../../stores/configStore";
 import { BoardStylesSection } from "../BoardStylesSection";
 import { DialogHeader } from "../ui/DialogHeader";
 import { LoadingState } from "../ui/LoadingState";
@@ -10,11 +11,10 @@ import "../SettingsModal.css";
 
 interface BoardSettingsModalProps {
 	onClose: () => void;
-	onConfigChange?: (config: Config) => void;
 }
 
 export function BoardSettingsModal(props: BoardSettingsModalProps) {
-	const [config, setConfig] = createSignal<Config | null>(null);
+	const configStore = useConfig();
 	const [catalog, setCatalog] = createSignal<StyleCatalog>({
 		pieceSets: [],
 		boardStyles: [],
@@ -24,11 +24,7 @@ export function BoardSettingsModal(props: BoardSettingsModalProps) {
 
 	onMount(async () => {
 		try {
-			const [nextConfig, nextCatalog] = await Promise.all([
-				getConfig(),
-				getStyleCatalog(),
-			]);
-			setConfig(nextConfig);
+			const nextCatalog = await getStyleCatalog();
 			setCatalog(nextCatalog);
 		} catch (reason) {
 			setError(reason instanceof Error ? reason.message : String(reason));
@@ -51,14 +47,13 @@ export function BoardSettingsModal(props: BoardSettingsModalProps) {
 			<Show when={error()}>
 				<StatusMessage variant="danger">{error()}</StatusMessage>
 			</Show>
-			<Show when={!loading() && !error() && config()}>
+			<Show when={!loading() && !error() && configStore.config()}>
 				<div class="settings-modal__content">
 					<BoardStylesSection
-						config={config()}
+						config={configStore.config()}
 						catalog={catalog()}
 						onConfigChange={(next) => {
-							setConfig(next);
-							props.onConfigChange?.(next);
+							configStore.update(() => next);
 						}}
 					/>
 				</div>

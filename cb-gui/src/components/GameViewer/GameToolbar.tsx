@@ -1,4 +1,5 @@
 import { toolbarIconSize } from "../../uiPreferences";
+import { useGameStore } from "../../stores/gameStore";
 import {
 	CopyIcon,
 	EditIcon,
@@ -16,16 +17,13 @@ interface GameToolbarProps {
 	onSave: () => void;
 	onEditMetadata: () => void;
 	isSaving: boolean;
-	onUndo: () => void;
-	onRedo: () => void;
-	canUndo: boolean;
-	canRedo: boolean;
 	onCopyGame: () => void;
 	onPasteGame: () => void;
 	onClearAnnotations: () => void;
 }
 
 export function GameToolbar(props: GameToolbarProps) {
+	const store = useGameStore();
 	return (
 		<Toolbar class="game-toolbar">
 			<IconButton
@@ -47,16 +45,16 @@ export function GameToolbar(props: GameToolbarProps) {
 				<EditIcon size={toolbarIconSize(20)} />
 			</IconButton>
 			<IconButton
-				disabled={!props.canUndo}
+				disabled={!store.canUndo()}
 				title="Undo (Ctrl+Z)"
-				onClick={props.onUndo}
+				onClick={store.undo}
 			>
 				<UndoIcon size={toolbarIconSize(20)} />
 			</IconButton>
 			<IconButton
-				disabled={!props.canRedo}
+				disabled={!store.canRedo()}
 				title="Redo (Ctrl+Shift+Z)"
-				onClick={props.onRedo}
+				onClick={store.redo}
 			>
 				<RedoIcon size={toolbarIconSize(20)} />
 			</IconButton>

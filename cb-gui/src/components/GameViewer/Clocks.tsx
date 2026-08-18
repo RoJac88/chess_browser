@@ -1,13 +1,10 @@
 import { createMemo, Show } from "solid-js";
 import type { GameTreeNode } from "../../types";
+import { useGameStore } from "../../stores/gameStore";
+import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
 import "./Clocks.css";
 
 interface ClocksProps {
-	tree: GameTreeNode;
-	path: number[];
-	hidden: boolean;
-	showSeconds: boolean;
-	showFractional: boolean;
 	onContextMenu: (event: MouseEvent) => void;
 }
 
@@ -80,13 +77,15 @@ export function hasClockAnnotations(tree: GameTreeNode): boolean {
 }
 
 export function Clocks(props: ClocksProps) {
-	const clocks = createMemo(() => clocksAtPath(props.tree, props.path));
+	const gameStore = useGameStore();
+	const configStore = useGameViewerConfig();
+	const clocks = createMemo(() => clocksAtPath(gameStore.gameData()!.tree, gameStore.currentPath()));
 
 	return (
-		<Show when={hasClockAnnotationsInTree(props.tree)}>
+		<Show when={hasClockAnnotationsInTree(gameStore.gameData()!.tree)}>
 			<div
 				class="game-viewer__clocks"
-				classList={{ "game-viewer__clocks--hidden": props.hidden }}
+				classList={{ "game-viewer__clocks--hidden": configStore.clocksHidden() }}
 				onContextMenu={props.onContextMenu}
 				aria-label="Player clocks"
 			>
@@ -98,8 +97,8 @@ export function Clocks(props: ClocksProps) {
 					<span class="clocks__time">
 						{formatClock(
 							clocks().white,
-							props.showSeconds,
-							props.showFractional,
+							configStore.clocksShowSeconds(),
+							configStore.clocksShowFractional(),
 						)}
 					</span>
 				</div>
@@ -111,8 +110,8 @@ export function Clocks(props: ClocksProps) {
 					<span class="clocks__time">
 						{formatClock(
 							clocks().black,
-							props.showSeconds,
-							props.showFractional,
+							configStore.clocksShowSeconds(),
+							configStore.clocksShowFractional(),
 						)}
 					</span>
 				</div>
