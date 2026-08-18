@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use crate::{Result, format, pgn::GameMove, types::CbdbGameId};
@@ -128,16 +128,20 @@ impl Storage {
     }
 
     pub fn begin_append(&mut self) -> Result<StorageAppender<'_>> {
-        let data_file = OpenOptions::new()
-            .write(true)
-            .append(true)
-            .open(&self.data_path)?;
-        let idx_file = OpenOptions::new()
-            .write(true)
-            .append(true)
-            .open(&self.idx_path)?;
-        let start_data_len = data_file.metadata()?.len();
-        let start_idx_len = idx_file.metadata()?.len();
+        let data_file = BufWriter::new(
+            OpenOptions::new()
+                .write(true)
+                .append(true)
+                .open(&self.data_path)?,
+        );
+        let idx_file = BufWriter::new(
+            OpenOptions::new()
+                .write(true)
+                .append(true)
+                .open(&self.idx_path)?,
+        );
+        let start_data_len = data_file.get_ref().metadata()?.len();
+        let start_idx_len = idx_file.get_ref().metadata()?.len();
         Ok(StorageAppender {
             storage: self,
             data_file,
@@ -145,6 +149,8 @@ impl Storage {
             buffer: Vec::new(),
             start_data_len,
             start_idx_len,
+            current_data_offset: start_data_len,
+            current_idx_offset: start_idx_len,
             added_hashes: Vec::new(),
             committed: false,
         })
@@ -506,11 +512,13 @@ impl Storage {
 /// games written by this appender are removed from the dedup set.
 pub struct StorageAppender<'a> {
     storage: &'a mut Storage,
-    data_file: File,
-    idx_file: File,
+    data_file: BufWriter<File>,
+    idx_file: BufWriter<File>,
     buffer: Vec<u8>,
     start_data_len: u64,
     start_idx_len: u64,
+    current_data_offset: u64,
+    current_idx_offset: u64,
     added_hashes: Vec<u64>,
     committed: bool,
 }
@@ -518,6 +526,8 @@ pub struct StorageAppender<'a> {
 impl StorageAppender<'_> {
     /// Marks the append as successful so the drop guard keeps the data.
     pub fn finish(&mut self) {
+        let _ = self.data_file.flush();
+        let _ = self.idx_file.flush();
         self.committed = true;
     }
 
@@ -540,13 +550,15 @@ impl StorageAppender<'_> {
             buffer.extend_from_slice(bytes);
         }
 
-        let offset = self.data_file.metadata()?.len();
+        let offset = self.current_data_offset;
         self.data_file.write_all(buffer)?;
+        self.current_data_offset += buffer.len() as u64;
 
         let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
         entry[0..8].copy_from_slice(&offset.to_le_bytes());
         entry[8..16].copy_from_slice(&game_hash.to_le_bytes());
         self.idx_file.write_all(&entry)?;
+        self.current_idx_offset += IDX_ENTRY_SIZE;
 
         self.storage.ensure_hashes()?;
         self.storage
@@ -562,14 +574,15 @@ impl StorageAppender<'_> {
 
 impl Drop for StorageAppender<'_> {
     fn drop(&mut self) {
-        if self.committed {
-            return;
-        }
-        let _ = self.data_file.set_len(self.start_data_len);
-        let _ = self.idx_file.set_len(self.start_idx_len);
-        for hash in &self.added_hashes {
-            if let Some(hashes) = self.storage.known_hashes.as_mut() {
-                hashes.remove(hash);
+        if !self.committed {
+            let _ = self.data_file.flush();
+            let _ = self.idx_file.flush();
+            let _ = self.data_file.get_ref().set_len(self.start_data_len);
+            let _ = self.idx_file.get_ref().set_len(self.start_idx_len);
+            for hash in &self.added_hashes {
+                if let Some(hashes) = self.storage.known_hashes.as_mut() {
+                    hashes.remove(hash);
+                }
             }
         }
     }

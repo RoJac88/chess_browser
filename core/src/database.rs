@@ -11,7 +11,7 @@ use crate::{
 use fs2::FileExt;
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 pub struct IndexInfo {
@@ -31,42 +31,41 @@ pub struct DatabaseProperties {
     pub imported_files: Vec<ImportedFileInfo>,
 }
 
-fn position_postings(
-    initial_fen: &str,
+fn position_postings_from_parsed(
+    initial_hash: u64,
+    initial_piece_keys: &[u64],
     moves: &[pgn::GameMove],
     game_id: CbdbGameId,
-) -> Result<(Vec<ExactPosting>, Vec<MaskPosting>)> {
-    let mut board = BoardState::new(Some(initial_fen))?;
+) -> (Vec<ExactPosting>, Vec<MaskPosting>) {
     let mut exact = Vec::with_capacity(moves.len() + 1);
     let mut mask = Vec::new();
 
     exact.push(ExactPosting {
-        hash: board.hash(),
+        hash: initial_hash,
         game_id,
         ply: 0,
     });
-    mask.extend(board.piece_keys().into_iter().map(|key| MaskPosting {
+    mask.extend(initial_piece_keys.iter().map(|&key| MaskPosting {
         key: key as u16,
         game_id,
         ply: 0,
     }));
 
     for (ply, mv) in moves.iter().enumerate() {
-        board.apply_uci(&mv.uci)?;
         let ply = (ply + 1) as u32;
         exact.push(ExactPosting {
-            hash: board.hash(),
+            hash: mv.hash,
             game_id,
             ply,
         });
-        mask.extend(board.piece_keys().into_iter().map(|key| MaskPosting {
+        mask.extend(mv.piece_keys.iter().map(|&key| MaskPosting {
             key: key as u16,
             game_id,
             ply: ply as u16,
         }));
     }
 
-    Ok((exact, mask))
+    (exact, mask)
 }
 
 pub struct Database {
@@ -239,22 +238,6 @@ impl Database {
         Ok(())
     }
 
-    fn hash_file(path: &Path) -> Result<u64> {
-        use xxhash_rust::xxh3::Xxh3;
-        let file = File::open(path)?;
-        let mut reader = BufReader::new(file);
-        let mut hasher = Xxh3::new();
-        let mut buf = [0u8; 8192];
-        loop {
-            let n = reader.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buf[..n]);
-        }
-        Ok(hasher.digest())
-    }
-
     fn source_is_complete(&self, hashes: &HashSet<u64>) -> Result<bool> {
         let deleted = self.metadata_db.deleted_ids()?;
         let stored = self.storage.read_all_games()?;
@@ -270,21 +253,11 @@ impl Database {
     }
 
     pub fn ingest_pgn(&mut self, path: &Path) -> Result<IngestReport> {
-        let file_hash = Self::hash_file(path)?;
-
-        let (games, parse_errors) = pgn::collect_games(path)?;
+        let (games, parse_errors, file_hash) = pgn::collect_games(path)?;
         if self.ingested_files.contains_key(&file_hash) {
             let source_hashes: HashSet<u64> = games
                 .iter()
-                .map(|game| {
-                    pgn::game_identity(
-                        &game.initial_fen,
-                        game.tags.white.as_deref().unwrap_or_default(),
-                        game.tags.black.as_deref().unwrap_or_default(),
-                        game.tags.date.and_then(|date| date.year),
-                        &game.moves,
-                    )
-                })
+                .map(|game| game.identity_hash)
                 .collect();
             if self.source_is_complete(&source_hashes)? {
                 return Ok(IngestReport {
@@ -331,13 +304,7 @@ impl Database {
         let mut to_restore = Vec::new();
 
         for game in games {
-            let game_hash = pgn::game_identity(
-                &game.initial_fen,
-                game.tags.white.as_deref().unwrap_or_default(),
-                game.tags.black.as_deref().unwrap_or_default(),
-                game.tags.date.and_then(|d| d.year),
-                &game.moves,
-            );
+            let game_hash = game.identity_hash;
             if !seen_in_file.insert(game_hash) {
                 games_skipped += 1;
                 continue;
@@ -372,9 +339,11 @@ impl Database {
         }
 
         let start_id = CbdbGameId(self.storage.game_count()?);
-        let mut games_added = 0;
+        let mut games_added = 0u32;
         let mut exact_postings: Vec<ExactPosting> = Vec::new();
         let mut mask_postings: Vec<MaskPosting> = Vec::new();
+        let mut metadata_entries: Vec<(u32, &GameTags, u16)> = Vec::new();
+        let mut annotation_entries: Vec<(u32, &AnnotatedGame)> = Vec::new();
 
         let tx = self.metadata_db.begin_transaction()?;
 
@@ -387,17 +356,26 @@ impl Database {
         for (i, (game, game_hash)) in new_games.iter().enumerate() {
             let game_id = CbdbGameId(start_id.0 + i as u32);
             appender.write_game(game_id, &game.initial_fen, &game.moves, *game_hash)?;
-            self.metadata_db
-                .append(game_id.0, &game.tags, game.moves.len() as u16)?;
+            metadata_entries.push((game_id.0, &game.tags, game.moves.len() as u16));
             if let Some(ref annotations) = game.annotations {
-                self.metadata_db.write_annotations(game_id.0, annotations)?;
+                annotation_entries.push((game_id.0, annotations));
             }
             games_added += 1;
 
             let (mut game_exact, mut game_mask) =
-                position_postings(&game.initial_fen, &game.moves, game_id)?;
+                position_postings_from_parsed(
+                    game.initial_hash,
+                    &game.initial_piece_keys,
+                    &game.moves,
+                    game_id,
+                );
             exact_postings.append(&mut game_exact);
             mask_postings.append(&mut game_mask);
+        }
+
+        self.metadata_db.batch_append(&metadata_entries)?;
+        for (game_id, annotations) in &annotation_entries {
+            self.metadata_db.write_annotations(*game_id, annotations)?;
         }
 
         appender.finish();
@@ -754,7 +732,6 @@ impl Database {
             board.apply_uci(uci)?;
             let hash = board.hash();
             let keys = board.piece_keys();
-            moves.push(pgn::GameMove { uci: uci.clone() });
             exact_postings.push(ExactPosting {
                 hash,
                 game_id,
@@ -767,6 +744,7 @@ impl Database {
                     ply: (i + 1) as u16,
                 });
             }
+            moves.push(pgn::GameMove { uci: uci.clone(), hash, piece_keys: keys });
         }
 
         let tx = self.metadata_db.begin_transaction()?;

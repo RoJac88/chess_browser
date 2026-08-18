@@ -320,6 +320,39 @@ impl MetadataDb {
         ])?;
         Ok(())
     }
+
+    pub fn batch_append(&self, entries: &[(u32, &GameTags, u16)]) -> Result<()> {
+        let mut stmt = self.conn.prepare_cached(
+            "INSERT INTO metadata (game_id, white, black, white_elo, black_elo, event, site, date_year, date_month, date_day, round, result, moves)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        )?;
+        for &(game_id, tags, moves) in entries {
+            let (date_year, date_month, date_day) = match &tags.date {
+                Some(gd) => (
+                    gd.year.map(|v| v as i64),
+                    gd.month.map(|v| v as i64),
+                    gd.day.map(|v| v as i64),
+                ),
+                None => (None, None, None),
+            };
+            stmt.execute(params![
+                game_id,
+                tags.white,
+                tags.black,
+                tags.white_elo,
+                tags.black_elo,
+                tags.event,
+                tags.site,
+                date_year,
+                date_month,
+                date_day,
+                tags.round,
+                encode_result(&tags.result),
+                moves,
+            ])?;
+        }
+        Ok(())
+    }
     /// Replaces an existing game's metadata row (tags plus move count).
     pub fn update_tags(&self, game_id: u32, tags: &GameTags, moves: u16) -> Result<()> {
         let (date_year, date_month, date_day) = match &tags.date {

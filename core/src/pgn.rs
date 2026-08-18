@@ -10,11 +10,15 @@ use crate::{ChessBrowserError, Result};
 
 pub(crate) struct GameMove {
     pub uci: String,
+    pub hash: u64,
+    pub piece_keys: Vec<u64>,
 }
 
 struct CollectedGame {
     pub moves: Vec<GameMove>,
     pub initial_fen: String,
+    pub initial_hash: u64,
+    pub initial_piece_keys: Vec<u64>,
 }
 
 fn map_outcome(outcome: Outcome) -> GameResult {
@@ -71,6 +75,8 @@ struct MoveCollector {
     initial_tags: Vec<CommentTag>,
     partial_comment_buffer: Vec<u8>,
     has_annotations: bool,
+    initial_hash: u64,
+    initial_piece_keys: Vec<u64>,
 }
 
 #[derive(Default)]
@@ -96,6 +102,8 @@ impl MoveCollector {
             initial_tags: Vec::new(),
             partial_comment_buffer: Vec::new(),
             has_annotations: false,
+            initial_hash: 0,
+            initial_piece_keys: Vec::new(),
         }
     }
 
@@ -212,6 +220,8 @@ impl Visitor for MoveCollector {
         };
 
         let initial_fen = board.fen();
+        self.initial_hash = board.hash();
+        self.initial_piece_keys = board.piece_keys();
         self.board = Some(board);
         self.tags = tags.game_tags;
         self.move_stack = vec![Vec::new()];
@@ -225,6 +235,8 @@ impl Visitor for MoveCollector {
         self.game_result = Some(CollectedGame {
             moves: Vec::new(),
             initial_fen,
+            initial_hash: self.initial_hash,
+            initial_piece_keys: self.initial_piece_keys.clone(),
         });
 
         ControlFlow::Continue(())
@@ -255,7 +267,9 @@ impl Visitor for MoveCollector {
         // `move_stack`, but they must not pollute the mainline UCI list
         // (games.dat), the game hash, or the position indexes.
         if self.move_stack.len() == 1 {
-            game_result.moves.push(GameMove { uci: uci.clone() });
+            let hash = board.hash();
+            let piece_keys = board.piece_keys();
+            game_result.moves.push(GameMove { uci: uci.clone(), hash, piece_keys });
         }
 
         if let Some(branch) = self.move_stack.last_mut() {
@@ -382,13 +396,25 @@ impl Visitor for MoveCollector {
                 None
             };
 
+            let tags = std::mem::take(&mut self.tags);
+            let identity_hash = game_identity(
+                &result.initial_fen,
+                tags.white.as_deref().unwrap_or_default(),
+                tags.black.as_deref().unwrap_or_default(),
+                tags.date.and_then(|d| d.year),
+                &result.moves,
+            );
+
             Ok(GameWithMoves {
                 moves: result.moves,
                 initial_fen: result.initial_fen,
-                tags: std::mem::take(&mut self.tags),
+                tags,
                 raw_tags: std::mem::take(&mut self.raw_tags),
                 outcome: self.outcome.take(),
                 annotations,
+                initial_hash: result.initial_hash,
+                initial_piece_keys: result.initial_piece_keys,
+                identity_hash,
             })
         }
     }
@@ -401,10 +427,16 @@ pub(crate) struct GameWithMoves {
     pub raw_tags: Vec<(String, String)>,
     pub outcome: Option<GameResult>,
     pub annotations: Option<AnnotatedGame>,
+    pub initial_hash: u64,
+    pub initial_piece_keys: Vec<u64>,
+    pub identity_hash: u64,
 }
 
-pub(crate) fn collect_games(path: &Path) -> Result<(Vec<GameWithMoves>, Vec<(usize, String)>)> {
-    collect_games_bytes(&std::fs::read(path)?)
+pub(crate) fn collect_games(path: &Path) -> Result<(Vec<GameWithMoves>, Vec<(usize, String)>, u64)> {
+    let bytes = std::fs::read(path)?;
+    let file_hash = xxhash_rust::xxh3::xxh3_64(&bytes);
+    let (games, errors) = collect_games_bytes(&bytes)?;
+    Ok((games, errors, file_hash))
 }
 
 pub(crate) fn collect_games_bytes(
@@ -722,8 +754,21 @@ pub(crate) fn game_identity(
     year: Option<u16>,
     moves: &[GameMove],
 ) -> u64 {
-    let ucis: Vec<String> = moves.iter().map(|m| m.uci.clone()).collect();
-    game_identity_from_ucis(initial_fen, white, black, year, &ucis)
+    use xxhash_rust::xxh3::Xxh3;
+    let mut hasher = Xxh3::new();
+    feed_field(&mut hasher, initial_fen.as_bytes());
+    feed_field(&mut hasher, white.as_bytes());
+    feed_field(&mut hasher, black.as_bytes());
+    feed_field(
+        &mut hasher,
+        year.map(|y| format!("{y:04}"))
+            .unwrap_or_default()
+            .as_bytes(),
+    );
+    for m in moves {
+        feed_field(&mut hasher, m.uci.as_bytes());
+    }
+    hasher.digest()
 }
 
 /// Same identity as [`game_identity`] but taking a plain list of UCI moves,
@@ -816,7 +861,7 @@ mod tests {
 1. e4 e5 2. Nf3 Nc6 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert_eq!(errors.len(), 0);
         assert_eq!(games.len(), 1);
 
@@ -849,7 +894,7 @@ mod tests {
 1. d4 d5 1/2-1/2
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert_eq!(errors.len(), 0);
         assert_eq!(games.len(), 1);
 
@@ -882,7 +927,7 @@ mod tests {
 1. e4 e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert_eq!(errors.len(), 0);
         assert_eq!(games.len(), 1);
 
@@ -903,7 +948,7 @@ mod tests {
 1. e4 e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         assert!(g.annotations.is_none());
@@ -919,7 +964,7 @@ mod tests {
 1. e4! e5? 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
@@ -940,7 +985,7 @@ mod tests {
 1. e4! $42 e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
@@ -960,7 +1005,7 @@ mod tests {
 1. e4 $2 $3 e5 $2 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
@@ -986,7 +1031,7 @@ mod tests {
 1. e4! $2 e5 1-0
 "#;
         let path2 = write_pgn(pgn2);
-        let (games2, errors2) = collect_games(&path2).unwrap();
+        let (games2, errors2, _file_hash2) = collect_games(&path2).unwrap();
         assert_eq!(errors2.len(), 0);
         let ann2 = games2[0].annotations.as_ref().unwrap();
         assert_eq!(ann2.moves[0].nags, vec![1, 2]);
@@ -1000,7 +1045,7 @@ mod tests {
 1. e4 $2 $2 e5 1-0
 "#;
         let path3 = write_pgn(pgn3);
-        let (games3, errors3) = collect_games(&path3).unwrap();
+        let (games3, errors3, _file_hash3) = collect_games(&path3).unwrap();
         assert_eq!(errors3.len(), 0);
         let ann3 = games3[0].annotations.as_ref().unwrap();
         assert_eq!(ann3.moves[0].nags, vec![2]);
@@ -1014,7 +1059,7 @@ mod tests {
 1. e4 $3 $1 e5 1-0
 "#;
         let path4 = write_pgn(pgn4);
-        let (games4, errors4) = collect_games(&path4).unwrap();
+        let (games4, errors4, _file_hash4) = collect_games(&path4).unwrap();
         assert_eq!(errors4.len(), 0);
         let ann4 = games4[0].annotations.as_ref().unwrap();
         assert_eq!(ann4.moves[0].nags, vec![1, 3]);
@@ -1030,7 +1075,7 @@ mod tests {
 1. e4 {good move} e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
@@ -1048,7 +1093,7 @@ mod tests {
 1. e4 {human text [%eval #-9] [%clk 0:05:03.3] [%csl Ra3,Ga4] [%cal Gc2c3] [%clkc 1:02:03.45] [%timestamp 23]} e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert!(errors.is_empty(), "{errors:?}");
         let comment = games[0].annotations.as_ref().unwrap().moves[0]
             .comment
@@ -1072,7 +1117,7 @@ mod tests {
 {An interesting game} 1. e4 e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
@@ -1089,7 +1134,7 @@ mod tests {
 {opening [%eval 0.32,18]} 1. e4 e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert!(errors.is_empty(), "{errors:?}");
         let annotations = games[0].annotations.as_ref().unwrap();
         assert_eq!(annotations.initial_comment.as_deref(), Some("opening"));
@@ -1109,7 +1154,7 @@ mod tests {
 1. e4 (1.d4 d5) e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
@@ -1130,7 +1175,7 @@ mod tests {
 1. e4 (1.d4 d5) e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         assert_eq!(g.moves.len(), 2);
@@ -1150,7 +1195,7 @@ mod tests {
 1. e4 (1.d4! {solid} d5) e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
@@ -1169,7 +1214,7 @@ mod tests {
 1. e4 (1.d4 (1.c4!)) e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
@@ -1192,7 +1237,7 @@ mod tests {
 1. e4! {great move} e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
@@ -1210,7 +1255,7 @@ mod tests {
 (1.d4) 1. e4 e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert_eq!(errors.len(), 0);
         assert_eq!(games.len(), 1);
         let g = &games[0];
@@ -1229,7 +1274,7 @@ mod tests {
 1. e4 (1.d4) (1.Nf3) e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
@@ -1242,7 +1287,7 @@ mod tests {
     fn test_sibling_variations_restore_parent_context() {
         let pgn = r#"1. d4 (1. e4 e5 2. Nf3 (2. Nc3 Nc6) 2... g6) (1. c4 e6 2. Nf3 d5) 1... Nf6 2. Nf3 *"#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(games.len(), 1);
         assert_eq!(games[0].moves.len(), 3);
@@ -1264,7 +1309,7 @@ mod tests {
 1. c4 c5 2. Nf3 *
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert_eq!(errors.len(), 0);
         assert_eq!(games.len(), 1);
 
@@ -1290,7 +1335,7 @@ mod tests {
 1. O-O 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert_eq!(errors.len(), 0);
         assert_eq!(games.len(), 1);
 
@@ -1445,7 +1490,7 @@ mod tests {
 1. e4 e5 2. Nf3 Nc6 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert!(errors.is_empty());
         assert_eq!(games.len(), 1);
         let g = &games[0];
@@ -1467,7 +1512,7 @@ mod tests {
     fn test_outcome_unknown_maps_to_unknown_result() {
         let pgn = "[Event \"A\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"*\"]\n1. e4 e5 *\n";
         let path = write_pgn(pgn);
-        let (games, errors) = collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = collect_games(&path).unwrap();
         assert!(errors.is_empty());
         assert_eq!(games[0].outcome, Some(GameResult::Unknown));
     }

@@ -543,7 +543,7 @@ mod tests {
             .join(format!("writer_{}.pgn", std::process::id()));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, &out).unwrap();
-        let (games, errors) = crate::pgn::collect_games(&path).unwrap();
+        let (games, errors, _file_hash) = crate::pgn::collect_games(&path).unwrap();
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(games.len(), 1);
         let ann = games[0].annotations.as_ref().unwrap();

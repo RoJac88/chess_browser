@@ -82,15 +82,7 @@ pub fn pgn_identity_hashes(text: &str) -> Result<Vec<u64>> {
     Ok(games
         .iter()
         .filter(|g| g.moves.iter().any(|m| !m.uci.is_empty()))
-        .map(|g| {
-            crate::pgn::game_identity(
-                &g.initial_fen,
-                g.tags.white.as_deref().unwrap_or_default(),
-                g.tags.black.as_deref().unwrap_or_default(),
-                g.tags.date.and_then(|d| d.year),
-                &g.moves,
-            )
-        })
+        .map(|g| g.identity_hash)
         .collect())
 }
 

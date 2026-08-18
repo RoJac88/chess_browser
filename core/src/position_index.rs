@@ -35,14 +35,6 @@ pub(crate) struct PositionPosting {
     pub ply: u32,
 }
 
-fn pack_mask_posting(posting: &MaskPosting) -> u64 {
-    ((posting.key as u64) << 48) | ((posting.game_id.0 as u64) << 16) | (posting.ply as u64)
-}
-
-fn unpack_mask_posting(v: u64) -> (u16, CbdbGameId, u16) {
-    (((v >> 48) as u16), CbdbGameId((v >> 16) as u32), (v as u16))
-}
-
 pub struct PositionIndex {
     dir: PathBuf,
     segments: Vec<SegmentId>,
@@ -290,10 +282,8 @@ impl PositionIndex {
                 let key = postings[i].key as u64;
                 let mut count = 0u32;
                 while i < n && postings[i].key as u64 == key {
-                    let packed = pack_mask_posting(&postings[i]);
-                    let (_, game_id, ply) = unpack_mask_posting(packed);
-                    posting_buf[0..4].copy_from_slice(&game_id.0.to_le_bytes());
-                    posting_buf[4..6].copy_from_slice(&ply.to_le_bytes());
+                    posting_buf[0..4].copy_from_slice(&postings[i].game_id.0.to_le_bytes());
+                    posting_buf[4..6].copy_from_slice(&(postings[i].ply as u16).to_le_bytes());
                     dat.write_all(&posting_buf)?;
                     count += 1;
                     i += 1;
