@@ -294,7 +294,6 @@ pub struct Config {
     pub favorites: Vec<String>,
     pub default_directory: Option<String>,
     pub max_history: Option<u32>,
-    pub board_animation_duration: Option<u32>,
     pub font_size: Option<f64>,
     pub icon_size: Option<String>,
     pub columns: Option<Vec<ColumnConfig>>,
@@ -321,7 +320,6 @@ pub struct ConfigFile {
     pub favorites: Vec<String>,
     pub default_directory: Option<String>,
     pub max_history: Option<u32>,
-    pub board_animation_duration: Option<u32>,
     pub font_size: Option<f64>,
     pub icon_size: Option<String>,
     pub columns: Option<Vec<ColumnConfigFile>>,
@@ -534,7 +532,6 @@ impl From<&Config> for ConfigFile {
             favorites: config.favorites.clone(),
             default_directory: config.default_directory.clone(),
             max_history: config.max_history,
-            board_animation_duration: config.board_animation_duration,
             font_size: config.font_size,
             icon_size: config.icon_size.clone(),
             columns: config
@@ -580,7 +577,6 @@ impl From<ConfigFile> for Config {
             favorites: config.favorites,
             default_directory: config.default_directory,
             max_history: config.max_history,
-            board_animation_duration: config.board_animation_duration,
             font_size: config.font_size,
             icon_size: config.icon_size,
             columns: config

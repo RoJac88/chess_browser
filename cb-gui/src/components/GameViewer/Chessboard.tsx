@@ -5,7 +5,6 @@ import { createEffect, onCleanup, onMount } from "solid-js";
 import "@lichess-org/chessground/assets/chessground.base.css";
 import "@lichess-org/chessground/assets/chessground.brown.css";
 import "@lichess-org/chessground/assets/chessground.cburnett.css";
-import { getConfig } from "../../commands";
 import "./Chessboard.css";
 
 type CgApi = ReturnType<typeof Chessground>;
@@ -29,6 +28,7 @@ interface ChessboardProps {
 	highlightCheck?: boolean;
 	showCoordinates?: boolean;
 	onPromotionNeeded?: (from: string, to: string) => void;
+	moveUci?: string;
 }
 
 function toDests(legalMoves: Record<string, string[]>): Dests {
@@ -67,6 +67,43 @@ function pieceAtSquare(fen: string, square: string): string | null {
 	return null;
 }
 
+function intermediatePromotionFen(fen: string, uci: string): string {
+	const dest = uci.substring(2, 4);
+	const activeColor = fen.split(" ")[1];
+	const pawn = activeColor === "b" ? "P" : "p";
+	const parts = fen.split(" ");
+	const boardPart = parts[0];
+	const destFile = dest.charCodeAt(0) - 97;
+	const destRank = parseInt(dest[1]) - 1;
+	const destRankIndex = 7 - destRank;
+	const ranks = boardPart.split("/");
+	const rank = ranks[destRankIndex];
+	const squares: string[] = [];
+	for (const ch of rank) {
+		if (ch >= "1" && ch <= "8") {
+			for (let i = 0; i < parseInt(ch); i++) squares.push("1");
+		} else {
+			squares.push(ch);
+		}
+	}
+	squares[destFile] = pawn;
+	let compressed = "";
+	let empty = 0;
+	for (const sq of squares) {
+		if (sq === "1") {
+			empty++;
+		} else {
+			if (empty > 0) compressed += empty;
+			compressed += sq;
+			empty = 0;
+		}
+	}
+	if (empty > 0) compressed += empty;
+	ranks[destRankIndex] = compressed;
+	parts[0] = ranks.join("/");
+	return parts.join(" ");
+}
+
 export function Chessboard(props: ChessboardProps) {
 	let boardEl!: HTMLDivElement;
 	let api: CgApi | null = null;
@@ -88,22 +125,9 @@ export function Chessboard(props: ChessboardProps) {
 		}
 	};
 
-	const DEFAULT_ANIMATION_DURATION = 150;
+	let promotionTimer: ReturnType<typeof setTimeout> | null = null;
 
-	onMount(async () => {
-		let animationDuration = DEFAULT_ANIMATION_DURATION;
-		try {
-			const config = await getConfig();
-			if (
-				config.boardAnimationDuration != null &&
-				config.boardAnimationDuration > 0
-			) {
-				animationDuration = config.boardAnimationDuration;
-			}
-		} catch {
-			// use default
-		}
-
+	onMount(() => {
 		api = Chessground(boardEl, {
 			fen: props.fen,
 			orientation: props.orientation,
@@ -117,10 +141,6 @@ export function Chessboard(props: ChessboardProps) {
 			highlight: {
 				lastMove: props.highlightLastMove ?? true,
 				check: props.highlightCheck ?? true,
-			},
-			animation: {
-				enabled: true,
-				duration: animationDuration,
 			},
 			movable: {
 				free: false,
@@ -150,6 +170,10 @@ export function Chessboard(props: ChessboardProps) {
 		lastOrientation = props.orientation;
 
 		onCleanup(() => {
+			if (promotionTimer !== null) {
+				clearTimeout(promotionTimer);
+				promotionTimer = null;
+			}
 			if (api) {
 				api.destroy();
 				api = null;
@@ -173,6 +197,12 @@ export function Chessboard(props: ChessboardProps) {
 		const highlightLastMove = props.highlightLastMove ?? true;
 		const highlightCheck = props.highlightCheck ?? true;
 		const showCoordinates = props.showCoordinates ?? true;
+		const moveUci = props.moveUci;
+
+		if (promotionTimer !== null) {
+			clearTimeout(promotionTimer);
+			promotionTimer = null;
+		}
 
 		if (api) {
 			if (resizeKey !== prevResizeKey) {
@@ -190,7 +220,7 @@ export function Chessboard(props: ChessboardProps) {
 				}
 			}
 			if (fen !== lastFen || orientation !== lastOrientation) {
-				api.set({
+				const cgState = {
 					fen,
 					orientation,
 					turnColor,
@@ -199,11 +229,11 @@ export function Chessboard(props: ChessboardProps) {
 						? [lastMove[0] as Key, lastMove[1] as Key]
 						: undefined,
 					coordinates: showCoordinates,
-					highlight: {
-						lastMove: highlightLastMove,
-						check: highlightCheck,
-					},
-					movable: {
+				highlight: {
+					lastMove: highlightLastMove,
+					check: highlightCheck,
+				},
+				movable: {
 						free: false,
 						color: turnColor,
 						dests: showDests ? toDests(legalMoves) : undefined,
@@ -216,7 +246,23 @@ export function Chessboard(props: ChessboardProps) {
 						enabled: draggable,
 						showGhost: true,
 					},
-				});
+				};
+				const isPromotion =
+					moveUci &&
+					moveUci.length === 5 &&
+					"qrbn".includes(moveUci[4]);
+				if (isPromotion) {
+					const intermediate = intermediatePromotionFen(fen, moveUci);
+					api.set({ ...cgState, fen: intermediate });
+					promotionTimer = setTimeout(() => {
+						if (api) {
+							api.set(cgState);
+						}
+						promotionTimer = null;
+					}, 150);
+				} else {
+					api.set(cgState);
+				}
 				lastFen = fen;
 				lastOrientation = orientation;
 			}

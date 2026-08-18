@@ -293,7 +293,6 @@ export interface Config {
 	favorites: string[];
 	defaultDirectory: string | null;
 	maxHistory: number | null;
-	boardAnimationDuration: number | null;
 	fontSize: number | null;
 	iconSize: string | null;
 	columns: ColumnConfig[] | null;

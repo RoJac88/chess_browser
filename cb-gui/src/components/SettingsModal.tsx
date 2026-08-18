@@ -13,6 +13,8 @@ import { DialogHeader } from "./ui/DialogHeader";
 import { Field } from "./ui/Field";
 import { Modal } from "./ui/Modal";
 import { NumberInput } from "./ui/NumberInput";
+import { Slider } from "@kobalte/core/slider";
+import "./ui/Slider.css";
 import { SelectField } from "./ui/SelectField";
 import { Section } from "./ui/Section";
 import { Button } from "./ui/Button";
@@ -621,12 +623,26 @@ function GameViewerTab(props: {
 				description="Interval between moves when using the play button."
 			>
 				<Field label="Interval (ms)">
+					<Slider
+						class="ui-slider"
+						minValue={10}
+						maxValue={1000}
+						step={10}
+						value={[props.config.autoplayIntervalMs]}
+						onChange={(v) => props.onChange({ autoplayIntervalMs: v[0] })}
+						getValueLabel={(params) => `${params.values[0]}ms`}
+					>
+						<Slider.Track class="ui-slider__track">
+							<Slider.Fill class="ui-slider__fill" />
+							<Slider.Thumb class="ui-slider__thumb" />
+						</Slider.Track>
+					</Slider>
 					<NumberInput
 						defaultValue={String(props.config.autoplayIntervalMs)}
 						value={String(props.config.autoplayIntervalMs)}
-						min={500}
-						max={10000}
-						step={100}
+						min={10}
+						max={1000}
+						step={10}
 						ariaLabel="Autoplay interval in milliseconds"
 						onInput={(v) => {
 							const n = Number(v);

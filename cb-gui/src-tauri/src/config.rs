@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use crate::dto::{Config, ConfigDiagnostic, ConfigFile, ExplorerSortConfig, StyleCatalog};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::collections::HashMap;
+use tauri::Emitter;
 
 const DEFAULT_MAX_DEPTH: u32 = 18;
 const DEFAULT_WRITE_EVAL_POLICY: &str = "never";
@@ -48,10 +49,9 @@ fn sanitize_config(config: &mut Config) -> bool {
     changed
 }
 
-const LEGACY_KEYS: [&str; 20] = [
+const LEGACY_KEYS: [&str; 19] = [
     "defaultDirectory",
     "maxHistory",
-    "boardAnimationDuration",
     "fontSize",
     "iconSize",
     "themeMode",
@@ -123,7 +123,6 @@ fn default_config() -> Config {
         favorites: vec![],
         default_directory: None,
         max_history: Some(100),
-        board_animation_duration: Some(150),
         font_size: Some(0.95),
         icon_size: None,
         columns: None,
@@ -326,9 +325,11 @@ pub fn get_config_diagnostics() -> Vec<ConfigDiagnostic> {
 }
 
 #[tauri::command]
-pub fn save_config(config: Config) -> Result<(), String> {
+pub fn save_config(config: Config, app: tauri::AppHandle) -> Result<(), String> {
     validate_style_structure(&config)?;
-    write_config_file(&config)
+    write_config_file(&config)?;
+    let _ = app.emit("config-changed", ());
+    Ok(())
 }
 
 #[cfg(test)]
@@ -346,7 +347,6 @@ mod tests {
             favorites: vec!["/home/chess".into()],
             default_directory: None,
             max_history: Some(100),
-            board_animation_duration: Some(150),
             font_size: Some(0.95),
             icon_size: None,
             columns: None,

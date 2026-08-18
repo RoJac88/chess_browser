@@ -39,4 +39,8 @@
 .promotion-dialog__piece piece {
 	width: 48px;
 	height: 48px;
+	position: static;
+	top: auto;
+	left: auto;
+	pointer-events: auto;
 }

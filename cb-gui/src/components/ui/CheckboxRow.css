@@ -41,7 +41,7 @@
 }
 
 .checkbox-row__label {
-	font-size: var(--font-size-base);
+	font-size: var(--font-size-sm);
 	color: var(--color-text-primary);
 }
 

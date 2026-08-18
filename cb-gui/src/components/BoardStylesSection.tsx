@@ -9,6 +9,7 @@ import { Field } from "./ui/Field";
 import { Section } from "./ui/Section";
 import { SelectField } from "./ui/SelectField";
 import { SettingsBoardPreview } from "./SettingsBoardPreview";
+import "./BoardStylesSection.css";
 
 interface BoardStylesSectionProps {
 	config: Config | null;
@@ -141,45 +142,33 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 				title="Board Behavior"
 				description="Control how the board displays and accepts move input."
 			>
-				<Field label="Show destinations">
+				<div class="board-styles-section__checkbox-list">
 					<CheckboxRow
 						checked={props.config?.boardBehavior?.showDests ?? true}
 						onChange={(v) => handleBehaviorChange({ showDests: v })}
-						label="Show legal move indicators when a piece is selected"
+						label="Show legal move destinations when a piece is selected"
 					/>
-				</Field>
-
-				<Field label="Draggable pieces">
 					<CheckboxRow
 						checked={props.config?.boardBehavior?.draggable ?? true}
 						onChange={(v) => handleBehaviorChange({ draggable: v })}
 						label="Allow drag-and-drop to make moves"
 					/>
-				</Field>
-
-				<Field label="Highlight last move">
 					<CheckboxRow
 						checked={props.config?.boardBehavior?.highlightLastMove ?? true}
 						onChange={(v) => handleBehaviorChange({ highlightLastMove: v })}
-						label="Highlight the origin and destination squares of the last move"
+						label="Highlight the last move played"
 					/>
-				</Field>
-
-				<Field label="Highlight check">
 					<CheckboxRow
 						checked={props.config?.boardBehavior?.highlightCheck ?? true}
 						onChange={(v) => handleBehaviorChange({ highlightCheck: v })}
-						label="Highlight the king square when in check"
+						label="Highlight the king when in check"
 					/>
-				</Field>
-
-				<Field label="Show coordinates">
 					<CheckboxRow
 						checked={props.config?.boardBehavior?.showCoordinates ?? true}
 						onChange={(v) => handleBehaviorChange({ showCoordinates: v })}
-						label="Display file and rank labels on the board"
+						label="Show file and rank labels on the board"
 					/>
-				</Field>
+				</div>
 			</Section>
 		</div>
 	);

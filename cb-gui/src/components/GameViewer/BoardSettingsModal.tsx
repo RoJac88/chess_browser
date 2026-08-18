@@ -10,6 +10,7 @@ import "../SettingsModal.css";
 
 interface BoardSettingsModalProps {
 	onClose: () => void;
+	onConfigChange?: (config: Config) => void;
 }
 
 export function BoardSettingsModal(props: BoardSettingsModalProps) {
@@ -55,7 +56,10 @@ export function BoardSettingsModal(props: BoardSettingsModalProps) {
 					<BoardStylesSection
 						config={config()}
 						catalog={catalog()}
-						onConfigChange={setConfig}
+						onConfigChange={(next) => {
+							setConfig(next);
+							props.onConfigChange?.(next);
+						}}
 					/>
 				</div>
 			</Show>

@@ -38,6 +38,7 @@ import {
 	drawingShapesToTags,
 	tagsToDrawingShapes,
 } from "../../lib/drawingAnnotations";
+import { useTauriEvent } from "../../lib/composables";
 import { showError, showInfo, showSuccess } from "../../notify";
 import type {
 	ClipboardPaneKind,
@@ -414,6 +415,26 @@ export function GameViewer(props: GameViewerProps) {
 			setError(extractError(e).message);
 		} finally {
 			setLoading(false);
+		}
+	});
+
+	useTauriEvent("config-changed", async () => {
+		try {
+			const config = await getConfig();
+			const bb = config.boardBehavior;
+			if (bb) {
+				if (bb.showDests != null) setShowDests(bb.showDests);
+				if (bb.draggable != null) setDraggable(bb.draggable);
+				if (bb.highlightLastMove != null) setHighlightLastMove(bb.highlightLastMove);
+				if (bb.highlightCheck != null) setHighlightCheck(bb.highlightCheck);
+				if (bb.showCoordinates != null) setShowCoordinates(bb.showCoordinates);
+			}
+			const gv = config.gameViewer;
+			if (gv?.autoplayIntervalMs != null && gv.autoplayIntervalMs > 0) {
+				setAutoplayIntervalMs(gv.autoplayIntervalMs);
+			}
+		} catch {
+			// ignore
 		}
 	});
 
@@ -1495,8 +1516,9 @@ export function GameViewer(props: GameViewerProps) {
 								draggable={draggable()}
 								highlightLastMove={highlightLastMove()}
 								highlightCheck={highlightCheck()}
-								showCoordinates={showCoordinates()}
-								onPromotionNeeded={handlePromotionNeeded}
+							showCoordinates={showCoordinates()}
+							onPromotionNeeded={handlePromotionNeeded}
+								moveUci={currentNode()?.uci ?? ""}
 							/>
 							<BoardViewToolbar
 								showDrawingShapes={showDrawingShapes()}
@@ -1886,7 +1908,9 @@ export function GameViewer(props: GameViewerProps) {
 				</Show>
 			</Show>
 			<Show when={showBoardSettings()}>
-				<BoardSettingsModal onClose={() => setShowBoardSettings(false)} />
+				<BoardSettingsModal
+					onClose={() => setShowBoardSettings(false)}
+				/>
 			</Show>
 		</div>
 	);
