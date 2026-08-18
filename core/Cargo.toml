@@ -15,4 +15,9 @@ thiserror.workspace = true
 xxhash-rust.workspace = true
 
 [dev-dependencies]
+criterion = { version = "0.5", features = ["html_reports"] }
 tempfile = "3"
+
+[[bench]]
+name = "database_ops"
+harness = false
