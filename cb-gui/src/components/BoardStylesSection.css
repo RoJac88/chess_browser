@@ -1,5 +1,11 @@
+@import "./ui/Slider.css";
+
 .board-styles-section__checkbox-list {
 	display: flex;
 	flex-direction: column;
 	gap: var(--spacing-sm);
+}
+
+.board-styles-section__animation {
+	margin-top: var(--spacing-sm);
 }

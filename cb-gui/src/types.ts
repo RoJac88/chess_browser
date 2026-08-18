@@ -310,6 +310,7 @@ export interface Config {
 	explorerSort: ExplorerSortConfig | null;
 	gameViewer: GameViewerConfig | null;
 	boardBehavior: BoardBehaviorConfig | null;
+	boardAnimationDuration: number | null;
 }
 
 export interface PieceSetConfig {

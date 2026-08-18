@@ -28,7 +28,8 @@ interface ChessboardProps {
 	highlightCheck?: boolean;
 	showCoordinates?: boolean;
 	onPromotionNeeded?: (from: string, to: string) => void;
-	moveUci?: string;
+	moveUci: string;
+	animationDuration?: number;
 }
 
 function toDests(legalMoves: Record<string, string[]>): Dests {
@@ -105,12 +106,14 @@ function intermediatePromotionFen(fen: string, uci: string): string {
 }
 
 export function Chessboard(props: ChessboardProps) {
+	const DEFAULT_ANIMATION_DURATION = 150;
 	let boardEl!: HTMLDivElement;
 	let api: CgApi | null = null;
 	let lastFen = "";
 	let lastOrientation: ChessboardProps["orientation"] | undefined;
 	let prevResizeKey: number | undefined;
 	let prevResetKey: number | undefined;
+	let lastAnimDuration: number | undefined;
 
 	const afterCallback = (orig: Key, dest: Key) => {
 		const piece = pieceAtSquare(props.fen, orig);
@@ -128,6 +131,7 @@ export function Chessboard(props: ChessboardProps) {
 	let promotionTimer: ReturnType<typeof setTimeout> | null = null;
 
 	onMount(() => {
+		const animDuration = props.animationDuration ?? DEFAULT_ANIMATION_DURATION;
 		api = Chessground(boardEl, {
 			fen: props.fen,
 			orientation: props.orientation,
@@ -138,6 +142,7 @@ export function Chessboard(props: ChessboardProps) {
 				: undefined,
 			coordinates: props.showCoordinates ?? true,
 			autoCastle: true,
+			animation: { duration: animDuration },
 			highlight: {
 				lastMove: props.highlightLastMove ?? true,
 				check: props.highlightCheck ?? true,
@@ -168,6 +173,7 @@ export function Chessboard(props: ChessboardProps) {
 		api.setShapes(props.showDrawingShapes ? props.drawingShapes : []);
 		prevResizeKey = props.boardResizeKey;
 		lastOrientation = props.orientation;
+		lastAnimDuration = animDuration;
 
 		onCleanup(() => {
 			if (promotionTimer !== null) {
@@ -198,6 +204,7 @@ export function Chessboard(props: ChessboardProps) {
 		const highlightCheck = props.highlightCheck ?? true;
 		const showCoordinates = props.showCoordinates ?? true;
 		const moveUci = props.moveUci;
+		const animDuration = props.animationDuration ?? DEFAULT_ANIMATION_DURATION;
 
 		if (promotionTimer !== null) {
 			clearTimeout(promotionTimer);
@@ -229,6 +236,7 @@ export function Chessboard(props: ChessboardProps) {
 						? [lastMove[0] as Key, lastMove[1] as Key]
 						: undefined,
 					coordinates: showCoordinates,
+					animation: { duration: animDuration },
 				highlight: {
 					lastMove: highlightLastMove,
 					check: highlightCheck,
@@ -259,12 +267,16 @@ export function Chessboard(props: ChessboardProps) {
 							api.set(cgState);
 						}
 						promotionTimer = null;
-					}, 150);
+					}, animDuration);
 				} else {
 					api.set(cgState);
 				}
 				lastFen = fen;
 				lastOrientation = orientation;
+			}
+			if (animDuration !== lastAnimDuration) {
+				api.set({ animation: { duration: animDuration } });
+				lastAnimDuration = animDuration;
 			}
 			// api.set({ fen }) clears drawable.shapes, so this must be last.
 			api.setShapes(showDrawingShapes ? drawingShapes : []);

@@ -253,6 +253,7 @@ export function GameViewer(props: GameViewerProps) {
 	const [highlightLastMove, setHighlightLastMove] = createSignal(true);
 	const [highlightCheck, setHighlightCheck] = createSignal(true);
 	const [showCoordinates, setShowCoordinates] = createSignal(true);
+	const [animationDuration, setAnimationDuration] = createSignal(150);
 
 	const hasClocks = createMemo(() => {
 		const data = gameData();
@@ -390,6 +391,7 @@ export function GameViewer(props: GameViewerProps) {
 				if (bb.highlightCheck != null) setHighlightCheck(bb.highlightCheck);
 				if (bb.showCoordinates != null) setShowCoordinates(bb.showCoordinates);
 			}
+			if (config.boardAnimationDuration != null) setAnimationDuration(config.boardAnimationDuration);
 		} catch {
 			// use default
 		}
@@ -429,6 +431,7 @@ export function GameViewer(props: GameViewerProps) {
 				if (bb.highlightCheck != null) setHighlightCheck(bb.highlightCheck);
 				if (bb.showCoordinates != null) setShowCoordinates(bb.showCoordinates);
 			}
+			if (config.boardAnimationDuration != null) setAnimationDuration(config.boardAnimationDuration);
 			const gv = config.gameViewer;
 			if (gv?.autoplayIntervalMs != null && gv.autoplayIntervalMs > 0) {
 				setAutoplayIntervalMs(gv.autoplayIntervalMs);
@@ -1517,6 +1520,7 @@ export function GameViewer(props: GameViewerProps) {
 								highlightLastMove={highlightLastMove()}
 								highlightCheck={highlightCheck()}
 							showCoordinates={showCoordinates()}
+							animationDuration={animationDuration()}
 							onPromotionNeeded={handlePromotionNeeded}
 								moveUci={currentNode()?.uci ?? ""}
 							/>

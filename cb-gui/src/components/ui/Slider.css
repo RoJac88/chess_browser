@@ -2,7 +2,8 @@
 	display: flex;
 	align-items: center;
 	gap: var(--spacing-sm);
-	width: 100%;
+	flex: 1;
+	min-width: 0;
 	padding: 5px 0;
 	touch-action: none;
 	user-select: none;
@@ -46,4 +47,25 @@
 
 .ui-slider__thumb:active {
 	cursor: grabbing;
+}
+
+.ui-slider-row {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-sm);
+	max-width: 18rem;
+	width: 100%;
+}
+
+.ui-slider--70ms-marker .ui-slider__track::before {
+	content: "";
+	position: absolute;
+	top: -3px;
+	left: 7%;
+	width: 2px;
+	height: 10px;
+	background: var(--color-text-muted);
+	border-radius: 1px;
+	opacity: 0.6;
+	z-index: 1;
 }

@@ -311,6 +311,7 @@ pub struct Config {
     pub explorer_sort: Option<ExplorerSortConfig>,
     pub game_viewer: Option<GameViewerConfig>,
     pub board_behavior: Option<BoardBehaviorConfig>,
+    pub board_animation_duration: Option<u32>,
 }
 
 /// The on-disk representation. Keep this separate from the Tauri DTO because
@@ -337,6 +338,7 @@ pub struct ConfigFile {
     pub explorer_sort: Option<ExplorerSortConfigFile>,
     pub game_viewer: Option<GameViewerConfigFile>,
     pub board_behavior: Option<BoardBehaviorConfigFile>,
+    pub board_animation_duration: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -567,6 +569,7 @@ impl From<&Config> for ConfigFile {
                 .map(ExplorerSortConfigFile::from),
             game_viewer: config.game_viewer.as_ref().map(GameViewerConfigFile::from),
             board_behavior: config.board_behavior.as_ref().map(BoardBehaviorConfigFile::from),
+            board_animation_duration: config.board_animation_duration,
         }
     }
 }
@@ -607,6 +610,7 @@ impl From<ConfigFile> for Config {
             explorer_sort: config.explorer_sort.map(ExplorerSortConfig::from),
             game_viewer: config.game_viewer.map(GameViewerConfig::from),
             board_behavior: config.board_behavior.map(BoardBehaviorConfig::from),
+            board_animation_duration: config.board_animation_duration,
         }
     }
 }

@@ -36,6 +36,7 @@ export function EnginesSection(props: EnginesSectionProps) {
 	const [selectedId, setSelectedId] = createSignal<number | null>(null);
 	const [dialog, setDialog] = createSignal<DialogState | null>(null);
 	const [deleteTarget, setDeleteTarget] = createSignal<Engine | null>(null);
+	const [maxDepthPreview, setMaxDepthPreview] = createSignal<string | null>(null);
 	const [draggingId, setDraggingId] = createSignal<number | null>(null);
 	const [dragOverId, setDragOverId] = createSignal<number | null>(null);
 
@@ -224,8 +225,17 @@ export function EnginesSection(props: EnginesSectionProps) {
 									? props.maxDepth
 									: DEFAULT_MAX_DEPTH,
 							)}
+							value={maxDepthPreview() ?? String(
+								props.maxDepth != null && props.maxDepth > 0
+									? props.maxDepth
+									: DEFAULT_MAX_DEPTH,
+							)}
 							min={1}
 							onInput={(value) => {
+								setMaxDepthPreview(value);
+							}}
+							onBlur={(value) => {
+								setMaxDepthPreview(null);
 								const parsed = Number.parseInt(value, 10);
 								props.onMaxDepthChange(
 									Number.isNaN(parsed) || parsed < 1

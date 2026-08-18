@@ -49,7 +49,7 @@ fn sanitize_config(config: &mut Config) -> bool {
     changed
 }
 
-const LEGACY_KEYS: [&str; 19] = [
+const LEGACY_KEYS: [&str; 20] = [
     "defaultDirectory",
     "maxHistory",
     "fontSize",
@@ -69,6 +69,7 @@ const LEGACY_KEYS: [&str; 19] = [
     "ownBook",
     "limitStrength",
     "sortBy",
+    "boardAnimationDuration",
 ];
 
 fn contains_legacy_key(value: &toml::Value) -> bool {
@@ -143,6 +144,7 @@ fn default_config() -> Config {
         }),
         game_viewer: Some(crate::dto::GameViewerConfig::default()),
         board_behavior: Some(crate::dto::BoardBehaviorConfig::default()),
+        board_animation_duration: Some(150),
     }
 }
 
@@ -377,6 +379,7 @@ mod tests {
             explorer_sort: None,
             game_viewer: None,
             board_behavior: None,
+            board_animation_duration: Some(150),
         }
     }
 

@@ -79,12 +79,15 @@ export function SettingsModal(props: SettingsModalProps) {
 
 	const handleThemeChange = async (
 		patch: Partial<Pick<Config, "themeMode" | "lightTheme" | "darkTheme">>,
+		persist = true,
 	) => {
 		if (!config()) return;
 
 		const newConfig = { ...config()!, ...patch };
 		setConfig(newConfig);
 		applyThemeConfig(newConfig);
+
+		if (!persist) return;
 
 		try {
 			await saveConfig(newConfig);
@@ -115,7 +118,7 @@ export function SettingsModal(props: SettingsModalProps) {
 		});
 	};
 
-	const handleFontSizeChange = async (fontSize: number | null) => {
+	const handleFontSizeChange = async (fontSize: number | null, persist = true) => {
 		if (!config() || fontSize == null) return;
 
 		const newConfig = { ...config()!, fontSize };
@@ -125,6 +128,8 @@ export function SettingsModal(props: SettingsModalProps) {
 			"--font-size-base",
 			`${fontSize}rem`,
 		);
+
+		if (!persist) return;
 
 		try {
 			await saveConfig(newConfig);
@@ -225,7 +230,7 @@ export function SettingsModal(props: SettingsModalProps) {
 		);
 	};
 
-	const handleGameViewerChange = async (patch: Partial<GameViewerConfig>) => {
+	const handleGameViewerChange = async (patch: Partial<GameViewerConfig>, persist = true) => {
 		const previous = config();
 		if (!previous) return;
 
@@ -240,6 +245,8 @@ export function SettingsModal(props: SettingsModalProps) {
 		const updated = { ...current, ...patch };
 		const newConfig = { ...previous, gameViewer: updated };
 		setConfig(newConfig);
+
+		if (!persist) return;
 
 		try {
 			await saveConfig(newConfig);
@@ -511,7 +518,7 @@ function AppearanceTab(props: {
 
 function GameViewerTab(props: {
 	config: GameViewerConfig;
-	onChange: (patch: Partial<GameViewerConfig>) => void;
+	onChange: (patch: Partial<GameViewerConfig>, persist?: boolean) => void;
 }) {
 	const mouseWheelOptions: GameViewerConfig["mouseWheel"][] = [
 		"mainline",
@@ -623,34 +630,44 @@ function GameViewerTab(props: {
 				description="Interval between moves when using the play button."
 			>
 				<Field label="Interval (ms)">
-					<Slider
-						class="ui-slider"
-						minValue={10}
-						maxValue={1000}
-						step={10}
-						value={[props.config.autoplayIntervalMs]}
-						onChange={(v) => props.onChange({ autoplayIntervalMs: v[0] })}
-						getValueLabel={(params) => `${params.values[0]}ms`}
-					>
-						<Slider.Track class="ui-slider__track">
-							<Slider.Fill class="ui-slider__fill" />
-							<Slider.Thumb class="ui-slider__thumb" />
-						</Slider.Track>
-					</Slider>
-					<NumberInput
-						defaultValue={String(props.config.autoplayIntervalMs)}
-						value={String(props.config.autoplayIntervalMs)}
-						min={10}
-						max={1000}
-						step={10}
-						ariaLabel="Autoplay interval in milliseconds"
-						onInput={(v) => {
-							const n = Number(v);
-							if (!Number.isNaN(n)) {
-								props.onChange({ autoplayIntervalMs: n });
-							}
-						}}
-					/>
+					<div class="ui-slider-row">
+						<NumberInput
+							defaultValue={String(props.config.autoplayIntervalMs)}
+							value={String(props.config.autoplayIntervalMs)}
+							min={10}
+							max={1000}
+							step={10}
+							ariaLabel="Autoplay interval in milliseconds"
+							size="numeric"
+							onInput={(v) => {
+								const n = Number(v);
+								if (!Number.isNaN(n)) {
+									props.onChange({ autoplayIntervalMs: n }, false);
+								}
+							}}
+							onBlur={(v) => {
+								const n = Number(v);
+								if (!Number.isNaN(n)) {
+									props.onChange({ autoplayIntervalMs: n });
+								}
+							}}
+						/>
+						<Slider
+							class="ui-slider"
+							minValue={10}
+							maxValue={1000}
+							step={10}
+							value={[props.config.autoplayIntervalMs]}
+							onChange={(v) => props.onChange({ autoplayIntervalMs: v[0] }, false)}
+							onChangeEnd={(v) => props.onChange({ autoplayIntervalMs: v[0] })}
+							getValueLabel={(params) => `${params.values[0]}ms`}
+						>
+							<Slider.Track class="ui-slider__track">
+								<Slider.Fill class="ui-slider__fill" />
+								<Slider.Thumb class="ui-slider__thumb" />
+							</Slider.Track>
+						</Slider>
+					</div>
 				</Field>
 			</Section>
 		</div>
