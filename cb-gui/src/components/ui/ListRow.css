@@ -31,7 +31,19 @@
 	background: var(--color-selection-bg);
 }
 
+.list-row[data-selected="true"],
+.list-row[data-multi-selected="true"],
+.list-row[data-selected="true"]:hover,
+.list-row[data-multi-selected="true"]:hover {
+	background: var(--color-selection-bg);
+}
+
 .list-row.list-row--active {
+	border-left: 3px solid var(--color-accent);
+	padding-left: calc(var(--spacing-md) - 3px);
+}
+
+.list-row[data-active="true"] {
 	border-left: 3px solid var(--color-accent);
 	padding-left: calc(var(--spacing-md) - 3px);
 }

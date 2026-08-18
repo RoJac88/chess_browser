@@ -1,6 +1,6 @@
+import { Button } from "@kobalte/core/button";
 import type { FsEntry } from "../types";
 import { FileEntryIcon } from "./FileEntryIcon";
-import { ListRow } from "./ui/ListRow";
 
 interface EntryRowProps {
 	entry: FsEntry;
@@ -26,30 +26,15 @@ interface EntryRowProps {
 export function EntryRow(props: EntryRowProps) {
 	const handleClick = (e: MouseEvent) => {
 		if (e.ctrlKey || e.metaKey) {
-			if (
-				props.entry.entry_type === "database" ||
-				props.entry.entry_type === "pgn_file"
-			) {
-				props.onMultiSelect?.();
-			}
+			if (props.entry.entry_type !== "directory") props.onMultiSelect?.();
 			return;
 		}
 		if (e.shiftKey) {
-			if (
-				props.entry.entry_type === "database" ||
-				props.entry.entry_type === "pgn_file"
-			) {
-				props.onRangeSelect?.();
-			}
+			if (props.entry.entry_type !== "directory") props.onRangeSelect?.();
 			return;
 		}
 		props.onSelect();
-		if (
-			props.entry.entry_type === "database" ||
-			props.entry.entry_type === "pgn_file"
-		) {
-			props.onActivate();
-		}
+		if (props.entry.entry_type !== "directory") props.onActivate();
 	};
 
 	const handleDragOver = (e: DragEvent) => {
@@ -67,15 +52,22 @@ export function EntryRow(props: EntryRowProps) {
 		}
 	};
 
+	const handleDoubleClick = () => {
+		if (props.entry.entry_type === "directory") props.onActivate();
+		else props.onOpenInWindow?.();
+	};
+
+	const content = (
+		<>
+			<span class="list-row__icon">
+				<FileEntryIcon type={props.entry.entry_type} />
+			</span>
+			<span class="list-row__name">{props.entry.name}</span>
+		</>
+	);
+
 	const common = {
-		dataEntryType: props.entry.entry_type,
-		leading: <FileEntryIcon type={props.entry.entry_type} />,
-		name: props.entry.name,
-		onClick: handleClick,
-		onDblClick:
-			props.entry.entry_type === "database"
-				? () => props.onOpenInWindow?.()
-				: props.onActivate,
+		"data-entry-type": props.entry.entry_type,
 		onContextMenu: props.onContextMenu,
 		onDragOver: handleDragOver,
 		onDragEnter: props.onDragEnter
@@ -85,43 +77,67 @@ export function EntryRow(props: EntryRowProps) {
 			? (e: DragEvent) => props.onDragLeave!(props.entry, e)
 			: undefined,
 		onDrop: handleDrop,
-		onDragStart:
-			props.entry.entry_type === "database"
-				? (e: DragEvent) => props.onDragStart?.(props.entry, e)
-				: undefined,
-		onDragEnd:
-			props.entry.entry_type === "database"
-				? (e: DragEvent) => props.onDragEnd?.(props.entry, e)
-				: undefined,
 	};
 
 	if (props.entry.entry_type === "pgn_file") {
 		return (
-			<ListRow
+			<div
 				{...common}
-				selected={props.selected}
-				active={props.active}
-				multiSelected={props.multiSelected}
-				dragOver={props.dragOver}
-				dragging={props.dragging}
-				element="div"
+				data-selected={props.selected ? "true" : undefined}
+				data-active={props.active ? "true" : undefined}
+				data-multi-selected={props.multiSelected ? "true" : undefined}
+				data-drag-over={props.dragOver ? "true" : undefined}
+				data-dragging={props.dragging ? "true" : undefined}
+				onClick={handleClick}
+				classList={{
+					"list-row": true,
+					"list-row--selected": props.selected,
+					"list-row--active": props.active,
+					"list-row--multi-selected": props.multiSelected,
+					"list-row--drag-over": props.dragOver,
+					"list-row--dragging": props.dragging,
+				}}
 				draggable
-				onDblClick={() => props.onOpenInWindow?.()}
+				onDblClick={handleDoubleClick}
 				onDragStart={(e: DragEvent) => props.onDragStart?.(props.entry, e)}
 				onDragEnd={(e: DragEvent) => props.onDragEnd?.(props.entry, e)}
-			/>
+			>
+				{content}
+			</div>
 		);
 	}
 
 	return (
-		<ListRow
+		<Button
 			{...common}
-			selected={props.selected}
-			active={props.active}
-			multiSelected={props.multiSelected}
-			dragOver={props.dragOver}
-			dragging={props.dragging}
+			data-selected={props.selected ? "true" : undefined}
+			data-active={props.active ? "true" : undefined}
+			data-multi-selected={props.multiSelected ? "true" : undefined}
+			data-drag-over={props.dragOver ? "true" : undefined}
+			data-dragging={props.dragging ? "true" : undefined}
+			onClick={handleClick}
+			classList={{
+				"list-row": true,
+				"list-row--selected": props.selected,
+				"list-row--active": props.active,
+				"list-row--multi-selected": props.multiSelected,
+				"list-row--drag-over": props.dragOver,
+				"list-row--dragging": props.dragging,
+			}}
+			onDblClick={handleDoubleClick}
 			draggable={props.entry.entry_type === "database"}
-		/>
+			onDragStart={
+				props.entry.entry_type === "database"
+					? (e: DragEvent) => props.onDragStart?.(props.entry, e)
+					: undefined
+			}
+			onDragEnd={
+				props.entry.entry_type === "database"
+					? (e: DragEvent) => props.onDragEnd?.(props.entry, e)
+					: undefined
+			}
+		>
+			{content}
+		</Button>
 	);
 }

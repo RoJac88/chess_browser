@@ -62,28 +62,34 @@ export function ListRow(props: ListRowProps) {
 
 	if (props.element === "div") {
 		return (
-			<div {...common} classList={{
-				get "list-row--selected"() { return props.selected; },
-				get "list-row--active"() { return props.active; },
-				get "list-row--multi-selected"() { return props.multiSelected; },
-				get "list-row--drag-over"() { return props.dragOver; },
-				get "list-row--dragging"() { return props.dragging; },
-				get "list-row--unavailable"() { return props.unavailable; },
-			}}>
+			<div
+				{...common}
+				classList={{
+					"list-row--selected": props.selected,
+					"list-row--active": props.active,
+					"list-row--multi-selected": props.multiSelected,
+					"list-row--drag-over": props.dragOver,
+					"list-row--dragging": props.dragging,
+					"list-row--unavailable": props.unavailable,
+				}}
+			>
 				<RowContent {...props} />
 			</div>
 		);
 	}
 
 	return (
-		<Button {...common} classList={{
-			get "list-row--selected"() { return props.selected; },
-			get "list-row--active"() { return props.active; },
-			get "list-row--multi-selected"() { return props.multiSelected; },
-			get "list-row--drag-over"() { return props.dragOver; },
-			get "list-row--dragging"() { return props.dragging; },
-			get "list-row--unavailable"() { return props.unavailable; },
-		}}>
+		<Button
+			{...common}
+			classList={{
+				"list-row--selected": props.selected,
+				"list-row--active": props.active,
+				"list-row--multi-selected": props.multiSelected,
+				"list-row--drag-over": props.dragOver,
+				"list-row--dragging": props.dragging,
+				"list-row--unavailable": props.unavailable,
+			}}
+		>
 			<RowContent {...props} />
 		</Button>
 	);
