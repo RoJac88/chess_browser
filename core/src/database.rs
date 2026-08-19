@@ -9,6 +9,7 @@ use crate::{
     types::*,
 };
 use fs2::FileExt;
+use pgn_reader::Reader;
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader};
@@ -287,21 +288,11 @@ impl Database {
 
         let bytes = std::fs::read(path)?;
         let file_hash = xxhash_rust::xxh3::xxh3_64(&bytes);
-        let (games, parse_errors) =
-            pgn::collect_games_bytes_with_progress(&bytes, |completed, total, error_count| {
-                on_progress(ImportProgress {
-                    file: file.clone(),
-                    phase: ImportPhase::Parsing,
-                    completed: completed as u64,
-                    total: Some(total as u64),
-                    games_added: 0,
-                    games_restored: 0,
-                    games_skipped: 0,
-                    errors: error_count,
-                })
-            })?;
+
+        // Fast path: for re-imported files, do a lightweight hash-only
+        // scan to check source_is_complete without building GameWithMoves.
         if self.ingested_files.contains_key(&file_hash) {
-            let source_hashes: HashSet<u64> = games.iter().map(|game| game.identity_hash).collect();
+            let source_hashes = pgn::collect_hashes_only_bytes(&bytes)?;
             if self.source_is_complete(&source_hashes)? {
                 let report = IngestReport {
                     file: path.to_path_buf(),
@@ -318,21 +309,108 @@ impl Database {
                     games_added: 0,
                     games_restored: 0,
                     games_skipped: 0,
-                    errors: report.errors.len(),
+                    errors: 1,
                 })?;
                 return Ok(report);
             }
         }
 
-        let report = self.ingest_parsed_games_with_progress(
-            &games,
-            parse_errors,
+        let estimated_total = pgn::game_starts(&bytes).len() as u64;
+        on_progress(ImportProgress {
+            file: file.clone(),
+            phase: ImportPhase::Parsing,
+            completed: 0,
+            total: Some(estimated_total),
+            games_added: 0,
+            games_restored: 0,
+            games_skipped: 0,
+            errors: 0,
+        })?;
+
+        let mut reader = Reader::new(bytes.as_slice());
+        let mut visitor = pgn::MoveCollector::new();
+        let mut new_games: Vec<pgn::GameWithMoves> = Vec::new();
+        let mut to_restore: Vec<CbdbGameId> = Vec::new();
+        let mut seen_in_file = HashSet::new();
+        let mut games_skipped = 0u32;
+        let mut games_restored = 0u32;
+        let mut errors: Vec<(usize, String)> = Vec::new();
+        let mut section = 0usize;
+        let deleted = self.metadata_db.deleted_ids()?;
+
+        loop {
+            let outcome = reader.read_game(&mut visitor);
+            section += 1;
+            match outcome {
+                Ok(None) => break,
+                Ok(Some(Ok(game))) => {
+                    let hash = game.identity_hash;
+                    if !seen_in_file.insert(hash) {
+                        games_skipped += 1;
+                    } else if self.storage.has_game(hash)? {
+                        let map = self.ensure_hash_to_ids()?;
+                        let mut restored = false;
+                        if let Some(ids) = map.get(&hash) {
+                            for &id in ids {
+                                if deleted.contains(&id.0) {
+                                    to_restore.push(id);
+                                    restored = true;
+                                }
+                            }
+                        }
+                        if restored {
+                            games_restored += 1;
+                        } else {
+                            games_skipped += 1;
+                        }
+                    } else {
+                        new_games.push(game);
+                    }
+
+                    on_progress(ImportProgress {
+                        file: file.clone(),
+                        phase: ImportPhase::Parsing,
+                        completed: section as u64,
+                        total: Some(estimated_total),
+                        games_added: new_games.len() as u32,
+                        games_restored,
+                        games_skipped,
+                        errors: errors.len(),
+                    })?;
+                }
+                Ok(Some(Err(_))) => {
+                    let err_msg = visitor
+                        .error
+                        .take()
+                        .unwrap_or_else(|| "unknown error".to_string());
+                    errors.push((section, err_msg));
+                    on_progress(ImportProgress {
+                        file: file.clone(),
+                        phase: ImportPhase::Parsing,
+                        completed: section as u64,
+                        total: Some(estimated_total),
+                        games_added: new_games.len() as u32,
+                        games_restored,
+                        games_skipped,
+                        errors: errors.len(),
+                    })?;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+
+        let report = self.persist_new_games_with_progress(
+            &new_games,
+            &to_restore,
+            errors,
+            games_skipped,
+            games_restored,
             path.to_path_buf(),
             &mut on_progress,
         )?;
         self.register_file(file_hash, path)?;
         on_progress(ImportProgress {
-            file: file.clone(),
+            file: path.to_path_buf(),
             phase: ImportPhase::Completed,
             completed: 1,
             total: Some(1),
@@ -344,18 +422,13 @@ impl Database {
         Ok(report)
     }
 
-    /// Imports already-parsed games with the same policy as
-    /// [`Self::ingest_pgn`] — identity-hash dedup: games already present are
-    /// skipped, soft-deleted ones are restored, and duplicates within the
-    /// input are skipped — but without registering any source file in the
-    /// ingested-files registry.
-    ///
-    /// `report_file` is only used as the display name in the returned report
-    /// (the ingest command for pasted PGN text passes "Clipboard").
-    fn ingest_parsed_games_with_progress<F>(
+    fn persist_new_games_with_progress<F>(
         &mut self,
-        games: &[pgn::GameWithMoves],
+        new_games: &[pgn::GameWithMoves],
+        to_restore: &[CbdbGameId],
         parse_errors: Vec<(usize, String)>,
+        games_skipped: u32,
+        games_restored: u32,
         report_file: PathBuf,
         on_progress: &mut F,
     ) -> Result<IngestReport>
@@ -363,47 +436,6 @@ impl Database {
         F: FnMut(ImportProgress) -> Result<()>,
     {
         let errors = parse_errors;
-
-        let mut new_games = Vec::new();
-        let mut games_skipped = 0;
-        let mut games_restored = 0;
-        let mut seen_in_file = HashSet::new();
-
-        // Soft-deleted games in the database. When a duplicate import hits
-        // their identity hash they are brought back to life instead of being
-        // skipped: the game clearly exists, so the user wants it back.
-        let deleted = self.metadata_db.deleted_ids()?;
-        let mut to_restore = Vec::new();
-
-        for game in games {
-            let game_hash = game.identity_hash;
-            if !seen_in_file.insert(game_hash) {
-                games_skipped += 1;
-                continue;
-            }
-            if !self.storage.has_game(game_hash)? {
-                new_games.push((game, game_hash));
-                continue;
-            }
-
-            let map = self.ensure_hash_to_ids()?;
-
-            let mut restored = false;
-            if let Some(ids) = map.get(&game_hash) {
-                for &id in ids {
-                    if deleted.contains(&id.0) {
-                        to_restore.push(id);
-                        restored = true;
-                    }
-                }
-            }
-            if restored {
-                games_restored += 1;
-            } else {
-                games_skipped += 1;
-            }
-        }
-
         let start_id = CbdbGameId(self.storage.game_count()?);
         let mut games_added = 0u32;
         let mut exact_postings: Vec<ExactPosting> = Vec::new();
@@ -424,15 +456,16 @@ impl Database {
 
         let tx = self.metadata_db.begin_transaction()?;
 
-        for id in &to_restore {
+        for id in to_restore {
             self.metadata_db.restore(id.0)?;
         }
 
         let mut appender = self.storage.begin_append()?;
 
-        for (i, (game, game_hash)) in new_games.iter().enumerate() {
+        for (i, game) in new_games.iter().enumerate() {
             let game_id = CbdbGameId(start_id.0 + i as u32);
-            appender.write_game(game_id, &game.initial_fen, &game.moves, *game_hash)?;
+            let game_hash = game.identity_hash;
+            appender.write_game(game_id, &game.initial_fen, &game.moves, game_hash)?;
             metadata_entries.push((game_id.0, &game.tags, game.moves.len() as u16));
             if let Some(ref annotations) = game.annotations {
                 annotation_entries.push((game_id.0, annotations));
@@ -443,6 +476,7 @@ impl Database {
             let (mut game_exact, mut game_mask) = position_postings_from_replayed(&replay, game_id);
             exact_postings.append(&mut game_exact);
             mask_postings.append(&mut game_mask);
+
             on_progress(ImportProgress {
                 file: report_file.clone(),
                 phase: ImportPhase::Persisting,
@@ -466,9 +500,9 @@ impl Database {
         tx.commit()?;
 
         if let Some(hash_to_ids) = self.hash_to_ids.as_mut() {
-            for (i, (_, game_hash)) in new_games.iter().enumerate() {
+            for (i, game) in new_games.iter().enumerate() {
                 hash_to_ids
-                    .entry(*game_hash)
+                    .entry(game.identity_hash)
                     .or_default()
                     .push(CbdbGameId(start_id.0 + i as u32));
             }
@@ -539,24 +573,98 @@ impl Database {
             games_skipped: 0,
             errors: 0,
         })?;
-        let (games, parse_errors) = pgn::collect_games_bytes_with_progress(
-            text.as_bytes(),
-            |completed, total, error_count| {
-                on_progress(ImportProgress {
-                    file: file.clone(),
-                    phase: ImportPhase::Parsing,
-                    completed: completed as u64,
-                    total: Some(total as u64),
-                    games_added: 0,
-                    games_restored: 0,
-                    games_skipped: 0,
-                    errors: error_count,
-                })
-            },
-        )?;
-        let report = self.ingest_parsed_games_with_progress(
-            &games,
-            parse_errors,
+
+        let bytes = text.as_bytes();
+        let estimated_total = pgn::game_starts(bytes).len() as u64;
+        on_progress(ImportProgress {
+            file: file.clone(),
+            phase: ImportPhase::Parsing,
+            completed: 0,
+            total: Some(estimated_total),
+            games_added: 0,
+            games_restored: 0,
+            games_skipped: 0,
+            errors: 0,
+        })?;
+
+        let mut reader = Reader::new(bytes);
+        let mut visitor = pgn::MoveCollector::new();
+        let mut new_games: Vec<pgn::GameWithMoves> = Vec::new();
+        let mut to_restore: Vec<CbdbGameId> = Vec::new();
+        let mut seen_in_file = HashSet::new();
+        let mut games_skipped = 0u32;
+        let mut games_restored = 0u32;
+        let mut errors: Vec<(usize, String)> = Vec::new();
+        let mut section = 0usize;
+        let deleted = self.metadata_db.deleted_ids()?;
+
+        loop {
+            let outcome = reader.read_game(&mut visitor);
+            section += 1;
+            match outcome {
+                Ok(None) => break,
+                Ok(Some(Ok(game))) => {
+                    let hash = game.identity_hash;
+                    if !seen_in_file.insert(hash) {
+                        games_skipped += 1;
+                    } else if self.storage.has_game(hash)? {
+                        let map = self.ensure_hash_to_ids()?;
+                        let mut restored = false;
+                        if let Some(ids) = map.get(&hash) {
+                            for &id in ids {
+                                if deleted.contains(&id.0) {
+                                    to_restore.push(id);
+                                    restored = true;
+                                }
+                            }
+                        }
+                        if restored {
+                            games_restored += 1;
+                        } else {
+                            games_skipped += 1;
+                        }
+                    } else {
+                        new_games.push(game);
+                    }
+
+                    on_progress(ImportProgress {
+                        file: file.clone(),
+                        phase: ImportPhase::Parsing,
+                        completed: section as u64,
+                        total: Some(estimated_total),
+                        games_added: new_games.len() as u32,
+                        games_restored,
+                        games_skipped,
+                        errors: errors.len(),
+                    })?;
+                }
+                Ok(Some(Err(_))) => {
+                    let err_msg = visitor
+                        .error
+                        .take()
+                        .unwrap_or_else(|| "unknown error".to_string());
+                    errors.push((section, err_msg));
+                    on_progress(ImportProgress {
+                        file: file.clone(),
+                        phase: ImportPhase::Parsing,
+                        completed: section as u64,
+                        total: Some(estimated_total),
+                        games_added: new_games.len() as u32,
+                        games_restored,
+                        games_skipped,
+                        errors: errors.len(),
+                    })?;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+
+        let report = self.persist_new_games_with_progress(
+            &new_games,
+            &to_restore,
+            errors,
+            games_skipped,
+            games_restored,
             report_file,
             &mut on_progress,
         )?;
@@ -878,7 +986,7 @@ impl Database {
 
         let mut board = BoardState::new(Some(initial_fen))?;
         let initial_hash = board.hash();
-        let initial_keys: pgn::PieceKeys = board.piece_keys().into();
+        let initial_keys = board.piece_keys();
         let mut moves: Vec<pgn::GameMove> = Vec::with_capacity(mainline.len());
         let mut exact_postings: Vec<ExactPosting> = Vec::with_capacity(mainline.len() + 1);
         let mut mask_postings: Vec<MaskPosting> =
@@ -898,7 +1006,7 @@ impl Database {
         for (i, uci) in mainline.iter().enumerate() {
             board.apply_uci(uci)?;
             let hash = board.hash();
-            let keys: pgn::PieceKeys = board.piece_keys().into();
+            let keys = board.piece_keys();
             exact_postings.push(ExactPosting {
                 hash,
                 game_id,

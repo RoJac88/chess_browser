@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use shakmaty::{CastlingMode, Chess, Position as _, fen::Fen, san::San, uci::UciMove};
+use smallvec::SmallVec;
 
 use crate::Result;
 use crate::types::{Color, PieceType, Square};
@@ -103,7 +104,7 @@ impl BoardState {
         Ok(san.to_string())
     }
 
-    pub fn piece_keys(&self) -> Vec<u64> {
+    pub fn piece_keys(&self) -> SmallVec<[u64; 32]> {
         self.pieces()
             .map(|(piece, color, square)| crate::types::piece_square_key(piece, color, square))
             .collect()

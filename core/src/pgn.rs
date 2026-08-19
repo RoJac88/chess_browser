@@ -1,5 +1,6 @@
 use regex::Regex;
 use smallvec::SmallVec;
+use std::collections::HashSet;
 use std::{ops::ControlFlow, path::Path, sync::OnceLock};
 
 use pgn_reader::{KnownOutcome, Nag, Outcome, RawComment, Reader, SanPlus, Skip, Visitor};
@@ -17,7 +18,6 @@ pub(crate) struct GameMove {
 
 struct CollectedGame {
     pub moves: Vec<GameMove>,
-    pub san_strings: Vec<String>,
     pub initial_fen: String,
 }
 
@@ -60,7 +60,7 @@ fn parse_comment(text: &str) -> (String, Vec<CommentTag>) {
     (prose.trim().to_string(), tags)
 }
 
-struct MoveCollector {
+pub(crate) struct MoveCollector {
     board: Option<BoardState>,
     board_before_last_san: Option<BoardState>,
     variation_board_stack: Vec<BoardState>,
@@ -69,7 +69,7 @@ struct MoveCollector {
     tags: GameTags,
     raw_tags: Vec<(String, String)>,
     outcome: Option<GameResult>,
-    error: Option<String>,
+    pub(crate) error: Option<String>,
     move_stack: Vec<Vec<MoveNode>>,
     initial_comment: Option<String>,
     initial_tags: Vec<CommentTag>,
@@ -78,13 +78,13 @@ struct MoveCollector {
 }
 
 #[derive(Default)]
-struct VisitorTags {
+pub(crate) struct VisitorTags {
     fen: Option<String>,
     game_tags: GameTags,
 }
 
 impl MoveCollector {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             board: None,
             board_before_last_san: None,
@@ -228,7 +228,6 @@ impl Visitor for MoveCollector {
 
         self.game_result = Some(CollectedGame {
             moves: Vec::new(),
-            san_strings: Vec::new(),
             initial_fen,
         });
 
@@ -257,7 +256,6 @@ impl Visitor for MoveCollector {
 
         // Only mainline moves belong to the stored game line.
         if self.move_stack.len() == 1 {
-            game_result.san_strings.push(san_str.clone());
             game_result.moves.push(GameMove { uci: uci.clone() });
         }
 
@@ -396,7 +394,6 @@ impl Visitor for MoveCollector {
 
             Ok(GameWithMoves {
                 moves: result.moves,
-                san_strings: result.san_strings,
                 initial_fen: result.initial_fen,
                 tags,
                 raw_tags: std::mem::take(&mut self.raw_tags),
@@ -410,7 +407,6 @@ impl Visitor for MoveCollector {
 
 pub(crate) struct GameWithMoves {
     pub moves: Vec<GameMove>,
-    pub san_strings: Vec<String>,
     pub initial_fen: String,
     pub tags: GameTags,
     pub raw_tags: Vec<(String, String)>,
@@ -634,6 +630,149 @@ pub fn count_games(path: &Path) -> Result<u64> {
     Ok(visitor.count)
 }
 
+/// Lightweight visitor that computes only identity hashes without building
+/// full `GameWithMoves`. Used for the `source_is_complete` fast path on
+/// re-imports where most games are already present.
+struct HashCollector {
+    board: Option<BoardState>,
+    white: String,
+    black: String,
+    date: Option<crate::types::GameDate>,
+    fen: String,
+    moves: Vec<String>,
+}
+
+impl HashCollector {
+    fn new() -> Self {
+        Self {
+            board: None,
+            white: String::new(),
+            black: String::new(),
+            date: None,
+            fen: String::new(),
+            moves: Vec::new(),
+        }
+    }
+}
+
+impl Visitor for HashCollector {
+    type Tags = VisitorTags;
+    type Movetext = ();
+    type Output = Result<u64>;
+
+    fn begin_tags(&mut self) -> ControlFlow<Self::Output, Self::Tags> {
+        ControlFlow::Continue(VisitorTags::default())
+    }
+
+    fn tag(
+        &mut self,
+        tags: &mut Self::Tags,
+        name: &[u8],
+        value: pgn_reader::RawTag<'_>,
+    ) -> ControlFlow<Self::Output> {
+        let value_str = String::from_utf8_lossy(value.as_bytes());
+        match name {
+            b"FEN" => {
+                let fen_str = value_str.trim().to_string();
+                match BoardState::new(Some(&fen_str)) {
+                    Ok(_) => tags.fen = Some(fen_str),
+                    Err(e) => {
+                        eprintln!(
+                            "Warning: invalid FEN tag '{fen_str}': {e}, using standard start position"
+                        );
+                        tags.fen = None;
+                    }
+                }
+            }
+            b"White" => {
+                tags.game_tags.white = Some(value_str.trim().to_string());
+            }
+            b"Black" => {
+                tags.game_tags.black = Some(value_str.trim().to_string());
+            }
+            b"Date" => {
+                tags.game_tags.date = value_str.trim().parse().ok();
+            }
+            _ => {}
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn begin_movetext(&mut self, tags: Self::Tags) -> ControlFlow<Self::Output, Self::Movetext> {
+        let board = match BoardState::new(tags.fen.as_deref()) {
+            Ok(pos) => pos,
+            Err(e) => {
+                return ControlFlow::Break(Err(ChessBrowserError::from(format!(
+                    "Failed to initialize board from FEN: {e}"
+                ))));
+            }
+        };
+        self.fen = board.fen();
+        self.board = Some(board);
+        self.white = tags.game_tags.white.unwrap_or_default();
+        self.black = tags.game_tags.black.unwrap_or_default();
+        self.date = tags.game_tags.date;
+        self.moves.clear();
+        ControlFlow::Continue(())
+    }
+
+    fn san(
+        &mut self,
+        _movetext: &mut Self::Movetext,
+        san_plus: SanPlus,
+    ) -> ControlFlow<Self::Output> {
+        let board = self.board.as_mut().unwrap();
+        let san_str = san_plus.san.to_string();
+        match board.apply_san_with_uci(&san_str) {
+            Ok(uci) => self.moves.push(uci),
+            Err(e) => {
+                return ControlFlow::Break(Err(ChessBrowserError::from(format!(
+                    "Failed to apply move: {e}"
+                ))));
+            }
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn begin_variation(
+        &mut self,
+        _movetext: &mut Self::Movetext,
+    ) -> ControlFlow<Self::Output, Skip> {
+        ControlFlow::Continue(Skip(true))
+    }
+
+    fn end_game(&mut self, _movetext: Self::Movetext) -> Self::Output {
+        let game_moves: Vec<GameMove> = self.moves.drain(..).map(|u| GameMove { uci: u }).collect();
+        Ok(game_identity(
+            &self.fen,
+            &self.white,
+            &self.black,
+            self.date.and_then(|d| d.year),
+            &game_moves,
+        ))
+    }
+}
+
+/// Collects only identity hashes from PGN bytes, without constructing
+/// full `GameWithMoves`. Much faster than a full parse when only dedup
+/// hashes are needed (e.g. for the `source_is_complete` fast path).
+pub(crate) fn collect_hashes_only_bytes(bytes: &[u8]) -> Result<HashSet<u64>> {
+    let mut reader = Reader::new(bytes);
+    let mut visitor = HashCollector::new();
+    let mut hashes = HashSet::new();
+    loop {
+        match reader.read_game(&mut visitor) {
+            Ok(None) => break,
+            Ok(Some(Ok(hash))) => {
+                hashes.insert(hash);
+            }
+            Ok(Some(Err(_))) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(hashes)
+}
+
 /// Estimates the number of PGN sections without parsing moves.
 pub fn estimate_game_count(path: &Path) -> Result<u64> {
     let bytes = std::fs::read(path)?;
@@ -826,11 +965,11 @@ pub(crate) struct ReplayData {
 pub(crate) fn replay_game(initial_fen: &str, ucis: &[GameMove]) -> Result<ReplayData> {
     let mut board = BoardState::new(Some(initial_fen))?;
     let initial_hash = board.hash();
-    let initial_piece_keys: PieceKeys = board.piece_keys().into();
+    let initial_piece_keys = board.piece_keys();
     let mut positions = Vec::with_capacity(ucis.len());
     for mv in ucis {
         board.apply_uci(&mv.uci)?;
-        positions.push((board.hash(), board.piece_keys().into()));
+        positions.push((board.hash(), board.piece_keys()));
     }
     Ok(ReplayData {
         initial_hash,
