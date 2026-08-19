@@ -315,6 +315,19 @@ impl Database {
             }
         }
 
+        // Cancel-check after file read / hash scan (can be slow for
+        // large files).
+        on_progress(ImportProgress {
+            file: file.clone(),
+            phase: ImportPhase::Opening,
+            completed: 0,
+            total: None,
+            games_added: 0,
+            games_restored: 0,
+            games_skipped: 0,
+            errors: 0,
+        })?;
+
         let estimated_total = pgn::game_starts(&bytes).len() as u64;
         on_progress(ImportProgress {
             file: file.clone(),
@@ -497,6 +510,21 @@ impl Database {
         appender.finish();
         drop(appender);
 
+        // Allow cancellation / progress between expensive post-loop
+        // operations.  The caller's on_progress closure checks the
+        // cancel flag, so firing a progress event here makes the
+        // remaining work cancellable.
+        on_progress(ImportProgress {
+            file: report_file.clone(),
+            phase: ImportPhase::Persisting,
+            completed: new_games.len() as u64,
+            total: Some(new_games.len() as u64 + 1),
+            games_added,
+            games_restored,
+            games_skipped,
+            errors: errors.len(),
+        })?;
+
         tx.commit()?;
 
         if let Some(hash_to_ids) = self.hash_to_ids.as_mut() {
@@ -508,6 +536,19 @@ impl Database {
             }
         }
 
+        // Cancel-check before writing position index segments
+        // (expensive sort + disk write).
+        on_progress(ImportProgress {
+            file: report_file.clone(),
+            phase: ImportPhase::Persisting,
+            completed: new_games.len() as u64,
+            total: Some(new_games.len() as u64 + 1),
+            games_added,
+            games_restored,
+            games_skipped,
+            errors: errors.len(),
+        })?;
+
         if !exact_postings.is_empty() {
             self.position_index
                 .append_exact_segment(&mut exact_postings)?;
@@ -515,6 +556,19 @@ impl Database {
         if !mask_postings.is_empty() {
             self.mask_index.append_mask_segment(&mut mask_postings)?;
         }
+
+        // Cancel-check before compaction (potentially very expensive:
+        // reads all segments, merges in memory, writes new segment).
+        on_progress(ImportProgress {
+            file: report_file.clone(),
+            phase: ImportPhase::Persisting,
+            completed: new_games.len() as u64,
+            total: Some(new_games.len() as u64 + 1),
+            games_added,
+            games_restored,
+            games_skipped,
+            errors: errors.len(),
+        })?;
 
         const MAX_SEGMENTS: usize = 32;
         if self.position_index.segment_count() > MAX_SEGMENTS {

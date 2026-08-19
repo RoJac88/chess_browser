@@ -616,45 +616,97 @@ pub async fn import_game_transfer(
     state.import_cancel.store(false, Ordering::Relaxed);
     let cancel = state.import_cancel.clone();
 
-    let source_descriptors = sources.clone();
     let source_total = sources.len();
-    let source_texts = tauri::async_runtime::spawn_blocking({
-        let app = app.clone();
-        move || {
-            source_descriptors
+
+    // Phase 1: Resolve game IDs for every source (fast – metadata only).
+    // This gives us per-source game counts so the progress bar can be
+    // calibrated before the slow text extraction begins.
+    let source_id_lists = {
+        let descriptors = sources.clone();
+        let app_clone = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            descriptors
                 .iter()
-                .map(|source| {
-                    let ids = resolve_transfer_ids(&app, source)?;
-                    let texts = extract_transfer_texts(
+                .map(|source| resolve_transfer_ids(&app_clone, source))
+                .collect::<Result<Vec<Vec<u32>>, CommandError>>()
+        })
+        .await
+        .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??
+    };
+
+    let source_games: Vec<u64> = source_id_lists
+        .iter()
+        .map(|ids| ids.len() as u64)
+        .collect();
+    let source_work_totals: Vec<u64> = source_games.iter().map(|games| games * 2 + 1).collect();
+    let operation_total: u64 = source_work_totals.iter().sum();
+    let source_work_offsets: Vec<u64> = source_work_totals
+        .iter()
+        .scan(0, |offset, total| {
+            let current = *offset;
+            *offset += *total;
+            Some(current)
+        })
+        .collect();
+
+    // Phase 2a: Clipboard destination – extract per-source (with cancel
+    // checks) and concatenate, then write to the clipboard in one shot.
+    if destination_kind == "clipboard" {
+        let pane = destination_pane
+            .as_deref()
+            .unwrap_or(crate::clipboard::PANE_SCRATCH);
+
+        let mut all_texts: Vec<String> = Vec::new();
+        for (index, source) in sources.iter().enumerate() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CommandError::new("import_cancelled", "Import cancelled"));
+            }
+            if source_games[index] == 0 {
+                continue;
+            }
+            on_progress
+                .send(transfer_progress(
+                    index,
+                    source_total,
+                    source.source_name.clone(),
+                    "opening",
+                    0,
+                    None,
+                    source_work_offsets[index],
+                    operation_total,
+                    0,
+                    0,
+                    0,
+                    0,
+                ))
+                .map_err(|e| CommandError::new("progress_closed", e.to_string()))?;
+            let texts = tauri::async_runtime::spawn_blocking({
+                let app = app.clone();
+                let ids = source_id_lists[index].clone();
+                let source = source.clone();
+                move || {
+                    extract_transfer_texts(
                         &app,
                         &source.source_kind,
                         &source.source_path,
                         source.source_pane.as_deref(),
                         &ids,
-                    )?;
-                    Ok(texts)
-                })
-                .collect::<Result<Vec<Vec<String>>, CommandError>>()
+                    )
+                }
+            })
+            .await
+            .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+            all_texts.extend(texts);
         }
-    })
-    .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
-    let texts: Vec<String> = source_texts.iter().flatten().cloned().collect();
-    let source_games: Vec<u64> = source_texts
-        .iter()
-        .map(|texts| texts.len() as u64)
-        .collect();
-    let source_work_totals: Vec<u64> = source_games.iter().map(|games| games * 2 + 1).collect();
-    let operation_total: u64 = source_work_totals.iter().sum();
-    let pgn = texts.join("\n\n");
-    if pgn.trim().is_empty() {
-        return Err(CommandError::new(
-            "empty_transfer",
-            "The selected games could not be exported",
-        ));
-    }
 
-    if destination_kind == "clipboard" {
+        let pgn = all_texts.join("\n\n");
+        if pgn.trim().is_empty() {
+            return Err(CommandError::new(
+                "empty_transfer",
+                "The selected games could not be exported",
+            ));
+        }
+
         if cancel.load(Ordering::Relaxed) {
             return Err(CommandError::new("import_cancelled", "Import cancelled"));
         }
@@ -668,15 +720,13 @@ pub async fn import_game_transfer(
                 Some(1),
                 operation_total,
                 operation_total,
-                texts.len() as u32,
+                all_texts.len() as u32,
                 0,
                 0,
                 0,
             ))
             .map_err(|e| CommandError::new("progress_closed", e.to_string()))?;
-        let pane = destination_pane
-            .as_deref()
-            .unwrap_or(crate::clipboard::PANE_SCRATCH);
+
         if pane == crate::clipboard::PANE_SCRATCH {
             crate::clipboard::append_to_scratch(&state, &app, &pgn)?;
             crate::clipboard::emit_clipboard_changed(&app, pane);
@@ -684,7 +734,7 @@ pub async fn import_game_transfer(
             let _ = app.emit("games-changed", GamesChangedDto { path: path.clone() });
             return Ok(vec![IngestReportDto {
                 file: "Game transfer".into(),
-                games_added: texts.len() as u32,
+                games_added: all_texts.len() as u32,
                 games_restored: 0,
                 games_skipped: 0,
                 errors: Vec::new(),
@@ -710,7 +760,7 @@ pub async fn import_game_transfer(
         crate::clipboard::emit_clipboard_changed(&app, pane);
         return Ok(vec![IngestReportDto {
             file: "Game transfer".into(),
-            games_added: texts.len() as u32,
+            games_added: all_texts.len() as u32,
             games_restored: 0,
             games_skipped: 0,
             errors: Vec::new(),
@@ -718,23 +768,22 @@ pub async fn import_game_transfer(
         }]);
     }
 
+    // Phase 2b: Database destination – extract and import one source at a
+    // time.  This lets the cancel flag be checked between every source and
+    // gives the user visible progress during the (potentially slow) text
+    // extraction phase.
     let destination = destination_path.clone();
     let destination_progress = on_progress.clone();
-    let source_work_offsets: Vec<u64> = source_work_totals
-        .iter()
-        .scan(0, |offset, total| {
-            let current = *offset;
-            *offset += *total;
-            Some(current)
-        })
-        .collect();
+    let app_clone = app.clone();
     let reports = tauri::async_runtime::spawn_blocking(move || {
         let mut reports = Vec::new();
-        for (index, (source, texts)) in sources.iter().zip(source_texts).enumerate() {
+        for (index, source) in sources.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {
                 return Err(CommandError::new("import_cancelled", "Import cancelled"));
             }
-            if texts.is_empty() {
+
+            // --- Extract texts for this source ---
+            if source_games[index] == 0 {
                 destination_progress
                     .send(transfer_progress(
                         index,
@@ -753,6 +802,38 @@ pub async fn import_game_transfer(
                     .map_err(|e| CommandError::new("progress_closed", e.to_string()))?;
                 continue;
             }
+
+            // Tell the dialog which source we are working on.
+            destination_progress
+                .send(transfer_progress(
+                    index,
+                    source_total,
+                    source.source_name.clone(),
+                    "opening",
+                    0,
+                    None,
+                    source_work_offsets[index],
+                    operation_total,
+                    0,
+                    0,
+                    0,
+                    0,
+                ))
+                .map_err(|e| CommandError::new("progress_closed", e.to_string()))?;
+
+            let texts = extract_transfer_texts(
+                &app_clone,
+                &source.source_kind,
+                &source.source_path,
+                source.source_pane.as_deref(),
+                &source_id_lists[index],
+            )?;
+
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CommandError::new("import_cancelled", "Import cancelled"));
+            }
+
+            // --- Import texts for this source ---
             let source_pgn = texts.join("\n\n");
             let progress = destination_progress.clone();
             let cancel_clone = cancel.clone();

@@ -43,8 +43,16 @@ pub fn scratch_path_str(app: &tauri::AppHandle) -> Result<String, CommandError> 
 }
 
 pub fn read_os_clipboard_blocking() -> String {
-    arboard::Clipboard::new()
-        .and_then(|mut c| c.get_text())
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("clipboard-read".into())
+        .spawn(move || {
+            let result = arboard::Clipboard::new()
+                .and_then(|mut c| c.get_text())
+                .unwrap_or_default();
+            let _ = tx.send(result);
+        });
+    rx.recv_timeout(std::time::Duration::from_secs(5))
         .unwrap_or_default()
 }
 
