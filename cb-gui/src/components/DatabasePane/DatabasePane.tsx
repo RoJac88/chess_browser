@@ -670,6 +670,11 @@ export function DatabasePane(props: DatabasePaneProps) {
 					sourceName: item.sourceName,
 				})),
 			);
+			const current = gameTransfer();
+			if (!current || current.state !== "calculating") {
+				setGameTransfer(null);
+				return;
+			}
 			const transfer = {
 				...source,
 				sources: source.sources.map((item, index) => ({

@@ -578,12 +578,20 @@ pub async fn append_games_to_scratchpad(
 #[tauri::command]
 pub async fn inspect_game_transfer(
     sources: Vec<TransferSourceDto>,
+    state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
 ) -> Result<Vec<TransferInspectionDto>, CommandError> {
+    let cancel = state.import_cancel.clone();
     tauri::async_runtime::spawn_blocking(move || {
         sources
             .iter()
             .map(|source| {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(CommandError::new(
+                        "import_cancelled",
+                        "Import cancelled",
+                    ));
+                }
                 let ids = resolve_transfer_ids(&app, source)?;
                 Ok(TransferInspectionDto {
                     count: ids.len() as u32,

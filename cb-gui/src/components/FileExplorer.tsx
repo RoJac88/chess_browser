@@ -548,6 +548,11 @@ export function FileExplorer(props: FileExplorerProps) {
 						sourceName: source.sourceName,
 					})),
 				);
+				const current = gameTransfer();
+				if (!current || current.state !== "calculating") {
+					setGameTransfer(null);
+					return;
+				}
 				const transfer = {
 					...gameSource,
 					sources: gameSource.sources.map((source, index) => ({
