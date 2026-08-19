@@ -581,6 +581,7 @@ pub async fn inspect_game_transfer(
     state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
 ) -> Result<Vec<TransferInspectionDto>, CommandError> {
+    state.import_cancel.store(false, Ordering::Relaxed);
     let cancel = state.import_cancel.clone();
     tauri::async_runtime::spawn_blocking(move || {
         sources
