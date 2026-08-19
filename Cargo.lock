@@ -608,6 +608,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shakmaty",
+ "smallvec",
  "tempfile",
  "thiserror 2.0.18",
  "xxhash-rust",

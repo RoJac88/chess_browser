@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
-use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use crate::{Result, format, pgn::GameMove, types::CbdbGameId};
@@ -100,14 +100,38 @@ impl Storage {
         if !idx_path.exists() {
             return Ok(hashes);
         }
-        let mut idx_file = File::open(idx_path)?;
+        let idx_file = File::open(idx_path)?;
         let count = idx_file.metadata()?.len() / IDX_ENTRY_SIZE;
+        hashes.reserve(count as usize);
+        let mut idx_file = BufReader::new(idx_file);
         for _ in 0..count {
             let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
             idx_file.read_exact(&mut entry)?;
             let hash = u64::from_le_bytes(entry[8..16].try_into().unwrap());
             hashes.insert(hash);
         }
+        Ok(hashes)
+    }
+
+    /// Loads the identity hash and game ID for every stored record without
+    /// decoding the variable-size game data. This is used by import deduplication.
+    pub fn read_hash_ids(&self) -> Result<HashMap<u64, Vec<CbdbGameId>>> {
+        let idx_file = File::open(&self.idx_path)?;
+        let count = idx_file.metadata()?.len() / IDX_ENTRY_SIZE;
+        let mut idx_file = BufReader::new(idx_file);
+        let mut hashes = HashMap::new();
+        hashes.reserve(count as usize);
+
+        for id in 0..count {
+            let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
+            idx_file.read_exact(&mut entry)?;
+            let hash = u64::from_le_bytes(entry[8..16].try_into().unwrap());
+            hashes
+                .entry(hash)
+                .or_insert_with(Vec::new)
+                .push(CbdbGameId(id as u32));
+        }
+
         Ok(hashes)
     }
 
@@ -657,6 +681,30 @@ mod tests {
 
         assert_eq!(storage.game_count().unwrap(), 1);
         assert!(storage.has_game(0x1234).unwrap());
+
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn test_read_hash_ids_uses_index_records() {
+        let path = temp_path();
+        let mut storage = Storage::open(&path).unwrap();
+        appender_write(
+            &mut storage,
+            &[
+                (CbdbGameId(0), 0x1234),
+                (CbdbGameId(1), 0x5678),
+                (CbdbGameId(2), 0x1234),
+            ],
+        );
+
+        assert_eq!(
+            storage.read_hash_ids().unwrap(),
+            HashMap::from([
+                (0x1234, vec![CbdbGameId(0), CbdbGameId(2)]),
+                (0x5678, vec![CbdbGameId(1)]),
+            ])
+        );
 
         let _ = std::fs::remove_dir_all(&path);
     }

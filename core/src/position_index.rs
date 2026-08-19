@@ -306,6 +306,149 @@ impl PositionIndex {
         buf.extend_from_slice(&count.to_le_bytes());
     }
 
+    fn read_segment_postings(
+        &self,
+        seg_id: SegmentId,
+    ) -> Result<Vec<(u64, Vec<(CbdbGameId, u32)>)>> {
+        let idx_path = self.segment_idx_path(seg_id);
+        let dat_path = self.segment_dat_path(seg_id);
+        if !idx_path.exists() || !dat_path.exists() {
+            return Ok(Vec::new());
+        }
+
+        let entry_size = match self.kind {
+            IndexKind::Exact => EXACT_IDX_ENTRY_SIZE,
+            IndexKind::Mask => MASK_IDX_ENTRY_SIZE,
+        };
+
+        let mut idx_file = File::open(&idx_path)?;
+        Self::check_header(&mut idx_file, "compact idx")?;
+        let idx_len = idx_file.metadata()?.len();
+        let entry_count = (idx_len as usize - format::HEADER_SIZE) / entry_size;
+        if entry_count == 0 {
+            return Ok(Vec::new());
+        }
+
+        let mut idx_reader = BufReader::new(idx_file);
+        let mut idx_buf = [0u8; EXACT_IDX_ENTRY_SIZE];
+        let header_offset = format::HEADER_SIZE as u64;
+
+        let mut dat_file = File::open(&dat_path)?;
+        Self::check_header(&mut dat_file, "compact dat")?;
+        let mut dat_reader = BufReader::new(dat_file);
+        let mut posting_buf = [0u8; DAT_POSTING_SIZE as usize];
+
+        let mut entries: Vec<(u64, Vec<(CbdbGameId, u32)>)> = Vec::with_capacity(entry_count);
+
+        for i in 0..entry_count {
+            let offset = header_offset + (i * entry_size) as u64;
+            idx_reader.seek(SeekFrom::Start(offset))?;
+            idx_reader.read_exact(&mut idx_buf[..entry_size])?;
+
+            let key = match self.kind {
+                IndexKind::Exact => u64::from_le_bytes(idx_buf[0..8].try_into().unwrap()),
+                IndexKind::Mask => u16::from_le_bytes(idx_buf[0..2].try_into().unwrap()) as u64,
+            };
+            let (data_offset, count) = match self.kind {
+                IndexKind::Exact => (
+                    u32::from_le_bytes(idx_buf[8..12].try_into().unwrap()) as u64,
+                    u32::from_le_bytes(idx_buf[12..16].try_into().unwrap()),
+                ),
+                IndexKind::Mask => (
+                    u32::from_le_bytes(idx_buf[2..6].try_into().unwrap()) as u64,
+                    u32::from_le_bytes(idx_buf[6..10].try_into().unwrap()),
+                ),
+            };
+
+            let mut postings = Vec::with_capacity(count as usize);
+            dat_reader.seek(SeekFrom::Start(data_offset))?;
+            for _ in 0..count {
+                dat_reader.read_exact(&mut posting_buf)?;
+                let game_id = CbdbGameId(u32::from_le_bytes(posting_buf[0..4].try_into().unwrap()));
+                let ply = u16::from_le_bytes(posting_buf[4..6].try_into().unwrap()) as u32;
+                postings.push((game_id, ply));
+            }
+
+            entries.push((key, postings));
+        }
+
+        Ok(entries)
+    }
+
+    /// Merges all segments into a single segment, reducing file-handle overhead
+    /// for queries.  This is a no-op when there are 0 or 1 segments.
+    pub fn compact(&mut self) -> Result<()> {
+        if self.segments.len() <= 1 {
+            return Ok(());
+        }
+
+        // 1. Read all postings from every segment.
+        let mut merged: Vec<(u64, Vec<(CbdbGameId, u32)>)> = Vec::new();
+        for &seg_id in &self.segments {
+            let entries = self.read_segment_postings(seg_id)?;
+            for (key, postings) in entries {
+                match merged.binary_search_by_key(&key, |e| e.0) {
+                    Ok(idx) => merged[idx].1.extend(postings),
+                    Err(idx) => merged.insert(idx, (key, postings)),
+                }
+            }
+        }
+
+        if merged.is_empty() {
+            // All segments were empty — just wipe them.
+            for &id in &self.segments {
+                let _ = fs::remove_file(self.segment_idx_path(id));
+                let _ = fs::remove_file(self.segment_dat_path(id));
+            }
+            self.segments.clear();
+            return self.write_manifest(&self.segments);
+        }
+
+        // 2. Write the merged data as a single new segment.
+        let seg_id = self.next_segment_id();
+        let key_size = match self.kind {
+            IndexKind::Exact => 8usize,
+            IndexKind::Mask => 2usize,
+        };
+        let posting_size = DAT_POSTING_SIZE as usize;
+
+        self.write_segment(seg_id, |dat| {
+            let mut idx_entries: Vec<u8> = Vec::new();
+            let mut offset: u64 = format::HEADER_SIZE as u64;
+
+            for (key, postings) in &merged {
+                let mut count = 0u32;
+                for &(game_id, ply) in postings {
+                    let mut buf = [0u8; DAT_POSTING_SIZE as usize];
+                    buf[0..4].copy_from_slice(&game_id.0.to_le_bytes());
+                    buf[4..6].copy_from_slice(&(ply as u16).to_le_bytes());
+                    dat.write_all(&buf)?;
+                    count += 1;
+                }
+                Self::push_idx_entry(&mut idx_entries, *key, offset, count, key_size);
+                offset += count as u64 * posting_size as u64;
+            }
+
+            Ok(idx_entries)
+        })?;
+
+        // 3. Delete old segments and update manifest.
+        for &old_id in &self.segments {
+            let _ = fs::remove_file(self.segment_idx_path(old_id));
+            let _ = fs::remove_file(self.segment_dat_path(old_id));
+        }
+        self.segments.clear();
+        self.segments.push(seg_id);
+        self.write_manifest(&self.segments)?;
+
+        Ok(())
+    }
+
+    /// Returns the number of segments currently tracked.
+    pub fn segment_count(&self) -> usize {
+        self.segments.len()
+    }
+
     pub fn query(&self, key: u64) -> Result<Vec<PositionPosting>> {
         let mut results = Vec::new();
 

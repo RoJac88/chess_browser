@@ -1,4 +1,5 @@
 use regex::Regex;
+use smallvec::SmallVec;
 use std::{ops::ControlFlow, path::Path, sync::OnceLock};
 
 use pgn_reader::{KnownOutcome, Nag, Outcome, RawComment, Reader, SanPlus, Skip, Visitor};
@@ -8,17 +9,16 @@ use crate::annotation::{AnnotatedGame, AnnotatedMove, CommentTag};
 use crate::types::{GameResult, GameTags};
 use crate::{ChessBrowserError, Result};
 
+pub(crate) type PieceKeys = SmallVec<[u64; 32]>;
+
 pub(crate) struct GameMove {
     pub uci: String,
-    pub hash: u64,
-    pub piece_keys: Vec<u64>,
 }
 
 struct CollectedGame {
     pub moves: Vec<GameMove>,
+    pub san_strings: Vec<String>,
     pub initial_fen: String,
-    pub initial_hash: u64,
-    pub initial_piece_keys: Vec<u64>,
 }
 
 fn map_outcome(outcome: Outcome) -> GameResult {
@@ -75,8 +75,6 @@ struct MoveCollector {
     initial_tags: Vec<CommentTag>,
     partial_comment_buffer: Vec<u8>,
     has_annotations: bool,
-    initial_hash: u64,
-    initial_piece_keys: Vec<u64>,
 }
 
 #[derive(Default)]
@@ -102,8 +100,6 @@ impl MoveCollector {
             initial_tags: Vec::new(),
             partial_comment_buffer: Vec::new(),
             has_annotations: false,
-            initial_hash: 0,
-            initial_piece_keys: Vec::new(),
         }
     }
 
@@ -220,8 +216,6 @@ impl Visitor for MoveCollector {
         };
 
         let initial_fen = board.fen();
-        self.initial_hash = board.hash();
-        self.initial_piece_keys = board.piece_keys();
         self.board = Some(board);
         self.tags = tags.game_tags;
         self.move_stack = vec![Vec::new()];
@@ -234,9 +228,8 @@ impl Visitor for MoveCollector {
 
         self.game_result = Some(CollectedGame {
             moves: Vec::new(),
+            san_strings: Vec::new(),
             initial_fen,
-            initial_hash: self.initial_hash,
-            initial_piece_keys: self.initial_piece_keys.clone(),
         });
 
         ControlFlow::Continue(())
@@ -262,18 +255,10 @@ impl Visitor for MoveCollector {
             }
         };
 
-        // Only mainline moves belong to the stored game line. Moves inside
-        // variations are still collected into the annotation tree via
-        // `move_stack`, but they must not pollute the mainline UCI list
-        // (games.dat), the game hash, or the position indexes.
+        // Only mainline moves belong to the stored game line.
         if self.move_stack.len() == 1 {
-            let hash = board.hash();
-            let piece_keys = board.piece_keys();
-            game_result.moves.push(GameMove {
-                uci: uci.clone(),
-                hash,
-                piece_keys,
-            });
+            game_result.san_strings.push(san_str.clone());
+            game_result.moves.push(GameMove { uci: uci.clone() });
         }
 
         if let Some(branch) = self.move_stack.last_mut() {
@@ -411,13 +396,12 @@ impl Visitor for MoveCollector {
 
             Ok(GameWithMoves {
                 moves: result.moves,
+                san_strings: result.san_strings,
                 initial_fen: result.initial_fen,
                 tags,
                 raw_tags: std::mem::take(&mut self.raw_tags),
                 outcome: self.outcome.take(),
                 annotations,
-                initial_hash: result.initial_hash,
-                initial_piece_keys: result.initial_piece_keys,
                 identity_hash,
             })
         }
@@ -426,13 +410,12 @@ impl Visitor for MoveCollector {
 
 pub(crate) struct GameWithMoves {
     pub moves: Vec<GameMove>,
+    pub san_strings: Vec<String>,
     pub initial_fen: String,
     pub tags: GameTags,
     pub raw_tags: Vec<(String, String)>,
     pub outcome: Option<GameResult>,
     pub annotations: Option<AnnotatedGame>,
-    pub initial_hash: u64,
-    pub initial_piece_keys: Vec<u64>,
     pub identity_hash: u64,
 }
 
@@ -826,6 +809,34 @@ pub(crate) fn game_identity_from_ucis(
 fn feed_field(hasher: &mut xxhash_rust::xxh3::Xxh3, bytes: &[u8]) {
     hasher.update(&(bytes.len() as u32).to_le_bytes());
     hasher.update(bytes);
+}
+
+/// Position data computed by replaying moves from the initial position.
+/// Used only for new games (those that passed the dedup check).
+pub(crate) struct ReplayData {
+    pub initial_hash: u64,
+    pub initial_piece_keys: PieceKeys,
+    /// Per-move (hash, piece_keys) pairs, one entry per mainline move.
+    pub positions: Vec<(u64, PieceKeys)>,
+}
+
+/// Replays UCI moves from the initial position, computing the Zobrist hash
+/// and piece-square keys for every position.  This is the expensive step that
+/// is deferred until after the dedup check confirms the game is new.
+pub(crate) fn replay_game(initial_fen: &str, ucis: &[GameMove]) -> Result<ReplayData> {
+    let mut board = BoardState::new(Some(initial_fen))?;
+    let initial_hash = board.hash();
+    let initial_piece_keys: PieceKeys = board.piece_keys().into();
+    let mut positions = Vec::with_capacity(ucis.len());
+    for mv in ucis {
+        board.apply_uci(&mv.uci)?;
+        positions.push((board.hash(), board.piece_keys().into()));
+    }
+    Ok(ReplayData {
+        initial_hash,
+        initial_piece_keys,
+        positions,
+    })
 }
 
 #[cfg(test)]

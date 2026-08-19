@@ -31,34 +31,32 @@ pub struct DatabaseProperties {
     pub imported_files: Vec<ImportedFileInfo>,
 }
 
-fn position_postings_from_parsed(
-    initial_hash: u64,
-    initial_piece_keys: &[u64],
-    moves: &[pgn::GameMove],
+fn position_postings_from_replayed(
+    replay: &pgn::ReplayData,
     game_id: CbdbGameId,
 ) -> (Vec<ExactPosting>, Vec<MaskPosting>) {
-    let mut exact = Vec::with_capacity(moves.len() + 1);
+    let mut exact = Vec::with_capacity(replay.positions.len() + 1);
     let mut mask = Vec::new();
 
     exact.push(ExactPosting {
-        hash: initial_hash,
+        hash: replay.initial_hash,
         game_id,
         ply: 0,
     });
-    mask.extend(initial_piece_keys.iter().map(|&key| MaskPosting {
+    mask.extend(replay.initial_piece_keys.iter().map(|&key| MaskPosting {
         key: key as u16,
         game_id,
         ply: 0,
     }));
 
-    for (ply, mv) in moves.iter().enumerate() {
+    for (ply, (hash, piece_keys)) in replay.positions.iter().enumerate() {
         let ply = (ply + 1) as u32;
         exact.push(ExactPosting {
-            hash: mv.hash,
+            hash: *hash,
             game_id,
             ply,
         });
-        mask.extend(mv.piece_keys.iter().map(|&key| MaskPosting {
+        mask.extend(piece_keys.iter().map(|&key| MaskPosting {
             key: key as u16,
             game_id,
             ply: ply as u16,
@@ -75,6 +73,8 @@ pub struct Database {
     mask_index: PositionIndex,
     metadata_db: MetadataDb,
     ingested_files: HashMap<u64, Option<PathBuf>>,
+    /// Lazily loaded once and kept current while importing multiple files.
+    hash_to_ids: Option<HashMap<u64, Vec<CbdbGameId>>>,
 }
 
 impl Database {
@@ -99,6 +99,7 @@ impl Database {
             mask_index,
             metadata_db,
             ingested_files,
+            hash_to_ids: None,
         })
     }
 
@@ -175,6 +176,7 @@ impl Database {
             mask_index,
             metadata_db,
             ingested_files,
+            hash_to_ids: None,
         })
     }
 
@@ -238,13 +240,20 @@ impl Database {
         Ok(())
     }
 
-    fn source_is_complete(&self, hashes: &HashSet<u64>) -> Result<bool> {
+    fn ensure_hash_to_ids(&mut self) -> Result<&HashMap<u64, Vec<CbdbGameId>>> {
+        if self.hash_to_ids.is_none() {
+            self.hash_to_ids = Some(self.storage.read_hash_ids()?);
+        }
+        Ok(self.hash_to_ids.as_ref().unwrap())
+    }
+
+    fn source_is_complete(&mut self, hashes: &HashSet<u64>) -> Result<bool> {
         let deleted = self.metadata_db.deleted_ids()?;
-        let stored = self.storage.read_all_games()?;
+        let hash_to_ids = self.ensure_hash_to_ids()?;
         Ok(hashes.iter().all(|hash| {
-            stored
-                .iter()
-                .any(|game| game.game_hash == *hash && !deleted.contains(&game.id.0))
+            hash_to_ids
+                .get(hash)
+                .is_some_and(|ids| ids.iter().any(|id| !deleted.contains(&id.0)))
         }))
     }
 
@@ -364,7 +373,6 @@ impl Database {
         // their identity hash they are brought back to life instead of being
         // skipped: the game clearly exists, so the user wants it back.
         let deleted = self.metadata_db.deleted_ids()?;
-        let mut id_by_hash: Option<HashMap<u64, Vec<CbdbGameId>>> = None;
         let mut to_restore = Vec::new();
 
         for game in games {
@@ -378,13 +386,7 @@ impl Database {
                 continue;
             }
 
-            let map = id_by_hash.get_or_insert_with(|| {
-                let mut m: HashMap<u64, Vec<CbdbGameId>> = HashMap::new();
-                for g in self.storage.read_all_games().unwrap_or_default() {
-                    m.entry(g.game_hash).or_default().push(g.id);
-                }
-                m
-            });
+            let map = self.ensure_hash_to_ids()?;
 
             let mut restored = false;
             if let Some(ids) = map.get(&game_hash) {
@@ -437,12 +439,8 @@ impl Database {
             }
             games_added += 1;
 
-            let (mut game_exact, mut game_mask) = position_postings_from_parsed(
-                game.initial_hash,
-                &game.initial_piece_keys,
-                &game.moves,
-                game_id,
-            );
+            let replay = pgn::replay_game(&game.initial_fen, &game.moves)?;
+            let (mut game_exact, mut game_mask) = position_postings_from_replayed(&replay, game_id);
             exact_postings.append(&mut game_exact);
             mask_postings.append(&mut game_mask);
             on_progress(ImportProgress {
@@ -467,12 +465,29 @@ impl Database {
 
         tx.commit()?;
 
+        if let Some(hash_to_ids) = self.hash_to_ids.as_mut() {
+            for (i, (_, game_hash)) in new_games.iter().enumerate() {
+                hash_to_ids
+                    .entry(*game_hash)
+                    .or_default()
+                    .push(CbdbGameId(start_id.0 + i as u32));
+            }
+        }
+
         if !exact_postings.is_empty() {
             self.position_index
                 .append_exact_segment(&mut exact_postings)?;
         }
         if !mask_postings.is_empty() {
             self.mask_index.append_mask_segment(&mut mask_postings)?;
+        }
+
+        const MAX_SEGMENTS: usize = 32;
+        if self.position_index.segment_count() > MAX_SEGMENTS {
+            self.position_index.compact()?;
+        }
+        if self.mask_index.segment_count() > MAX_SEGMENTS {
+            self.mask_index.compact()?;
         }
 
         on_progress(ImportProgress {
@@ -816,6 +831,10 @@ impl Database {
                 .update_game_hash(id, stored.game_hash, new_hash)?;
         }
 
+        if mainline_changed || hash_changed {
+            self.hash_to_ids = None;
+        }
+
         Ok(())
     }
 
@@ -859,7 +878,7 @@ impl Database {
 
         let mut board = BoardState::new(Some(initial_fen))?;
         let initial_hash = board.hash();
-        let initial_keys = board.piece_keys();
+        let initial_keys: pgn::PieceKeys = board.piece_keys().into();
         let mut moves: Vec<pgn::GameMove> = Vec::with_capacity(mainline.len());
         let mut exact_postings: Vec<ExactPosting> = Vec::with_capacity(mainline.len() + 1);
         let mut mask_postings: Vec<MaskPosting> =
@@ -879,7 +898,7 @@ impl Database {
         for (i, uci) in mainline.iter().enumerate() {
             board.apply_uci(uci)?;
             let hash = board.hash();
-            let keys = board.piece_keys();
+            let keys: pgn::PieceKeys = board.piece_keys().into();
             exact_postings.push(ExactPosting {
                 hash,
                 game_id,
@@ -892,11 +911,7 @@ impl Database {
                     ply: (i + 1) as u16,
                 });
             }
-            moves.push(pgn::GameMove {
-                uci: uci.clone(),
-                hash,
-                piece_keys: keys,
-            });
+            moves.push(pgn::GameMove { uci: uci.clone() });
         }
 
         let tx = self.metadata_db.begin_transaction()?;
@@ -912,6 +927,10 @@ impl Database {
                 .write_annotations(game_id.0, &annotations)?;
         }
         tx.commit()?;
+
+        if let Some(hash_to_ids) = self.hash_to_ids.as_mut() {
+            hash_to_ids.entry(game_hash).or_default().push(game_id);
+        }
 
         if !exact_postings.is_empty() {
             self.position_index
@@ -1131,6 +1150,7 @@ impl Database {
         }
         self.metadata_db.vacuum()?;
         self.rebuild_indexes()?;
+        self.hash_to_ids = None;
         let _ = std::fs::remove_file(self.dirty_marker_path());
 
         Ok(deleted.len() as u32)

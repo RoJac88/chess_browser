@@ -14,25 +14,31 @@ pub fn run_import(
     let mut db =
         Database::open_existing(path).map_err(|e| format!("Failed to open database: {}", e))?;
     let total = pgn_paths.len();
-    let game_totals: Vec<u64> = pgn_paths
-        .iter()
-        .map(|path| chess_browser_core::estimate_game_count(Path::new(path)).unwrap_or(0))
-        .collect();
-    let file_work_totals: Vec<u64> = game_totals.iter().map(|games| games * 2 + 1).collect();
-    let operation_total: u64 = file_work_totals.iter().sum();
+    let operation_total = total as u64;
     let mut reports = Vec::new();
     for (index, pgn_path) in pgn_paths.iter().enumerate() {
-        let work_offset: u64 = file_work_totals[..index].iter().sum();
         let result = db.ingest_pgn_with_progress(Path::new(pgn_path), |progress| {
+            let file_work = match progress.phase {
+                ImportPhase::Opening => 0,
+                ImportPhase::Parsing | ImportPhase::Persisting => {
+                    let total = progress.total.unwrap_or(1).max(1);
+                    let ratio = progress.completed.min(total) as f64 / total as f64;
+                    match progress.phase {
+                        ImportPhase::Parsing => (ratio * 50.0) as u64,
+                        ImportPhase::Persisting => 50 + (ratio * 50.0) as u64,
+                        _ => 0,
+                    }
+                }
+                ImportPhase::Completed => 100,
+            };
             on_progress(progress_dto(
                 index,
                 total,
                 progress,
-                game_totals[index],
-                work_offset,
                 operation_total,
                 Vec::new(),
                 None,
+                file_work,
             ))
             .map_err(ChessBrowserError::Other)
         });
@@ -67,11 +73,10 @@ pub fn run_import(
                 games_skipped: dto.games_skipped,
                 errors: dto.errors.len(),
             },
-            game_totals[index],
-            work_offset,
             operation_total,
             dto.errors.clone(),
             dto.error.clone(),
+            100,
         ))?;
         reports.push(dto);
     }
@@ -82,11 +87,10 @@ fn progress_dto(
     file_index: usize,
     total_files: usize,
     progress: ImportProgress,
-    file_games: u64,
-    work_offset: u64,
     operation_total: u64,
     errors: Vec<(usize, String)>,
     error: Option<String>,
+    file_work: u64,
 ) -> ImportProgressDto {
     let phase = match progress.phase {
         ImportPhase::Opening => "opening",
@@ -101,8 +105,7 @@ fn progress_dto(
         file: progress.file.to_string_lossy().to_string(),
         completed: progress.completed,
         total: progress.total,
-        completed_work: work_offset
-            + crate::paste::phase_work(progress.phase, progress.completed, file_games),
+        completed_work: file_index as u64 + file_work,
         total_work: operation_total,
         games_added: progress.games_added,
         games_restored: progress.games_restored,
