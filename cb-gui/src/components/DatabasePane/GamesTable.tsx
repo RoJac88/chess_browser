@@ -18,6 +18,7 @@ interface GamesTableProps {
 		lastClickedIndex: number | null,
 	) => void;
 	onColumnResize: (key: string, width: number) => void;
+	onColumnReorder?: (newOrder: string[]) => void;
 	onActivate: (id: number) => void;
 	onDeleteKey: () => void;
 	onCopyKey: () => void;
@@ -72,6 +73,7 @@ export function GamesTable(props: GamesTableProps) {
 			sortState={props.sortState}
 			onSortChange={(key) => props.onSortChange(key as keyof GameRecord)}
 			onColumnResize={props.onColumnResize}
+			onColumnReorder={props.onColumnReorder}
 			getCellClass={getCellClass}
 			getRowClass={(g) => (g.deleted ? "data-table__row--deleted" : "")}
 			onDeleteKey={props.onDeleteKey}

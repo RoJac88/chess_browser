@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, Show } from "solid-js";
 import type { EntityEntry, SortState } from "../../types";
 import { toolbarIconSize } from "../../uiPreferences";
-import { loadColumnWidths, saveColumnWidths } from "../../utils";
+import { loadColumnOrder, loadColumnWidths, saveColumnOrder, saveColumnWidths } from "../../utils";
 import { CloseIcon, SearchIcon } from "../icons";
 import { IconButton } from "../ui/IconButton";
 import { StatusBar } from "../ui/StatusBar";
@@ -64,6 +64,13 @@ export function EntityList(props: EntityListProps) {
 	const [columnWidths, setColumnWidths] = createSignal<Record<string, number>>(
 		loadColumnWidths(),
 	);
+	const [columnOrder, setColumnOrder] = createSignal<string[] | null>(
+		loadColumnOrder(),
+	);
+	const handleColumnReorder = (newOrder: string[]) => {
+		setColumnOrder(newOrder);
+		saveColumnOrder(newOrder);
+	};
 	const [query, setQuery] = createSignal("");
 	let searchInputRef: HTMLInputElement | undefined;
 
@@ -123,6 +130,15 @@ export function EntityList(props: EntityListProps) {
 			sortable: true,
 			render: (e) => e.games.toLocaleString(),
 		});
+		const order = columnOrder();
+		if (order) {
+			const orderSet = new Set(order);
+			const sorted = cols
+				.filter((c) => orderSet.has(c.key))
+				.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+			const remaining = cols.filter((c) => !orderSet.has(c.key));
+			return [...sorted, ...remaining];
+		}
 		return cols;
 	});
 
@@ -207,6 +223,7 @@ export function EntityList(props: EntityListProps) {
 				sortState={sortState()}
 				onSortChange={handleSortChange}
 				onColumnResize={handleColumnResize}
+				onColumnReorder={handleColumnReorder}
 				emptyMessage={emptyText()}
 				footer={
 					<StatusBar

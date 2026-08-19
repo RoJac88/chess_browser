@@ -11,15 +11,15 @@ import { Button } from "./components/ui/Button";
 import type { ClipboardPaneKind, DbKind, OpenDatabase } from "./types";
 import { applyUiPreferences } from "./uiPreferences";
 import { showError } from "./notify";
-import { loadSidebarWidth, saveSidebarWidth } from "./utils";
+import { loadSidebarWidth, loadSidebarWidthPercent, saveSidebarWidthPercent } from "./utils";
 import { closeCurrentWindow, openGameWindow } from "./webview";
 import { ConfigProvider, createConfigStore } from "./stores/configStore";
 import "./App.css";
 import "./toasts.css";
 
-const DEFAULT_SIDEBAR_WIDTH = 260;
-const MIN_SIDEBAR_WIDTH = 180;
-const MAX_SIDEBAR_WIDTH = 500;
+const DEFAULT_SIDEBAR_WIDTH = 30;
+const MIN_SIDEBAR_WIDTH = 20;
+const MAX_SIDEBAR_WIDTH = 80;
 
 type AppFormat = DbKind | "clipboard";
 
@@ -199,12 +199,23 @@ function AppContent() {
 		null,
 	);
 	const [clipboardOpen, setClipboardOpen] = createSignal(false);
-	const [sidebarWidth, setSidebarWidth] = createSignal(DEFAULT_SIDEBAR_WIDTH);
+	const [sidebarPercent, setSidebarPercent] = createSignal(DEFAULT_SIDEBAR_WIDTH);
+	const [isResizing, setIsResizing] = createSignal(false);
 
 	onMount(() => {
-		const saved = loadSidebarWidth();
-		if (saved != null) {
-			setSidebarWidth(saved);
+		const savedPercent = loadSidebarWidthPercent();
+		if (savedPercent != null) {
+			setSidebarPercent(
+				Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, savedPercent)),
+			);
+		} else {
+			const savedPixels = loadSidebarWidth();
+			if (savedPixels != null) {
+				const pct = (savedPixels / window.innerWidth) * 100;
+				setSidebarPercent(
+					Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, pct)),
+				);
+			}
 		}
 	});
 
@@ -230,21 +241,25 @@ function AppContent() {
 
 	const handleDividerMouseDown = (e: MouseEvent) => {
 		e.preventDefault();
-		const startX = e.clientX;
-		const startWidth = sidebarWidth();
+		setIsResizing(true);
+		const container = (e.target as HTMLElement).closest(
+			".app-layout",
+		) as HTMLElement | null;
+		if (!container) return;
+		const bounds = container.getBoundingClientRect();
 
 		const onMouseMove = (e: MouseEvent) => {
-			const newWidth = Math.max(
-				MIN_SIDEBAR_WIDTH,
-				Math.min(MAX_SIDEBAR_WIDTH, startWidth + e.clientX - startX),
+			const pct = ((e.clientX - bounds.left) / bounds.width) * 100;
+			setSidebarPercent(
+				Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, pct)),
 			);
-			setSidebarWidth(newWidth);
 		};
 
 		const onMouseUp = () => {
 			document.removeEventListener("mousemove", onMouseMove);
 			document.removeEventListener("mouseup", onMouseUp);
-			saveSidebarWidth(sidebarWidth());
+			setIsResizing(false);
+			saveSidebarWidthPercent(sidebarPercent());
 		};
 
 		document.addEventListener("mousemove", onMouseMove);
@@ -253,8 +268,8 @@ function AppContent() {
 
 	return (
 		<ConfigProvider store={configStore}>
-			<div class="app-layout">
-				<div class="app-layout__sidebar" style={{ width: sidebarWidth() + "px" }}>
+			<div class="app-layout" classList={{ "app-layout--resizing": isResizing() }}>
+				<div class="app-layout__sidebar" style={{ width: sidebarPercent() + "%" }}>
 					<FileExplorer
 						onDatabaseOpen={handleDatabaseOpen}
 						activeDbPath={openDatabase()?.path ?? null}

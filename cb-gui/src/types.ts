@@ -412,7 +412,6 @@ export interface EngineInfo {
 export const DEFAULT_COLUMNS: ColumnDef[] = [
 	{ key: "id", label: "#", width: 56, sortable: true, visible: true },
 	{ key: "white", label: "White", width: 140, sortable: true, visible: true },
-	{ key: "black", label: "Black", width: 140, sortable: true, visible: true },
 	{
 		key: "white_elo",
 		label: "W Elo",
@@ -420,6 +419,7 @@ export const DEFAULT_COLUMNS: ColumnDef[] = [
 		sortable: true,
 		visible: true,
 	},
+	{ key: "black", label: "Black", width: 140, sortable: true, visible: true },
 	{
 		key: "black_elo",
 		label: "B Elo",

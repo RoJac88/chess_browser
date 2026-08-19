@@ -62,6 +62,30 @@ export function saveColumnWidths(widths: Record<string, number>): void {
 	}
 }
 
+const COLUMN_ORDER_KEY = "chessBrowser.columnOrder";
+
+export function loadColumnOrder(): string[] | null {
+	try {
+		const raw = localStorage.getItem(COLUMN_ORDER_KEY);
+		if (!raw) return null;
+		const parsed = JSON.parse(raw) as unknown;
+		if (Array.isArray(parsed) && parsed.every((v) => typeof v === "string")) {
+			return parsed;
+		}
+		return null;
+	} catch {
+		return null;
+	}
+}
+
+export function saveColumnOrder(order: string[]): void {
+	try {
+		localStorage.setItem(COLUMN_ORDER_KEY, JSON.stringify(order));
+	} catch {
+		// ignore storage failures
+	}
+}
+
 function loadNumber(key: string): number | null {
 	try {
 		const raw = localStorage.getItem(key);
@@ -101,6 +125,14 @@ export function loadSidebarWidth(): number | null {
 
 export function saveSidebarWidth(width: number): void {
 	saveNumber("chessBrowser.sidebarWidth", width);
+}
+
+export function loadSidebarWidthPercent(): number | null {
+	return loadNumber("chessBrowser.sidebarWidthPercent");
+}
+
+export function saveSidebarWidthPercent(percent: number): void {
+	saveNumber("chessBrowser.sidebarWidthPercent", percent);
 }
 
 export function loadLastOpenedDir(): string | null {

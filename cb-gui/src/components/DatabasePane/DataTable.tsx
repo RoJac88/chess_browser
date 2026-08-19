@@ -32,6 +32,7 @@ interface DataTableProps<T, K extends string | number> {
 	sortState?: SortState<string>;
 	onSortChange?: (key: string) => void;
 	onColumnResize?: (key: string, width: number) => void;
+	onColumnReorder?: (newOrder: string[]) => void;
 	emptyMessage?: string;
 	footer?: JSX.Element;
 	getCellClass?: (row: T, column: DataTableColumn<T>) => string;
@@ -55,6 +56,8 @@ export function DataTable<T, K extends string | number>(
 	let containerRef: HTMLDivElement | undefined;
 
 	const [scrollTick, setScrollTick] = createSignal(0);
+	const [draggingColKey, setDraggingColKey] = createSignal<string | null>(null);
+	const [dragOverColKey, setDragOverColKey] = createSignal<string | null>(null);
 
 	const virtualizer = createVirtualizer({
 		get count() {
@@ -229,6 +232,44 @@ export function DataTable<T, K extends string | number>(
 		document.body.style.cursor = "col-resize";
 	};
 
+	const handleColDragStart = (key: string, e: DragEvent) => {
+		if (!e.dataTransfer) return;
+		e.dataTransfer.effectAllowed = "move";
+		e.dataTransfer.setData("text/x-column-key", key);
+		setDraggingColKey(key);
+	};
+
+	const handleColDragOver = (key: string, e: DragEvent) => {
+		if (!props.onColumnReorder) return;
+		const src = draggingColKey();
+		if (!src || src === key) return;
+		e.preventDefault();
+		e.dataTransfer!.dropEffect = "move";
+		setDragOverColKey(key);
+	};
+
+	const handleColDrop = (targetKey: string, e: DragEvent) => {
+		if (!props.onColumnReorder) return;
+		const srcKey = draggingColKey() ?? e.dataTransfer?.getData("text/x-column-key");
+		if (!srcKey || srcKey === targetKey) return;
+		e.preventDefault();
+		const currentOrder = props.columns.map((c) => c.key);
+		const srcIdx = currentOrder.indexOf(srcKey);
+		const tgtIdx = currentOrder.indexOf(targetKey);
+		if (srcIdx < 0 || tgtIdx < 0) return;
+		const next = [...currentOrder];
+		next.splice(srcIdx, 1);
+		next.splice(tgtIdx, 0, srcKey);
+		setDraggingColKey(null);
+		setDragOverColKey(null);
+		props.onColumnReorder(next);
+	};
+
+	const handleColDragEnd = () => {
+		setDraggingColKey(null);
+		setDragOverColKey(null);
+	};
+
 	return (
 		<div class="data-table">
 			<div class="data-table__header">
@@ -238,8 +279,16 @@ export function DataTable<T, K extends string | number>(
 							class="data-table__header-cell"
 							classList={{
 								"data-table__header-cell--right": h.col.align === "right",
+								"data-table__header-cell--dragging": draggingColKey() === h.col.key,
+								"data-table__header-cell--drag-over": dragOverColKey() === h.col.key && draggingColKey() !== h.col.key,
 							}}
 							style={columnStyle(h.col)}
+							draggable={props.onColumnReorder != null}
+							onDragStart={(e) => handleColDragStart(h.col.key, e)}
+							onDragOver={(e) => handleColDragOver(h.col.key, e)}
+							onDrop={(e) => handleColDrop(h.col.key, e)}
+							onDragEnd={handleColDragEnd}
+							onDragLeave={() => { if (dragOverColKey() === h.col.key) setDragOverColKey(null); }}
 						>
 							{h.col.sortable ? (
 								<Button
@@ -255,10 +304,11 @@ export function DataTable<T, K extends string | number>(
 							) : (
 								h.col.label
 							)}
-							<div
-								class="data-table__resize-handle"
-								onPointerDown={(e) => startColumnResize(e, h.col)}
-							/>
+						<div
+							class="data-table__resize-handle"
+							onMouseDown={(e) => e.preventDefault()}
+							onPointerDown={(e) => startColumnResize(e, h.col)}
+						/>
 						</div>
 					)}
 				</For>

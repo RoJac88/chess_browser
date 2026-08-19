@@ -39,8 +39,10 @@ import { toolbarIconSize } from "../../uiPreferences";
 import {
 	applyColumnDefaults,
 	loadClipboardPane,
+	loadColumnOrder,
 	pluralize,
 	saveClipboardPane,
+	saveColumnOrder,
 	sortGames,
 } from "../../utils";
 import { openGameWindow } from "../../webview";
@@ -82,6 +84,13 @@ export function ClipboardPane() {
 	const { sortState, handleSortChange } = usePersistedSort();
 	const { columnWidths, handleColumnResize } = useColumnWidths();
 	const { columnDefaults } = useColumnDefaults();
+	const [columnOrder, setColumnOrder] = createSignal<string[] | null>(
+		loadColumnOrder(),
+	);
+	const handleColumnReorder = (newOrder: string[]) => {
+		setColumnOrder(newOrder);
+		saveColumnOrder(newOrder);
+	};
 	const [deleteTarget, setDeleteTarget] = createSignal<number[] | null>(null);
 	const [deleting, setDeleting] = createSignal(false);
 	const [clearTarget, setClearTarget] = createSignal(false);
@@ -415,12 +424,20 @@ export function ClipboardPane() {
 
 	const columns = () => {
 		const withDefaults = applyColumnDefaults(DEFAULT_COLUMNS, columnDefaults());
-		return withDefaults
+		const visible = withDefaults
 			.filter((c) => c.visible)
 			.map((c) => ({
 				...c,
 				width: columnWidths()[c.key] ?? c.width,
 			}));
+		const order = columnOrder();
+		if (!order) return visible;
+		const orderSet = new Set(order);
+		const sorted = visible
+			.filter((c) => orderSet.has(c.key))
+			.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+		const remaining = visible.filter((c) => !orderSet.has(c.key));
+		return [...sorted, ...remaining];
 	};
 
 	const statusText = () => {
@@ -535,6 +552,7 @@ export function ClipboardPane() {
 							onSortChange={handleSortChange}
 							onSelectionChange={handleSelectionChange}
 							onColumnResize={handleColumnResize}
+							onColumnReorder={handleColumnReorder}
 							onActivate={handleActivate}
 							onDeleteKey={handleDelete}
 							onCopyKey={() => {}}

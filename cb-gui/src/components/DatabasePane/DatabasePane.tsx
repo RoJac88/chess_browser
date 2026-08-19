@@ -47,8 +47,10 @@ import {
 	applyColumnDefaults,
 	hashString,
 	loadActiveTab,
+	loadColumnOrder,
 	pluralize,
 	saveActiveTab,
+	saveColumnOrder,
 	sortGames,
 } from "../../utils";
 import { openGameWindow } from "../../webview";
@@ -100,6 +102,13 @@ export function DatabasePane(props: DatabasePaneProps) {
 	const { sortState, handleSortChange } = usePersistedSort();
 	const { columnWidths, handleColumnResize } = useColumnWidths();
 	const { columnDefaults } = useColumnDefaults();
+	const [columnOrder, setColumnOrder] = createSignal<string[] | null>(
+		loadColumnOrder(),
+	);
+	const handleColumnReorder = (newOrder: string[]) => {
+		setColumnOrder(newOrder);
+		saveColumnOrder(newOrder);
+	};
 	const [filterOpen, setFilterOpen] = createSignal(false);
 	const savedTab = loadActiveTab();
 	const [activeTab, setActiveTab] = createSignal<DatabaseTab>(
@@ -751,12 +760,20 @@ export function DatabasePane(props: DatabasePaneProps) {
 
 	const columns = () => {
 		const withDefaults = applyColumnDefaults(DEFAULT_COLUMNS, columnDefaults());
-		return withDefaults
+		const visible = withDefaults
 			.filter((c) => c.visible)
 			.map((c) => ({
 				...c,
 				width: columnWidths()[c.key] ?? c.width,
 			}));
+		const order = columnOrder();
+		if (!order) return visible;
+		const orderSet = new Set(order);
+		const sorted = visible
+			.filter((c) => orderSet.has(c.key))
+			.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+		const remaining = visible.filter((c) => !orderSet.has(c.key));
+		return [...sorted, ...remaining];
 	};
 
 	return (
@@ -847,6 +864,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 								onSortChange={handleSortChange}
 								onSelectionChange={handleSelectionChange}
 								onColumnResize={handleColumnResize}
+								onColumnReorder={handleColumnReorder}
 								onActivate={handleActivate}
 								onDeleteKey={handleDelete}
 								onCopyKey={handleCopy}

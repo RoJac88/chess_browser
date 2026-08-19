@@ -30,6 +30,14 @@
 	text-align: right;
 }
 
+.data-table__header-cell--dragging {
+	opacity: 0.4;
+}
+
+.data-table__header-cell--drag-over {
+	border-left: 2px solid var(--color-accent);
+}
+
 .data-table__resize-handle {
 	position: absolute;
 	top: 0;
