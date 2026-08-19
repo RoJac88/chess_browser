@@ -1,0 +1,29 @@
+.circular-timer {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 48px;
+	height: 48px;
+}
+
+.circular-timer__svg {
+	display: block;
+}
+
+.circular-timer__track {
+	stroke: var(--color-border);
+}
+
+.circular-timer__fill {
+	stroke: var(--color-accent);
+	transition: stroke-dashoffset 0.1s linear;
+	stroke-linecap: round;
+}
+
+.circular-timer__text {
+	position: absolute;
+	font-size: 12px;
+	font-weight: var(--font-weight-semibold);
+	color: var(--color-text-secondary);
+}

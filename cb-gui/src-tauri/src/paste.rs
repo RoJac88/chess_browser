@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 
 use chess_browser_core::{CbdbGameId, Database, ImportPhase, ImportProgress, PgnDatabase};
 use tauri::Emitter;
@@ -612,6 +613,9 @@ pub async fn import_game_transfer(
         ));
     }
 
+    state.import_cancel.store(false, Ordering::Relaxed);
+    let cancel = state.import_cancel.clone();
+
     let source_descriptors = sources.clone();
     let source_total = sources.len();
     let source_texts = tauri::async_runtime::spawn_blocking({
@@ -651,6 +655,9 @@ pub async fn import_game_transfer(
     }
 
     if destination_kind == "clipboard" {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CommandError::new("import_cancelled", "Import cancelled"));
+        }
         on_progress
             .send(transfer_progress(
                 source_total.saturating_sub(1),
@@ -724,6 +731,9 @@ pub async fn import_game_transfer(
     let reports = tauri::async_runtime::spawn_blocking(move || {
         let mut reports = Vec::new();
         for (index, (source, texts)) in sources.iter().zip(source_texts).enumerate() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CommandError::new("import_cancelled", "Import cancelled"));
+            }
             if texts.is_empty() {
                 destination_progress
                     .send(transfer_progress(
@@ -745,11 +755,15 @@ pub async fn import_game_transfer(
             }
             let source_pgn = texts.join("\n\n");
             let progress = destination_progress.clone();
+            let cancel_clone = cancel.clone();
             let mut report = ingest_pgn_blocking_with_progress(
                 &destination,
                 &destination_kind,
                 &source_pgn,
                 |event| {
+                    if cancel_clone.load(Ordering::Relaxed) {
+                        return Err(CommandError::new("import_cancelled", "Import cancelled"));
+                    }
                     progress
                         .send(transfer_progress_from_core(
                             index,

@@ -17,6 +17,7 @@ import {
 	importGameTransfer,
 	inspectGameTransfer,
 	readClipboardText,
+	cancelImport,
 } from "../../commands";
 import {
 	useColumnDefaults,
@@ -89,7 +90,7 @@ export function ClipboardPane() {
 	const [gameTransfer, setGameTransfer] = createSignal<{
 		transfer: GameTransferPayload;
 		destination: GameTransferDestination;
-		 state: "confirm" | "importing" | "result";
+		state: "calculating" | "confirm" | "importing" | "cancelling" | "result";
 		progress?: ImportProgressDto | null;
 		reports?: GameTransferReport[] | null;
 		error?: string | null;
@@ -291,19 +292,34 @@ export function ClipboardPane() {
 							? {
 									...current,
 									progress: acceptImportProgress(current.progress, progress),
-								  }
+							  }
 							: current,
 					),
 			);
 			await refresh();
 			setGameTransfer({ ...transfer, state: "result", reports });
 		} catch (e) {
+			if (gameTransfer()?.state === "cancelling") {
+				setGameTransfer(null);
+				showSuccess(
+					"Import cancelled",
+					"The import was stopped. The database is in a consistent state.",
+				);
+				return;
+			}
 			setGameTransfer({
 				...transfer,
 				state: "result",
 				error: extractError(e).message,
 			});
 		}
+	};
+
+	const handleTransferAbort = async () => {
+		setGameTransfer((current) =>
+			current ? { ...current, state: "cancelling" } : current,
+		);
+		cancelImport();
 	};
 
 	const handleMove = async () => {
@@ -542,6 +558,7 @@ export function ClipboardPane() {
 								progress={transfer().progress ?? undefined}
 								onConfirm={confirmGameTransfer}
 								onClose={() => setGameTransfer(null)}
+								onAbort={handleTransferAbort}
 							/>
 						)}
 					</Show>

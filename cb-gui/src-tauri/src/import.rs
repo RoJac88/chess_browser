@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::atomic::Ordering;
 
 use chess_browser_core::{ChessBrowserError, Database, ImportPhase, ImportProgress};
 use tauri::Emitter;
@@ -145,9 +146,14 @@ pub async fn import_pgns_with_progress(
     state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
 ) -> Result<Vec<IngestReportDto>, String> {
+    state.import_cancel.store(false, Ordering::Relaxed);
+    let cancel = state.import_cancel.clone();
     let import_path = db_path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         run_import(import_path, pgn_paths, |progress| {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Import cancelled".to_string());
+            }
             on_progress
                 .send(progress)
                 .map_err(|e| format!("Failed to send progress: {}", e))
@@ -161,4 +167,10 @@ pub async fn import_pgns_with_progress(
         let _ = app.emit("games-changed", GamesChangedDto { path: db_path });
     }
     result
+}
+
+#[tauri::command]
+pub async fn cancel_import(state: tauri::State<'_, crate::AppState>) -> Result<(), String> {
+    state.import_cancel.store(true, Ordering::Relaxed);
+    Ok(())
 }

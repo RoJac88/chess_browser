@@ -697,6 +697,10 @@ export function importGameTransfer(
 	);
 }
 
+export function cancelImport(): Promise<void> {
+	return request<void>("cancel_import", {}, { silent: true });
+}
+
 export function clearScratchpad(): Promise<void> {
 	return request<void>("clear_scratchpad", {}, { silent: true });
 }

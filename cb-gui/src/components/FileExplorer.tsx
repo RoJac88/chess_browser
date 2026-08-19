@@ -14,6 +14,7 @@ import {
 	listDirectory,
 	purgeDeletedGames,
 	resolveFavorites,
+	cancelImport,
 } from "../commands";
 import { useConfig } from "../stores/configStore";
 import { useTauriEvent } from "../lib/composables";
@@ -162,7 +163,7 @@ export function FileExplorer(props: FileExplorerProps) {
 		pgnFiles: { path: string; name: string }[];
 	} | null>(null);
 	const [importDialogState, setImportDialogState] = createSignal<
-		"confirm" | "importing" | "result"
+		"confirm" | "importing" | "cancelling" | "result"
 	>("confirm");
 	const [importResult, setImportResult] = createSignal<IngestReport[] | null>(
 		null,
@@ -173,7 +174,7 @@ export function FileExplorer(props: FileExplorerProps) {
 	const [gameTransfer, setGameTransfer] = createSignal<{
 		transfer: GameTransferPayload;
 		destination: GameTransferDestination;
-		state: "calculating" | "confirm" | "importing" | "result";
+		state: "calculating" | "confirm" | "importing" | "cancelling" | "result";
 		progress?: ImportProgressDto | null;
 		reports?: GameTransferReport[] | null;
 		error?: string | null;
@@ -627,18 +628,33 @@ export function FileExplorer(props: FileExplorerProps) {
 							? {
 									...current,
 									progress: acceptImportProgress(current.progress, progress),
-								  }
+							  }
 							: current,
 					),
 			);
 			setGameTransfer({ ...transfer, state: "result", reports });
 		} catch (e) {
+			if (gameTransfer()?.state === "cancelling") {
+				setGameTransfer(null);
+				showSuccess(
+					"Import cancelled",
+					"The import was stopped. The database is in a consistent state.",
+				);
+				return;
+			}
 			setGameTransfer({
 				...transfer,
 				state: "result",
 				error: extractError(e).message,
 			});
 		}
+	};
+
+	const handleTransferAbort = async () => {
+		setGameTransfer((current) =>
+			current ? { ...current, state: "cancelling" } : current,
+		);
+		cancelImport();
 	};
 
 	const handleImportConfirm = async () => {
@@ -655,9 +671,22 @@ export function FileExplorer(props: FileExplorerProps) {
 			setImportResult(result);
 			setImportDialogState("result");
 		} catch (e) {
+			if (importDialogState() === "cancelling") {
+				setImportDialog(null);
+				showSuccess(
+					"Import cancelled",
+					"The import was stopped. The database is in a consistent state.",
+				);
+				return;
+			}
 			setImportError(extractError(e).message);
 			setImportDialogState("result");
 		}
+	};
+
+	const handleImportAbort = async () => {
+		setImportDialogState("cancelling");
+		cancelImport();
 	};
 
 	const handleImportClose = () => {
@@ -1124,6 +1153,7 @@ export function FileExplorer(props: FileExplorerProps) {
 						progress={importProgress() ?? undefined}
 						onConfirm={handleImportConfirm}
 						onClose={handleImportClose}
+						onAbort={handleImportAbort}
 					/>
 				)}
 			</Show>
@@ -1138,6 +1168,7 @@ export function FileExplorer(props: FileExplorerProps) {
 						progress={transfer().progress ?? undefined}
 						onConfirm={confirmGameTransfer}
 						onClose={() => setGameTransfer(null)}
+						onAbort={handleTransferAbort}
 					/>
 				)}
 			</Show>

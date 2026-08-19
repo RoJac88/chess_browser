@@ -10,12 +10,13 @@ import { ImportFlowDialog } from "./ui/ImportFlowDialog";
 interface GameTransferDialogProps {
 	transfer: GameTransferPayload;
 	destination: GameTransferDestination;
-	state: "calculating" | "confirm" | "importing" | "result";
+	state: "calculating" | "confirm" | "importing" | "cancelling" | "result";
 	reports?: GameTransferReport[] | null;
 	error?: string | null;
 	progress?: ImportProgressDto;
 	onConfirm: () => void;
 	onClose: () => void;
+	onAbort?: () => void;
 }
 
 export function GameTransferDialog(props: GameTransferDialogProps) {
@@ -71,6 +72,7 @@ export function GameTransferDialog(props: GameTransferDialogProps) {
 				</p>
 			}
 			confirmLabel="Copy"
+			autoConfirmMs={15000}
 			importingTitle="Importing games..."
 			importingContent={importingContent()}
 			progress={progressValue()}
@@ -83,6 +85,7 @@ export function GameTransferDialog(props: GameTransferDialogProps) {
 			}
 			onConfirm={props.onConfirm}
 			onClose={props.onClose}
+			onAbort={props.onAbort}
 			ariaLabel="Copy games"
 		/>
 	);

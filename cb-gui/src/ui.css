@@ -67,6 +67,17 @@
 	margin: 0 auto;
 }
 
+.dialog__auto-confirm {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-md);
+	margin-top: var(--spacing-md);
+}
+
+.dialog__auto-confirm-text {
+	margin: 0;
+}
+
 .dialog__path {
 	margin: 0 0 var(--spacing-md);
 	font-size: var(--font-size-sm);

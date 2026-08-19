@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use tauri::{Emitter, Manager};
@@ -24,6 +25,7 @@ pub struct AppState {
     pub games_cache: Mutex<HashMap<String, String>>,
     pub pgn_clipboard: Mutex<Option<clipboard::PgnClipboardSlot>>,
     pub engine_tasks: EngineTasks,
+    pub import_cancel: Arc<AtomicBool>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -51,6 +53,7 @@ pub fn run() {
             games_cache: Mutex::new(HashMap::new()),
             pgn_clipboard: Mutex::new(None),
             engine_tasks: Arc::new(Mutex::new(HashMap::new())),
+            import_cancel: Arc::new(AtomicBool::new(false)),
         })
         .invoke_handler(tauri::generate_handler![
             filesystem::list_directory,
@@ -108,6 +111,7 @@ pub fn run() {
             filesystem::resolve_favorites,
             import::import_pgns,
             import::import_pgns_with_progress,
+            import::cancel_import,
             filesystem::get_file_properties,
             engine::engine_handshake,
             engine::engine_start,

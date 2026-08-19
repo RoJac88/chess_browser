@@ -7,12 +7,13 @@ import { StatusMessage } from "./ui/StatusMessage";
 interface ImportDialogProps {
 	dbName: string;
 	pgnFiles: { name: string }[];
-	state: "confirm" | "importing" | "result";
+	state: "confirm" | "importing" | "cancelling" | "result";
 	result?: IngestReport[];
 	error?: string;
 	progress?: ImportProgressDto;
 	onConfirm: () => void;
 	onClose: () => void;
+	onAbort?: () => void;
 }
 
 export function ImportDialog(props: ImportDialogProps) {
@@ -89,6 +90,7 @@ export function ImportDialog(props: ImportDialogProps) {
 			resultContent={<ImportResult result={props.result} error={props.error} />}
 			onConfirm={props.onConfirm}
 			onClose={props.onClose}
+			onAbort={props.onAbort}
 			ariaLabel="Import PGN files"
 		/>
 	);
