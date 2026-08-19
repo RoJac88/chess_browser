@@ -1,4 +1,4 @@
-import type { GameTransferReport } from "../commands";
+import type { GameTransferReport, ImportProgressDto } from "../commands";
 import { pluralize } from "../utils";
 import type {
 	GameTransferDestination,
@@ -10,14 +10,46 @@ import { ImportFlowDialog } from "./ui/ImportFlowDialog";
 interface GameTransferDialogProps {
 	transfer: GameTransferPayload;
 	destination: GameTransferDestination;
-	state: "confirm" | "importing" | "result";
+	state: "calculating" | "confirm" | "importing" | "result";
 	reports?: GameTransferReport[] | null;
 	error?: string | null;
+	progress?: ImportProgressDto;
 	onConfirm: () => void;
 	onClose: () => void;
 }
 
 export function GameTransferDialog(props: GameTransferDialogProps) {
+	const progressValue = () => {
+		const progress = props.progress;
+		if (!progress || progress.totalWork <= 0) return undefined;
+		return (progress.completedWork / progress.totalWork) * 100;
+	};
+
+	const importingContent = () => {
+		const progress = props.progress;
+		if (!progress) {
+			return (
+				<p class="dialog__text">
+					Importing <strong>{count()}</strong> {pluralize(count(), "game")} into{" "}
+					<strong>{props.destination.name}</strong>...
+				</p>
+			);
+		}
+		const message =
+			progress.phase === "opening"
+				? "Preparing source..."
+				: progress.phase === "parsing"
+					? "Parsing games..."
+					: progress.phase === "persisting"
+						? "Writing games to database..."
+						: "Finalizing import...";
+		return (
+			<p class="dialog__text">
+				{message} <strong>{progress.file}</strong>
+				({progress.completedWork} of {progress.totalWork})
+			</p>
+		);
+	};
 	const count = () =>
 		props.transfer.sources.reduce((total, source) => total + source.count, 0);
 	const sourceLabel = () =>
@@ -26,6 +58,10 @@ export function GameTransferDialog(props: GameTransferDialogProps) {
 	return (
 		<ImportFlowDialog
 			state={props.state}
+			calculatingTitle="Preparing games for import..."
+			calculatingContent={
+				<p class="dialog__text">Preparing games for import...</p>
+			}
 			confirmTitle="Copy games"
 			confirmContent={
 				<p class="dialog__text">
@@ -36,12 +72,8 @@ export function GameTransferDialog(props: GameTransferDialogProps) {
 			}
 			confirmLabel="Copy"
 			importingTitle="Importing games..."
-			importingContent={
-				<p class="dialog__text">
-					Importing <strong>{count()}</strong> {pluralize(count(), "game")} into{" "}
-					<strong>{props.destination.name}</strong>...
-				</p>
-			}
+			importingContent={importingContent()}
+			progress={progressValue()}
 			resultTitle={props.error ? "Import failed" : "Import complete"}
 			resultContent={
 				<ImportResult

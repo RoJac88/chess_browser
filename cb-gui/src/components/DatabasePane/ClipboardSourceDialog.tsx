@@ -6,7 +6,6 @@ export type ClipboardSource = "system" | "app" | "both";
 interface ClipboardSourceDialogProps {
 	systemCount: number;
 	appCount: number;
-	pasting: boolean;
 	onSelect: (source: ClipboardSource) => void;
 	onClose: () => void;
 }
@@ -20,10 +19,7 @@ export function ClipboardSourceDialog(props: ClipboardSourceDialogProps) {
 
 	return (
 		<ChoiceDialog
-			busy={props.pasting}
-			busyTitle="Pasting..."
-			busyMessage="Importing games into the database..."
-				wide
+			wide
 				title="Choose a paste source"
 				description="The system clipboard and the app clipboard each hold different games. Which would you like to paste?"
 				ariaLabel="Choose a paste source"

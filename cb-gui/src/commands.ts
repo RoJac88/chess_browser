@@ -465,14 +465,20 @@ export function pasteGames(
 }
 
 export interface ImportProgressDto {
-	index: number;
-	total: number;
+	phase: "opening" | "parsing" | "persisting" | "completed";
+	fileIndex: number;
+	totalFiles: number;
 	file: string;
+	completed: number;
+	total?: number | null;
+	completedWork: number;
+	totalWork: number;
 	gamesAdded: number;
+	gamesRestored: number;
 	gamesSkipped: number;
+	errorCount: number;
 	errors: [number, string][];
 	error?: string | null;
-	done: boolean;
 }
 
 export function importPgnsWithProgress(
@@ -674,7 +680,10 @@ export function importGameTransfer(
 	destinationKind: string,
 	destinationPath: string,
 	destinationPane: string | null,
+	onProgress: (p: ImportProgressDto) => void,
 ): Promise<GameTransferReport[]> {
+	const channel = new Channel<ImportProgressDto>();
+	channel.onmessage = (p) => onProgress(p);
 	return request<GameTransferReport[]>(
 		"import_game_transfer",
 		{
@@ -682,6 +691,7 @@ export function importGameTransfer(
 			destinationKind,
 			destinationPath,
 			destinationPane,
+			onProgress: channel,
 		},
 		{ silent: true },
 	);

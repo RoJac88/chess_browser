@@ -1,6 +1,6 @@
 import { emit } from "@tauri-apps/api/event";
 import { batch, createEffect, createMemo, createSignal, Show } from "solid-js";
-import type { CommandError, IngestReport } from "../../commands";
+import type { CommandError, ImportProgressDto, IngestReport } from "../../commands";
 import {
 	appendGamesToScratchpad,
 	copyGamesPgn,
@@ -15,9 +15,6 @@ import {
 	listPlayers,
 	openDatabase,
 	pasteFromClipboard,
-	pasteGames,
-	pasteGamesBoth,
-	pasteGamesScratch,
 	pgnDeleteGames,
 	pgnListGames,
 	readClipboardText,
@@ -35,6 +32,7 @@ import {
 	useSelectionState,
 	useTauriEvent,
 } from "../../lib/composables";
+import { acceptImportProgress } from "../../lib/importProgress";
 import { showError, showSuccess } from "../../notify";
 import type {
 	EntityEntry,
@@ -120,11 +118,11 @@ export function DatabasePane(props: DatabasePaneProps) {
 		appCount: number;
 	} | null>(null);
 	const [clipboardOsText, setClipboardOsText] = createSignal<string>("");
-	const [pastingClipboard, setPastingClipboard] = createSignal(false);
 	const [gameTransfer, setGameTransfer] = createSignal<{
 		transfer: GameTransferPayload;
 		destination: GameTransferDestination;
-		state: "confirm" | "importing" | "result";
+		state: "calculating" | "confirm" | "importing" | "result";
+		progress?: ImportProgressDto | null;
 		reports?: GameTransferReport[] | null;
 		error?: string | null;
 	} | null>(null);
@@ -543,54 +541,72 @@ export function DatabasePane(props: DatabasePaneProps) {
 	};
 
 	const handlePasteSource = async (source: ClipboardSource) => {
-		setPastingClipboard(true);
-		try {
-			const path = props.database.path;
-			const format = isPgn() ? "pgn" : "chess_browser";
-			const report =
-				source === "system"
-					? await pasteGames(path, format, clipboardOsText())
-					: source === "app"
-						? await pasteGamesScratch(path, format)
-						: await pasteGamesBoth(path, format, clipboardOsText());
-			setClipboardConflict(null);
-			showIngestReport(report);
-		} catch (e) {
-			showError("Paste failed", extractError(e).message);
-			setClipboardConflict(null);
-		} finally {
-			setPastingClipboard(false);
-		}
+		const sources =
+			source === "system"
+				? [
+						{
+							sourceKind: "clipboard" as const,
+							sourcePath: "",
+							sourcePane: "system" as const,
+							sourceIds: [],
+							allGames: true,
+							sourceName: "System clipboard",
+							count: clipboardConflict()!.systemCount,
+						},
+					]
+				: source === "app"
+					? [
+							{
+								sourceKind: "clipboard" as const,
+								sourcePath: "",
+								sourcePane: "scratch" as const,
+								sourceIds: [],
+								allGames: true,
+								sourceName: "App clipboard",
+								count: clipboardConflict()!.appCount,
+							},
+						]
+					: [
+							{
+								sourceKind: "clipboard" as const,
+								sourcePath: "",
+								sourcePane: "system" as const,
+								sourceIds: [],
+								allGames: true,
+								sourceName: "System clipboard",
+								count: clipboardConflict()!.systemCount,
+							},
+							{
+								sourceKind: "clipboard" as const,
+								sourcePath: "",
+								sourcePane: "scratch" as const,
+								sourceIds: [],
+								allGames: true,
+								sourceName: "App clipboard",
+								count: clipboardConflict()!.appCount,
+							},
+						];
+		setClipboardConflict(null);
+		setGameTransfer({
+			transfer: { version: 1, sources },
+			destination: {
+				kind: isPgn() ? "pgn" : "chess_browser",
+				path: props.database.path,
+				pane: null,
+				name: props.database.name,
+			},
+			state: "confirm",
+			reports: null,
+			error: null,
+		});
 	};
 
 	const handlePasteSystem = async () => {
-		try {
-			const text = await readClipboardText();
-			if (!text.trim()) {
-				showError("Nothing to paste", "The system clipboard is empty.");
-				return;
-			}
-			const report = await pasteGames(
-				props.database.path,
-				isPgn() ? "pgn" : "chess_browser",
-				text,
-			);
-			showIngestReport(report);
-		} catch (e) {
-			showError("Paste failed", extractError(e).message);
-		}
+		await handlePaste();
 	};
 
 	const handlePasteScratch = async () => {
-		try {
-			const report = await pasteGamesScratch(
-				props.database.path,
-				isPgn() ? "pgn" : "chess_browser",
-			);
-			showIngestReport(report);
-		} catch (e) {
-			showError("Paste failed", extractError(e).message);
-		}
+		await handlePaste();
 	};
 
 	const transferSource = (): GameTransferPayload => ({
@@ -620,6 +636,19 @@ export function DatabasePane(props: DatabasePaneProps) {
 		)
 			return;
 		e.preventDefault();
+		const destination = {
+			kind: (isPgn() ? "pgn" : "chess_browser") as "pgn" | "chess_browser",
+			path: props.database.path,
+			pane: null,
+			name: props.database.name,
+		};
+		setGameTransfer({
+			transfer: source,
+			destination,
+			state: "calculating",
+			reports: null,
+			error: null,
+		});
 		try {
 			const inspected = await inspectGameTransfer(
 				source.sources.map((item) => ({
@@ -641,12 +670,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 			};
 			setGameTransfer({
 				transfer,
-				destination: {
-					kind: isPgn() ? "pgn" : "chess_browser",
-					path: props.database.path,
-					pane: null,
-					name: props.database.name,
-				},
+				destination,
 				state: "confirm",
 				reports: null,
 				error: null,
@@ -665,7 +689,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 	const confirmGameTransfer = async () => {
 		const transfer = gameTransfer();
 		if (!transfer) return;
-		setGameTransfer({ ...transfer, state: "importing", error: null });
+		setGameTransfer({ ...transfer, state: "importing", error: null, progress: null });
 		try {
 			const reports = await importGameTransfer(
 				transfer.transfer.sources.map((source) => ({
@@ -679,6 +703,15 @@ export function DatabasePane(props: DatabasePaneProps) {
 				transfer.destination.kind,
 				transfer.destination.path,
 				transfer.destination.pane,
+				(progress) =>
+					setGameTransfer((current) =>
+						current
+							? {
+									...current,
+									progress: acceptImportProgress(current.progress, progress),
+								  }
+							: current,
+					),
 			);
 			await refreshGames();
 			await refreshEntities();
@@ -816,8 +849,9 @@ export function DatabasePane(props: DatabasePaneProps) {
 									transfer={transfer().transfer}
 									destination={transfer().destination}
 									state={transfer().state}
-									reports={transfer().reports}
-									error={transfer().error}
+								reports={transfer().reports}
+								error={transfer().error}
+								progress={transfer().progress ?? undefined}
 									onConfirm={confirmGameTransfer}
 									onClose={() => setGameTransfer(null)}
 								/>
@@ -836,7 +870,6 @@ export function DatabasePane(props: DatabasePaneProps) {
 							<ClipboardSourceDialog
 								systemCount={clipboardConflict()!.systemCount}
 								appCount={clipboardConflict()!.appCount}
-								pasting={pastingClipboard()}
 								onSelect={handlePasteSource}
 								onClose={() => setClipboardConflict(null)}
 							/>

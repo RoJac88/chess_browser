@@ -68,6 +68,7 @@ import {
 	setGameTransfer as setTransferPayload,
 } from "../gameTransfer";
 import { GameTransferDialog } from "./GameTransferDialog";
+import { acceptImportProgress } from "../lib/importProgress";
 
 const FALLBACK_PATH = "/";
 
@@ -154,6 +155,7 @@ export function FileExplorer(props: FileExplorerProps) {
 	);
 	const [dragOverPath, setDragOverPath] = createSignal<string | null>(null);
 	const [draggingPath, setDraggingPath] = createSignal<string | null>(null);
+	let favoritesInitialized = false;
 	const [importDialog, setImportDialog] = createSignal<{
 		dbPath: string;
 		dbName: string;
@@ -171,7 +173,8 @@ export function FileExplorer(props: FileExplorerProps) {
 	const [gameTransfer, setGameTransfer] = createSignal<{
 		transfer: GameTransferPayload;
 		destination: GameTransferDestination;
-		state: "confirm" | "importing" | "result";
+		state: "calculating" | "confirm" | "importing" | "result";
+		progress?: ImportProgressDto | null;
 		reports?: GameTransferReport[] | null;
 		error?: string | null;
 	} | null>(null);
@@ -197,24 +200,23 @@ export function FileExplorer(props: FileExplorerProps) {
 		return true;
 	};
 
-	onMount(async () => {
+	createEffect(() => {
 		const config = configStore.config();
-		if (config) {
-			if (validExplorerSort(config.explorerSort)) {
-				setSortConfig(config.explorerSort);
-			}
-			const paths = (config.favorites || []).map(normalizeExplorerPath);
-			setFavoritePaths(paths);
-			if (paths.length > 0) {
-				try {
-					const resolved = await resolveFavorites(paths);
-					setFavorites(resolved);
-				} catch {
-					// ignore
-				}
-			}
+		if (!config || favoritesInitialized) return;
+		favoritesInitialized = true;
+		if (validExplorerSort(config.explorerSort)) {
+			setSortConfig(config.explorerSort);
 		}
+		const paths = (config.favorites || []).map(normalizeExplorerPath);
+		setFavoritePaths(paths);
+		if (paths.length > 0) {
+			void resolveFavorites(paths)
+				.then(setFavorites)
+				.catch(() => {});
+		}
+	});
 
+	onMount(async () => {
 		try {
 			const lastDir = loadLastOpenedDir();
 			if (lastDir) {
@@ -521,6 +523,19 @@ export function FileExplorer(props: FileExplorerProps) {
 		const gameSource = readGameTransfer(e);
 		if (gameSource && entry.entry_type === "database") {
 			e.preventDefault();
+			const destination = {
+				kind: "chess_browser" as const,
+				path: entry.path,
+				pane: null,
+				name: entry.name,
+			};
+			setGameTransfer({
+				transfer: gameSource,
+				destination,
+				state: "calculating",
+				reports: null,
+				error: null,
+			});
 			try {
 				const inspected = await inspectGameTransfer(
 					gameSource.sources.map((source) => ({
@@ -542,17 +557,19 @@ export function FileExplorer(props: FileExplorerProps) {
 				};
 				setGameTransfer({
 					transfer,
-					destination: {
-						kind: "chess_browser",
-						path: entry.path,
-						pane: null,
-						name: entry.name,
-					},
+					destination,
 					state: "confirm",
 					reports: null,
 					error: null,
 				});
 			} catch (error) {
+				setGameTransfer({
+					transfer: gameSource,
+					destination,
+					state: "result",
+					reports: null,
+					error: extractError(error).message,
+				});
 				showError("Import unavailable", extractError(error).message);
 			}
 			return;
@@ -590,7 +607,7 @@ export function FileExplorer(props: FileExplorerProps) {
 	const confirmGameTransfer = async () => {
 		const transfer = gameTransfer();
 		if (!transfer) return;
-		setGameTransfer({ ...transfer, state: "importing", error: null });
+		setGameTransfer({ ...transfer, state: "importing", error: null, progress: null });
 		try {
 			const reports = await importGameTransfer(
 				transfer.transfer.sources.map((source) => ({
@@ -604,6 +621,15 @@ export function FileExplorer(props: FileExplorerProps) {
 				transfer.destination.kind,
 				transfer.destination.path,
 				transfer.destination.pane,
+				(progress) =>
+					setGameTransfer((current) =>
+						current
+							? {
+									...current,
+									progress: acceptImportProgress(current.progress, progress),
+								  }
+							: current,
+					),
 			);
 			setGameTransfer({ ...transfer, state: "result", reports });
 		} catch (e) {
@@ -624,7 +650,7 @@ export function FileExplorer(props: FileExplorerProps) {
 			const result = await importPgnsWithProgress(
 				dlg.dbPath,
 				dlg.pgnFiles.map((f) => f.path),
-				(p) => setImportProgress(p),
+				(p) => setImportProgress((current) => acceptImportProgress(current, p)),
 			);
 			setImportResult(result);
 			setImportDialogState("result");
@@ -722,6 +748,23 @@ export function FileExplorer(props: FileExplorerProps) {
 			case "Escape":
 				e.preventDefault();
 				handleClearSelection();
+				break;
+			case "a":
+			case "A":
+				if (e.ctrlKey || e.metaKey) {
+					e.preventDefault();
+					const allDbIndices = new Set<number>();
+					for (let i = 0; i < items.length; i++) {
+						const entry = items[i];
+						if (
+							entry.entry_type === "database" ||
+							entry.entry_type === "pgn_file"
+						) {
+							allDbIndices.add(i);
+						}
+					}
+					setSelectedIndices(allDbIndices);
+				}
 				break;
 		}
 	};
@@ -1092,6 +1135,7 @@ export function FileExplorer(props: FileExplorerProps) {
 						state={transfer().state}
 						reports={transfer().reports}
 						error={transfer().error}
+						progress={transfer().progress ?? undefined}
 						onConfirm={confirmGameTransfer}
 						onClose={() => setGameTransfer(null)}
 					/>

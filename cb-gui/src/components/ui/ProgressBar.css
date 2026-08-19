@@ -1,6 +1,7 @@
 .progress-bar {
 	height: 8px;
-	margin: 0 0 var(--spacing-md);
+	width: 100%;
+	margin: 0;
 	border-radius: var(--border-radius);
 	background: var(--color-bg-primary);
 	border: 1px solid var(--color-border);
@@ -11,6 +12,9 @@
 	height: 100%;
 	background: var(--color-accent);
 	border-radius: var(--border-radius);
+}
+
+.progress-bar__fill--determinate {
 	transition: width 0.2s ease;
 }
 

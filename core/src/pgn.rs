@@ -269,7 +269,11 @@ impl Visitor for MoveCollector {
         if self.move_stack.len() == 1 {
             let hash = board.hash();
             let piece_keys = board.piece_keys();
-            game_result.moves.push(GameMove { uci: uci.clone(), hash, piece_keys });
+            game_result.moves.push(GameMove {
+                uci: uci.clone(),
+                hash,
+                piece_keys,
+            });
         }
 
         if let Some(branch) = self.move_stack.last_mut() {
@@ -432,7 +436,9 @@ pub(crate) struct GameWithMoves {
     pub identity_hash: u64,
 }
 
-pub(crate) fn collect_games(path: &Path) -> Result<(Vec<GameWithMoves>, Vec<(usize, String)>, u64)> {
+pub(crate) fn collect_games(
+    path: &Path,
+) -> Result<(Vec<GameWithMoves>, Vec<(usize, String)>, u64)> {
     let bytes = std::fs::read(path)?;
     let file_hash = xxhash_rust::xxh3::xxh3_64(&bytes);
     let (games, errors) = collect_games_bytes(&bytes)?;
@@ -442,26 +448,40 @@ pub(crate) fn collect_games(path: &Path) -> Result<(Vec<GameWithMoves>, Vec<(usi
 pub(crate) fn collect_games_bytes(
     bytes: &[u8],
 ) -> Result<(Vec<GameWithMoves>, Vec<(usize, String)>)> {
+    collect_games_bytes_with_progress(bytes, |_completed, _total, _errors| Ok(()))
+}
+
+pub(crate) fn collect_games_bytes_with_progress<F>(
+    bytes: &[u8],
+    mut on_progress: F,
+) -> Result<(Vec<GameWithMoves>, Vec<(usize, String)>)>
+where
+    F: FnMut(usize, usize, usize) -> Result<()>,
+{
     let mut reader = Reader::new(bytes);
     let mut visitor = MoveCollector::new();
     let mut games = Vec::new();
     let mut errors = Vec::new();
     let mut section = 0usize;
+    let total = game_starts(bytes).len();
 
     loop {
         let outcome = reader.read_game(&mut visitor);
-        section += 1;
         match outcome {
             Ok(None) => break,
             Ok(Some(Ok(game_with_moves))) => {
                 games.push(game_with_moves);
+                section += 1;
+                on_progress(section, total, errors.len())?;
             }
             Ok(Some(Err(_))) => {
                 let err_msg = visitor
                     .error
                     .take()
                     .unwrap_or_else(|| "unknown error".to_string());
+                section += 1;
                 errors.push((section, err_msg));
+                on_progress(section, total, errors.len())?;
             }
             Err(e) => {
                 return Err(e.into());
@@ -629,6 +649,12 @@ pub fn count_games(path: &Path) -> Result<u64> {
     }
 
     Ok(visitor.count)
+}
+
+/// Estimates the number of PGN sections without parsing moves.
+pub fn estimate_game_count(path: &Path) -> Result<u64> {
+    let bytes = std::fs::read(path)?;
+    Ok(game_starts(&bytes).len() as u64)
 }
 
 /// Finds the byte offset of the first tag of every game in a PGN file.

@@ -253,25 +253,85 @@ impl Database {
     }
 
     pub fn ingest_pgn(&mut self, path: &Path) -> Result<IngestReport> {
-        let (games, parse_errors, file_hash) = pgn::collect_games(path)?;
+        self.ingest_pgn_with_progress(path, |_| Ok(()))
+    }
+
+    pub fn ingest_pgn_with_progress<F>(
+        &mut self,
+        path: &Path,
+        mut on_progress: F,
+    ) -> Result<IngestReport>
+    where
+        F: FnMut(ImportProgress) -> Result<()>,
+    {
+        let file = path.to_path_buf();
+        on_progress(ImportProgress {
+            file: file.clone(),
+            phase: ImportPhase::Opening,
+            completed: 0,
+            total: None,
+            games_added: 0,
+            games_restored: 0,
+            games_skipped: 0,
+            errors: 0,
+        })?;
+
+        let bytes = std::fs::read(path)?;
+        let file_hash = xxhash_rust::xxh3::xxh3_64(&bytes);
+        let (games, parse_errors) =
+            pgn::collect_games_bytes_with_progress(&bytes, |completed, total, error_count| {
+                on_progress(ImportProgress {
+                    file: file.clone(),
+                    phase: ImportPhase::Parsing,
+                    completed: completed as u64,
+                    total: Some(total as u64),
+                    games_added: 0,
+                    games_restored: 0,
+                    games_skipped: 0,
+                    errors: error_count,
+                })
+            })?;
         if self.ingested_files.contains_key(&file_hash) {
-            let source_hashes: HashSet<u64> = games
-                .iter()
-                .map(|game| game.identity_hash)
-                .collect();
+            let source_hashes: HashSet<u64> = games.iter().map(|game| game.identity_hash).collect();
             if self.source_is_complete(&source_hashes)? {
-                return Ok(IngestReport {
+                let report = IngestReport {
                     file: path.to_path_buf(),
                     games_added: 0,
                     games_restored: 0,
                     games_skipped: 0,
                     errors: vec![(0, "File already ingested".to_string())],
-                });
+                };
+                on_progress(ImportProgress {
+                    file: file.clone(),
+                    phase: ImportPhase::Completed,
+                    completed: 1,
+                    total: Some(1),
+                    games_added: 0,
+                    games_restored: 0,
+                    games_skipped: 0,
+                    errors: report.errors.len(),
+                })?;
+                return Ok(report);
             }
         }
 
-        let report = self.ingest_parsed_games(&games, parse_errors, path.to_path_buf())?;
+        let report = self.ingest_parsed_games_with_progress(
+            &games,
+            parse_errors,
+            path.to_path_buf(),
+            &mut on_progress,
+        )?;
         self.register_file(file_hash, path)?;
+        on_progress(ImportProgress {
+            file: file.clone(),
+            phase: ImportPhase::Completed,
+            completed: 1,
+            total: Some(1),
+            games_added: report.games_added,
+            games_restored: report.games_restored,
+            games_skipped: report.games_skipped,
+            errors: report.errors.len(),
+        })?;
         Ok(report)
     }
 
@@ -283,12 +343,16 @@ impl Database {
     ///
     /// `report_file` is only used as the display name in the returned report
     /// (the ingest command for pasted PGN text passes "Clipboard").
-    fn ingest_parsed_games(
+    fn ingest_parsed_games_with_progress<F>(
         &mut self,
         games: &[pgn::GameWithMoves],
         parse_errors: Vec<(usize, String)>,
         report_file: PathBuf,
-    ) -> Result<IngestReport> {
+        on_progress: &mut F,
+    ) -> Result<IngestReport>
+    where
+        F: FnMut(ImportProgress) -> Result<()>,
+    {
         let errors = parse_errors;
 
         let mut new_games = Vec::new();
@@ -345,6 +409,17 @@ impl Database {
         let mut metadata_entries: Vec<(u32, &GameTags, u16)> = Vec::new();
         let mut annotation_entries: Vec<(u32, &AnnotatedGame)> = Vec::new();
 
+        on_progress(ImportProgress {
+            file: report_file.clone(),
+            phase: ImportPhase::Persisting,
+            completed: 0,
+            total: Some(new_games.len() as u64 + 1),
+            games_added: 0,
+            games_restored,
+            games_skipped,
+            errors: errors.len(),
+        })?;
+
         let tx = self.metadata_db.begin_transaction()?;
 
         for id in &to_restore {
@@ -362,15 +437,24 @@ impl Database {
             }
             games_added += 1;
 
-            let (mut game_exact, mut game_mask) =
-                position_postings_from_parsed(
-                    game.initial_hash,
-                    &game.initial_piece_keys,
-                    &game.moves,
-                    game_id,
-                );
+            let (mut game_exact, mut game_mask) = position_postings_from_parsed(
+                game.initial_hash,
+                &game.initial_piece_keys,
+                &game.moves,
+                game_id,
+            );
             exact_postings.append(&mut game_exact);
             mask_postings.append(&mut game_mask);
+            on_progress(ImportProgress {
+                file: report_file.clone(),
+                phase: ImportPhase::Persisting,
+                completed: (i + 1) as u64,
+                total: Some(new_games.len() as u64 + 1),
+                games_added,
+                games_restored,
+                games_skipped,
+                errors: errors.len(),
+            })?;
         }
 
         self.metadata_db.batch_append(&metadata_entries)?;
@@ -391,6 +475,17 @@ impl Database {
             self.mask_index.append_mask_segment(&mut mask_postings)?;
         }
 
+        on_progress(ImportProgress {
+            file: report_file.clone(),
+            phase: ImportPhase::Persisting,
+            completed: new_games.len() as u64 + 1,
+            total: Some(new_games.len() as u64 + 1),
+            games_added,
+            games_restored,
+            games_skipped,
+            errors: errors.len(),
+        })?;
+
         Ok(IngestReport {
             file: report_file,
             games_added,
@@ -406,8 +501,61 @@ impl Database {
     /// are skipped. The pasted content is not registered in the ingested-files
     /// registry.
     pub fn ingest_pgn_text(&mut self, text: &str, report_file: PathBuf) -> Result<IngestReport> {
-        let (games, parse_errors) = pgn::collect_games_bytes(text.as_bytes())?;
-        self.ingest_parsed_games(&games, parse_errors, report_file)
+        self.ingest_pgn_text_with_progress(text, report_file, |_| Ok(()))
+    }
+
+    pub fn ingest_pgn_text_with_progress<F>(
+        &mut self,
+        text: &str,
+        report_file: PathBuf,
+        mut on_progress: F,
+    ) -> Result<IngestReport>
+    where
+        F: FnMut(ImportProgress) -> Result<()>,
+    {
+        let file = report_file.clone();
+        on_progress(ImportProgress {
+            file: file.clone(),
+            phase: ImportPhase::Opening,
+            completed: 0,
+            total: None,
+            games_added: 0,
+            games_restored: 0,
+            games_skipped: 0,
+            errors: 0,
+        })?;
+        let (games, parse_errors) = pgn::collect_games_bytes_with_progress(
+            text.as_bytes(),
+            |completed, total, error_count| {
+                on_progress(ImportProgress {
+                    file: file.clone(),
+                    phase: ImportPhase::Parsing,
+                    completed: completed as u64,
+                    total: Some(total as u64),
+                    games_added: 0,
+                    games_restored: 0,
+                    games_skipped: 0,
+                    errors: error_count,
+                })
+            },
+        )?;
+        let report = self.ingest_parsed_games_with_progress(
+            &games,
+            parse_errors,
+            report_file,
+            &mut on_progress,
+        )?;
+        on_progress(ImportProgress {
+            file,
+            phase: ImportPhase::Completed,
+            completed: 1,
+            total: Some(1),
+            games_added: report.games_added,
+            games_restored: report.games_restored,
+            games_skipped: report.games_skipped,
+            errors: report.errors.len(),
+        })?;
+        Ok(report)
     }
 
     pub fn search_by_position(&mut self, fen: &str) -> Result<Vec<PositionMatch>> {
@@ -744,7 +892,11 @@ impl Database {
                     ply: (i + 1) as u16,
                 });
             }
-            moves.push(pgn::GameMove { uci: uci.clone(), hash, piece_keys: keys });
+            moves.push(pgn::GameMove {
+                uci: uci.clone(),
+                hash,
+                piece_keys: keys,
+            });
         }
 
         let tx = self.metadata_db.begin_transaction()?;
@@ -1242,6 +1394,36 @@ mod tests {
         let db = Database::open_existing(db_path).unwrap();
 
         assert_eq!(db.game_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn ingest_pgn_with_progress_reports_phases() {
+        let db_path = temp_db();
+        let mut db = Database::create(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("progress.pgn");
+        std::fs::write(
+            &pgn_path,
+            "[Event \"One\"]\n[White \"A\"]\n[Black \"B\"]\n\n1. e4 *\n\n[Event \"Two\"]\n[White \"C\"]\n[Black \"D\"]\n\n1. d4 *\n",
+        )
+        .unwrap();
+        let mut events = Vec::new();
+
+        let report = db
+            .ingest_pgn_with_progress(&pgn_path, |progress| {
+                events.push((progress.phase, progress.completed, progress.total));
+                Ok(())
+            })
+            .unwrap();
+
+        assert_eq!(report.games_added, 2);
+        assert_eq!(events.first().unwrap().0, ImportPhase::Opening);
+        assert!(events.iter().any(|event| event.0 == ImportPhase::Parsing));
+        assert!(
+            events
+                .iter()
+                .any(|event| event.0 == ImportPhase::Persisting)
+        );
+        assert_eq!(events.last().unwrap().0, ImportPhase::Completed);
     }
 
     #[test]

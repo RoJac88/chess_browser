@@ -1,16 +1,15 @@
 use std::path::PathBuf;
 
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use chess_browser_core::{
     AnnotatedGame, AnnotatedMove, CbdbGameId, Database, GameEdit, GameTags, MetadataQuery,
     PgnDatabase,
 };
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 
 const EXAMPLE_PGN: &str = include_str!("../../example.pgn");
 
 const STANDARD_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-const BERLIN_FEN: &str =
-    "r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3";
+const BERLIN_FEN: &str = "r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3";
 
 fn new_game_tags() -> GameTags {
     GameTags {
@@ -205,9 +204,7 @@ fn bench_cbdb_create_game(c: &mut Criterion) {
 
     c.bench_function("cbdb_create_game", |b| {
         b.iter_with_setup(
-            || {
-                Database::open(db_path.clone()).unwrap()
-            },
+            || Database::open(db_path.clone()).unwrap(),
             |mut db| {
                 db.create_game(STANDARD_FEN, &tags, &annotations).unwrap();
                 db.close().unwrap();
@@ -332,8 +329,7 @@ fn bench_cbdb_load_game_view(c: &mut Criterion) {
         &count,
         |b, &count| {
             b.iter(|| {
-                let _view =
-                    chess_browser_core::load_game_view(&db, CbdbGameId(count / 2)).unwrap();
+                let _view = chess_browser_core::load_game_view(&db, CbdbGameId(count / 2)).unwrap();
             });
         },
     );

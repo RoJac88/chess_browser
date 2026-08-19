@@ -568,7 +568,10 @@ impl From<&Config> for ConfigFile {
                 .as_ref()
                 .map(ExplorerSortConfigFile::from),
             game_viewer: config.game_viewer.as_ref().map(GameViewerConfigFile::from),
-            board_behavior: config.board_behavior.as_ref().map(BoardBehaviorConfigFile::from),
+            board_behavior: config
+                .board_behavior
+                .as_ref()
+                .map(BoardBehaviorConfigFile::from),
             board_animation_duration: config.board_animation_duration,
         }
     }
@@ -905,15 +908,20 @@ pub struct ColumnConfig {
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportProgressDto {
-    pub index: usize,
-    pub total: usize,
+    pub phase: String,
+    pub file_index: usize,
+    pub total_files: usize,
     pub file: String,
+    pub completed: u64,
+    pub total: Option<u64>,
+    pub completed_work: u64,
+    pub total_work: u64,
     pub games_added: u32,
     pub games_restored: u32,
     pub games_skipped: u32,
+    pub error_count: usize,
     pub errors: Vec<(usize, String)>,
     pub error: Option<String>,
-    pub done: bool,
 }
 
 #[derive(Deserialize)]

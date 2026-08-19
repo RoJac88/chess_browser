@@ -1,5 +1,25 @@
 use std::path::PathBuf;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportPhase {
+    Opening,
+    Parsing,
+    Persisting,
+    Completed,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportProgress {
+    pub file: PathBuf,
+    pub phase: ImportPhase,
+    pub completed: u64,
+    pub total: Option<u64>,
+    pub games_added: u32,
+    pub games_restored: u32,
+    pub games_skipped: u32,
+    pub errors: usize,
+}
+
 /// Persistent identifier used by the CBDB storage and metadata layers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CbdbGameId(pub u32);

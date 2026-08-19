@@ -1,14 +1,89 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chess_browser_core::{CbdbGameId, Database, PgnDatabase};
+use chess_browser_core::{CbdbGameId, Database, ImportPhase, ImportProgress, PgnDatabase};
 use tauri::Emitter;
 
 use crate::dto::{
-    CopyGamesPgnDto, GamesChangedDto, IngestReportDto, PasteOutcomeDto, PasteResolveDto,
-    PasteSourceDto, PasteSourcesDto, TransferInspectionDto, TransferSourceDto,
+    CopyGamesPgnDto, GamesChangedDto, ImportProgressDto, IngestReportDto, PasteOutcomeDto,
+    PasteResolveDto, PasteSourceDto, PasteSourcesDto, TransferInspectionDto, TransferSourceDto,
 };
 use crate::error::{cmd_error, paste_error, CommandError};
+
+pub(crate) fn phase_work(phase: ImportPhase, completed: u64, file_games: u64) -> u64 {
+    let file_total = file_games.saturating_mul(2).saturating_add(1);
+    match phase {
+        ImportPhase::Opening => 0,
+        ImportPhase::Parsing => completed.min(file_games),
+        ImportPhase::Persisting => file_games
+            .saturating_add(completed.min(file_games.saturating_add(1)))
+            .min(file_total),
+        ImportPhase::Completed => file_total,
+    }
+}
+
+fn transfer_progress(
+    file_index: usize,
+    total_files: usize,
+    file: String,
+    phase: &str,
+    completed: u64,
+    total: Option<u64>,
+    completed_work: u64,
+    total_work: u64,
+    games_added: u32,
+    games_restored: u32,
+    games_skipped: u32,
+    error_count: usize,
+) -> ImportProgressDto {
+    ImportProgressDto {
+        phase: phase.to_string(),
+        file_index,
+        total_files,
+        file,
+        completed,
+        total,
+        completed_work,
+        total_work,
+        games_added,
+        games_restored,
+        games_skipped,
+        error_count,
+        errors: Vec::new(),
+        error: None,
+    }
+}
+
+fn transfer_progress_from_core(
+    file_index: usize,
+    total_files: usize,
+    file: String,
+    progress: ImportProgress,
+    file_games: u64,
+    work_offset: u64,
+    operation_total: u64,
+) -> ImportProgressDto {
+    let phase = match progress.phase {
+        ImportPhase::Opening => "opening",
+        ImportPhase::Parsing => "parsing",
+        ImportPhase::Persisting => "persisting",
+        ImportPhase::Completed => "completed",
+    };
+    transfer_progress(
+        file_index,
+        total_files,
+        file,
+        phase,
+        progress.completed,
+        progress.total,
+        work_offset + phase_work(progress.phase, progress.completed, file_games),
+        operation_total,
+        progress.games_added,
+        progress.games_restored,
+        progress.games_skipped,
+        progress.errors,
+    )
+}
 
 fn extract_game_texts(path: &str, format: &str, ids: &[u32]) -> Result<Vec<String>, CommandError> {
     if format == "pgn" {
@@ -106,9 +181,41 @@ pub fn ingest_pgn_blocking(
     format: &str,
     pgn: &str,
 ) -> Result<IngestReportDto, CommandError> {
+    ingest_pgn_blocking_with_progress(path, format, pgn, |_| Ok(()))
+}
+
+pub fn ingest_pgn_blocking_with_progress<F>(
+    path: &str,
+    format: &str,
+    pgn: &str,
+    mut on_progress: F,
+) -> Result<IngestReportDto, CommandError>
+where
+    F: FnMut(ImportProgress) -> Result<(), CommandError>,
+{
     if format == "pgn" {
+        on_progress(ImportProgress {
+            file: PathBuf::from(path),
+            phase: ImportPhase::Opening,
+            completed: 0,
+            total: None,
+            games_added: 0,
+            games_restored: 0,
+            games_skipped: 0,
+            errors: 0,
+        })?;
         let mut db = PgnDatabase::open(Path::new(path)).map_err(cmd_error)?;
         let (added, errors) = db.append_pgn_text(pgn).map_err(cmd_error)?;
+        on_progress(ImportProgress {
+            file: PathBuf::from(path),
+            phase: ImportPhase::Completed,
+            completed: 1,
+            total: Some(1),
+            games_added: added,
+            games_restored: 0,
+            games_skipped: 0,
+            errors: errors.len(),
+        })?;
         Ok(IngestReportDto {
             file: path.to_string(),
             games_added: added,
@@ -120,7 +227,13 @@ pub fn ingest_pgn_blocking(
     } else {
         let mut db = Database::open_existing(Path::new(path).to_path_buf()).map_err(cmd_error)?;
         let report = db
-            .ingest_pgn_text(pgn, PathBuf::from("Clipboard"))
+            .ingest_pgn_text_with_progress(pgn, PathBuf::from("Clipboard"), |progress| {
+                on_progress(progress).map_err(|_| {
+                    chess_browser_core::ChessBrowserError::Other(
+                        "Import progress channel closed".into(),
+                    )
+                })
+            })
             .map_err(cmd_error)?;
         Ok(IngestReportDto {
             file: report.file.to_string_lossy().to_string(),
@@ -324,34 +437,28 @@ pub async fn paste_from_clipboard(
     };
 
     if os_valid && (!scratch_valid || same) {
-        let pgn = os_text;
-        let paste_path = path.clone();
-        let result = tauri::async_runtime::spawn_blocking(move || {
-            ingest_pgn_blocking(&paste_path, &format, &pgn)
-        })
-        .await
-        .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
-        let report = finalize_ingest(&state, &app, &path, result);
         return Ok(PasteResolveDto {
-            status: "pasted".to_string(),
-            report: Some(report),
-            sources: None,
+            status: "conflict".to_string(),
+            report: None,
+            sources: Some(PasteSourcesDto {
+                system: PasteSourceDto {
+                    count: os_hashes.len(),
+                },
+                app: PasteSourceDto { count: 0 },
+            }),
         });
     }
 
     if scratch_valid && !os_valid {
-        let pgn = scratch_text.unwrap();
-        let paste_path = path.clone();
-        let result = tauri::async_runtime::spawn_blocking(move || {
-            ingest_pgn_blocking(&paste_path, &format, &pgn)
-        })
-        .await
-        .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
-        let report = finalize_ingest(&state, &app, &path, result);
         return Ok(PasteResolveDto {
-            status: "pasted".to_string(),
-            report: Some(report),
-            sources: None,
+            status: "conflict".to_string(),
+            report: None,
+            sources: Some(PasteSourcesDto {
+                system: PasteSourceDto { count: 0 },
+                app: PasteSourceDto {
+                    count: scratch_hashes.len(),
+                },
+            }),
         });
     }
 
@@ -494,6 +601,7 @@ pub async fn import_game_transfer(
     destination_kind: String,
     destination_path: String,
     destination_pane: Option<String>,
+    on_progress: tauri::ipc::Channel<ImportProgressDto>,
     state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
 ) -> Result<Vec<IngestReportDto>, CommandError> {
@@ -505,6 +613,7 @@ pub async fn import_game_transfer(
     }
 
     let source_descriptors = sources.clone();
+    let source_total = sources.len();
     let source_texts = tauri::async_runtime::spawn_blocking({
         let app = app.clone();
         move || {
@@ -512,13 +621,14 @@ pub async fn import_game_transfer(
                 .iter()
                 .map(|source| {
                     let ids = resolve_transfer_ids(&app, source)?;
-                    extract_transfer_texts(
+                    let texts = extract_transfer_texts(
                         &app,
                         &source.source_kind,
                         &source.source_path,
                         source.source_pane.as_deref(),
                         &ids,
-                    )
+                    )?;
+                    Ok(texts)
                 })
                 .collect::<Result<Vec<Vec<String>>, CommandError>>()
         }
@@ -526,6 +636,12 @@ pub async fn import_game_transfer(
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
     let texts: Vec<String> = source_texts.iter().flatten().cloned().collect();
+    let source_games: Vec<u64> = source_texts
+        .iter()
+        .map(|texts| texts.len() as u64)
+        .collect();
+    let source_work_totals: Vec<u64> = source_games.iter().map(|games| games * 2 + 1).collect();
+    let operation_total: u64 = source_work_totals.iter().sum();
     let pgn = texts.join("\n\n");
     if pgn.trim().is_empty() {
         return Err(CommandError::new(
@@ -535,6 +651,22 @@ pub async fn import_game_transfer(
     }
 
     if destination_kind == "clipboard" {
+        on_progress
+            .send(transfer_progress(
+                source_total.saturating_sub(1),
+                source_total,
+                "Game transfer".into(),
+                "completed",
+                1,
+                Some(1),
+                operation_total,
+                operation_total,
+                texts.len() as u32,
+                0,
+                0,
+                0,
+            ))
+            .map_err(|e| CommandError::new("progress_closed", e.to_string()))?;
         let pane = destination_pane
             .as_deref()
             .unwrap_or(crate::clipboard::PANE_SCRATCH);
@@ -580,14 +712,58 @@ pub async fn import_game_transfer(
     }
 
     let destination = destination_path.clone();
+    let destination_progress = on_progress.clone();
+    let source_work_offsets: Vec<u64> = source_work_totals
+        .iter()
+        .scan(0, |offset, total| {
+            let current = *offset;
+            *offset += *total;
+            Some(current)
+        })
+        .collect();
     let reports = tauri::async_runtime::spawn_blocking(move || {
         let mut reports = Vec::new();
-        for (source, texts) in sources.iter().zip(source_texts) {
+        for (index, (source, texts)) in sources.iter().zip(source_texts).enumerate() {
             if texts.is_empty() {
+                destination_progress
+                    .send(transfer_progress(
+                        index,
+                        source_total,
+                        source.source_name.clone(),
+                        "completed",
+                        1,
+                        Some(1),
+                        source_work_offsets[index] + 1,
+                        operation_total,
+                        0,
+                        0,
+                        0,
+                        0,
+                    ))
+                    .map_err(|e| CommandError::new("progress_closed", e.to_string()))?;
                 continue;
             }
             let source_pgn = texts.join("\n\n");
-            let mut report = ingest_pgn_blocking(&destination, &destination_kind, &source_pgn)?;
+            let progress = destination_progress.clone();
+            let mut report = ingest_pgn_blocking_with_progress(
+                &destination,
+                &destination_kind,
+                &source_pgn,
+                |event| {
+                    progress
+                        .send(transfer_progress_from_core(
+                            index,
+                            source_total,
+                            source.source_name.clone(),
+                            event,
+                            source_games[index],
+                            source_work_offsets[index],
+                            operation_total,
+                        ))
+                        .map_err(|e| CommandError::new("progress_closed", e.to_string()))?;
+                    Ok(())
+                },
+            )?;
             report.file = source.source_name.clone();
             reports.push(report);
         }
@@ -622,4 +798,31 @@ pub async fn clear_scratchpad(
         },
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::phase_work;
+    use chess_browser_core::ImportPhase;
+
+    #[test]
+    fn phase_work_is_bounded_and_monotonic() {
+        let values = [
+            phase_work(ImportPhase::Opening, 0, 2),
+            phase_work(ImportPhase::Parsing, 1, 2),
+            phase_work(ImportPhase::Parsing, 2, 2),
+            phase_work(ImportPhase::Persisting, 0, 2),
+            phase_work(ImportPhase::Persisting, 3, 2),
+            phase_work(ImportPhase::Completed, 1, 2),
+        ];
+
+        assert_eq!(values, [0, 1, 2, 2, 5, 5]);
+        assert!(values.windows(2).all(|pair| pair[0] <= pair[1]));
+    }
+
+    #[test]
+    fn phase_work_clamps_parser_count_mismatches() {
+        assert_eq!(phase_work(ImportPhase::Parsing, 99, 2), 2);
+        assert_eq!(phase_work(ImportPhase::Persisting, 99, 2), 5);
+    }
 }

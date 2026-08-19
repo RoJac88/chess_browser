@@ -30,10 +30,11 @@ pub use paste::{
     ParsedPgnGame, PasteMode, PasteOutcome, PasteRequest, apply_paste, parse_pgn_text,
     pgn_identity_hashes, serialize_buffer_to_pgn,
 };
-pub use pgn::count_games;
+pub use pgn::{count_games, estimate_game_count};
 pub use pgn_db::{GameEdit, PgnDatabase, PgnGame, PgnGameIndex, PgnGameInfo, PgnListedGame};
 pub use types::{
     BoardFilter, CbdbGameId, Color, EventEntry, FilterSpec, GameDate, GameInfo, GameResult,
-    GameTags, IngestReport, ListedGame, MaskConstraint, MetadataQuery, PieceType, PlayerEntry,
-    PlayerFilter, PositionMatch, RangeFilter, Square, parse_square, piece_square_key, square_name,
+    GameTags, ImportPhase, ImportProgress, IngestReport, ListedGame, MaskConstraint, MetadataQuery,
+    PieceType, PlayerEntry, PlayerFilter, PositionMatch, RangeFilter, Square, parse_square,
+    piece_square_key, square_name,
 };

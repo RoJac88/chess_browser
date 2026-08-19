@@ -6,7 +6,7 @@ import {
 	onMount,
 	Show,
 } from "solid-js";
-import type { CommandError } from "../../commands";
+import type { CommandError, ImportProgressDto } from "../../commands";
 import {
 	clearScratchpad,
 	clipboardDeleteGames,
@@ -25,6 +25,7 @@ import {
 	useSelectionState,
 	useTauriEvent,
 } from "../../lib/composables";
+import { acceptImportProgress } from "../../lib/importProgress";
 import { showError, showSuccess } from "../../notify";
 import type {
 	ClipboardDb,
@@ -88,7 +89,8 @@ export function ClipboardPane() {
 	const [gameTransfer, setGameTransfer] = createSignal<{
 		transfer: GameTransferPayload;
 		destination: GameTransferDestination;
-		state: "confirm" | "importing" | "result";
+		 state: "confirm" | "importing" | "result";
+		progress?: ImportProgressDto | null;
 		reports?: GameTransferReport[] | null;
 		error?: string | null;
 	} | null>(null);
@@ -222,6 +224,19 @@ export function ClipboardPane() {
 		)
 			return;
 		e.preventDefault();
+		const destination = {
+			kind: "clipboard" as const,
+			path: "",
+			pane: activePane(),
+			name: CLIPBOARD_PANE_LABELS[activePane()],
+		};
+		setGameTransfer({
+			transfer: source,
+			destination,
+			state: "calculating",
+			reports: null,
+			error: null,
+		});
 		try {
 			const inspected = await inspectGameTransfer(
 				source.sources.map((item) => ({
@@ -243,12 +258,7 @@ export function ClipboardPane() {
 			};
 			setGameTransfer({
 				transfer,
-				destination: {
-					kind: "clipboard",
-					path: "",
-					pane: activePane(),
-					name: CLIPBOARD_PANE_LABELS[activePane()],
-				},
+				destination,
 				state: "confirm",
 				reports: null,
 				error: null,
@@ -261,7 +271,7 @@ export function ClipboardPane() {
 	const confirmGameTransfer = async () => {
 		const transfer = gameTransfer();
 		if (!transfer) return;
-		setGameTransfer({ ...transfer, state: "importing", error: null });
+		setGameTransfer({ ...transfer, state: "importing", error: null, progress: null });
 		try {
 			const reports = await importGameTransfer(
 				transfer.transfer.sources.map((source) => ({
@@ -275,6 +285,15 @@ export function ClipboardPane() {
 				transfer.destination.kind,
 				transfer.destination.path,
 				transfer.destination.pane,
+				(progress) =>
+					setGameTransfer((current) =>
+						current
+							? {
+									...current,
+									progress: acceptImportProgress(current.progress, progress),
+								  }
+							: current,
+					),
 			);
 			await refresh();
 			setGameTransfer({ ...transfer, state: "result", reports });
@@ -520,6 +539,7 @@ export function ClipboardPane() {
 								state={transfer().state}
 								reports={transfer().reports}
 								error={transfer().error}
+								progress={transfer().progress ?? undefined}
 								onConfirm={confirmGameTransfer}
 								onClose={() => setGameTransfer(null)}
 							/>

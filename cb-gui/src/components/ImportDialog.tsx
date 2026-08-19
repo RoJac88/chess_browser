@@ -18,8 +18,37 @@ interface ImportDialogProps {
 export function ImportDialog(props: ImportDialogProps) {
 	const progressValue = () => {
 		const progress = props.progress;
-		if (!progress || progress.total <= 0) return undefined;
-		return ((progress.done ? progress.index + 1 : progress.index) / progress.total) * 100;
+		if (!progress || progress.totalWork <= 0) return undefined;
+		return (progress.completedWork / progress.totalWork) * 100;
+	};
+
+	const progressText = () => {
+		const progress = props.progress;
+		if (!progress) {
+			return (
+				<p class="dialog__text">
+					Importing <strong>{props.pgnFiles.length}</strong> PGN file
+					{props.pgnFiles.length !== 1 ? "s" : ""} into{" "}
+					<strong>{props.dbName}</strong>...
+				</p>
+			);
+		}
+
+		const message =
+			progress.phase === "opening"
+				? "Opening file..."
+				: progress.phase === "parsing"
+					? "Parsing games..."
+					: progress.phase === "persisting"
+						? "Writing games to database..."
+						: "Finalizing import...";
+		return (
+			<p class="dialog__text">
+				File <strong>{progress.fileIndex + 1}</strong> of{" "}
+				<strong>{progress.totalFiles}</strong>: {message} <strong>{progress.file}</strong>
+				 ({progress.completedWork} of {progress.totalWork})
+			</p>
+		);
 	};
 
 	return (
@@ -36,33 +65,24 @@ export function ImportDialog(props: ImportDialogProps) {
 			confirmLabel="Import"
 			importingTitle="Importing..."
 			importingContent={
-				<Show
-					when={props.progress}
-					fallback={
-						<p class="dialog__text">
-							Importing <strong>{props.pgnFiles.length}</strong> PGN file
-							{props.pgnFiles.length !== 1 ? "s" : ""} into{" "}
-							<strong>{props.dbName}</strong>...
-						</p>
-					}
-				>
-					<p class="dialog__text">
-						Importing file <strong>{props.progress!.index + 1}</strong> of{" "}
-						<strong>{props.progress!.total}</strong> — {props.progress!.file}
-					</p>
-					<Show when={props.progress!.error}>
+				<>
+					{progressText()}
+					<Show when={props.progress?.error}>
 						<StatusMessage variant="danger" class="status-message--inline">
 							{props.progress!.error}
 						</StatusMessage>
 					</Show>
 					<Show
-						when={!props.progress!.error && props.progress!.errors.length > 0}
+						when={
+							!props.progress?.error &&
+							(props.progress?.errorCount ?? 0) > 0
+						}
 					>
 						<StatusMessage variant="danger" class="status-message--inline">
-							{props.progress!.errors.length} error(s) so far
+							{props.progress!.errorCount} error(s) so far
 						</StatusMessage>
 					</Show>
-				</Show>
+				</>
 			}
 			progress={progressValue()}
 			resultTitle={props.error ? "Import failed" : "Import complete"}

@@ -1,3 +1,4 @@
+import { Show } from "solid-js";
 import "./ProgressBar.css";
 
 interface ProgressBarProps {
@@ -16,11 +17,15 @@ export function ProgressBar(props: ProgressBarProps) {
 			aria-valuemax="100"
 			aria-valuenow={props.value}
 		>
-			<div
-				class="progress-bar__fill"
-				classList={{ "progress-bar__fill--indeterminate": props.value == null }}
-				style={{ width: props.value == null ? undefined : `${percentage()}%` }}
-			/>
+			<Show
+				when={props.value != null}
+				fallback={<div class="progress-bar__fill progress-bar__fill--indeterminate" />}
+			>
+				<div
+					class="progress-bar__fill progress-bar__fill--determinate"
+					style={{ width: `${percentage()}%` }}
+				/>
+			</Show>
 		</div>
 	);
 }

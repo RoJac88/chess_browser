@@ -34,16 +34,37 @@
 	max-width: 640px;
 }
 
+.dialog--import-flow {
+	width: min(500px, calc(100vw - 2 * var(--spacing-lg)));
+	min-width: 0;
+}
+
 .dialog__body {
 	padding: var(--spacing-lg);
 	overflow-y: auto;
+	scrollbar-gutter: stable;
 	flex: 1;
+	min-width: 0;
 }
 
 .dialog__title {
 	margin: 0 0 var(--spacing-sm);
 	font-size: var(--font-size-lg);
 	color: var(--color-text-primary);
+}
+
+.dialog__progress-layout {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-md);
+}
+
+.dialog__progress-message {
+	min-height: 2.8em;
+}
+
+.dialog__progress-layout > .spinner {
+	margin: 0 auto;
 }
 
 .dialog__path {
@@ -58,6 +79,7 @@
 	font-size: var(--font-size-base);
 	color: var(--color-text-secondary);
 	line-height: 1.4;
+	overflow-wrap: anywhere;
 }
 
 .dialog__footer {
