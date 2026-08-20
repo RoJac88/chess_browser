@@ -145,6 +145,7 @@ fn default_config() -> Config {
         game_viewer: Some(crate::dto::GameViewerConfig::default()),
         board_behavior: Some(crate::dto::BoardBehaviorConfig::default()),
         board_animation_duration: Some(150),
+        keybindings: None,
     }
 }
 
@@ -334,6 +335,38 @@ pub fn save_config(config: Config, app: tauri::AppHandle) -> Result<(), String> 
     Ok(())
 }
 
+#[tauri::command]
+pub fn save_keybindings(
+    keybindings: HashMap<String, Vec<String>>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    let path = config_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create config directory: {e}"))?;
+    }
+
+    let content = fs::read_to_string(&path).unwrap_or_default();
+    let mut document = content
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| format!("Failed to parse config: {e}"))?;
+    let mut table = toml_edit::Table::new();
+    for (action, bindings) in keybindings {
+        let mut values = toml_edit::Array::new();
+        for binding in bindings {
+            values.push(binding);
+        }
+        table.insert(
+            &action,
+            toml_edit::Item::Value(toml_edit::Value::Array(values)),
+        );
+    }
+    document["keybindings"] = toml_edit::Item::Table(table);
+    fs::write(&path, document.to_string()).map_err(|e| format!("Failed to write config: {e}"))?;
+    let _ = app.emit("config-changed", ());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,6 +413,10 @@ mod tests {
             game_viewer: None,
             board_behavior: None,
             board_animation_duration: Some(150),
+            keybindings: Some(HashMap::from([(
+                "game.save".into(),
+                vec!["Primary+S".into()],
+            )])),
         }
     }
 

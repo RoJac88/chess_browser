@@ -1,9 +1,10 @@
 import type { JSX } from "solid-js";
-import { onCleanup, onMount, Show } from "solid-js";
+import { Show } from "solid-js";
 import { Button } from "./Button";
 import { DialogFooter } from "./DialogFooter";
 import { Modal } from "./Modal";
 import { StatusMessage } from "./StatusMessage";
+import { useAction } from "../../actions";
 
 interface ConfirmDialogProps {
 	title: string;
@@ -23,17 +24,7 @@ interface ConfirmDialogProps {
 }
 
 export function ConfirmDialog(props: ConfirmDialogProps) {
-	onMount(() => {
-		if (!props.confirmShortcut) return;
-		const handler = (e: KeyboardEvent) => {
-			if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-				e.preventDefault();
-				if (!props.busy) props.onConfirm();
-			}
-		};
-		window.addEventListener("keydown", handler);
-		onCleanup(() => window.removeEventListener("keydown", handler));
-	});
+	if (props.confirmShortcut) useAction({ id: "annotations.clear.confirm", when: () => !props.busy, run: props.onConfirm });
 
 	return (
 		<Modal onClose={props.onClose} busy={props.busy}>

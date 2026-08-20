@@ -14,6 +14,7 @@ import { showError } from "./notify";
 import { loadSidebarWidth, loadSidebarWidthPercent, saveSidebarWidthPercent } from "./utils";
 import { closeCurrentWindow, openGameWindow } from "./webview";
 import { ConfigProvider, createConfigStore } from "./stores/configStore";
+import { GlobalConfirmDialog } from "./components/ui/GlobalConfirmDialog";
 import "./App.css";
 import "./toasts.css";
 
@@ -137,6 +138,7 @@ function AppContent() {
 					pane={params.pane}
 					mode="new"
 				/>
+				<GlobalConfirmDialog />
 				<ToastRegion class="toast-region">
 					<ToastList class="toast-list" />
 				</ToastRegion>
@@ -154,6 +156,7 @@ function AppContent() {
 					format={params.format}
 					pane={params.pane}
 				/>
+				<GlobalConfirmDialog />
 				<ToastRegion class="toast-region">
 					<ToastList class="toast-list" />
 				</ToastRegion>
@@ -188,6 +191,7 @@ function AppContent() {
 						onClose={closeCurrentWindow}
 					/>
 				)}
+				<GlobalConfirmDialog />
 				<ToastRegion class="toast-region">
 					<ToastList class="toast-list" />
 				</ToastRegion>
@@ -312,6 +316,7 @@ function AppContent() {
 						</div>
 					</Show>
 				</main>
+				<GlobalConfirmDialog />
 				<ToastRegion class="toast-region">
 					<ToastList class="toast-list" />
 				</ToastRegion>

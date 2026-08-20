@@ -1,3 +1,4 @@
+import type { ActionId } from "../../actions";
 import { toolbarIconSize } from "../../uiPreferences";
 import {
 	BackwardIcon,
@@ -11,11 +12,7 @@ import { IconButton } from "../ui/IconButton";
 import "./MoveNavigator.css";
 
 interface MoveNavigatorProps {
-	onGoToStart: () => void;
-	onGoBack: () => void;
-	onPlayPause: () => void;
-	onGoForward: () => void;
-	onGoToEnd: () => void;
+	dispatch: (id: ActionId) => void;
 	canGoBack: boolean;
 	canGoForward: boolean;
 	isPlaying: boolean;
@@ -26,22 +23,22 @@ export function MoveNavigator(props: MoveNavigatorProps) {
 		<div class="move-navigator">
 			<IconButton
 				disabled={!props.canGoBack}
-				title="Go to start (↑)"
-				onClick={props.onGoToStart}
+				title="Go to start (ArrowUp)"
+				onClick={() => props.dispatch("move.first")}
 			>
 				<BackwardStepIcon size={toolbarIconSize(16)} />
 			</IconButton>
 			<IconButton
 				disabled={!props.canGoBack}
-				title="Go back one move (←)"
-				onClick={props.onGoBack}
+				title="Go back one move (ArrowLeft)"
+				onClick={() => props.dispatch("move.back")}
 			>
 				<BackwardIcon size={toolbarIconSize(16)} />
 			</IconButton>
 			<IconButton
 				disabled={!props.canGoForward && !props.isPlaying}
 				title={props.isPlaying ? "Pause" : "Play"}
-				onClick={props.onPlayPause}
+				onClick={() => props.dispatch("game.play-pause")}
 			>
 				{props.isPlaying ? (
 					<PauseIcon size={toolbarIconSize(16)} />
@@ -51,15 +48,15 @@ export function MoveNavigator(props: MoveNavigatorProps) {
 			</IconButton>
 			<IconButton
 				disabled={!props.canGoForward}
-				title="Advance one move (→)"
-				onClick={props.onGoForward}
+				title="Advance one move (ArrowRight)"
+				onClick={() => props.dispatch("move.advance")}
 			>
 				<ForwardIcon size={toolbarIconSize(16)} />
 			</IconButton>
 			<IconButton
 				disabled={!props.canGoForward}
-				title="Go to end (↓)"
-				onClick={props.onGoToEnd}
+				title="Go to end (ArrowDown)"
+				onClick={() => props.dispatch("move.last")}
 			>
 				<ForwardStepIcon size={toolbarIconSize(16)} />
 			</IconButton>

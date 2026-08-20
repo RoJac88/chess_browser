@@ -311,6 +311,7 @@ export interface Config {
 	gameViewer: GameViewerConfig | null;
 	boardBehavior: BoardBehaviorConfig | null;
 	boardAnimationDuration: number | null;
+	keybindings: Record<string, string[]> | null;
 }
 
 export interface PieceSetConfig {

@@ -312,6 +312,7 @@ pub struct Config {
     pub game_viewer: Option<GameViewerConfig>,
     pub board_behavior: Option<BoardBehaviorConfig>,
     pub board_animation_duration: Option<u32>,
+    pub keybindings: Option<HashMap<String, Vec<String>>>,
 }
 
 /// The on-disk representation. Keep this separate from the Tauri DTO because
@@ -339,6 +340,7 @@ pub struct ConfigFile {
     pub game_viewer: Option<GameViewerConfigFile>,
     pub board_behavior: Option<BoardBehaviorConfigFile>,
     pub board_animation_duration: Option<u32>,
+    pub keybindings: Option<HashMap<String, Vec<String>>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -573,6 +575,7 @@ impl From<&Config> for ConfigFile {
                 .as_ref()
                 .map(BoardBehaviorConfigFile::from),
             board_animation_duration: config.board_animation_duration,
+            keybindings: config.keybindings.clone(),
         }
     }
 }
@@ -614,6 +617,7 @@ impl From<ConfigFile> for Config {
             game_viewer: config.game_viewer.map(GameViewerConfig::from),
             board_behavior: config.board_behavior.map(BoardBehaviorConfig::from),
             board_animation_duration: config.board_animation_duration,
+            keybindings: config.keybindings,
         }
     }
 }

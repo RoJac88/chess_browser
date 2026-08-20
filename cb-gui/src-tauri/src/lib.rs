@@ -108,6 +108,7 @@ pub fn run() {
             config::get_style_catalog,
             config::get_config_diagnostics,
             config::save_config,
+            config::save_keybindings,
             filesystem::resolve_favorites,
             import::import_pgns,
             import::import_pgns_with_progress,

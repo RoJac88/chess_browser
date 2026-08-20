@@ -2,6 +2,7 @@ import { Button } from "@kobalte/core/button";
 import { createVirtualizer } from "@tanstack/solid-virtual";
 import type { JSX } from "solid-js";
 import { createEffect, createMemo, createSignal, For } from "solid-js";
+import { useAction } from "../../actions";
 import type { SortState } from "../../types";
 import { EmptyState } from "../ui/EmptyState";
 import "./DataTable.css";
@@ -146,57 +147,21 @@ export function DataTable<T, K extends string | number>(
 		);
 	};
 
-	const handleKeyDown = (e: KeyboardEvent) => {
-		switch (e.key) {
-			case "ArrowDown":
-				e.preventDefault();
-				moveSelection("down");
-				break;
-			case "ArrowUp":
-				e.preventDefault();
-				moveSelection("up");
-				break;
-			case "Enter":
-				e.preventDefault();
-				{
-					const first = props.selectedKeys.values().next().value;
-					if (first !== undefined) props.onActivate(first);
-				}
-				break;
-			case "Escape":
-				e.preventDefault();
-				props.onSelectionChange(new Set<K>(), null);
-				break;
-			case "a":
-			case "A":
-				if ((e.ctrlKey || e.metaKey) && props.multiSelect) {
-					e.preventDefault();
-					const keys = new Set<K>(props.rows.map((r, i) => props.getKey(r, i)));
-					props.onSelectionChange(keys, null);
-				}
-				break;
-			case "c":
-			case "C":
-				if (e.ctrlKey || e.metaKey) {
-					e.preventDefault();
-					props.onCopyKey?.();
-				}
-				break;
-			case "v":
-			case "V":
-				if (e.ctrlKey || e.metaKey) {
-					e.preventDefault();
-					props.onPasteKey?.();
-				}
-				break;
-			case "Delete":
-				if (props.selectedKeys.size > 0) {
-					e.preventDefault();
-					props.onDeleteKey?.();
-				}
-				break;
-		}
+	const tableOwnsFocus = (e: KeyboardEvent) =>
+		(e.target as HTMLElement | null)?.closest(".data-table__scroll") === containerRef;
+	const activate = () => {
+		const first = props.selectedKeys.values().next().value;
+		if (first !== undefined) props.onActivate(first);
 	};
+	const selectAll = () => props.onSelectionChange(new Set<K>(props.rows.map((row, index) => props.getKey(row, index))), null);
+	useAction({ id: "table.select-next", when: tableOwnsFocus, run: () => moveSelection("down") });
+	useAction({ id: "table.select-previous", when: tableOwnsFocus, run: () => moveSelection("up") });
+	useAction({ id: "table.activate", when: (e) => tableOwnsFocus(e) && props.selectedKeys.size > 0, run: activate });
+	useAction({ id: "table.clear-selection", when: tableOwnsFocus, run: () => props.onSelectionChange(new Set<K>(), null) });
+	useAction({ id: "table.select-all", when: (e) => tableOwnsFocus(e) && !!props.multiSelect, run: selectAll });
+	useAction({ id: "table.copy", when: tableOwnsFocus, run: () => props.onCopyKey?.() });
+	useAction({ id: "table.paste", when: tableOwnsFocus, run: () => props.onPasteKey?.() });
+	useAction({ id: "table.delete", when: (e) => tableOwnsFocus(e) && props.selectedKeys.size > 0, run: () => props.onDeleteKey?.() });
 
 	const handleContainerClick = (e: MouseEvent) => {
 		const target = e.target as HTMLElement;
@@ -317,7 +282,6 @@ export function DataTable<T, K extends string | number>(
 				class="data-table__scroll"
 				ref={containerRef}
 				tabIndex={0}
-				onKeyDown={handleKeyDown}
 				onClick={handleContainerClick}
 				onDragOver={props.onDragOver}
 				onDrop={props.onDrop}

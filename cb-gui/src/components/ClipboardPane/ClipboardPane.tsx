@@ -28,6 +28,7 @@ import {
 } from "../../lib/composables";
 import { acceptImportProgress } from "../../lib/importProgress";
 import { showError, showSuccess } from "../../notify";
+import { useDispatch, useAction } from "../../actions";
 import type {
 	ClipboardDb,
 	ClipboardPaneKind,
@@ -46,7 +47,7 @@ import {
 	sortGames,
 } from "../../utils";
 import { openGameWindow } from "../../webview";
-import { ConfirmDeleteDialog } from "../DatabasePane/ConfirmDeleteDialog";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { GamesTable } from "../DatabasePane/GamesTable";
 import {
 	DeleteIcon,
@@ -62,7 +63,6 @@ import { LoadingState } from "../ui/LoadingState";
 import { Toolbar, ToolbarSpacer } from "../ui/Toolbar";
 import { StatusMessage } from "../ui/StatusMessage";
 import { TabsBar } from "../ui/TabsBar";
-import { ConfirmClearDialog } from "./ConfirmClearDialog";
 import "./ClipboardPane.css";
 import {
 	type GameTransferDestination,
@@ -84,6 +84,7 @@ export function ClipboardPane() {
 	const { sortState, handleSortChange } = usePersistedSort();
 	const { columnWidths, handleColumnResize } = useColumnWidths();
 	const { columnDefaults } = useColumnDefaults();
+	const dispatch = useDispatch();
 	const [columnOrder, setColumnOrder] = createSignal<string[] | null>(
 		loadColumnOrder(),
 	);
@@ -427,6 +428,12 @@ export function ClipboardPane() {
 		}
 	};
 
+	useAction({ id: "clipboard.open-game", run: handleOpenSelected });
+	useAction({ id: "clipboard.new-game", run: handleNewGame });
+	useAction({ id: "clipboard.move-games", run: handleMove });
+	useAction({ id: "clipboard.clear-scratch", run: handleClear });
+	useAction({ id: "clipboard.delete-games", run: handleDelete });
+
 	const columns = () => {
 		const withDefaults = applyColumnDefaults(DEFAULT_COLUMNS, columnDefaults());
 		const visible = withDefaults
@@ -474,14 +481,14 @@ export function ClipboardPane() {
 			<Toolbar class="clipboard-pane__toolbar">
 				<IconButton
 					disabled={selectedCount() === 0}
-					onClick={handleOpenSelected}
+					onClick={() => dispatch("clipboard.open-game")}
 					title="Open selected game"
 					aria-label="Open selected game"
 				>
 					<OpenGameIcon size={toolbarIconSize(20)} />
 				</IconButton>
 				<IconButton
-					onClick={handleNewGame}
+					onClick={() => dispatch("clipboard.new-game")}
 					title="New game"
 					aria-label="New game"
 				>
@@ -491,7 +498,7 @@ export function ClipboardPane() {
 				<Button
 					variant="primary"
 					disabled={selectedCount() === 0 || moving()}
-					onClick={handleMove}
+					onClick={() => dispatch("clipboard.move-games")}
 					title={`Move selected games to the ${activePane() === "system" ? "app scratch" : "system clipboard"}`}
 					aria-label="Move selected games to the other clipboard"
 				>
@@ -505,7 +512,7 @@ export function ClipboardPane() {
 				<Show when={activePane() === "scratch"}>
 					<IconButton
 						disabled={allGames().length === 0 || clearing()}
-						onClick={handleClear}
+						onClick={() => dispatch("clipboard.clear-scratch")}
 						title="Clear app scratch"
 						aria-label="Clear app scratch"
 					>
@@ -515,7 +522,7 @@ export function ClipboardPane() {
 				<IconButton
 					variant="danger"
 					disabled={selectedCount() === 0 || deleting()}
-					onClick={handleDelete}
+					onClick={() => dispatch("clipboard.delete-games")}
 					title="Delete selected games"
 					aria-label="Delete selected games"
 				>
@@ -586,17 +593,40 @@ export function ClipboardPane() {
 						)}
 					</Show>
 					<Show when={deleteTarget()}>
-						<ConfirmDeleteDialog
-							count={deleteTarget()!.length}
-							dbName={CLIPBOARD_PANE_LABELS[activePane()]}
-							deleting={deleting()}
+						<ConfirmDialog
+							title="Delete games"
+							message={
+								<>
+									Delete <strong>{deleteTarget()!.length}</strong> game
+									{deleteTarget()!.length !== 1 ? "s" : ""} from{" "}
+									<strong>{CLIPBOARD_PANE_LABELS[activePane()]}</strong>?
+									This permanently removes them and cannot be undone.
+								</>
+							}
+							confirmLabel="Delete"
+							busy={deleting()}
+							busyTitle="Deleting..."
+							busyMessage={
+								<>
+									Removing <strong>{deleteTarget()!.length}</strong> game
+									{deleteTarget()!.length !== 1 ? "s" : ""} from{" "}
+									<strong>{CLIPBOARD_PANE_LABELS[activePane()]}</strong>...
+								</>
+							}
+							danger
 							onConfirm={handleConfirmDelete}
 							onClose={() => setDeleteTarget(null)}
 						/>
 					</Show>
 					<Show when={clearTarget()}>
-						<ConfirmClearDialog
-							deleting={clearing()}
+						<ConfirmDialog
+							title="Clear app scratch"
+							message="This will permanently remove all games from the app scratch. This cannot be undone."
+							confirmLabel="Clear"
+							busy={clearing()}
+							busyTitle="Clearing..."
+							busyMessage="Emptying the app scratch..."
+							danger
 							onConfirm={handleConfirmClear}
 							onClose={() => setClearTarget(false)}
 						/>

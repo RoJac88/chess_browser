@@ -1,6 +1,7 @@
 import { TextField } from "@kobalte/core/text-field";
 import type { JSX } from "solid-js";
 import { Show, splitProps } from "solid-js";
+import { useAction } from "../../actions";
 
 interface LabeledTextFieldProps {
 	label?: JSX.Element;
@@ -16,6 +17,7 @@ interface LabeledTextFieldProps {
 }
 
 export function LabeledTextField(props: LabeledTextFieldProps) {
+	let input: HTMLInputElement | undefined;
 	const [local, others] = splitProps(props, [
 		"label",
 		"ariaLabel",
@@ -28,6 +30,7 @@ export function LabeledTextField(props: LabeledTextFieldProps) {
 		"class",
 		"classList",
 	]);
+	useAction({ id: "name-dialog.submit", when: (e) => e.target === input && !!local.onEnter, run: () => local.onEnter?.(), preventDefault: false });
 
 	return (
 		<TextField
@@ -48,10 +51,8 @@ export function LabeledTextField(props: LabeledTextFieldProps) {
 				placeholder={local.placeholder}
 				aria-label={local.ariaLabel}
 				ref={(el: HTMLInputElement) => {
+					input = el;
 					if (local.autofocus) el?.focus();
-				}}
-				onKeyDown={(e: KeyboardEvent) => {
-					if (e.key === "Enter") local.onEnter?.();
 				}}
 			/>
 		</TextField>

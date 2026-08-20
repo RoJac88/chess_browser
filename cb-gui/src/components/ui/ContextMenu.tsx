@@ -1,5 +1,6 @@
 import { onCleanup, onMount } from "solid-js";
 import type { JSX } from "solid-js";
+import { useAction } from "../../actions";
 
 interface ContextMenuProps {
 	x: number;
@@ -17,17 +18,14 @@ export function ContextMenu(props: ContextMenuProps) {
 		const handlePointerDown = (event: PointerEvent) => {
 			if (!menuElement?.contains(event.target as Node)) props.onClose();
 		};
-		const handleKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") props.onClose();
-		};
 
 		document.addEventListener("pointerdown", handlePointerDown);
-		document.addEventListener("keydown", handleKeyDown);
 		onCleanup(() => {
 			document.removeEventListener("pointerdown", handlePointerDown);
-			document.removeEventListener("keydown", handleKeyDown);
 		});
 	});
+
+	useAction({ id: "context-menu.dismiss", run: props.onClose, preventDefault: false });
 
 	return (
 		<div

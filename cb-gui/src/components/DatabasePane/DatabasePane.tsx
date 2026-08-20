@@ -35,6 +35,7 @@ import {
 } from "../../lib/composables";
 import { acceptImportProgress } from "../../lib/importProgress";
 import { showError, showSuccess } from "../../notify";
+import { useDispatch, useAction } from "../../actions";
 import type {
 	EntityEntry,
 	GameFilter,
@@ -68,7 +69,7 @@ import { StatusBar } from "../ui/StatusBar";
 import { StatusMessage } from "../ui/StatusMessage";
 import type { ClipboardSource } from "./ClipboardSourceDialog";
 import { ClipboardSourceDialog } from "./ClipboardSourceDialog";
-import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 import type { DatabaseTab } from "./DatabaseTabs";
 import { DatabaseTabs } from "./DatabaseTabs";
 import { EntityList } from "./EntityList";
@@ -102,6 +103,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 	const { sortState, handleSortChange } = usePersistedSort();
 	const { columnWidths, handleColumnResize } = useColumnWidths();
 	const { columnDefaults } = useColumnDefaults();
+	const dispatch = useDispatch();
 	const [columnOrder, setColumnOrder] = createSignal<string[] | null>(
 		loadColumnOrder(),
 	);
@@ -352,14 +354,6 @@ export function DatabasePane(props: DatabasePaneProps) {
 	const handleOpenEvent = (event: EntityEntry) => {
 		setActiveTab("games");
 		setActiveFilter({ event: event.name });
-	};
-
-	const handleToggleFilter = () => {
-		setFilterOpen((prev) => !prev);
-	};
-
-	const handleClearFilter = () => {
-		setActiveFilter({});
 	};
 
 	const handleDelete = () => {
@@ -763,6 +757,15 @@ export function DatabasePane(props: DatabasePaneProps) {
 		openGameWindow(label, url, "New game");
 	};
 
+	useAction({ id: "db.toggle-filter", run: () => setFilterOpen((prev) => !prev) });
+	useAction({ id: "db.clear-filter", run: () => setActiveFilter({}) });
+	useAction({ id: "db.new-game", run: handleCreate });
+	useAction({ id: "db.open-game", run: handleOpenSelectedGame });
+	useAction({ id: "db.copy-games", run: handleCopy });
+	useAction({ id: "db.append-to-scratch", run: handleAppendToScratch });
+	useAction({ id: "db.paste-games", run: handlePaste });
+	useAction({ id: "db.delete-games", run: handleDelete });
+
 	const columns = () => {
 		const withDefaults = applyColumnDefaults(DEFAULT_COLUMNS, columnDefaults());
 		const visible = withDefaults
@@ -824,19 +827,12 @@ export function DatabasePane(props: DatabasePaneProps) {
 					}}
 				>
 					<GamesToolbar
+						dispatch={dispatch}
 						filterOpen={filterOpen()}
 						filterActive={filterActive()}
 						selectionCount={selection().size}
 						restoreMode={selectedAllDeleted()}
 						deleting={deleting()}
-						onToggleFilter={handleToggleFilter}
-						onClearFilter={handleClearFilter}
-						onDelete={handleDelete}
-						onCreateGame={handleCreate}
-						onOpenGame={handleOpenSelectedGame}
-						onCopy={handleCopy}
-						onPaste={handlePaste}
-						onAppendToScratch={handleAppendToScratch}
 						showFilter={!isPgn()}
 						showCreateGame={true}
 						showDelete={true}
@@ -898,10 +894,25 @@ export function DatabasePane(props: DatabasePaneProps) {
 							)}
 						</Show>
 						<Show when={deleteTarget()}>
-							<ConfirmDeleteDialog
-								count={deleteTarget()!.length}
-								dbName={props.database.name}
-								deleting={deleting()}
+							<ConfirmDialog
+								title="Delete games"
+								message={
+									<>
+										Delete <strong>{deleteTarget()!.length}</strong> game
+										{deleteTarget()!.length !== 1 ? "s" : ""} from <strong>{props.database.name}</strong>?
+										This permanently removes them from the PGN file and cannot be undone.
+									</>
+								}
+								confirmLabel="Delete"
+								busy={deleting()}
+								busyTitle="Deleting..."
+								busyMessage={
+									<>
+										Removing <strong>{deleteTarget()!.length}</strong> game
+										{deleteTarget()!.length !== 1 ? "s" : ""} from <strong>{props.database.name}</strong>...
+									</>
+								}
+								danger
 								onConfirm={handleConfirmDelete}
 								onClose={() => setDeleteTarget(null)}
 							/>

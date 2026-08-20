@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, Show } from "solid-js";
 import type { EntityEntry, SortState } from "../../types";
 import { toolbarIconSize } from "../../uiPreferences";
+import { useAction } from "../../actions";
 import { loadColumnOrder, loadColumnWidths, saveColumnOrder, saveColumnWidths } from "../../utils";
 import { CloseIcon, SearchIcon } from "../icons";
 import { IconButton } from "../ui/IconButton";
@@ -170,6 +171,7 @@ export function EntityList(props: EntityListProps) {
 	const submitSearch = () => {
 		requestAnimationFrame(() => searchInputRef?.focus());
 	};
+	useAction({ id: "entity-search.submit", when: (e) => e.target === searchInputRef, run: submitSearch, preventDefault: false });
 
 	return (
 		<div class="entity-list">
@@ -182,9 +184,6 @@ export function EntityList(props: EntityListProps) {
 					aria-label={`Search ${props.countLabel}`}
 					value={query()}
 					onInput={(e) => setQuery(e.currentTarget.value)}
-					onKeyDown={(e) => {
-						if (e.key === "Enter") submitSearch();
-					}}
 				/>
 				<Show when={query() !== ""}>
 					<IconButton

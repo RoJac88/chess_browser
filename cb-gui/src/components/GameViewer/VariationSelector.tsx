@@ -1,4 +1,5 @@
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createSignal, For, onMount, Show } from "solid-js";
+import { useAction } from "../../actions";
 import type { GameTreeNode } from "../../types";
 import { Modal } from "../ui/Modal";
 import "./VariationSelector.css";
@@ -18,35 +19,13 @@ export function VariationSelector(props: VariationSelectorProps) {
 		props.onSelect(selectedIndex());
 	}
 
-	function handleKeyDown(e: KeyboardEvent) {
-		const opts = options();
-		switch (e.key) {
-			case "ArrowUp":
-			case "k":
-				e.preventDefault();
-				setSelectedIndex((prev) => Math.max(0, prev - 1));
-				break;
-			case "ArrowDown":
-			case "j":
-				e.preventDefault();
-				setSelectedIndex((prev) => Math.min(opts.length - 1, prev + 1));
-				break;
-			case "ArrowRight":
-			case "Enter":
-				e.preventDefault();
-				confirm();
-				break;
-			case "ArrowLeft":
-				e.preventDefault();
-				props.onCancel();
-				break;
-		}
-	}
+	useAction({ id: "variation.previous", run: () => setSelectedIndex((prev) => Math.max(0, prev - 1)) });
+	useAction({ id: "variation.next", run: () => setSelectedIndex((prev) => Math.min(options().length - 1, prev + 1)) });
+	useAction({ id: "variation.confirm", run: confirm });
+	useAction({ id: "variation.cancel", run: props.onCancel });
 
 	onMount(() => {
 		setSelectedIndex(0);
-		window.addEventListener("keydown", handleKeyDown);
-		onCleanup(() => window.removeEventListener("keydown", handleKeyDown));
 	});
 
 	return (

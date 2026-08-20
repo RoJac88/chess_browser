@@ -1,9 +1,10 @@
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import type { CommentTag } from "../../types";
 import { CodeIcon, EditIcon, LockIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { Chip } from "../ui/Chip";
 import { Modal } from "../ui/Modal";
+import { useAction } from "../../actions";
 import { NumberInput } from "../ui/NumberInput";
 import { TabsBar } from "../ui/TabsBar";
 import type { NagCategory, NagCategoryId } from "./nagCategories";
@@ -194,17 +195,7 @@ export function EditMoveDialog(props: EditMoveDialogProps) {
 		});
 	}
 
-	function handleKeyDown(e: KeyboardEvent) {
-		if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-			e.preventDefault();
-			save();
-		}
-	}
-
-	onMount(() => {
-		window.addEventListener("keydown", handleKeyDown);
-		onCleanup(() => window.removeEventListener("keydown", handleKeyDown));
-	});
+	useAction({ id: "move-edit.save", run: save });
 
 	return (
 		<Modal

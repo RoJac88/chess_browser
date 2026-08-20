@@ -1,4 +1,5 @@
 import { Show } from "solid-js";
+import type { ActionId } from "../../actions";
 import { toolbarIconSize } from "../../uiPreferences";
 import {
 	ClearFilterIcon,
@@ -15,19 +16,12 @@ import { Toolbar } from "../ui/Toolbar";
 import "./GamesToolbar.css";
 
 interface GamesToolbarProps {
+	dispatch: (id: ActionId) => void;
 	filterOpen: boolean;
 	filterActive: boolean;
 	selectionCount: number;
 	restoreMode: boolean;
 	deleting: boolean;
-	onToggleFilter: () => void;
-	onClearFilter: () => void;
-	onDelete: () => void;
-	onCreateGame: () => void;
-	onOpenGame: () => void;
-	onCopy: () => void;
-	onPaste: () => void;
-	onAppendToScratch: () => void;
 	showFilter?: boolean;
 	showCreateGame?: boolean;
 	showDelete?: boolean;
@@ -40,7 +34,7 @@ export function GamesToolbar(props: GamesToolbarProps) {
 				<Show when={props.showFilter !== false}>
 					<IconButton
 						active={props.filterActive}
-						onClick={props.onToggleFilter}
+						onClick={() => props.dispatch("db.toggle-filter")}
 						title="Filter games"
 						aria-label="Filter games"
 						aria-pressed={props.filterOpen}
@@ -50,7 +44,7 @@ export function GamesToolbar(props: GamesToolbarProps) {
 					<IconButton
 						active={props.filterActive}
 						disabled={!props.filterActive}
-						onClick={props.onClearFilter}
+						onClick={() => props.dispatch("db.clear-filter")}
 						title="Clear filters"
 						aria-label="Clear filters"
 					>
@@ -59,7 +53,7 @@ export function GamesToolbar(props: GamesToolbarProps) {
 				</Show>
 				<Show when={props.showCreateGame !== false}>
 					<IconButton
-						onClick={props.onCreateGame}
+						onClick={() => props.dispatch("db.new-game")}
 						title="New game"
 						aria-label="New game"
 					>
@@ -68,7 +62,7 @@ export function GamesToolbar(props: GamesToolbarProps) {
 				</Show>
 				<IconButton
 					disabled={props.selectionCount === 0}
-					onClick={props.onOpenGame}
+					onClick={() => props.dispatch("db.open-game")}
 					title="Open selected game"
 					aria-label="Open selected game"
 				>
@@ -76,7 +70,7 @@ export function GamesToolbar(props: GamesToolbarProps) {
 				</IconButton>
 				<IconButton
 					disabled={props.selectionCount === 0}
-					onClick={props.onCopy}
+					onClick={() => props.dispatch("db.copy-games")}
 					title="Copy selected games"
 					aria-label="Copy selected games"
 				>
@@ -84,14 +78,14 @@ export function GamesToolbar(props: GamesToolbarProps) {
 				</IconButton>
 				<IconButton
 					disabled={props.selectionCount === 0}
-					onClick={props.onAppendToScratch}
+					onClick={() => props.dispatch("db.append-to-scratch")}
 					title="Append selected games to app scratch"
 					aria-label="Append selected games to app scratch"
 				>
 					<ClipboardPlusIcon size={toolbarIconSize(20)} />
 				</IconButton>
 				<IconButton
-					onClick={props.onPaste}
+					onClick={() => props.dispatch("db.paste-games")}
 					title="Paste games from clipboard"
 					aria-label="Paste games from clipboard"
 				>
@@ -101,7 +95,7 @@ export function GamesToolbar(props: GamesToolbarProps) {
 					<IconButton
 						variant={props.restoreMode ? "success" : "danger"}
 						disabled={props.selectionCount === 0 || props.deleting}
-						onClick={props.onDelete}
+						onClick={() => props.dispatch("db.delete-games")}
 						title={
 							props.restoreMode
 								? "Restore selected games"

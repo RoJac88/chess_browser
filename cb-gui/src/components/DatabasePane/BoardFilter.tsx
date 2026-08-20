@@ -8,6 +8,7 @@ import {
 	onMount,
 } from "solid-js";
 import { listBoardStates } from "../../commands";
+import { useAction } from "../../actions";
 import { useTauriEvent } from "../../lib/composables";
 import { CloseIcon } from "../icons";
 import { Button } from "../ui/Button";
@@ -278,10 +279,6 @@ export function BoardFilter(props: BoardFilterProps) {
 			passive: false,
 		});
 
-		const handleKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") setSelectedPalette(null);
-		};
-		window.addEventListener("keydown", handleKey);
 
 		refreshBoardWindows();
 
@@ -294,13 +291,14 @@ export function BoardFilter(props: BoardFilterProps) {
 		onCleanup(() => {
 			boardEl.removeEventListener("contextmenu", handleRightClick);
 			boardEl.removeEventListener("click", handleBoardClick);
-			window.removeEventListener("keydown", handleKey);
 			if (api) {
 				api.destroy();
 				api = null;
 			}
 		});
 	});
+
+	useAction({ id: "board-filter.clear-palette", run: () => setSelectedPalette(null), preventDefault: false });
 
 	createEffect(() => {
 		if (props.activeTab === "board") {

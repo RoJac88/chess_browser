@@ -35,6 +35,7 @@ import {
 	isWriteEvalPolicy,
 } from "../../lib/evaluation";
 import { showError, showInfo, showSuccess } from "../../notify";
+import { useAction, useDispatch } from "../../actions";
 import { createGameStore, GameStoreProvider } from "../../stores/gameStore";
 import {
 	createGameViewerConfigStore,
@@ -931,8 +932,7 @@ export function GameViewer(props: GameViewerProps) {
 		saveMovesWidthPercent(movesWidth());
 	}
 
-	function handleKeyDown(e: KeyboardEvent) {
-		if (
+	const shortcutsAllowed = () => !(
 			showVariationSelector() ||
 			showInsertDialog() ||
 			showSaveDialog() ||
@@ -942,62 +942,7 @@ export function GameViewer(props: GameViewerProps) {
 			showEngineSettings() ||
 			showBoardSettings() ||
 			showUnsavedDialog()
-		)
-			return;
-
-		if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-			const key = e.key.toLowerCase();
-			if (key === "c") {
-				e.preventDefault();
-				void handleCopyGame();
-				return;
-			}
-			if (key === "v") {
-				e.preventDefault();
-				void handlePasteGame();
-				return;
-			}
-			if (key === "z") {
-				e.preventDefault();
-				if (e.shiftKey) {
-					gameStore.redo();
-				} else {
-					gameStore.undo();
-				}
-				return;
-			}
-			if (key === "y") {
-				e.preventDefault();
-				gameStore.redo();
-				return;
-			}
-		}
-
-		switch (e.key) {
-			case "ArrowRight":
-			case "j":
-				e.preventDefault();
-				goForward(false);
-				break;
-			case "ArrowLeft":
-			case "k":
-				e.preventDefault();
-				goBackward();
-				break;
-			case "ArrowUp":
-				e.preventDefault();
-				goToStart();
-				break;
-			case "ArrowDown":
-				e.preventDefault();
-				goToEnd();
-				break;
-			case "Escape":
-				closeContextMenu();
-				closeClockMenu();
-				break;
-		}
-	}
+		);
 
 	function handleWheel(e: WheelEvent) {
 		if (!e.shiftKey) {
@@ -1023,6 +968,21 @@ export function GameViewer(props: GameViewerProps) {
 		}
 	}
 
+	const dispatch = useDispatch();
+	useAction({ id: "game.save", when: () => shortcutsAllowed() && !!gameStore.gameData() && !isSaving(), run: handleToolbarSave });
+	useAction({ id: "game.copy", when: shortcutsAllowed, run: () => void handleCopyGame() });
+	useAction({ id: "game.paste", when: shortcutsAllowed, run: () => void handlePasteGame() });
+	useAction({ id: "game.undo", when: shortcutsAllowed, run: gameStore.undo });
+	useAction({ id: "game.redo", when: shortcutsAllowed, run: gameStore.redo });
+	useAction({ id: "game.play-pause", run: togglePlay });
+	useAction({ id: "game.edit-metadata", run: openSaveDialog });
+	useAction({ id: "game.clear-annotations", run: () => setShowClearDialog(true) });
+	useAction({ id: "move.advance", when: shortcutsAllowed, run: () => goForward(false) });
+	useAction({ id: "move.back", when: shortcutsAllowed, run: goBackward });
+	useAction({ id: "move.first", when: shortcutsAllowed, run: goToStart });
+	useAction({ id: "move.last", when: shortcutsAllowed, run: goToEnd });
+	useAction({ id: "game.dismiss-menus", when: shortcutsAllowed, run: () => { closeContextMenu(); closeClockMenu(); }, preventDefault: false });
+
 	onMount(() => {
 		installCloseListener();
 		onCleanup(() => {
@@ -1033,12 +993,10 @@ export function GameViewer(props: GameViewerProps) {
 	});
 
 	onMount(() => {
-		window.addEventListener("keydown", handleKeyDown);
 		window.addEventListener("mousemove", handleMouseMove);
 		window.addEventListener("mouseup", endResize);
 		onCleanup(() => {
 			stopPlay();
-			window.removeEventListener("keydown", handleKeyDown);
 			window.removeEventListener("mousemove", handleMouseMove);
 			window.removeEventListener("mouseup", endResize);
 			const label = windowLabel();
@@ -1054,12 +1012,8 @@ export function GameViewer(props: GameViewerProps) {
 					classList={{ "game-viewer--resizing": isResizing() }}
 				>
 					<GameToolbar
-						onSave={handleToolbarSave}
-						onEditMetadata={openSaveDialog}
+						dispatch={dispatch}
 						isSaving={isSaving()}
-						onCopyGame={handleCopyGame}
-						onPasteGame={handlePasteGame}
-						onClearAnnotations={() => setShowClearDialog(true)}
 					/>
 					<Show when={gameStore.loading()}>
 						<LoadingState class="loading-state--text" label="Loading game..." />
@@ -1100,16 +1054,12 @@ export function GameViewer(props: GameViewerProps) {
 									/>
 								</div>
 								<Show when={configStore.showNavButtons()}>
-									<MoveNavigator
-										onGoToStart={goToStart}
-										onGoBack={goBackward}
-										onPlayPause={togglePlay}
-										onGoForward={() => goForward()}
-										onGoToEnd={goToEnd}
-										canGoBack={gameStore.canGoBack()}
-										canGoForward={gameStore.canGoForward()}
-										isPlaying={configStore.isPlaying()}
-									/>
+								<MoveNavigator
+									dispatch={dispatch}
+									canGoBack={gameStore.canGoBack()}
+									canGoForward={gameStore.canGoForward()}
+									isPlaying={configStore.isPlaying()}
+								/>
 								</Show>
 							</div>
 							<div class="game-viewer__divider" onMouseDown={startResize} />

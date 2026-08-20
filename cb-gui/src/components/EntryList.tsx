@@ -12,7 +12,6 @@ interface EntryListProps {
 	onActivate: (entry: FsEntry) => void;
 	onOpenInWindow?: (entry: FsEntry) => void;
 	onClearSelection: () => void;
-	onKeyDown: (e: KeyboardEvent) => void;
 	onContextMenu?: (entry: FsEntry, e: MouseEvent) => void;
 	onEmptyContextMenu?: (e: MouseEvent) => void;
 	onMultiSelect?: (index: number) => void;
@@ -47,7 +46,6 @@ export function EntryList(props: EntryListProps) {
 			tabIndex={0}
 			onClick={handleContainerClick}
 			onContextMenu={handleContainerContextMenu}
-			onKeyDown={props.onKeyDown}
 		>
 			<For each={props.entries}>
 				{(entry, index) => (

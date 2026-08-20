@@ -81,6 +81,10 @@ export function getDefaultDirectory(): Promise<string> {
 	return request<string>("get_default_directory", {});
 }
 
+export function saveKeybindings(keybindings: Record<string, string[]>): Promise<void> {
+	return request<void>("save_keybindings", { keybindings }, { silent: true });
+}
+
 export function createDatabase(
 	parentPath: string,
 	name: string,

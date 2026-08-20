@@ -37,6 +37,7 @@ import {
 } from "../utils";
 import { AddressBar } from "./AddressBar";
 import { EntryList } from "./EntryList";
+import { useAction } from "../actions";
 import { FavoritesList } from "./FavoritesList";
 import { ImportDialog } from "./ImportDialog";
 import {
@@ -753,55 +754,34 @@ export function FileExplorer(props: FileExplorerProps) {
 
 	const isMultiSelected = (index: number) => selectedIndices().has(index);
 
-	const handleKeyDown = (e: KeyboardEvent) => {
+	const explorerOwnsFocus = (e: KeyboardEvent) =>
+		(e.target as HTMLElement | null)?.closest(".entry-list") != null;
+
+	const selectNext = () => {
 		const current = selectedIndex();
 		const items = entries();
-		switch (e.key) {
-			case "ArrowDown":
-				e.preventDefault();
-				if (current === null) {
-					setSelectedIndex(0);
-				} else {
-					setSelectedIndex(Math.min(current + 1, items.length - 1));
-				}
-				break;
-			case "ArrowUp":
-				e.preventDefault();
-				if (current === null) {
-					setSelectedIndex(items.length - 1);
-				} else {
-					setSelectedIndex(Math.max(current - 1, 0));
-				}
-				break;
-			case "Enter":
-				e.preventDefault();
-				if (current !== null && items[current]) {
-					handleActivate(items[current]);
-				}
-				break;
-			case "Escape":
-				e.preventDefault();
-				handleClearSelection();
-				break;
-			case "a":
-			case "A":
-				if (e.ctrlKey || e.metaKey) {
-					e.preventDefault();
-					const allDbIndices = new Set<number>();
-					for (let i = 0; i < items.length; i++) {
-						const entry = items[i];
-						if (
-							entry.entry_type === "database" ||
-							entry.entry_type === "pgn_file"
-						) {
-							allDbIndices.add(i);
-						}
-					}
-					setSelectedIndices(allDbIndices);
-				}
-				break;
-		}
+		if (current === null) setSelectedIndex(0);
+		else setSelectedIndex(Math.min(current + 1, items.length - 1));
 	};
+	const selectPrevious = () => {
+		const current = selectedIndex();
+		const items = entries();
+		if (current === null) setSelectedIndex(items.length - 1);
+		else setSelectedIndex(Math.max(current - 1, 0));
+	};
+	const selectAll = () => {
+		const allDbIndices = new Set<number>();
+		for (let i = 0; i < entries().length; i++) {
+			const entry = entries()[i];
+			if (entry.entry_type === "database" || entry.entry_type === "pgn_file") allDbIndices.add(i);
+		}
+		setSelectedIndices(allDbIndices);
+	};
+	useAction({ id: "explorer.select-next", when: explorerOwnsFocus, run: selectNext });
+	useAction({ id: "explorer.select-previous", when: explorerOwnsFocus, run: selectPrevious });
+	useAction({ id: "explorer.activate", when: (e) => explorerOwnsFocus(e) && selectedIndex() !== null && !!entries()[selectedIndex()!], run: () => handleActivate(entries()[selectedIndex()!]!) });
+	useAction({ id: "explorer.clear-selection", when: explorerOwnsFocus, run: handleClearSelection });
+	useAction({ id: "explorer.select-all", when: explorerOwnsFocus, run: selectAll });
 
 	const isRoot = () => parentPath(currentPath()) === currentPath();
 
@@ -972,7 +952,6 @@ export function FileExplorer(props: FileExplorerProps) {
 				onActivate={handleActivate}
 				onOpenInWindow={handleOpenInWindow}
 				onClearSelection={handleClearSelection}
-				onKeyDown={handleKeyDown}
 				onContextMenu={handleContextMenu}
 				onEmptyContextMenu={handleEmptyContextMenu}
 				onMultiSelect={handleMultiSelect}

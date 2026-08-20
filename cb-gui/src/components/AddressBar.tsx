@@ -3,6 +3,7 @@ import { Tooltip } from "@kobalte/core/tooltip";
 import { createEffect, createSignal } from "solid-js";
 import { toolbarIconSize } from "../uiPreferences";
 import { normalizeExplorerPath } from "../utils";
+import { useAction } from "../actions";
 import { ArrowUpIcon } from "./icons";
 import "./AddressBar.css";
 
@@ -21,11 +22,12 @@ export function AddressBar(props: AddressBarProps) {
 		setInputValue(props.path);
 	});
 
-	const handleKeyDown = (e: KeyboardEvent) => {
-		if (e.key === "Enter") {
-			props.onNavigate(normalizeExplorerPath(inputValue()));
-		}
-	};
+	useAction({
+		id: "address.navigate",
+		when: (e) => (e.target as HTMLElement | null)?.classList.contains("address-bar__input") ?? false,
+		run: () => props.onNavigate(normalizeExplorerPath(inputValue())),
+		preventDefault: false,
+	});
 
 	return (
 		<div class="address-bar">
@@ -52,7 +54,6 @@ export function AddressBar(props: AddressBarProps) {
 				<TextField.Input
 					class="address-bar__input"
 					placeholder="Enter a path..."
-					onKeyDown={handleKeyDown}
 				/>
 			</TextField>
 		</div>

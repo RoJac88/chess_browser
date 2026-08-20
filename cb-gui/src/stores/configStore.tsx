@@ -1,5 +1,6 @@
 import { createContext, createSignal, type Accessor, type JSX, onMount, useContext } from "solid-js";
 import { getConfig, saveConfig } from "../commands";
+import { ActionProvider } from "../actions";
 import type { Config } from "../types";
 
 export interface ConfigStoreValue {
@@ -64,5 +65,5 @@ export function createConfigStore(): ConfigStoreValue {
 }
 
 export function ConfigProvider(props: { store: ConfigStoreValue; children: JSX.Element }) {
-	return <ConfigContext.Provider value={props.store}>{props.children}</ConfigContext.Provider>;
+	return <ConfigContext.Provider value={props.store}><ActionProvider keybindings={() => props.store.config()?.keybindings}>{props.children}</ActionProvider></ConfigContext.Provider>;
 }
