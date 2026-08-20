@@ -18,6 +18,12 @@
 	font-size: var(--font-size-sm);
 }
 
+.import-result__timing {
+	margin-bottom: var(--spacing-sm);
+	font-size: var(--font-size-sm);
+	color: var(--color-text-secondary);
+}
+
 .import-result__stat--added {
 	color: var(--color-success);
 }

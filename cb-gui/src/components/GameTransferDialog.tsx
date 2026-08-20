@@ -1,3 +1,4 @@
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import type { GameTransferReport, ImportProgressDto } from "../commands";
 import { pluralize } from "../utils";
 import type {
@@ -19,7 +20,69 @@ interface GameTransferDialogProps {
 	onAbort?: () => void;
 }
 
+interface ImportTiming {
+	totalMs: number;
+	gameCount: number;
+}
+
+function formatDuration(durationMs: number): string {
+	let seconds = Math.round(durationMs / 1000);
+	const hours = Math.floor(seconds / 3600);
+	seconds %= 3600;
+	const minutes = Math.floor(seconds / 60);
+	seconds %= 60;
+
+	const parts: string[] = [];
+	if (hours > 0) parts.push(`${hours}h`);
+	if (minutes > 0 || hours > 0) parts.push(`${minutes}min`);
+	parts.push(`${seconds}s`);
+	return parts.join(" ");
+}
+
 export function GameTransferDialog(props: GameTransferDialogProps) {
+	const [timing, setTiming] = createSignal<ImportTiming | null>(null);
+	let preparingStartedAt: number | null = null;
+	let copyDialogShownAt: number | null = null;
+	let confirmedAt: number | null = null;
+	let completedAt: number | null = null;
+
+	createEffect(() => {
+		const state = props.state;
+		if (state === "calculating" && preparingStartedAt === null) {
+			preparingStartedAt = performance.now();
+		}
+		if (
+			state === "confirm" &&
+			preparingStartedAt !== null &&
+			copyDialogShownAt === null
+		) {
+			copyDialogShownAt = performance.now();
+		}
+		if (
+			state === "result" &&
+			confirmedAt !== null &&
+			completedAt === null
+		) {
+			completedAt = performance.now();
+			const preparationMs =
+				copyDialogShownAt === null || preparingStartedAt === null
+					? 0
+					: copyDialogShownAt - preparingStartedAt;
+			setTiming({
+				totalMs: preparationMs + (completedAt - confirmedAt),
+				gameCount: count(),
+			});
+		}
+	});
+
+	onCleanup(() => {
+		preparingStartedAt = null;
+		copyDialogShownAt = null;
+		confirmedAt = null;
+		completedAt = null;
+		setTiming(null);
+	});
+
 	const progressValue = () => {
 		const progress = props.progress;
 		if (!progress || progress.totalWork <= 0) return undefined;
@@ -55,6 +118,24 @@ export function GameTransferDialog(props: GameTransferDialogProps) {
 		props.transfer.sources.reduce((total, source) => total + source.count, 0);
 	const sourceLabel = () =>
 		props.transfer.sources.map((source) => source.sourceName).join(", ");
+	const confirm = () => {
+		if (confirmedAt === null) confirmedAt = performance.now();
+		props.onConfirm();
+	};
+	const timingContent = () => {
+		const value = timing();
+		if (!value) return null;
+		const average =
+			value.gameCount > 0
+				? (value.totalMs / value.gameCount).toFixed(1)
+				: "0.0";
+		return (
+			<div class="import-result__timing">
+				<div>Total time: {formatDuration(value.totalMs)}</div>
+				<div>Average: {average}ms/game</div>
+			</div>
+		);
+	};
 
 	return (
 		<ImportFlowDialog
@@ -78,12 +159,15 @@ export function GameTransferDialog(props: GameTransferDialogProps) {
 			progress={progressValue()}
 			resultTitle={props.error ? "Import failed" : "Import complete"}
 			resultContent={
-				<ImportResult
-					result={props.reports ?? undefined}
-					error={props.error ?? undefined}
-				/>
+				<>
+					{timingContent()}
+					<ImportResult
+						result={props.reports ?? undefined}
+						error={props.error ?? undefined}
+					/>
+				</>
 			}
-			onConfirm={props.onConfirm}
+			onConfirm={confirm}
 			onClose={props.onClose}
 			onAbort={props.onAbort}
 			ariaLabel="Copy games"

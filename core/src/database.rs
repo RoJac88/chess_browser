@@ -3501,6 +3501,62 @@ mod tests {
     }
 
     #[test]
+    fn test_registered_source_restores_soft_deleted_games() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+
+        assert_eq!(db.ingest_pgn(&pgn_path).unwrap().games_added, 2);
+        db.delete_game(CbdbGameId(0)).unwrap();
+
+        let report = db.ingest_pgn(&pgn_path).unwrap();
+        assert_eq!(report.games_added, 0);
+        assert_eq!(report.games_restored, 1);
+        assert_eq!(report.games_skipped, 1);
+        assert!(report.errors.is_empty());
+        assert_eq!(db.imported_files().len(), 1);
+        assert!(db.list_games().unwrap().iter().all(|game| !game.deleted));
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_registered_source_ignores_unrelated_deleted_games() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let source_path = db_path.join("source.pgn");
+        write_pgn(&source_path);
+        let other_path = db_path.join("other.pgn");
+        std::fs::write(
+            &other_path,
+            r#"[Event "Other"]
+[White "C"]
+[Black "D"]
+[Result "1-0"]
+
+1. d4 d5 1-0
+"#,
+        )
+        .unwrap();
+
+        assert_eq!(db.ingest_pgn(&source_path).unwrap().games_added, 1);
+        assert_eq!(db.ingest_pgn(&other_path).unwrap().games_added, 1);
+        db.delete_game(CbdbGameId(1)).unwrap();
+
+        let report = db.ingest_pgn(&source_path).unwrap();
+        assert_eq!(report.games_added, 0);
+        assert_eq!(report.games_restored, 0);
+        assert_eq!(report.games_skipped, 0);
+        assert_eq!(report.errors, vec![(0, "File already ingested".to_string())]);
+        assert_eq!(db.imported_files().len(), 2);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
     fn test_ingest_pgn_text_dedups_and_restores_like_import() {
         let db_path = temp_db();
         let mut db = Database::open(db_path.clone()).unwrap();
