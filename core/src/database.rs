@@ -14,6 +14,10 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+const PERSIST_BATCH_SIZE: usize = 10_000;
+const PROGRESS_INTERVAL: usize = 100;
 
 pub struct IndexInfo {
     pub name: String,
@@ -269,6 +273,23 @@ impl Database {
     pub fn ingest_pgn_with_progress<F>(
         &mut self,
         path: &Path,
+        on_progress: F,
+    ) -> Result<IngestReport>
+    where
+        F: FnMut(ImportProgress) -> Result<()>,
+    {
+        let deleted = self.deleted_ids()?;
+        self.ingest_pgn_with_progress_cancel(path, None, &deleted, on_progress)
+    }
+    pub fn deleted_ids(&self) -> Result<HashSet<u32>> {
+        self.metadata_db.deleted_ids()
+    }
+
+    pub fn ingest_pgn_with_progress_cancel<F>(
+        &mut self,
+        path: &Path,
+        cancel: Option<&AtomicBool>,
+        deleted: &HashSet<u32>,
         mut on_progress: F,
     ) -> Result<IngestReport>
     where
@@ -289,8 +310,6 @@ impl Database {
         let bytes = std::fs::read(path)?;
         let file_hash = xxhash_rust::xxh3::xxh3_64(&bytes);
 
-        // Fast path: for re-imported files, do a lightweight hash-only
-        // scan to check source_is_complete without building GameWithMoves.
         if self.ingested_files.contains_key(&file_hash) {
             let source_hashes = pgn::collect_hashes_only_bytes(&bytes)?;
             if self.source_is_complete(&source_hashes)? {
@@ -301,7 +320,7 @@ impl Database {
                     games_skipped: 0,
                     errors: vec![(0, "File already ingested".to_string())],
                 };
-                on_progress(ImportProgress {
+                let _ = on_progress(ImportProgress {
                     file: file.clone(),
                     phase: ImportPhase::Completed,
                     completed: 1,
@@ -310,13 +329,11 @@ impl Database {
                     games_restored: 0,
                     games_skipped: 0,
                     errors: 1,
-                })?;
+                });
                 return Ok(report);
             }
         }
 
-        // Cancel-check after file read / hash scan (can be slow for
-        // large files).
         on_progress(ImportProgress {
             file: file.clone(),
             phase: ImportPhase::Opening,
@@ -328,7 +345,7 @@ impl Database {
             errors: 0,
         })?;
 
-        let estimated_total = pgn::game_starts(&bytes).len() as u64;
+        let estimated_total = pgn::count_game_sections(&bytes) as u64;
         on_progress(ImportProgress {
             file: file.clone(),
             phase: ImportPhase::Parsing,
@@ -342,16 +359,25 @@ impl Database {
 
         let mut reader = Reader::new(bytes.as_slice());
         let mut visitor = pgn::MoveCollector::new();
-        let mut new_games: Vec<pgn::GameWithMoves> = Vec::new();
-        let mut to_restore: Vec<CbdbGameId> = Vec::new();
         let mut seen_in_file = HashSet::new();
-        let mut games_skipped = 0u32;
-        let mut games_restored = 0u32;
         let mut errors: Vec<(usize, String)> = Vec::new();
         let mut section = 0usize;
-        let deleted = self.metadata_db.deleted_ids()?;
+        let deleted = deleted.clone();
+
+        let mut total_games_skipped = 0u32;
+        let mut total_games_restored = 0u32;
+        let mut total_games_added = 0u32;
+
+        let mut batch: Vec<pgn::GameWithMoves> = Vec::new();
+        let mut batch_to_restore: Vec<CbdbGameId> = Vec::new();
+        let mut batch_games_skipped = 0u32;
+        let mut batch_games_restored = 0u32;
+        let mut batch_errors: Vec<(usize, String)> = Vec::new();
 
         loop {
+            if cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
+                break;
+            }
             let outcome = reader.read_game(&mut visitor);
             section += 1;
             match outcome {
@@ -359,112 +385,157 @@ impl Database {
                 Ok(Some(Ok(game))) => {
                     let hash = game.identity_hash;
                     if !seen_in_file.insert(hash) {
-                        games_skipped += 1;
+                        batch_games_skipped += 1;
                     } else if self.storage.has_game(hash)? {
                         let map = self.ensure_hash_to_ids()?;
                         let mut restored = false;
                         if let Some(ids) = map.get(&hash) {
                             for &id in ids {
                                 if deleted.contains(&id.0) {
-                                    to_restore.push(id);
+                                    batch_to_restore.push(id);
                                     restored = true;
                                 }
                             }
                         }
                         if restored {
-                            games_restored += 1;
+                            batch_games_restored += 1;
                         } else {
-                            games_skipped += 1;
+                            batch_games_skipped += 1;
                         }
                     } else {
-                        new_games.push(game);
+                        batch.push(game);
                     }
 
-                    on_progress(ImportProgress {
-                        file: file.clone(),
-                        phase: ImportPhase::Parsing,
-                        completed: section as u64,
-                        total: Some(estimated_total),
-                        games_added: new_games.len() as u32,
-                        games_restored,
-                        games_skipped,
-                        errors: errors.len(),
-                    })?;
+                    if section % PROGRESS_INTERVAL == 0 || section == 1 {
+                        on_progress(ImportProgress {
+                            file: file.clone(),
+                            phase: ImportPhase::Parsing,
+                            completed: section as u64,
+                            total: Some(estimated_total),
+                            games_added: total_games_added + batch.len() as u32,
+                            games_restored: total_games_restored + batch_games_restored,
+                            games_skipped: total_games_skipped + batch_games_skipped,
+                            errors: errors.len() + batch_errors.len(),
+                        })?;
+                    }
                 }
                 Ok(Some(Err(_))) => {
                     let err_msg = visitor
                         .error
                         .take()
                         .unwrap_or_else(|| "unknown error".to_string());
-                    errors.push((section, err_msg));
-                    on_progress(ImportProgress {
-                        file: file.clone(),
-                        phase: ImportPhase::Parsing,
-                        completed: section as u64,
-                        total: Some(estimated_total),
-                        games_added: new_games.len() as u32,
-                        games_restored,
-                        games_skipped,
-                        errors: errors.len(),
-                    })?;
+                    batch_errors.push((section, err_msg));
+                    if section % PROGRESS_INTERVAL == 0 {
+                        on_progress(ImportProgress {
+                            file: file.clone(),
+                            phase: ImportPhase::Parsing,
+                            completed: section as u64,
+                            total: Some(estimated_total),
+                            games_added: total_games_added + batch.len() as u32,
+                            games_restored: total_games_restored + batch_games_restored,
+                            games_skipped: total_games_skipped + batch_games_skipped,
+                            errors: errors.len() + batch_errors.len(),
+                        })?;
+                    }
                 }
                 Err(e) => return Err(e.into()),
             }
+
+            if batch.len() >= PERSIST_BATCH_SIZE {
+                total_games_skipped += batch_games_skipped;
+                total_games_restored += batch_games_restored;
+                errors.append(&mut batch_errors);
+                let report = self.persist_new_games_with_progress(
+                    batch,
+                    &batch_to_restore,
+                    cancel,
+                    &mut on_progress,
+                )?;
+                total_games_added += report.games_added;
+                batch = Vec::new();
+                batch_to_restore.clear();
+                batch_games_skipped = 0;
+                batch_games_restored = 0;
+                if cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
+                    break;
+                }
+            }
         }
 
-        let report = self.persist_new_games_with_progress(
-            &new_games,
-            &to_restore,
-            errors,
-            games_skipped,
-            games_restored,
-            path.to_path_buf(),
-            &mut on_progress,
-        )?;
+        total_games_skipped += batch_games_skipped;
+        total_games_restored += batch_games_restored;
+        errors.append(&mut batch_errors);
+        if !batch.is_empty() || !batch_to_restore.is_empty() {
+            let report = self.persist_new_games_with_progress(
+                batch,
+                &batch_to_restore,
+                cancel,
+                &mut on_progress,
+            )?;
+            total_games_added += report.games_added;
+        }
+
+        if !cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
+            on_progress(ImportProgress {
+                file: file.clone(),
+                phase: ImportPhase::Parsing,
+                completed: section as u64,
+                total: Some(estimated_total),
+                games_added: total_games_added,
+                games_restored: total_games_restored,
+                games_skipped: total_games_skipped,
+                errors: errors.len(),
+            })?;
+        }
+
         self.register_file(file_hash, path)?;
-        on_progress(ImportProgress {
+        let _ = on_progress(ImportProgress {
             file: path.to_path_buf(),
             phase: ImportPhase::Completed,
             completed: 1,
             total: Some(1),
-            games_added: report.games_added,
-            games_restored: report.games_restored,
-            games_skipped: report.games_skipped,
-            errors: report.errors.len(),
-        })?;
-        Ok(report)
+            games_added: total_games_added,
+            games_restored: total_games_restored,
+            games_skipped: total_games_skipped,
+            errors: errors.len(),
+        });
+        Ok(IngestReport {
+            file: path.to_path_buf(),
+            games_added: total_games_added,
+            games_restored: total_games_restored,
+            games_skipped: total_games_skipped,
+            errors,
+        })
     }
 
     fn persist_new_games_with_progress<F>(
         &mut self,
-        new_games: &[pgn::GameWithMoves],
+        new_games: Vec<pgn::GameWithMoves>,
         to_restore: &[CbdbGameId],
-        parse_errors: Vec<(usize, String)>,
-        games_skipped: u32,
-        games_restored: u32,
-        report_file: PathBuf,
+        cancel: Option<&AtomicBool>,
         on_progress: &mut F,
     ) -> Result<IngestReport>
     where
         F: FnMut(ImportProgress) -> Result<()>,
     {
-        let errors = parse_errors;
         let start_id = CbdbGameId(self.storage.game_count()?);
+        let game_count = new_games.len();
         let mut games_added = 0u32;
         let mut exact_postings: Vec<ExactPosting> = Vec::new();
         let mut mask_postings: Vec<MaskPosting> = Vec::new();
         let mut metadata_entries: Vec<(u32, &GameTags, u16)> = Vec::new();
         let mut annotation_entries: Vec<(u32, &AnnotatedGame)> = Vec::new();
+        let mut hash_pairs: Vec<(u64, CbdbGameId)> = Vec::new();
 
         on_progress(ImportProgress {
-            file: report_file.clone(),
+            file: PathBuf::new(),
             phase: ImportPhase::Persisting,
             completed: 0,
-            total: Some(new_games.len() as u64 + 1),
+            total: Some(game_count as u64 + 1),
             games_added: 0,
-            games_restored,
-            games_skipped,
-            errors: errors.len(),
+            games_restored: to_restore.len() as u32,
+            games_skipped: 0,
+            errors: 0,
         })?;
 
         let tx = self.metadata_db.begin_transaction()?;
@@ -476,6 +547,9 @@ impl Database {
         let mut appender = self.storage.begin_append()?;
 
         for (i, game) in new_games.iter().enumerate() {
+            if cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
+                break;
+            }
             let game_id = CbdbGameId(start_id.0 + i as u32);
             let game_hash = game.identity_hash;
             appender.write_game(game_id, &game.initial_fen, &game.moves, game_hash)?;
@@ -490,19 +564,25 @@ impl Database {
             exact_postings.append(&mut game_exact);
             mask_postings.append(&mut game_mask);
 
-            on_progress(ImportProgress {
-                file: report_file.clone(),
-                phase: ImportPhase::Persisting,
-                completed: (i + 1) as u64,
-                total: Some(new_games.len() as u64 + 1),
-                games_added,
-                games_restored,
-                games_skipped,
-                errors: errors.len(),
-            })?;
+            hash_pairs.push((game_hash, game_id));
+
+            if (i + 1) % PROGRESS_INTERVAL == 0 || i + 1 == game_count {
+                on_progress(ImportProgress {
+                    file: PathBuf::new(),
+                    phase: ImportPhase::Persisting,
+                    completed: (i + 1) as u64,
+                    total: Some(game_count as u64 + 1),
+                    games_added,
+                    games_restored: to_restore.len() as u32,
+                    games_skipped: 0,
+                    errors: 0,
+                })?;
+            }
         }
 
+        self.metadata_db.drop_import_indexes()?;
         self.metadata_db.batch_append(&metadata_entries)?;
+        self.metadata_db.recreate_import_indexes()?;
         for (game_id, annotations) in &annotation_entries {
             self.metadata_db.write_annotations(*game_id, annotations)?;
         }
@@ -510,44 +590,13 @@ impl Database {
         appender.finish();
         drop(appender);
 
-        // Allow cancellation / progress between expensive post-loop
-        // operations.  The caller's on_progress closure checks the
-        // cancel flag, so firing a progress event here makes the
-        // remaining work cancellable.
-        on_progress(ImportProgress {
-            file: report_file.clone(),
-            phase: ImportPhase::Persisting,
-            completed: new_games.len() as u64,
-            total: Some(new_games.len() as u64 + 1),
-            games_added,
-            games_restored,
-            games_skipped,
-            errors: errors.len(),
-        })?;
-
         tx.commit()?;
 
         if let Some(hash_to_ids) = self.hash_to_ids.as_mut() {
-            for (i, game) in new_games.iter().enumerate() {
-                hash_to_ids
-                    .entry(game.identity_hash)
-                    .or_default()
-                    .push(CbdbGameId(start_id.0 + i as u32));
+            for (hash, game_id) in hash_pairs {
+                hash_to_ids.entry(hash).or_default().push(game_id);
             }
         }
-
-        // Cancel-check before writing position index segments
-        // (expensive sort + disk write).
-        on_progress(ImportProgress {
-            file: report_file.clone(),
-            phase: ImportPhase::Persisting,
-            completed: new_games.len() as u64,
-            total: Some(new_games.len() as u64 + 1),
-            games_added,
-            games_restored,
-            games_skipped,
-            errors: errors.len(),
-        })?;
 
         if !exact_postings.is_empty() {
             self.position_index
@@ -557,44 +606,23 @@ impl Database {
             self.mask_index.append_mask_segment(&mut mask_postings)?;
         }
 
-        // Cancel-check before compaction (potentially very expensive:
-        // reads all segments, merges in memory, writes new segment).
         on_progress(ImportProgress {
-            file: report_file.clone(),
+            file: PathBuf::new(),
             phase: ImportPhase::Persisting,
-            completed: new_games.len() as u64,
-            total: Some(new_games.len() as u64 + 1),
+            completed: game_count as u64 + 1,
+            total: Some(game_count as u64 + 1),
             games_added,
-            games_restored,
-            games_skipped,
-            errors: errors.len(),
-        })?;
-
-        const MAX_SEGMENTS: usize = 32;
-        if self.position_index.segment_count() > MAX_SEGMENTS {
-            self.position_index.compact()?;
-        }
-        if self.mask_index.segment_count() > MAX_SEGMENTS {
-            self.mask_index.compact()?;
-        }
-
-        on_progress(ImportProgress {
-            file: report_file.clone(),
-            phase: ImportPhase::Persisting,
-            completed: new_games.len() as u64 + 1,
-            total: Some(new_games.len() as u64 + 1),
-            games_added,
-            games_restored,
-            games_skipped,
-            errors: errors.len(),
+            games_restored: to_restore.len() as u32,
+            games_skipped: 0,
+            errors: 0,
         })?;
 
         Ok(IngestReport {
-            file: report_file,
+            file: PathBuf::new(),
             games_added,
-            games_restored,
-            games_skipped,
-            errors,
+            games_restored: to_restore.len() as u32,
+            games_skipped: 0,
+            errors: Vec::new(),
         })
     }
 
@@ -629,7 +657,7 @@ impl Database {
         })?;
 
         let bytes = text.as_bytes();
-        let estimated_total = pgn::game_starts(bytes).len() as u64;
+        let estimated_total = pgn::count_game_sections(bytes) as u64;
         on_progress(ImportProgress {
             file: file.clone(),
             phase: ImportPhase::Parsing,
@@ -714,14 +742,19 @@ impl Database {
         }
 
         let report = self.persist_new_games_with_progress(
-            &new_games,
+            new_games,
             &to_restore,
-            errors,
-            games_skipped,
-            games_restored,
-            report_file,
+            None,
             &mut on_progress,
         )?;
+
+        self.finish_import(None)?;
+
+        let mut report = report;
+        report.file = report_file.clone();
+        report.games_skipped = games_skipped;
+        report.games_restored = games_restored;
+
         on_progress(ImportProgress {
             file,
             phase: ImportPhase::Completed,
@@ -1486,6 +1519,26 @@ impl Database {
         } else {
             self.metadata_db.list_by_ids(&matched_ids)
         }
+    }
+
+    /// Compacts both position indexes once all batches have been appended.
+    /// Should be called once at the end of a multi-file import (or when the
+    /// user cancels — it still compacts whatever was already committed).
+    pub fn finish_import(&mut self, cancel: Option<&AtomicBool>) -> Result<()> {
+        const MAX_SEGMENTS: usize = 128;
+        if self.position_index.segment_count() > MAX_SEGMENTS {
+            if let Err(error) = self.position_index.compact(cancel) {
+                self.mark_indexes_dirty()?;
+                return Err(error);
+            }
+        }
+        if self.mask_index.segment_count() > MAX_SEGMENTS {
+            if let Err(error) = self.mask_index.compact(cancel) {
+                self.mark_indexes_dirty()?;
+                return Err(error);
+            }
+        }
+        Ok(())
     }
 
     pub fn close(self) -> Result<()> {
@@ -3520,6 +3573,48 @@ mod tests {
         db.delete_game(CbdbGameId(0)).unwrap();
         assert!(db.game_pgn_text(CbdbGameId(0)).unwrap().is_none());
         assert!(db.game_pgn_text(CbdbGameId(99)).unwrap().is_none());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_cancel_commit_progress() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("two.pgn");
+        two_game_pgn(&pgn_path);
+
+        let cancel = AtomicBool::new(false);
+        let deleted = HashSet::new();
+
+        let report = db
+            .ingest_pgn_with_progress_cancel(
+                &pgn_path,
+                Some(&cancel),
+                &deleted,
+                |_| Ok(()),
+            )
+            .unwrap();
+
+        assert_eq!(report.games_added, 2);
+        assert_eq!(db.game_count().unwrap(), 2);
+
+        // Cancel fires immediately — no games committed.
+        let cancel2 = AtomicBool::new(true);
+        let pgn2_path = db_path.join("two2.pgn");
+        two_game_pgn(&pgn2_path);
+        let report2 = db
+            .ingest_pgn_with_progress_cancel(
+                &pgn2_path,
+                Some(&cancel2),
+                &deleted,
+                |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(report2.games_added, 0);
+        assert_eq!(db.game_count().unwrap(), 2);
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);

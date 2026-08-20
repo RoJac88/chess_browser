@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::{Result, format, types::CbdbGameId};
 
@@ -377,25 +378,23 @@ impl PositionIndex {
 
     /// Merges all segments into a single segment, reducing file-handle overhead
     /// for queries.  This is a no-op when there are 0 or 1 segments.
-    pub fn compact(&mut self) -> Result<()> {
+    pub fn compact(&mut self, cancel: Option<&AtomicBool>) -> Result<()> {
         if self.segments.len() <= 1 {
             return Ok(());
         }
 
-        // 1. Read all postings from every segment.
-        let mut merged: Vec<(u64, Vec<(CbdbGameId, u32)>)> = Vec::new();
+        // 1. Read all postings from every segment into a flat vec.
+        let mut all: Vec<(u64, CbdbGameId, u32)> = Vec::new();
         for &seg_id in &self.segments {
             let entries = self.read_segment_postings(seg_id)?;
             for (key, postings) in entries {
-                match merged.binary_search_by_key(&key, |e| e.0) {
-                    Ok(idx) => merged[idx].1.extend(postings),
-                    Err(idx) => merged.insert(idx, (key, postings)),
+                for (game_id, ply) in postings {
+                    all.push((key, game_id, ply));
                 }
             }
         }
 
-        if merged.is_empty() {
-            // All segments were empty — just wipe them.
+        if all.is_empty() {
             for &id in &self.segments {
                 let _ = fs::remove_file(self.segment_idx_path(id));
                 let _ = fs::remove_file(self.segment_dat_path(id));
@@ -404,7 +403,31 @@ impl PositionIndex {
             return self.write_manifest(&self.segments);
         }
 
-        // 2. Write the merged data as a single new segment.
+        // 2. Sort by key (O(n log n)).
+        all.sort_unstable_by_key(|entry| entry.0);
+
+        // 3. Merge adjacent entries with the same key in a single linear pass.
+        let mut merged: Vec<(u64, Vec<(CbdbGameId, u32)>)> = Vec::new();
+        let mut i = 0;
+        let cancel_check_interval = 200_000usize;
+        while i < all.len() {
+            if i % cancel_check_interval == 0 {
+                if cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
+                    return Err(crate::ChessBrowserError::Other(
+                        "Import cancelled".into(),
+                    ));
+                }
+            }
+            let key = all[i].0;
+            let mut postings = Vec::new();
+            while i < all.len() && all[i].0 == key {
+                postings.push((all[i].1, all[i].2));
+                i += 1;
+            }
+            merged.push((key, postings));
+        }
+
+        // 4. Write the merged data as a single new segment.
         let seg_id = self.next_segment_id();
         let key_size = match self.kind {
             IndexKind::Exact => 8usize,
@@ -432,7 +455,7 @@ impl PositionIndex {
             Ok(idx_entries)
         })?;
 
-        // 3. Delete old segments and update manifest.
+        // 5. Delete old segments and update manifest.
         for &old_id in &self.segments {
             let _ = fs::remove_file(self.segment_idx_path(old_id));
             let _ = fs::remove_file(self.segment_dat_path(old_id));

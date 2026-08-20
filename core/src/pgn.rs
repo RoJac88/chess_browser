@@ -442,7 +442,7 @@ where
     let mut games = Vec::new();
     let mut errors = Vec::new();
     let mut section = 0usize;
-    let total = game_starts(bytes).len();
+    let total = count_game_sections(bytes);
 
     loop {
         let outcome = reader.read_game(&mut visitor);
@@ -776,7 +776,7 @@ pub(crate) fn collect_hashes_only_bytes(bytes: &[u8]) -> Result<HashSet<u64>> {
 /// Estimates the number of PGN sections without parsing moves.
 pub fn estimate_game_count(path: &Path) -> Result<u64> {
     let bytes = std::fs::read(path)?;
-    Ok(game_starts(&bytes).len() as u64)
+    Ok(count_game_sections(&bytes) as u64)
 }
 
 /// Finds the byte offset of the first tag of every game in a PGN file.
@@ -839,6 +839,63 @@ pub(crate) fn game_starts(bytes: &[u8]) -> Vec<usize> {
         }
     }
     starts
+}
+
+/// Counts the number of game sections in `bytes` without allocating a Vec.
+pub(crate) fn count_game_sections(bytes: &[u8]) -> usize {
+    #[derive(Clone, Copy)]
+    enum State {
+        Free,
+        Comment,
+        PctComment,
+        TagValue,
+    }
+
+    let mut count = 0usize;
+    let mut state = State::Free;
+    let mut is_new_line = true;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match state {
+            State::Comment => {
+                if b == b'}' {
+                    state = State::Free;
+                }
+            }
+            State::PctComment => {
+                if b == b'\n' {
+                    state = State::Free;
+                }
+            }
+            State::TagValue => {
+                if b == b'"' {
+                    state = State::Free;
+                }
+            }
+            State::Free => match b {
+                b'{' => state = State::Comment,
+                b'%' if is_new_line => state = State::PctComment,
+                b'"' => state = State::TagValue,
+                b'[' => {
+                    count += 1;
+                    let (next, nl) = skip_tag_section(bytes, i);
+                    i = next;
+                    is_new_line = nl;
+                    continue;
+                }
+                _ => {}
+            },
+        }
+        is_new_line = b == b'\n';
+        i += 1;
+    }
+    if count == 0 {
+        if bytes.iter().any(|b| !b.is_ascii_whitespace()) {
+            count = 1;
+        }
+    }
+    count
 }
 
 /// Skips a full tag section starting at `i` (pointing at `[`), returning the

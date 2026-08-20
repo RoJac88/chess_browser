@@ -9,6 +9,7 @@ use crate::dto::{GamesChangedDto, ImportProgressDto, IngestReportDto};
 pub fn run_import(
     db_path: String,
     pgn_paths: Vec<String>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
     mut on_progress: impl FnMut(ImportProgressDto) -> Result<(), String>,
 ) -> Result<Vec<IngestReportDto>, String> {
     let path = Path::new(&db_path).to_path_buf();
@@ -17,8 +18,15 @@ pub fn run_import(
     let total = pgn_paths.len();
     let operation_total = total as u64;
     let mut reports = Vec::new();
+    let deleted = db
+        .deleted_ids()
+        .map_err(|e| format!("Failed to load deleted IDs: {}", e))?;
     for (index, pgn_path) in pgn_paths.iter().enumerate() {
-        let result = db.ingest_pgn_with_progress(Path::new(pgn_path), |progress| {
+        let result = db.ingest_pgn_with_progress_cancel(
+            Path::new(pgn_path),
+            cancel,
+            &deleted,
+            |progress| {
             let file_work = match progress.phase {
                 ImportPhase::Opening => 0,
                 ImportPhase::Parsing | ImportPhase::Persisting => {
@@ -81,6 +89,8 @@ pub fn run_import(
         ))?;
         reports.push(dto);
     }
+    db.finish_import(cancel)
+        .map_err(|e| format!("Failed to compact indexes: {}", e))?;
     Ok(reports)
 }
 
@@ -126,7 +136,7 @@ pub async fn import_pgns(
 ) -> Result<Vec<IngestReportDto>, String> {
     let import_path = db_path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        run_import(import_path, pgn_paths, |_| Ok(()))
+        run_import(import_path, pgn_paths, None, |_| Ok(()))
     })
     .await
     .map_err(|e| format!("Import task panicked: {}", e))
@@ -150,7 +160,7 @@ pub async fn import_pgns_with_progress(
     let cancel = state.import_cancel.clone();
     let import_path = db_path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        run_import(import_path, pgn_paths, |progress| {
+        run_import(import_path, pgn_paths, Some(&cancel), |progress| {
             if cancel.load(Ordering::Relaxed) {
                 return Err("Import cancelled".to_string());
             }

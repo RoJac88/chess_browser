@@ -205,6 +205,7 @@ impl MetadataDb {
     pub fn open(db_path: &Path) -> Result<Self> {
         let path = db_path.join("metadata.db");
         let conn = Connection::open(&path)?;
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout = 5000;")?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS metadata (
                 game_id    INTEGER PRIMARY KEY,
@@ -241,6 +242,7 @@ impl MetadataDb {
     pub fn open_existing(db_path: &Path) -> Result<Self> {
         let path = db_path.join("metadata.db");
         let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout = 5000;")?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS metadata (
                 game_id INTEGER PRIMARY KEY, white TEXT, black TEXT, white_elo INTEGER,
@@ -322,10 +324,12 @@ impl MetadataDb {
     }
 
     pub fn batch_append(&self, entries: &[(u32, &GameTags, u16)]) -> Result<()> {
-        let mut stmt = self.conn.prepare_cached(
-            "INSERT INTO metadata (game_id, white, black, white_elo, black_elo, event, site, date_year, date_month, date_day, round, result, moves)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-        )?;
+        const BATCH_SIZE: usize = 50;
+        const COLS: usize = 13;
+        let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+        let mut sql = String::with_capacity(1024);
+        let mut batch_count = 0usize;
+
         for &(game_id, tags, moves) in entries {
             let (date_year, date_month, date_day) = match &tags.date {
                 Some(gd) => (
@@ -335,22 +339,56 @@ impl MetadataDb {
                 ),
                 None => (None, None, None),
             };
-            stmt.execute(params![
-                game_id,
-                tags.white,
-                tags.black,
-                tags.white_elo,
-                tags.black_elo,
-                tags.event,
-                tags.site,
-                date_year,
-                date_month,
-                date_day,
-                tags.round,
-                encode_result(&tags.result),
-                moves,
-            ])?;
+            if batch_count == 0 {
+                sql.push_str(
+                    "INSERT INTO metadata (game_id, white, black, white_elo, black_elo, event, site, date_year, date_month, date_day, round, result, moves) VALUES ",
+                );
+            } else {
+                sql.push(',');
+            }
+            let base = batch_count * COLS;
+            sql.push('(');
+            for col in 0..COLS {
+                if col > 0 {
+                    sql.push(',');
+                }
+                sql.push('?');
+                sql.push_str(&(base + col + 1).to_string());
+            }
+            sql.push(')');
+            params.push(Box::new(game_id));
+            params.push(Box::new(tags.white.clone()));
+            params.push(Box::new(tags.black.clone()));
+            params.push(Box::new(tags.white_elo));
+            params.push(Box::new(tags.black_elo));
+            params.push(Box::new(tags.event.clone()));
+            params.push(Box::new(tags.site.clone()));
+            params.push(Box::new(date_year));
+            params.push(Box::new(date_month));
+            params.push(Box::new(date_day));
+            params.push(Box::new(tags.round.clone()));
+            params.push(Box::new(encode_result(&tags.result)));
+            params.push(Box::new(moves));
+            batch_count += 1;
+
+            if batch_count == BATCH_SIZE {
+                let owned_refs: Vec<&dyn rusqlite::types::ToSql> =
+                    params.iter().map(|p| p.as_ref()).collect();
+                self.conn
+                    .execute(&sql, rusqlite::params_from_iter(owned_refs))?;
+                sql.clear();
+                params.clear();
+                batch_count = 0;
+            }
         }
+
+        if batch_count > 0 {
+            let owned_refs: Vec<&dyn rusqlite::types::ToSql> =
+                params.iter().map(|p| p.as_ref()).collect();
+            self.conn
+                .execute(&sql, rusqlite::params_from_iter(owned_refs))?;
+        }
+
         Ok(())
     }
     /// Replaces an existing game's metadata row (tags plus move count).
@@ -431,9 +469,37 @@ impl MetadataDb {
 
     pub fn write_annotations(&self, game_id: u32, annotations: &AnnotatedGame) -> Result<()> {
         let tree = serde_json::to_string(annotations)?;
-        self.conn.execute(
-            "INSERT OR REPLACE INTO annotations (game_id, tree) VALUES (?1, ?2)",
-            rusqlite::params![game_id, tree],
+        self.conn
+            .prepare_cached(
+                "INSERT OR REPLACE INTO annotations (game_id, tree) VALUES (?1, ?2)",
+            )?
+            .execute(rusqlite::params![game_id, tree])?;
+        Ok(())
+    }
+
+    /// Drops the metadata indexes to speed up bulk inserts during import.
+    /// Call `recreate_import_indexes` after the bulk insert completes.
+    pub fn drop_import_indexes(&self) -> Result<()> {
+        self.conn.execute_batch(
+            "DROP INDEX IF EXISTS idx_metadata_white;
+             DROP INDEX IF EXISTS idx_metadata_black;
+             DROP INDEX IF EXISTS idx_metadata_event;
+             DROP INDEX IF EXISTS idx_metadata_white_elo;
+             DROP INDEX IF EXISTS idx_metadata_black_elo;
+             DROP INDEX IF EXISTS idx_metadata_date;",
+        )?;
+        Ok(())
+    }
+
+    /// Recreates the metadata indexes after a bulk insert.
+    pub fn recreate_import_indexes(&self) -> Result<()> {
+        self.conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_metadata_white ON metadata(white);
+             CREATE INDEX IF NOT EXISTS idx_metadata_black ON metadata(black);
+             CREATE INDEX IF NOT EXISTS idx_metadata_event ON metadata(event);
+             CREATE INDEX IF NOT EXISTS idx_metadata_white_elo ON metadata(white_elo);
+             CREATE INDEX IF NOT EXISTS idx_metadata_black_elo ON metadata(black_elo);
+             CREATE INDEX IF NOT EXISTS idx_metadata_date ON metadata(date_year, date_month, date_day);",
         )?;
         Ok(())
     }
