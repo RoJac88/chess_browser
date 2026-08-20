@@ -293,7 +293,7 @@ export function EnginesSection(props: EnginesSectionProps) {
 						confirmLabel="Remove"
 						danger
 						onConfirm={confirmDelete}
-						onClose={() => setDeleteTarget(null)}
+						onCancel={() => setDeleteTarget(null)}
 					/>
 				)}
 			</Show>

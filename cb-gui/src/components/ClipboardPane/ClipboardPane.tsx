@@ -613,23 +613,23 @@ export function ClipboardPane() {
 									<strong>{CLIPBOARD_PANE_LABELS[activePane()]}</strong>...
 								</>
 							}
-							danger
-							onConfirm={handleConfirmDelete}
-							onClose={() => setDeleteTarget(null)}
-						/>
-					</Show>
-					<Show when={clearTarget()}>
-						<ConfirmDialog
-							title="Clear app scratch"
-							message="This will permanently remove all games from the app scratch. This cannot be undone."
-							confirmLabel="Clear"
-							busy={clearing()}
-							busyTitle="Clearing..."
-							busyMessage="Emptying the app scratch..."
-							danger
-							onConfirm={handleConfirmClear}
-							onClose={() => setClearTarget(false)}
-						/>
+						danger
+						onConfirm={handleConfirmDelete}
+						onCancel={() => setDeleteTarget(null)}
+					/>
+				</Show>
+				<Show when={clearTarget()}>
+					<ConfirmDialog
+						title="Clear app scratch"
+						message="This will permanently remove all games from the app scratch. This cannot be undone."
+						confirmLabel="Clear"
+						busy={clearing()}
+						busyTitle="Clearing..."
+						busyMessage="Emptying the app scratch..."
+						danger
+						onConfirm={handleConfirmClear}
+						onCancel={() => setClearTarget(false)}
+					/>
 					</Show>
 				</div>
 				<StatusBar

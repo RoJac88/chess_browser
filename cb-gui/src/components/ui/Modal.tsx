@@ -4,6 +4,7 @@ import type { JSX } from "solid-js";
 interface ModalProps {
 	onClose: () => void;
 	busy?: boolean;
+	closeOnEscape?: boolean;
 	ariaLabel?: string;
 	wide?: boolean;
 	class?: string;
@@ -15,7 +16,7 @@ export function Modal(props: ModalProps) {
 		<Root
 			open
 			onOpenChange={(open) => {
-				if (!open && !props.busy) props.onClose();
+				if (!open && !props.busy && props.closeOnEscape !== false) props.onClose();
 			}}
 		>
 			<Portal>

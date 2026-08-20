@@ -59,6 +59,9 @@ export const actionRegistry = {
 	"clipboard.move-games": { id: "clipboard.move-games", label: "Move to other clipboard", defaultBindings: [] },
 	"clipboard.clear-scratch": { id: "clipboard.clear-scratch", label: "Clear app scratch", defaultBindings: [] },
 	"clipboard.delete-games": { id: "clipboard.delete-games", label: "Delete selected games", defaultBindings: [] },
+	"dialog.confirm": { id: "dialog.confirm", label: "Confirm dialog", defaultBindings: [] },
+	"dialog.cancel": { id: "dialog.cancel", label: "Cancel dialog", defaultBindings: [] },
+	"dialog.discard": { id: "dialog.discard", label: "Discard changes", defaultBindings: [] },
 } as const satisfies Record<string, ActionDef>;
 
 export const confirmMessages: Partial<Record<ActionId, string>> = {
@@ -212,4 +215,9 @@ export function useConfirmDialog(): { pendingConfirm: Accessor<ConfirmRequest | 
 	const actions = useContext(ActionsContext);
 	if (!actions) throw new Error("useConfirmDialog must be used within an ActionProvider");
 	return { pendingConfirm: actions.pendingConfirm, confirm: actions.confirm, cancel: actions.cancel };
+}
+
+export function useDialogActions(handlers: { confirm?: () => void; cancel?: () => void }): void {
+	if (handlers.confirm) useAction({ id: "dialog.confirm", run: handlers.confirm });
+	if (handlers.cancel) useAction({ id: "dialog.cancel", run: handlers.cancel });
 }

@@ -5,7 +5,7 @@ interface PurgeDialogProps {
 	state: "confirm" | "purging";
 	error: string | null;
 	onConfirm: () => void;
-	onClose: () => void;
+	onCancel: () => void;
 }
 
 export function PurgeDialog(props: PurgeDialogProps) {
@@ -30,7 +30,7 @@ export function PurgeDialog(props: PurgeDialogProps) {
 			danger
 			error={props.error}
 			onConfirm={props.onConfirm}
-			onClose={props.onClose}
+			onCancel={props.onCancel}
 		/>
 	);
 }

@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { useDialogActions } from "../../actions";
 import { CheckboxRow } from "../ui/CheckboxRow";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 
@@ -16,7 +17,7 @@ export function ClearAnnotationsDialog(props: ClearAnnotationsDialogProps) {
 	const [variations, setVariations] = createSignal(false);
 	const [comments, setComments] = createSignal(false);
 
-	const confirm = () => {
+	const collectAndConfirm = () => {
 		props.onConfirm({
 			nags: nags(),
 			variations: variations(),
@@ -24,15 +25,20 @@ export function ClearAnnotationsDialog(props: ClearAnnotationsDialogProps) {
 		});
 	};
 
+	useDialogActions({
+		confirm: collectAndConfirm,
+		cancel: props.onCancel,
+	});
+
 	return (
 		<ConfirmDialog
 			title="Clear annotations"
 			message="Select what to remove from all moves in the game."
 			confirmLabel="Clear"
 			danger
-			confirmShortcut
-			onConfirm={confirm}
-			onClose={props.onCancel}
+			registerActions={false}
+			onConfirm={collectAndConfirm}
+			onCancel={props.onCancel}
 		>
 			<div class="checkbox-list">
 				<CheckboxRow

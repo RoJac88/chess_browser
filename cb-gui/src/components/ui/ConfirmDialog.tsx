@@ -1,10 +1,10 @@
 import type { JSX } from "solid-js";
 import { Show } from "solid-js";
+import { useAction, useDispatch } from "../../actions";
 import { Button } from "./Button";
 import { DialogFooter } from "./DialogFooter";
 import { Modal } from "./Modal";
 import { StatusMessage } from "./StatusMessage";
-import { useAction } from "../../actions";
 
 interface ConfirmDialogProps {
 	title: string;
@@ -16,18 +16,24 @@ interface ConfirmDialogProps {
 	busyMessage?: JSX.Element;
 	danger?: boolean;
 	error?: string | null;
-	confirmShortcut?: boolean;
+	registerActions?: boolean;
 	children?: JSX.Element;
 	onConfirm: () => void;
 	onSecondary?: () => void;
-	onClose: () => void;
+	onCancel: () => void;
 }
 
 export function ConfirmDialog(props: ConfirmDialogProps) {
-	if (props.confirmShortcut) useAction({ id: "annotations.clear.confirm", when: () => !props.busy, run: props.onConfirm });
+	const dispatch = useDispatch();
+	const registerActions = () => props.registerActions !== false;
+
+	if (registerActions()) {
+		useAction({ id: "dialog.confirm", when: () => !props.busy, run: props.onConfirm });
+		useAction({ id: "dialog.cancel", when: () => !props.busy, run: props.onCancel });
+	}
 
 	return (
-		<Modal onClose={props.onClose} busy={props.busy}>
+		<Modal onClose={props.onCancel} busy={props.busy} closeOnEscape={false}>
 			<Show when={props.busy}>
 				<div class="dialog__body">
 					<h2 class="dialog__title">{props.busyTitle ?? props.title}</h2>
@@ -51,7 +57,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
 					{props.children}
 				</div>
 				<DialogFooter>
-					<Button variant="cancel" onClick={props.onClose}>
+					<Button variant="cancel" onClick={() => dispatch("dialog.cancel")}>
 						Cancel
 					</Button>
 					<Show when={props.secondaryLabel && props.onSecondary}>
@@ -61,7 +67,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
 					</Show>
 					<Button
 						variant={props.danger ? "danger" : "primary"}
-						onClick={props.onConfirm}
+						onClick={() => dispatch("dialog.confirm")}
 					>
 						{props.confirmLabel}
 					</Button>

@@ -912,9 +912,9 @@ export function DatabasePane(props: DatabasePaneProps) {
 										{deleteTarget()!.length !== 1 ? "s" : ""} from <strong>{props.database.name}</strong>...
 									</>
 								}
-								danger
-								onConfirm={handleConfirmDelete}
-								onClose={() => setDeleteTarget(null)}
+							danger
+							onConfirm={handleConfirmDelete}
+							onCancel={() => setDeleteTarget(null)}
 							/>
 						</Show>
 						<Show when={clipboardConflict()}>

@@ -1171,7 +1171,7 @@ export function FileExplorer(props: FileExplorerProps) {
 						state={target().state}
 						error={target().error}
 						onConfirm={handlePurge}
-						onClose={() => setPurgeTarget(null)}
+						onCancel={() => setPurgeTarget(null)}
 					/>
 				)}
 			</Show>
