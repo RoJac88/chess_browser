@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -170,6 +171,82 @@ fn resolve_transfer_ids(
                 Ok(ids)
             }
         }
+        _ => Err(CommandError::new(
+            "invalid_transfer",
+            "Unsupported game transfer source",
+        )),
+    }
+}
+
+type PgnSourceCache = HashMap<String, PgnDatabase>;
+
+fn resolve_transfer_ids_cached(
+    app: &tauri::AppHandle,
+    source: &TransferSourceDto,
+    pgn_cache: &mut PgnSourceCache,
+) -> Result<Vec<u32>, CommandError> {
+    if !source.all_games {
+        return Ok(source.source_ids.clone());
+    }
+    match source.source_kind.as_str() {
+        "chess_browser" => {
+            let db = Database::open_existing(Path::new(&source.source_path).to_path_buf())
+                .map_err(cmd_error)?;
+            Ok(db
+                .list_games()
+                .map_err(cmd_error)?
+                .into_iter()
+                .filter(|g| !g.deleted)
+                .map(|g| g.id.0)
+                .collect())
+        }
+        "pgn" => {
+            let db =
+                PgnDatabase::open_existing(Path::new(&source.source_path)).map_err(cmd_error)?;
+            let ids = db.list_games().into_iter().map(|g| g.id.0).collect();
+            pgn_cache.insert(source.source_path.clone(), db);
+            Ok(ids)
+        }
+        "clipboard" => {
+            if source.source_pane.as_deref() == Some(crate::clipboard::PANE_SCRATCH) {
+                Ok(crate::clipboard::open_scratch_pane(app)?
+                    .list_games()
+                    .into_iter()
+                    .map(|g| g.id.0)
+                    .collect())
+            } else {
+                let text = crate::clipboard::read_os_clipboard_blocking();
+                let (db, snapshot) = crate::clipboard::open_system_pane(app, &text)?;
+                let ids = db.list_games().into_iter().map(|g| g.id.0).collect();
+                let _ = std::fs::remove_file(snapshot);
+                Ok(ids)
+            }
+        }
+        _ => Err(CommandError::new(
+            "invalid_transfer",
+            "Unsupported game transfer source",
+        )),
+    }
+}
+
+fn extract_transfer_texts_cached(
+    app: &tauri::AppHandle,
+    source_kind: &str,
+    source_path: &str,
+    source_pane: Option<&str>,
+    ids: &[u32],
+    pgn_cache: &PgnSourceCache,
+) -> Result<Vec<String>, CommandError> {
+    match source_kind {
+        "pgn" => {
+            if let Some(db) = pgn_cache.get(source_path) {
+                Ok(db.raw_games_text(ids))
+            } else {
+                extract_game_texts(source_path, source_kind, ids)
+            }
+        }
+        "chess_browser" => extract_game_texts(source_path, source_kind, ids),
+        "clipboard" => extract_transfer_texts(app, source_kind, source_path, source_pane, ids),
         _ => Err(CommandError::new(
             "invalid_transfer",
             "Unsupported game transfer source",
@@ -630,14 +707,16 @@ pub async fn import_game_transfer(
     // Phase 1: Resolve game IDs for every source (fast – metadata only).
     // This gives us per-source game counts so the progress bar can be
     // calibrated before the slow text extraction begins.
-    let source_id_lists = {
+    let (source_id_lists, pgn_cache) = {
         let descriptors = sources.clone();
         let app_clone = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            descriptors
+            let mut pgn_cache: PgnSourceCache = HashMap::new();
+            let ids = descriptors
                 .iter()
-                .map(|source| resolve_transfer_ids(&app_clone, source))
-                .collect::<Result<Vec<Vec<u32>>, CommandError>>()
+                .map(|source| resolve_transfer_ids_cached(&app_clone, source, &mut pgn_cache))
+                .collect::<Result<Vec<Vec<u32>>, CommandError>>()?;
+            Ok::<_, CommandError>((ids, pgn_cache))
         })
         .await
         .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??
@@ -785,6 +864,8 @@ pub async fn import_game_transfer(
     let destination_progress = on_progress.clone();
     let app_clone = app.clone();
     let reports = tauri::async_runtime::spawn_blocking(move || {
+        let mut db = Database::open_existing(Path::new(&destination).to_path_buf())
+            .map_err(cmd_error)?;
         let mut reports = Vec::new();
         for (index, source) in sources.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {
@@ -830,12 +911,13 @@ pub async fn import_game_transfer(
                 ))
                 .map_err(|e| CommandError::new("progress_closed", e.to_string()))?;
 
-            let texts = extract_transfer_texts(
+            let texts = extract_transfer_texts_cached(
                 &app_clone,
                 &source.source_kind,
                 &source.source_path,
                 source.source_pane.as_deref(),
                 &source_id_lists[index],
+                &pgn_cache,
             )?;
 
             if cancel.load(Ordering::Relaxed) {
@@ -846,30 +928,47 @@ pub async fn import_game_transfer(
             let source_pgn = texts.join("\n\n");
             let progress = destination_progress.clone();
             let cancel_clone = cancel.clone();
-            let mut report = ingest_pgn_blocking_with_progress(
-                &destination,
-                &destination_kind,
-                &source_pgn,
-                |event| {
-                    if cancel_clone.load(Ordering::Relaxed) {
-                        return Err(CommandError::new("import_cancelled", "Import cancelled"));
-                    }
-                    progress
-                        .send(transfer_progress_from_core(
-                            index,
-                            source_total,
-                            source.source_name.clone(),
-                            event,
-                            source_games[index],
-                            source_work_offsets[index],
-                            operation_total,
-                        ))
-                        .map_err(|e| CommandError::new("progress_closed", e.to_string()))?;
-                    Ok(())
-                },
-            )?;
-            report.file = source.source_name.clone();
-            reports.push(report);
+            let report = db
+                .ingest_pgn_text_with_progress(
+                    &source_pgn,
+                    PathBuf::from(&source.source_name),
+                    |event| {
+                        if cancel_clone.load(Ordering::Relaxed) {
+                            return Err(chess_browser_core::ChessBrowserError::Other(
+                                "Import cancelled".into(),
+                            ));
+                        }
+                        progress
+                            .send(transfer_progress_from_core(
+                                index,
+                                source_total,
+                                source.source_name.clone(),
+                                event,
+                                source_games[index],
+                                source_work_offsets[index],
+                                operation_total,
+                            ))
+                            .map_err(|e| {
+                                chess_browser_core::ChessBrowserError::Other(e.to_string())
+                            })?;
+                        Ok(())
+                    },
+                )
+                .map_err(cmd_error)?;
+            if source.all_games && source.source_kind == "pgn" {
+                db.register_source_file(Path::new(&source.source_path))
+                    .map_err(cmd_error)?;
+            }
+            let mut report = report;
+            report.file = PathBuf::from(&source.source_name);
+            reports.push(IngestReportDto {
+                file: report.file.to_string_lossy().to_string(),
+                games_added: report.games_added,
+                games_restored: report.games_restored,
+                games_skipped: report.games_skipped,
+                errors: report.errors,
+                error: None,
+            });
         }
         Ok::<Vec<IngestReportDto>, CommandError>(reports)
     })

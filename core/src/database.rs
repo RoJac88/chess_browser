@@ -245,6 +245,15 @@ impl Database {
         Ok(())
     }
 
+    /// Register an external PGN file by path. Computes the xxh3 hash from the
+    /// file bytes and records it so future imports can fast-path via
+    /// [`Self::source_is_complete`].
+    pub fn register_source_file(&mut self, path: &Path) -> Result<()> {
+        let bytes = std::fs::read(path)?;
+        let file_hash = xxhash_rust::xxh3::xxh3_64(&bytes);
+        self.register_file(file_hash, path)
+    }
+
     fn ensure_hash_to_ids(&mut self) -> Result<&HashMap<u64, Vec<CbdbGameId>>> {
         if self.hash_to_ids.is_none() {
             self.hash_to_ids = Some(self.storage.read_hash_ids()?);
@@ -709,16 +718,20 @@ impl Database {
                         new_games.push(game);
                     }
 
-                    on_progress(ImportProgress {
-                        file: file.clone(),
-                        phase: ImportPhase::Parsing,
-                        completed: section as u64,
-                        total: Some(estimated_total),
-                        games_added: new_games.len() as u32,
-                        games_restored,
-                        games_skipped,
-                        errors: errors.len(),
-                    })?;
+                    if section % PROGRESS_INTERVAL == 0
+                        || section == estimated_total as usize
+                    {
+                        on_progress(ImportProgress {
+                            file: file.clone(),
+                            phase: ImportPhase::Parsing,
+                            completed: section as u64,
+                            total: Some(estimated_total),
+                            games_added: new_games.len() as u32,
+                            games_restored,
+                            games_skipped,
+                            errors: errors.len(),
+                        })?;
+                    }
                 }
                 Ok(Some(Err(_))) => {
                     let err_msg = visitor
@@ -741,12 +754,35 @@ impl Database {
             }
         }
 
-        let report = self.persist_new_games_with_progress(
-            new_games,
-            &to_restore,
-            None,
-            &mut on_progress,
-        )?;
+        if section > 0 && (section as u64) != estimated_total {
+            on_progress(ImportProgress {
+                file: file.clone(),
+                phase: ImportPhase::Parsing,
+                completed: section as u64,
+                total: Some(estimated_total),
+                games_added: new_games.len() as u32,
+                games_restored,
+                games_skipped,
+                errors: errors.len(),
+            })?;
+        }
+
+        let report = if new_games.is_empty() && to_restore.is_empty() {
+            IngestReport {
+                file: PathBuf::new(),
+                games_added: 0,
+                games_restored: 0,
+                games_skipped: 0,
+                errors: Vec::new(),
+            }
+        } else {
+            self.persist_new_games_with_progress(
+                new_games,
+                &to_restore,
+                None,
+                &mut on_progress,
+            )?
+        };
 
         self.finish_import(None)?;
 
