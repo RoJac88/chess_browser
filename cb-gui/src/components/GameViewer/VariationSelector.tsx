@@ -1,5 +1,5 @@
 import { createSignal, For, onMount, Show } from "solid-js";
-import { useAction } from "../../actions";
+import { useAction, useDispatch, type VariationSelectionContext } from "../../actions";
 import type { GameTreeNode } from "../../types";
 import { Modal } from "../ui/Modal";
 import "./VariationSelector.css";
@@ -12,12 +12,18 @@ interface VariationSelectorProps {
 
 export function VariationSelector(props: VariationSelectorProps) {
 	const [selectedIndex, setSelectedIndex] = createSignal(-1);
+	const dispatch = useDispatch();
 
 	const options = () => props.children;
 
 	function confirm() {
 		props.onSelect(selectedIndex());
 	}
+
+	useAction({
+		id: "variation.select",
+		run: (ctx) => setSelectedIndex((ctx as VariationSelectionContext).index),
+	});
 
 	useAction({ id: "variation.previous", run: () => setSelectedIndex((prev) => Math.max(0, prev - 1)) });
 	useAction({ id: "variation.next", run: () => setSelectedIndex((prev) => Math.min(options().length - 1, prev + 1)) });
@@ -42,9 +48,9 @@ export function VariationSelector(props: VariationSelectorProps) {
 						classList={{
 							"variation-selector__option--selected": i() === selectedIndex(),
 						}}
-						onClick={() => {
-							setSelectedIndex(i());
-							confirm();
+							 onClick={() => {
+									dispatch("variation.select", { index: i() });
+									confirm();
 						}}
 					>
 						<span class="variation-selector__marker">

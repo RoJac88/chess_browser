@@ -35,7 +35,14 @@ import {
 	isWriteEvalPolicy,
 } from "../../lib/evaluation";
 import { showError, showInfo, showSuccess } from "../../notify";
-import { useAction, useDispatch } from "../../actions";
+import {
+	useAction,
+	useDispatch,
+	type DrawingChangeContext,
+	type MovePathContext,
+	type PromotionContext,
+	type UserMoveContext,
+} from "../../actions";
 import { createGameStore, GameStoreProvider } from "../../stores/gameStore";
 import {
 	createGameViewerConfigStore,
@@ -459,12 +466,6 @@ export function GameViewer(props: GameViewerProps) {
 		} catch {
 			return;
 		}
-	}
-
-	function handlePromotionNeeded(from: string, to: string) {
-		setPromotionFrom(from);
-		setPromotionTo(to);
-		setShowPromotionDialog(true);
 	}
 
 	function handlePromotionSelect(role: "queen" | "rook" | "bishop" | "knight") {
@@ -924,6 +925,50 @@ export function GameViewer(props: GameViewerProps) {
 	}
 
 	const dispatch = useDispatch();
+	useAction({
+		id: "move.user-move",
+		run: (ctx) => {
+			if (!ctx) return;
+			const move = ctx as UserMoveContext;
+			void handleUserMove(move.from, move.to, move.promotion);
+		},
+	});
+	useAction({
+		id: "move.insert",
+		run: (ctx) => {
+			if (!ctx) return;
+			const move = ctx as UserMoveContext;
+			void handleUserMove(move.from, move.to, move.promotion);
+		},
+	});
+	useAction({
+		id: "move.promote-pawn",
+		run: (ctx) => {
+			if (!ctx) return;
+			const promotion = ctx as PromotionContext;
+			handlePromotionSelect(promotion.role);
+		},
+	});
+	useAction({ id: "move.cancel-promotion", run: handlePromotionCancel });
+	useAction({ id: "move.cancel-insert", run: cancelInsertDialog });
+	useAction({
+		id: "move.jump-to-ply",
+		run: (ctx) => {
+			if (!ctx) return;
+			const move = ctx as MovePathContext;
+			jumpToPly(move.path);
+		},
+	});
+	useAction({
+		id: "board.change-drawings",
+		run: (ctx) => {
+			if (!ctx) return;
+			const change = ctx as DrawingChangeContext;
+			gameStore.handleDrawingChange(change.shapes as Parameters<typeof gameStore.handleDrawingChange>[0]);
+		},
+	});
+	useAction({ id: "board.open-settings", run: () => setShowBoardSettings(true) });
+	useAction({ id: "engine.open-settings", run: () => setShowEngineSettings(true) });
 	useAction({ id: "game.save", when: () => shortcutsAllowed() && !!gameStore.gameData() && !isSaving(), run: handleToolbarSave });
 	useAction({ id: "game.copy", when: shortcutsAllowed, run: () => void handleCopyGame() });
 	useAction({ id: "game.paste", when: shortcutsAllowed, run: () => void handlePasteGame() });
@@ -948,34 +993,34 @@ export function GameViewer(props: GameViewerProps) {
 		const entry = (ctx as MoveEntry | undefined) ?? contextMenu()?.entry;
 		if (entry) openMoveEditor(entry, "annotations");
 	}});
-	useAction({ id: "game.remove-comment", run: () => {
-		const menu = contextMenu();
-		if (!menu || menu.entry.comment == null) return;
-		gameStore.removeComment(menu.entry.path);
+	useAction({ id: "game.remove-comment", run: (ctx) => {
+		const entry = (ctx as MoveEntry | undefined) ?? contextMenu()?.entry;
+		if (!entry || entry.comment == null) return;
+		gameStore.removeComment(entry.path);
 		closeContextMenu();
 	}});
-	useAction({ id: "game.remove-drawings", run: () => {
-		const menu = contextMenu();
-		if (!menu) return;
-		gameStore.removeDrawings(menu.entry.path);
+	useAction({ id: "game.remove-drawings", run: (ctx) => {
+		const entry = (ctx as MoveEntry | undefined) ?? contextMenu()?.entry;
+		if (!entry) return;
+		gameStore.removeDrawings(entry.path);
 		closeContextMenu();
 	}});
-	useAction({ id: "game.delete-variation", run: () => {
-		const menu = contextMenu();
-		if (!menu) return;
-		gameStore.deleteVariation(menu.entry.path);
+	useAction({ id: "game.delete-variation", run: (ctx) => {
+		const entry = (ctx as MoveEntry | undefined) ?? contextMenu()?.entry;
+		if (!entry) return;
+		gameStore.deleteVariation(entry.path);
 		closeContextMenu();
 	}});
-	useAction({ id: "game.promote-variation", run: () => {
-		const menu = contextMenu();
-		if (!menu) return;
-		gameStore.promoteVariation(menu.entry.path);
+	useAction({ id: "game.promote-variation", run: (ctx) => {
+		const entry = (ctx as MoveEntry | undefined) ?? contextMenu()?.entry;
+		if (!entry) return;
+		gameStore.promoteVariation(entry.path);
 		closeContextMenu();
 	}});
-	useAction({ id: "game.delete-from-here", run: () => {
-		const menu = contextMenu();
-		if (!menu) return;
-		gameStore.deleteFromHere(menu.entry.path);
+	useAction({ id: "game.delete-from-here", run: (ctx) => {
+		const entry = (ctx as MoveEntry | undefined) ?? contextMenu()?.entry;
+		if (!entry) return;
+		gameStore.deleteFromHere(entry.path);
 		closeContextMenu();
 	}});
 	useAction({ id: "board.flip", run: () => configStore.setBoardOrientation((o) => o === "white" ? "black" : "white") });
@@ -1038,8 +1083,8 @@ export function GameViewer(props: GameViewerProps) {
 										legalMoves={gameStore.currentLegalMoves()}
 										drawingShapes={gameStore.currentDrawingShapes()}
 										showDrawingShapes={configStore.showDrawingShapes()}
-										onUserMove={handleUserMove}
-										onDrawingChange={gameStore.handleDrawingChange}
+										onUserMove={(from, to) => dispatch("move.user-move", { from, to })}
+										onDrawingChange={(shapes) => dispatch("board.change-drawings", { shapes })}
 										boardResizeKey={boardResizeKey()}
 										boardResetKey={boardResetKey()}
 										showDests={configStore.showDests()}
@@ -1048,12 +1093,16 @@ export function GameViewer(props: GameViewerProps) {
 										highlightCheck={configStore.highlightCheck()}
 										showCoordinates={configStore.showCoordinates()}
 										animationDuration={configStore.animationDuration()}
-										onPromotionNeeded={handlePromotionNeeded}
+										onPromotionNeeded={(from, to) => {
+										setPromotionFrom(from);
+										setPromotionTo(to);
+										setShowPromotionDialog(true);
+									}}
 										moveUci={gameStore.currentNode()?.uci ?? ""}
 									/>
 								<BoardViewToolbar
 									dispatch={dispatch}
-									onOpenSettings={() => setShowBoardSettings(true)}
+										onOpenSettings={() => dispatch("board.open-settings")}
 									showDrawingShapes={configStore.showDrawingShapes()}
 									showNavButtons={showNavButtons()}
 								/>
@@ -1103,9 +1152,9 @@ export function GameViewer(props: GameViewerProps) {
 									/>
 								</Show>
 							<MoveList
-								onJumpToPly={jumpToPly}
+								onJumpToPly={(path) => dispatch("move.jump-to-ply", { path: path ?? [] })}
 								onDoubleClick={(entry) => {
-									gameStore.setCurrentPath(entry.path);
+									dispatch("move.jump-to-ply", { path: entry.path });
 									dispatch("game.edit-comment", entry);
 								}}
 									onContextMenu={handleContextMenu}
@@ -1113,9 +1162,10 @@ export function GameViewer(props: GameViewerProps) {
 								/>
 								<Show when={configStore.showEnginePane()}>
 									<EvalPane
+										dispatch={dispatch}
 										windowLabel={windowLabel()}
 										onInfo={handleEngineInfo}
-										onOpenSettings={() => setShowEngineSettings(true)}
+										onOpenSettings={() => dispatch("engine.open-settings")}
 									/>
 								</Show>
 							</div>
@@ -1132,8 +1182,8 @@ export function GameViewer(props: GameViewerProps) {
 										type="checkbox"
 										class="clocks__menu-checkbox"
 										checked={configStore.clocksHidden()}
-										onChange={(event) => {
-											configStore.setClocksHidden(event.currentTarget.checked);
+										onChange={() => {
+											dispatch("game.toggle-clocks-hidden");
 											closeClockMenu();
 										}}
 									/>
@@ -1147,8 +1197,8 @@ export function GameViewer(props: GameViewerProps) {
 										type="checkbox"
 										class="clocks__menu-checkbox"
 										checked={configStore.clocksShowSeconds()}
-										onChange={(event) => {
-											configStore.setClocksShowSeconds(event.currentTarget.checked);
+										onChange={() => {
+											dispatch("game.toggle-clocks-seconds");
 											closeClockMenu();
 										}}
 									/>
@@ -1162,8 +1212,8 @@ export function GameViewer(props: GameViewerProps) {
 										type="checkbox"
 										class="clocks__menu-checkbox"
 										checked={configStore.clocksShowFractional()}
-										onChange={(event) => {
-											configStore.setClocksShowFractional(event.currentTarget.checked);
+										onChange={() => {
+											dispatch("game.toggle-clocks-fractional");
 											closeClockMenu();
 										}}
 									/>
@@ -1185,17 +1235,17 @@ export function GameViewer(props: GameViewerProps) {
 							<InsertMoveDialog
 								uci={pendingInsertUci()!}
 								canInsertVariation={gameStore.currentVariationDepth() < MAX_VARIATION_DEPTH}
-								onInsertAsMainline={confirmInsertAsMainline}
-								onInsertAsVariation={confirmInsertAsVariation}
-								onCancel={cancelInsertDialog}
+														onInsertAsMainline={() => dispatch("move.insert-mainline")}
+														onInsertAsVariation={() => dispatch("move.insert-variation")}
+								onCancel={() => dispatch("move.cancel-insert")}
 							/>
 						</Show>
 						<Show when={showPromotionDialog()}>
 							<PromotionDialog
 								color={gameStore.currentTurnColor()}
 								destSquare={promotionTo()!}
-								onSelect={handlePromotionSelect}
-								onCancel={handlePromotionCancel}
+														onSelect={(role) => dispatch("move.promote-pawn", { role })}
+								onCancel={() => dispatch("move.cancel-promotion")}
 							/>
 						</Show>
 						<Show when={pendingPaste()}>

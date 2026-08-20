@@ -25,6 +25,11 @@ export const actionRegistry = {
 	"move.insert": { id: "move.insert", label: "Insert move (prompt)", defaultBindings: [] },
 	"move.insert-mainline": { id: "move.insert-mainline", label: "Insert move as mainline", defaultBindings: [] },
 	"move.insert-variation": { id: "move.insert-variation", label: "Insert move as variation", defaultBindings: [] },
+	"move.jump-to-ply": { id: "move.jump-to-ply", label: "Jump to move", defaultBindings: [] },
+	"move.user-move": { id: "move.user-move", label: "Play board move", defaultBindings: [] },
+	"move.promote-pawn": { id: "move.promote-pawn", label: "Promote pawn", defaultBindings: [] },
+	"move.cancel-promotion": { id: "move.cancel-promotion", label: "Cancel promotion", defaultBindings: [] },
+	"move.cancel-insert": { id: "move.cancel-insert", label: "Cancel move insertion", defaultBindings: [] },
 	"game.dismiss-menus": { id: "game.dismiss-menus", label: "Close game menus", defaultBindings: ["Escape"] },
 	"game.edit-comment": { id: "game.edit-comment", label: "Edit comment", defaultBindings: [] },
 	"game.edit-annotations": { id: "game.edit-annotations", label: "Edit annotations", defaultBindings: [] },
@@ -39,6 +44,12 @@ export const actionRegistry = {
 	"board.flip": { id: "board.flip", label: "Flip board", defaultBindings: [] },
 	"board.toggle-drawings": { id: "board.toggle-drawings", label: "Toggle board drawings", defaultBindings: [] },
 	"board.toggle-nav": { id: "board.toggle-nav", label: "Toggle navigation buttons", defaultBindings: ["N"] },
+	"board.change-drawings": { id: "board.change-drawings", label: "Change board drawings", defaultBindings: [] },
+	"board.open-settings": { id: "board.open-settings", label: "Open board settings", defaultBindings: [] },
+	"engine.toggle": { id: "engine.toggle", label: "Toggle engine analysis", defaultBindings: [] },
+	"engine.toggle-pause": { id: "engine.toggle-pause", label: "Pause or resume engine analysis", defaultBindings: [] },
+	"engine.open-settings": { id: "engine.open-settings", label: "Open engine settings", defaultBindings: [] },
+	"variation.select": { id: "variation.select", label: "Select variation", defaultBindings: [] },
 	"variation.previous": { id: "variation.previous", label: "Previous variation", defaultBindings: ["ArrowUp", "K"] },
 	"variation.next": { id: "variation.next", label: "Next variation", defaultBindings: ["ArrowDown", "J"] },
 	"variation.confirm": { id: "variation.confirm", label: "Choose variation", defaultBindings: ["ArrowRight", "Enter"] },
@@ -99,6 +110,28 @@ export interface SelectionContext {
 	shiftKey: boolean;
 	ctrlKey: boolean;
 	metaKey: boolean;
+}
+
+export interface MovePathContext {
+	path: number[];
+}
+
+export interface UserMoveContext {
+	from: string;
+	to: string;
+	promotion?: string;
+}
+
+export interface PromotionContext {
+	role: "queen" | "rook" | "bishop" | "knight";
+}
+
+export interface DrawingChangeContext {
+	shapes: unknown;
+}
+
+export interface VariationSelectionContext {
+	index: number;
 }
 
 interface Registration {

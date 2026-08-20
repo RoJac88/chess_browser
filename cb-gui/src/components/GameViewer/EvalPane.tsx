@@ -1,5 +1,6 @@
 import { Switch } from "@kobalte/core/switch";
 import { createMemo, For, Show } from "solid-js";
+import { useAction, type ActionId } from "../../actions";
 import { useEngineAnalysis } from "../../lib/engine";
 import { parseEvalTag } from "../../lib/evaluation";
 import { useGameStore } from "../../stores/gameStore";
@@ -15,6 +16,7 @@ import { IconButton } from "../ui/IconButton";
 import "./EvalPane.css";
 
 interface EvalPaneProps {
+	dispatch: (id: ActionId, context?: unknown) => void;
 	windowLabel: string | null;
 	onInfo: (info: EngineInfo) => void;
 	onOpenSettings: () => void;
@@ -134,6 +136,8 @@ export function EvalPane(props: EvalPaneProps) {
 		if (paused()) engine.continueAnalysis();
 		else engine.pauseAnalysis();
 	};
+	useAction({ id: "engine.toggle", run: (ctx) => engine.toggleEnabled((ctx as { enabled: boolean }).enabled) });
+	useAction({ id: "engine.toggle-pause", run: togglePaused });
 
 	return (
 		<div class="eval-pane" aria-label="Engine evaluation">
@@ -143,7 +147,7 @@ export function EvalPane(props: EvalPaneProps) {
 						class="eval-pane__switch"
 						checked={engine.enabled()}
 						disabled={!configStore.selectedEngine() || stopped()}
-						onChange={(next) => engine.toggleEnabled(next)}
+						onChange={(next) => props.dispatch("engine.toggle", { enabled: next })}
 					>
 						<Switch.Input class="eval-pane__switch-input" />
 						<Switch.Control class="eval-pane__switch-control">
@@ -172,7 +176,7 @@ export function EvalPane(props: EvalPaneProps) {
 						<IconButton
 							title={paused() ? "Resume analysis" : "Pause analysis"}
 							aria-label={paused() ? "Resume analysis" : "Pause analysis"}
-							onClick={togglePaused}
+							onClick={() => props.dispatch("engine.toggle-pause")}
 						>
 							<Show when={paused()} fallback={<PauseIcon size={14} />}>
 								<PlayIcon size={14} />
