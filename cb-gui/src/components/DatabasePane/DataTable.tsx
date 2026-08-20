@@ -2,7 +2,7 @@ import { Button } from "@kobalte/core/button";
 import { createVirtualizer } from "@tanstack/solid-virtual";
 import type { JSX } from "solid-js";
 import { createEffect, createMemo, createSignal, For } from "solid-js";
-import { useAction } from "../../actions";
+import { useAction, useDispatch, type SelectionContext } from "../../actions";
 import type { SortState } from "../../types";
 import { EmptyState } from "../ui/EmptyState";
 import "./DataTable.css";
@@ -59,6 +59,7 @@ export function DataTable<T, K extends string | number>(
 	const [scrollTick, setScrollTick] = createSignal(0);
 	const [draggingColKey, setDraggingColKey] = createSignal<string | null>(null);
 	const [dragOverColKey, setDragOverColKey] = createSignal<string | null>(null);
+	const [lastExtendIndex, setLastExtendIndex] = createSignal<number | null>(null);
 
 	const virtualizer = createVirtualizer({
 		get count() {
@@ -103,61 +104,118 @@ export function DataTable<T, K extends string | number>(
 		}
 	});
 
+	createEffect(() => {
+		const idx = lastExtendIndex();
+		if (idx != null && idx >= 0 && idx < props.rows.length) {
+			virtualizer.scrollToIndex(idx, { align: "auto" });
+		}
+	});
+
+	const dispatch = useDispatch();
+
 	const handleRowClick = (key: K, index: number, event: MouseEvent) => {
-		if (
-			props.multiSelect &&
-			(event.shiftKey || event.ctrlKey || event.metaKey)
-		) {
-			if (event.shiftKey && props.lastClickedIndex != null) {
-				const from = Math.min(props.lastClickedIndex, index);
-				const to = Math.max(props.lastClickedIndex, index);
-				const keys = new Set<K>();
-				for (let i = from; i <= to; i++)
-					keys.add(props.getKey(props.rows[i], i));
-				props.onSelectionChange(keys, props.lastClickedIndex);
-			} else if (event.ctrlKey || event.metaKey) {
-				const next = new Set<K>(props.selectedKeys);
-				if (next.has(key)) next.delete(key);
-				else next.add(key);
-				props.onSelectionChange(next, index);
-			} else {
-				props.onSelectionChange(new Set<K>([key]), index);
-			}
+		if (!props.multiSelect || (!event.shiftKey && !event.ctrlKey && !event.metaKey)) {
+			dispatch("table.select-row", { key, index, shiftKey: false, ctrlKey: false, metaKey: false }, event);
+			return;
+		}
+		if (event.shiftKey && props.lastClickedIndex != null) {
+			dispatch("table.range-select", { key, index, shiftKey: true, ctrlKey: event.ctrlKey, metaKey: event.metaKey }, event);
+		} else if (event.ctrlKey || event.metaKey) {
+			dispatch("table.toggle-select", { key, index, shiftKey: false, ctrlKey: event.ctrlKey, metaKey: event.metaKey }, event);
 		} else {
-			props.onSelectionChange(new Set<K>([key]), index);
+			dispatch("table.select-row", { key, index, shiftKey: false, ctrlKey: false, metaKey: false }, event);
 		}
 	};
 
-	const moveSelection = (direction: "down" | "up") => {
+	const moveSelection = (direction: "down" | "up", extend = false) => {
 		const count = props.rows.length;
 		if (count === 0) return;
-		const from = props.lastClickedIndex;
-		let next: number;
-		if (from == null || from < 0) {
-			next = direction === "down" ? 0 : count - 1;
-		} else {
-			next =
-				direction === "down"
+		if (!extend) {
+			const from = props.lastClickedIndex;
+			let next: number;
+			if (from == null || from < 0) {
+				next = direction === "down" ? 0 : count - 1;
+			} else {
+				next = direction === "down"
 					? Math.min(from + 1, count - 1)
 					: Math.max(from - 1, 0);
+			}
+			props.onSelectionChange(
+				new Set<K>([props.getKey(props.rows[next], next)]),
+				next,
+			);
+			return;
 		}
-		props.onSelectionChange(
-			new Set<K>([props.getKey(props.rows[next], next)]),
-			next,
-		);
+		const anchor = props.lastClickedIndex;
+		const tip = lastExtendIndex();
+		let from: number;
+		if (tip != null) {
+			from = tip;
+		} else if (anchor != null && anchor >= 0) {
+			from = anchor;
+		} else {
+			const next = direction === "down" ? 0 : count - 1;
+			props.onSelectionChange(new Set<K>([props.getKey(props.rows[next], next)]), next);
+			setLastExtendIndex(next);
+			return;
+		}
+		const next = direction === "down"
+			? Math.min(from + 1, count - 1)
+			: Math.max(from - 1, 0);
+		if (next === from) return;
+		const keys = new Set<K>(props.selectedKeys);
+		const nextKey = props.getKey(props.rows[next], next);
+		if (keys.has(nextKey)) {
+			if (tip != null) {
+				keys.delete(props.getKey(props.rows[tip], tip));
+			}
+			setLastExtendIndex(next === anchor ? null : next);
+		} else {
+			keys.add(nextKey);
+			setLastExtendIndex(next);
+		}
+		props.onSelectionChange(keys, props.lastClickedIndex ?? null);
 	};
 
-	const tableOwnsFocus = (e: KeyboardEvent) =>
+	const tableOwnsFocus = (e: KeyboardEvent | Event) =>
 		(e.target as HTMLElement | null)?.closest(".data-table__scroll") === containerRef;
 	const activate = () => {
 		const first = props.selectedKeys.values().next().value;
 		if (first !== undefined) props.onActivate(first);
 	};
 	const selectAll = () => props.onSelectionChange(new Set<K>(props.rows.map((row, index) => props.getKey(row, index))), null);
+
+	useAction({ id: "table.select-row", when: tableOwnsFocus, run: (ctx) => {
+		const c = ctx as SelectionContext;
+		setLastExtendIndex(null);
+		props.onSelectionChange(new Set<K>([c.key as K]), c.index);
+	}});
+	useAction({ id: "table.range-select", when: tableOwnsFocus, run: (ctx) => {
+		const c = ctx as SelectionContext;
+		setLastExtendIndex(null);
+		const from = Math.min(props.lastClickedIndex!, c.index);
+		const to = Math.max(props.lastClickedIndex!, c.index);
+		const keys = new Set<K>();
+		for (let i = from; i <= to; i++) keys.add(props.getKey(props.rows[i], i));
+		props.onSelectionChange(keys, props.lastClickedIndex ?? null);
+	}});
+	useAction({ id: "table.toggle-select", when: tableOwnsFocus, run: (ctx) => {
+		const c = ctx as SelectionContext;
+		setLastExtendIndex(null);
+		const next = new Set<K>(props.selectedKeys);
+		if (next.has(c.key as K)) next.delete(c.key as K);
+		else next.add(c.key as K);
+		props.onSelectionChange(next, c.index);
+	}});
 	useAction({ id: "table.select-next", when: tableOwnsFocus, run: () => moveSelection("down") });
 	useAction({ id: "table.select-previous", when: tableOwnsFocus, run: () => moveSelection("up") });
+	useAction({ id: "table.extend-selection-down", when: tableOwnsFocus, run: () => moveSelection("down", true) });
+	useAction({ id: "table.extend-selection-up", when: tableOwnsFocus, run: () => moveSelection("up", true) });
 	useAction({ id: "table.activate", when: (e) => tableOwnsFocus(e) && props.selectedKeys.size > 0, run: activate });
-	useAction({ id: "table.clear-selection", when: tableOwnsFocus, run: () => props.onSelectionChange(new Set<K>(), null) });
+	useAction({ id: "table.clear-selection", when: tableOwnsFocus, run: () => {
+		setLastExtendIndex(null);
+		props.onSelectionChange(new Set<K>(), null);
+	}});
 	useAction({ id: "table.select-all", when: (e) => tableOwnsFocus(e) && !!props.multiSelect, run: selectAll });
 	useAction({ id: "table.copy", when: tableOwnsFocus, run: () => props.onCopyKey?.() });
 	useAction({ id: "table.paste", when: tableOwnsFocus, run: () => props.onPasteKey?.() });
@@ -169,7 +227,7 @@ export function DataTable<T, K extends string | number>(
 			target === containerRef ||
 			target.classList.contains("data-table__spacer")
 		) {
-			props.onSelectionChange(new Set<K>(), null);
+			dispatch("table.clear-selection", undefined, e);
 		}
 	};
 

@@ -754,7 +754,7 @@ export function FileExplorer(props: FileExplorerProps) {
 
 	const isMultiSelected = (index: number) => selectedIndices().has(index);
 
-	const explorerOwnsFocus = (e: KeyboardEvent) =>
+	const explorerOwnsFocus = (e: KeyboardEvent | Event) =>
 		(e.target as HTMLElement | null)?.closest(".entry-list") != null;
 
 	const selectNext = () => {

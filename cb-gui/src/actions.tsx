@@ -35,8 +35,13 @@ export const actionRegistry = {
 	"explorer.activate": { id: "explorer.activate", label: "Open explorer item", defaultBindings: ["Enter"] },
 	"explorer.clear-selection": { id: "explorer.clear-selection", label: "Clear explorer selection", defaultBindings: ["Escape"] },
 	"explorer.select-all": { id: "explorer.select-all", label: "Select all explorer items", defaultBindings: ["Primary+A"] },
-	"table.select-next": { id: "table.select-next", label: "Next table row", defaultBindings: ["ArrowDown"] },
-	"table.select-previous": { id: "table.select-previous", label: "Previous table row", defaultBindings: ["ArrowUp"] },
+	"table.select-row": { id: "table.select-row", label: "Select row", defaultBindings: [] },
+	"table.range-select": { id: "table.range-select", label: "Range select rows", defaultBindings: [] },
+	"table.toggle-select": { id: "table.toggle-select", label: "Toggle row selection", defaultBindings: [] },
+	"table.select-next": { id: "table.select-next", label: "Next table row", defaultBindings: ["ArrowDown", "J"] },
+	"table.select-previous": { id: "table.select-previous", label: "Previous table row", defaultBindings: ["ArrowUp", "K"] },
+	"table.extend-selection-down": { id: "table.extend-selection-down", label: "Extend selection down", defaultBindings: ["Shift+J"] },
+	"table.extend-selection-up": { id: "table.extend-selection-up", label: "Extend selection up", defaultBindings: ["Shift+K"] },
 	"table.activate": { id: "table.activate", label: "Open table row", defaultBindings: ["Enter"] },
 	"table.clear-selection": { id: "table.clear-selection", label: "Clear table selection", defaultBindings: ["Escape"] },
 	"table.select-all": { id: "table.select-all", label: "Select all table rows", defaultBindings: ["Primary+A"] },
@@ -54,6 +59,7 @@ export const actionRegistry = {
 	"db.append-to-scratch": { id: "db.append-to-scratch", label: "Append to app scratch", defaultBindings: [] },
 	"db.paste-games": { id: "db.paste-games", label: "Paste games", defaultBindings: [] },
 	"db.delete-games": { id: "db.delete-games", label: "Delete selected games", defaultBindings: [] },
+	"db.import-games": { id: "db.import-games", label: "Import games to database", defaultBindings: [] },
 	"clipboard.open-game": { id: "clipboard.open-game", label: "Open selected game", defaultBindings: [] },
 	"clipboard.new-game": { id: "clipboard.new-game", label: "New game", defaultBindings: [] },
 	"clipboard.move-games": { id: "clipboard.move-games", label: "Move to other clipboard", defaultBindings: [] },
@@ -70,10 +76,18 @@ export const confirmMessages: Partial<Record<ActionId, string>> = {
 	"table.paste": "Paste rows from clipboard?",
 };
 
+export interface SelectionContext {
+	key: string | number;
+	index: number;
+	shiftKey: boolean;
+	ctrlKey: boolean;
+	metaKey: boolean;
+}
+
 interface Registration {
 	id: ActionId;
-	when?: (event: KeyboardEvent) => boolean;
-	run: () => void;
+	when?: (event: KeyboardEvent | Event) => boolean;
+	run: (context?: unknown) => void;
 	preventDefault?: boolean;
 }
 
@@ -85,7 +99,7 @@ export interface ConfirmRequest {
 
 interface Actions {
 	register: (registration: Registration) => () => void;
-	dispatchAction: (id: ActionId) => void;
+	dispatchAction: (id: ActionId, context?: unknown, event?: Event) => void;
 	pendingConfirm: Accessor<ConfirmRequest | null>;
 	confirm: () => void;
 	cancel: () => void;
@@ -117,12 +131,6 @@ function normalizeBinding(binding: string): string {
 	return [...modifiers, normalizedKey(key)].join("+");
 }
 
-function runRegistrations(registrations: Set<Registration>, id: ActionId) {
-	for (const registration of registrations) {
-		if (registration.id === id) registration.run();
-	}
-}
-
 export function ActionProvider(props: { keybindings: Accessor<Record<string, string[]> | null | undefined>; children: JSX.Element }) {
 	const registrations = new Set<Registration>();
 	let triggerMap = new Map<string, ActionId[]>();
@@ -145,17 +153,27 @@ export function ActionProvider(props: { keybindings: Accessor<Record<string, str
 		return () => registrations.delete(registration);
 	};
 
-	const dispatchAction = (id: ActionId) => {
+	const dispatchAction = (id: ActionId, context?: unknown, event?: Event) => {
 		const message = confirmMessages[id];
 		if (message) {
 			setPendingConfirm({
 				actionId: id,
 				message,
-				onConfirm: () => runRegistrations(registrations, id),
+				onConfirm: () => {
+					for (const reg of registrations) {
+						if (reg.id !== id) continue;
+						if (event && reg.when && !reg.when(event)) continue;
+						reg.run(context);
+					}
+				},
 			});
 			return;
 		}
-		runRegistrations(registrations, id);
+		for (const reg of registrations) {
+			if (reg.id !== id) continue;
+			if (event && reg.when && !reg.when(event)) continue;
+			reg.run(context);
+		}
 	};
 
 	const confirm = () => {
@@ -205,7 +223,7 @@ export function useAction(registration: Registration): void {
 	onMount(() => onCleanup(actions.register(registration)));
 }
 
-export function useDispatch(): (id: ActionId) => void {
+export function useDispatch(): (id: ActionId, context?: unknown, event?: Event) => void {
 	const actions = useContext(ActionsContext);
 	if (!actions) throw new Error("useDispatch must be used within an ActionProvider");
 	return actions.dispatchAction;
