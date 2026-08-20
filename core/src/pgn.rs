@@ -75,6 +75,8 @@ pub(crate) struct MoveCollector {
     initial_tags: Vec<CommentTag>,
     partial_comment_buffer: Vec<u8>,
     has_annotations: bool,
+    clk_count: usize,
+    clkc_count: usize,
 }
 
 #[derive(Default)]
@@ -100,11 +102,20 @@ impl MoveCollector {
             initial_tags: Vec::new(),
             partial_comment_buffer: Vec::new(),
             has_annotations: false,
+            clk_count: 0,
+            clkc_count: 0,
         }
     }
 
     fn attach_comment_parts(&mut self, prose: String, tags: Vec<CommentTag>) {
         self.has_annotations = true;
+        for tag in &tags {
+            match tag.key.as_str() {
+                "%clk" => self.clk_count += 1,
+                "%clkc" => self.clkc_count += 1,
+                _ => {}
+            }
+        }
         if let Some(branch) = self.move_stack.last_mut() {
             if let Some(last_move) = branch.last_mut() {
                 last_move.comment = (!prose.is_empty()).then_some(prose);
@@ -399,6 +410,12 @@ impl Visitor for MoveCollector {
                 raw_tags: std::mem::take(&mut self.raw_tags),
                 outcome: self.outcome.take(),
                 annotations,
+                clock_tag: if self.clk_count > self.clkc_count {
+                    "clk"
+                } else {
+                    "clkc"
+                }
+                .to_string(),
                 identity_hash,
             })
         }
@@ -412,6 +429,7 @@ pub(crate) struct GameWithMoves {
     pub raw_tags: Vec<(String, String)>,
     pub outcome: Option<GameResult>,
     pub annotations: Option<AnnotatedGame>,
+    pub clock_tag: String,
     pub identity_hash: u64,
 }
 

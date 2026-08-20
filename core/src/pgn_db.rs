@@ -217,6 +217,7 @@ impl PgnDatabase {
             &g.moves.iter().map(|m| m.uci.clone()).collect::<Vec<_>>(),
             g.annotations.as_ref(),
             &g.tags,
+            Some(&g.clock_tag),
         )
     }
 
@@ -677,6 +678,7 @@ mod tests {
         assert_eq!(view.tags.white, "Player A");
         assert_eq!(view.tags.result, "1-0");
         assert_eq!(view.tree.san, "");
+        assert_eq!(view.clock_tag, "clkc");
 
         let mut board = crate::BoardState::new(Some(&view.initial_fen)).unwrap();
         let mut node = &view.tree;
@@ -687,6 +689,16 @@ mod tests {
             plys += 1;
         }
         assert_eq!(plys, 4);
+    }
+
+    #[test]
+    fn test_load_game_view_uses_most_frequent_clock_tag() {
+        let path = write_pgn(
+            "[White \"Player\"]\n[Black \"Opponent\"]\n\n1. e4 {[%clk 0:01:00]} e5 {[%clkc 0:02:00]} 2. Nf3 {[%clk 0:00:30]} *\n",
+        );
+        let db = PgnDatabase::open(&path).unwrap();
+
+        assert_eq!(db.load_game_view(0).unwrap().clock_tag, "clk");
     }
 
     #[test]

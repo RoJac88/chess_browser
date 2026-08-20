@@ -54,6 +54,7 @@ pub fn new_game_view() -> Result<chess_browser_core::GameViewData, CommandError>
         &[],
         None,
         &chess_browser_core::GameTags::default(),
+        None,
     )
     .map_err(cmd_error)
 }

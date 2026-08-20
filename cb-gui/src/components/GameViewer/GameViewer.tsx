@@ -162,6 +162,7 @@ export function GameViewer(props: GameViewerProps) {
 		path: number[];
 		comment: string;
 		tags: CommentTag[];
+		clockTag: "clk" | "clkc";
 		nags: number[];
 		moveLabel: string;
 		activePane: EditMovePane;
@@ -543,6 +544,7 @@ export function GameViewer(props: GameViewerProps) {
 			path: entry.path,
 			comment: node.comment ?? "",
 			tags: node.tags,
+			clockTag: data.clock_tag,
 			nags: node.nags,
 			moveLabel: formatMoveLabel(entry),
 			activePane,
@@ -1415,7 +1417,8 @@ export function GameViewer(props: GameViewerProps) {
 							<EditMoveDialog
 								moveLabel={editTarget()!.moveLabel}
 								initialComment={editTarget()!.comment}
-								tags={editTarget()!.tags}
+									tags={editTarget()!.tags}
+									clockTag={editTarget()!.clockTag}
 								initialNags={editTarget()!.nags}
 								activePane={editTarget()!.activePane}
 								onSave={saveEdit}

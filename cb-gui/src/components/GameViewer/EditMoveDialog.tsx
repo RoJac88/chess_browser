@@ -1,8 +1,9 @@
 import { createSignal, For, Show } from "solid-js";
 import type { CommentTag } from "../../types";
-import { CodeIcon, EditIcon, LockIcon } from "../icons";
+import { CodeIcon, DeleteIcon, EditIcon, LockIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { Chip } from "../ui/Chip";
+import { IconButton } from "../ui/IconButton";
 import { Modal } from "../ui/Modal";
 import { useAction } from "../../actions";
 import { NumberInput } from "../ui/NumberInput";
@@ -26,6 +27,7 @@ interface EditMoveDialogProps {
 	moveLabel: string;
 	initialComment: string;
 	tags: CommentTag[];
+	clockTag: "clk" | "clkc";
 	initialNags: number[];
 	activePane: EditMovePane;
 	onSave: (result: {
@@ -113,6 +115,24 @@ export function EditMoveDialog(props: EditMoveDialogProps) {
 		setTags((current) =>
 			current.map((tag, i) => (i === index ? { ...tag, value } : tag)),
 		);
+	}
+
+	function addClock() {
+		if (tags().some((tag) => tag.key === "%clk" || tag.key === "%clkc")) return;
+		setTags((current) => [...current, { key: `%${props.clockTag}`, value: "0:00:00" }]);
+	}
+
+	function removeTag(index: number) {
+		setTags((current) => current.filter((_, i) => i !== index));
+		setClockDrafts((current) => {
+			const next: Record<number, string[]> = {};
+			for (const [key, value] of Object.entries(current)) {
+				const oldIndex = Number(key);
+				if (oldIndex < index) next[oldIndex] = value;
+				if (oldIndex > index) next[oldIndex - 1] = value;
+			}
+			return next;
+		});
 	}
 
 	function updateClock(index: number, component: number, value: string) {
@@ -264,12 +284,12 @@ export function EditMoveDialog(props: EditMoveDialogProps) {
 													? "comment-dialog__annotation-chip--eval"
 													: undefined;
 											return (
-												<Chip
+														<Chip
 													class={chipClass}
 													label={tag.key}
 													locked={readonly}
 													lockIcon={<LockIcon size={12} title="Read-only annotation" />}
-												>
+														>
 													<Show
 														when={clock}
 														fallback={
@@ -300,13 +320,29 @@ export function EditMoveDialog(props: EditMoveDialogProps) {
 																)}
 															</For>
 														</div>
-													</Show>
-												</Chip>
+															</Show>
+															<Show when={!readonly}>
+																<IconButton
+																	size="sm"
+																	class="comment-dialog__tag-remove"
+																	title={`Remove ${tag.key}`}
+																	aria-label={`Remove ${tag.key}`}
+																	onClick={() => removeTag(tagIndex)}
+																>
+																	<DeleteIcon size={12} />
+																</IconButton>
+															</Show>
+														</Chip>
 											);
 										}}
 									</For>
-								</div>
-							</Show>
+										</div>
+									</Show>
+									<Show when={!tags().some((tag) => tag.key === "%clk" || tag.key === "%clkc")}>
+										<Button class="comment-dialog__add-clock" variant="cancel" onClick={addClock}>
+											Add clocks
+										</Button>
+									</Show>
 						</Show>
 						<Show when={text().trim() === "" && (props.initialComment !== "" || props.tags.length > 0)}>
 							<div class="comment-dialog__hint">Clearing the text and tags removes the comment.</div>

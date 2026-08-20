@@ -204,6 +204,7 @@ export interface GameViewData {
 	initial_tags: CommentTag[];
 	tree: GameTreeNode;
 	tags: GameTagsView;
+	clock_tag: "clk" | "clkc";
 }
 
 export interface GameTagsView {

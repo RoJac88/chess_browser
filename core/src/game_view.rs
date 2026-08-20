@@ -29,6 +29,7 @@ pub struct GameViewData {
     pub initial_tags: Vec<crate::annotation::CommentTag>,
     pub tree: GameTreeNode,
     pub tags: GameTagsDto,
+    pub clock_tag: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -79,6 +80,7 @@ pub fn load_game_view(db: &crate::Database, id: CbdbGameId) -> Result<GameViewDa
         &game_info.moves,
         annotations.as_ref(),
         &game_info.tags,
+        None,
     )
 }
 
@@ -91,6 +93,7 @@ pub fn build_game_view(
     moves: &[String],
     annotations: Option<&AnnotatedGame>,
     tags: &GameTags,
+    parsed_clock_tag: Option<&str>,
 ) -> Result<GameViewData> {
     let initial_comment = annotations.and_then(|a| a.initial_comment.clone());
     let initial_tags = annotations
@@ -110,7 +113,47 @@ pub fn build_game_view(
         initial_tags,
         tree,
         tags: GameTagsDto::from_tags(tags),
+        clock_tag: parsed_clock_tag
+            .map(str::to_owned)
+            .unwrap_or_else(|| clock_tag_convention(annotations)),
     })
+}
+
+fn clock_tag_convention(annotations: Option<&AnnotatedGame>) -> String {
+    let mut clk = 0;
+    let mut clkc = 0;
+    if let Some(annotations) = annotations {
+        for tag in &annotations.initial_tags {
+            count_clock_tag(tag, &mut clk, &mut clkc);
+        }
+        for mov in &annotations.moves {
+            count_clock_tags(mov, &mut clk, &mut clkc);
+        }
+    }
+    if clk > clkc {
+        "clk".to_string()
+    } else {
+        "clkc".to_string()
+    }
+}
+
+fn count_clock_tags(mov: &AnnotatedMove, clk: &mut usize, clkc: &mut usize) {
+    for tag in &mov.tags {
+        count_clock_tag(tag, clk, clkc);
+    }
+    for variation in &mov.variations {
+        for mov in variation {
+            count_clock_tags(mov, clk, clkc);
+        }
+    }
+}
+
+fn count_clock_tag(tag: &crate::annotation::CommentTag, clk: &mut usize, clkc: &mut usize) {
+    match tag.key.as_str() {
+        "%clk" => *clk += 1,
+        "%clkc" => *clkc += 1,
+        _ => {}
+    }
 }
 
 /// Replays the annotation moves from `board`, validating that every move

@@ -380,7 +380,14 @@ fn build_view(
         .filter(|m| !m.uci.is_empty())
         .map(|m| m.uci.clone())
         .collect();
-    crate::build_game_view(game_id, initial_fen, &mainline, Some(&annotations), &tags)
+    crate::build_game_view(
+        game_id,
+        initial_fen,
+        &mainline,
+        Some(&annotations),
+        &tags,
+        None,
+    )
 }
 
 fn is_blank(s: Option<&str>) -> bool {

@@ -139,6 +139,16 @@
 	padding-bottom: 2px;
 }
 
+.comment-dialog__tag-remove {
+	align-self: flex-end;
+	margin: -4px -5px -4px 4px;
+}
+
+.comment-dialog__add-clock {
+	align-self: flex-start;
+	margin-top: var(--spacing-sm);
+}
+
 .comment-dialog__mode-button {
 	display: flex;
 	align-items: center;
