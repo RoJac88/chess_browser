@@ -138,6 +138,8 @@ export function GameViewer(props: GameViewerProps) {
 	const [promotionFrom, setPromotionFrom] = createSignal<string | null>(null);
 	const [promotionTo, setPromotionTo] = createSignal<string | null>(null);
 	const [boardResetKey, setBoardResetKey] = createSignal(0);
+	const [localShowNavButtons, setLocalShowNavButtons] = createSignal<boolean | null>(null);
+	const showNavButtons = () => localShowNavButtons() ?? configStore.showNavButtons();
 	const [contextMenu, setContextMenu] = createSignal<{
 		x: number;
 		y: number;
@@ -528,27 +530,6 @@ export function GameViewer(props: GameViewerProps) {
 		setClockMenu(null);
 	}
 
-	function deleteVariation() {
-		const menu = contextMenu();
-		if (!menu) return;
-		gameStore.deleteVariation(menu.entry.path);
-		closeContextMenu();
-	}
-
-	function promoteVariation() {
-		const menu = contextMenu();
-		if (!menu) return;
-		gameStore.promoteVariation(menu.entry.path);
-		closeContextMenu();
-	}
-
-	function deleteFromHere() {
-		const menu = contextMenu();
-		if (!menu) return;
-		gameStore.deleteFromHere(menu.entry.path);
-		closeContextMenu();
-	}
-
 	function formatMoveLabel(entry: MoveEntry): string {
 		return `${entry.move_number}${entry.is_white ? "." : "..."}${entry.san}`;
 	}
@@ -566,32 +547,6 @@ export function GameViewer(props: GameViewerProps) {
 			activePane,
 		});
 		closeContextMenu();
-	}
-
-	function openCommentEditor() {
-		const menu = contextMenu();
-		if (!menu) return;
-		openMoveEditor(menu.entry, "comment");
-	}
-
-	function removeComment() {
-		const menu = contextMenu();
-		if (!menu || menu.entry.comment == null) return;
-		gameStore.removeComment(menu.entry.path);
-		closeContextMenu();
-	}
-
-	function removeDrawings() {
-		const menu = contextMenu();
-		if (!menu) return;
-		gameStore.removeDrawings(menu.entry.path);
-		closeContextMenu();
-	}
-
-	function openAnnotationEditor() {
-		const menu = contextMenu();
-		if (!menu) return;
-		openMoveEditor(menu.entry, "annotations");
 	}
 
 	function saveEdit(result: {
@@ -962,9 +917,9 @@ export function GameViewer(props: GameViewerProps) {
 		if (e.deltaY > 0) {
 			const mode = configStore.mouseWheelMode();
 			if (mode === "none") return;
-			goForward(mode === "mainline");
+			dispatch(mode === "mainline" ? "move.advance-mainline" : "move.advance");
 		} else if (e.deltaY < 0) {
-			goBackward();
+			dispatch("move.back");
 		}
 	}
 
@@ -978,10 +933,57 @@ export function GameViewer(props: GameViewerProps) {
 	useAction({ id: "game.edit-metadata", run: openSaveDialog });
 	useAction({ id: "game.clear-annotations", run: () => setShowClearDialog(true) });
 	useAction({ id: "move.advance", when: shortcutsAllowed, run: () => goForward(false) });
+	useAction({ id: "move.advance-mainline", when: shortcutsAllowed, run: () => goForward(true) });
 	useAction({ id: "move.back", when: shortcutsAllowed, run: goBackward });
 	useAction({ id: "move.first", when: shortcutsAllowed, run: goToStart });
 	useAction({ id: "move.last", when: shortcutsAllowed, run: goToEnd });
+	useAction({ id: "move.insert-mainline", run: confirmInsertAsMainline });
+	useAction({ id: "move.insert-variation", run: confirmInsertAsVariation });
 	useAction({ id: "game.dismiss-menus", when: shortcutsAllowed, run: () => { closeContextMenu(); closeClockMenu(); }, preventDefault: false });
+	useAction({ id: "game.edit-comment", run: (ctx) => {
+		const entry = (ctx as MoveEntry | undefined) ?? contextMenu()?.entry;
+		if (entry) openMoveEditor(entry, "comment");
+	}});
+	useAction({ id: "game.edit-annotations", run: (ctx) => {
+		const entry = (ctx as MoveEntry | undefined) ?? contextMenu()?.entry;
+		if (entry) openMoveEditor(entry, "annotations");
+	}});
+	useAction({ id: "game.remove-comment", run: () => {
+		const menu = contextMenu();
+		if (!menu || menu.entry.comment == null) return;
+		gameStore.removeComment(menu.entry.path);
+		closeContextMenu();
+	}});
+	useAction({ id: "game.remove-drawings", run: () => {
+		const menu = contextMenu();
+		if (!menu) return;
+		gameStore.removeDrawings(menu.entry.path);
+		closeContextMenu();
+	}});
+	useAction({ id: "game.delete-variation", run: () => {
+		const menu = contextMenu();
+		if (!menu) return;
+		gameStore.deleteVariation(menu.entry.path);
+		closeContextMenu();
+	}});
+	useAction({ id: "game.promote-variation", run: () => {
+		const menu = contextMenu();
+		if (!menu) return;
+		gameStore.promoteVariation(menu.entry.path);
+		closeContextMenu();
+	}});
+	useAction({ id: "game.delete-from-here", run: () => {
+		const menu = contextMenu();
+		if (!menu) return;
+		gameStore.deleteFromHere(menu.entry.path);
+		closeContextMenu();
+	}});
+	useAction({ id: "board.flip", run: () => configStore.setBoardOrientation((o) => o === "white" ? "black" : "white") });
+	useAction({ id: "board.toggle-drawings", run: () => configStore.setShowDrawingShapes((v) => !v) });
+	useAction({ id: "board.toggle-nav", run: () => setLocalShowNavButtons((v) => !(v ?? configStore.showNavButtons())) });
+	useAction({ id: "game.toggle-clocks-hidden", run: () => configStore.setClocksHidden((v) => !v) });
+	useAction({ id: "game.toggle-clocks-seconds", run: () => configStore.setClocksShowSeconds((v) => !v) });
+	useAction({ id: "game.toggle-clocks-fractional", run: () => configStore.setClocksShowFractional((v) => !v) });
 
 	onMount(() => {
 		installCloseListener();
@@ -1025,7 +1027,7 @@ export function GameViewer(props: GameViewerProps) {
 					</Show>
 					<Show when={gameStore.gameData() && !gameStore.loading()}>
 						<div class="game-viewer__content" ref={contentElement}>
-							<div class="game-viewer__board-area" classList={{ "game-viewer__board-area--nav-hidden": !configStore.showNavButtons() }} onWheel={handleWheel}>
+							<div class="game-viewer__board-area" classList={{ "game-viewer__board-area--nav-hidden": !showNavButtons() }} onWheel={handleWheel}>
 								<div class="game-viewer__board-wrap">
 									<Chessboard
 										fen={gameStore.currentFen()}
@@ -1049,11 +1051,14 @@ export function GameViewer(props: GameViewerProps) {
 										onPromotionNeeded={handlePromotionNeeded}
 										moveUci={gameStore.currentNode()?.uci ?? ""}
 									/>
-									<BoardViewToolbar
-										onOpenSettings={() => setShowBoardSettings(true)}
-									/>
+								<BoardViewToolbar
+									dispatch={dispatch}
+									onOpenSettings={() => setShowBoardSettings(true)}
+									showDrawingShapes={configStore.showDrawingShapes()}
+									showNavButtons={showNavButtons()}
+								/>
 								</div>
-								<Show when={configStore.showNavButtons()}>
+								<Show when={showNavButtons()}>
 								<MoveNavigator
 									dispatch={dispatch}
 									canGoBack={gameStore.canGoBack()}
@@ -1097,12 +1102,12 @@ export function GameViewer(props: GameViewerProps) {
 										}}
 									/>
 								</Show>
-								<MoveList
-									onJumpToPly={jumpToPly}
-									onDoubleClick={(entry) => {
-										gameStore.setCurrentPath(entry.path);
-										openMoveEditor(entry, "comment");
-									}}
+							<MoveList
+								onJumpToPly={jumpToPly}
+								onDoubleClick={(entry) => {
+									gameStore.setCurrentPath(entry.path);
+									dispatch("game.edit-comment", entry);
+								}}
 									onContextMenu={handleContextMenu}
 									onDrawingContextMenu={handleDrawingContextMenu}
 								/>
@@ -1221,14 +1226,15 @@ export function GameViewer(props: GameViewerProps) {
 								y={contextMenu()!.y}
 								onClose={closeContextMenu}
 								class="game-viewer__context-menu"
-								onClick={closeContextMenu}
 							>
 								<Show when={contextMenu()!.drawingsOnly}>
 									<div
 										class="game-viewer__context-menu-item"
 										onClick={(e) => {
+											const entry = contextMenu()!.entry;
 											e.stopPropagation();
-											removeDrawings();
+											dispatch("game.remove-drawings", entry);
+											closeContextMenu();
 										}}
 									>
 										<span class="game-viewer__context-menu-icon">
@@ -1241,8 +1247,10 @@ export function GameViewer(props: GameViewerProps) {
 									<div
 										class="game-viewer__context-menu-item"
 										onClick={(e) => {
+											const entry = contextMenu()!.entry;
 											e.stopPropagation();
-											openCommentEditor();
+											dispatch("game.edit-comment", entry);
+											closeContextMenu();
 										}}
 									>
 										<span class="game-viewer__context-menu-icon">
@@ -1263,8 +1271,10 @@ export function GameViewer(props: GameViewerProps) {
 										}
 										onClick={(e) => {
 											if (contextMenu()!.entry.comment == null) return;
+											const entry = contextMenu()!.entry;
 											e.stopPropagation();
-											removeComment();
+											dispatch("game.remove-comment", entry);
+											closeContextMenu();
 										}}
 									>
 										<span class="game-viewer__context-menu-icon">
@@ -1275,8 +1285,10 @@ export function GameViewer(props: GameViewerProps) {
 									<div
 										class="game-viewer__context-menu-item"
 										onClick={(e) => {
+											const entry = contextMenu()!.entry;
 											e.stopPropagation();
-											openAnnotationEditor();
+											dispatch("game.edit-annotations", entry);
+											closeContextMenu();
 										}}
 									>
 										<span class="game-viewer__context-menu-icon">
@@ -1297,8 +1309,10 @@ export function GameViewer(props: GameViewerProps) {
 										}
 										onClick={(e) => {
 											if (!contextMenu()!.entry.is_variation) return;
+											const entry = contextMenu()!.entry;
 											e.stopPropagation();
-											deleteVariation();
+											dispatch("game.delete-variation", entry);
+											closeContextMenu();
 										}}
 									>
 										<span class="game-viewer__context-menu-icon">
@@ -1319,8 +1333,10 @@ export function GameViewer(props: GameViewerProps) {
 										}
 										onClick={(e) => {
 											if (!contextMenu()!.entry.is_variation) return;
+											const entry = contextMenu()!.entry;
 											e.stopPropagation();
-											promoteVariation();
+											dispatch("game.promote-variation", entry);
+											closeContextMenu();
 										}}
 									>
 										<span class="game-viewer__context-menu-icon">
@@ -1331,8 +1347,10 @@ export function GameViewer(props: GameViewerProps) {
 									<div
 										class="game-viewer__context-menu-item"
 										onClick={(e) => {
+											const entry = contextMenu()!.entry;
 											e.stopPropagation();
-											deleteFromHere();
+											dispatch("game.delete-from-here", entry);
+											closeContextMenu();
 										}}
 									>
 										<span class="game-viewer__context-menu-icon">

@@ -174,6 +174,7 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 			if (gv?.autoplayIntervalMs != null && gv.autoplayIntervalMs > 0) {
 				setAutoplayIntervalMs(gv.autoplayIntervalMs);
 			}
+			if (gv?.showNavigationButtons != null) setShowNavButtons(gv.showNavigationButtons);
 		} catch {
 			// ignore
 		}
