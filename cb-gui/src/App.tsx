@@ -13,7 +13,7 @@ import { applyUiPreferences } from "./uiPreferences";
 import { showError, showSuccess } from "./notify";
 import { loadSidebarWidth, loadSidebarWidthPercent, saveSidebarWidthPercent } from "./utils";
 import { closeCurrentWindow, openGameWindow } from "./webview";
-import { ConfigProvider, createConfigStore } from "./stores/configStore";
+import { ConfigProvider, createConfigStore, useConfig } from "./stores/configStore";
 import { useAction, useDispatch } from "./actions";
 import { GlobalConfirmDialog } from "./components/ui/GlobalConfirmDialog";
 import "./App.css";
@@ -104,7 +104,7 @@ function getDatabaseWindowParams(): DatabaseWindowParams | null {
 
 function AppContent() {
 	const dispatch = useDispatch();
-	const configStore = createConfigStore();
+	const configStore = useConfig();
 
 	const [newGameParams] = createSignal(getNewGameViewerParams());
 	const [gameViewerParams] = createSignal(getGameViewerParams());
@@ -143,7 +143,7 @@ function AppContent() {
 	if (newGameParams()) {
 		const params = newGameParams()!;
 		return (
-			<ConfigProvider store={configStore}>
+			<>
 				<GameViewer
 					dbPath={params.dbPath}
 					format={params.format}
@@ -154,14 +154,14 @@ function AppContent() {
 				<ToastRegion class="toast-region">
 					<ToastList class="toast-list" />
 				</ToastRegion>
-			</ConfigProvider>
+			</>
 		);
 	}
 
 	if (gameViewerParams()) {
 		const params = gameViewerParams()!;
 		return (
-			<ConfigProvider store={configStore}>
+			<>
 				<GameViewer
 					dbPath={params.dbPath}
 					gameId={params.gameId}
@@ -172,7 +172,7 @@ function AppContent() {
 				<ToastRegion class="toast-region">
 					<ToastList class="toast-list" />
 				</ToastRegion>
-			</ConfigProvider>
+			</>
 		);
 	}
 
@@ -190,7 +190,7 @@ function AppContent() {
 			}
 		});
 		return (
-			<ConfigProvider store={configStore}>
+			<>
 				{params.kind === "clipboard" ? (
 					<ClipboardPane />
 				) : (
@@ -207,7 +207,7 @@ function AppContent() {
 				<ToastRegion class="toast-region">
 					<ToastList class="toast-list" />
 				</ToastRegion>
-			</ConfigProvider>
+			</>
 		);
 	}
 
@@ -284,60 +284,63 @@ function AppContent() {
 	};
 
 	return (
-		<ConfigProvider store={configStore}>
-			<div class="app-layout" classList={{ "app-layout--resizing": isResizing() }}>
-				<div class="app-layout__sidebar" style={{ width: sidebarPercent() + "%" }}>
-					<FileExplorer
-						onDatabaseOpen={handleDatabaseOpen}
-						activeDbPath={openDatabase()?.path ?? null}
-						onClipboardOpen={handleClipboardOpen}
-						activeClipboard={clipboardOpen()}
-					/>
-				</div>
-				<div class="app-layout__divider" onMouseDown={handleDividerMouseDown} />
-				<main class="app-layout__main">
-					<Show when={openDatabase()} keyed>
-						{(db) => (
-							<>
-								<DatabaseHeader name={db.name} />
-								<DatabasePane database={db} onClose={handleCloseDatabase} />
-							</>
-						)}
-					</Show>
-					<Show when={!openDatabase() && clipboardOpen()}>
-						<>
-							<DatabaseHeader name="Clipboard" />
-							<ClipboardPane />
-						</>
-					</Show>
-					<Show when={!openDatabase() && !clipboardOpen()}>
-						<div class="app-layout__welcome">
-							<span class="app-layout__welcome-icon">
-								<ChessIcon size={48} />
-							</span>
-							<p>Open a chess database to browse games</p>
-							<Button
-								variant="primary"
-								class="app-layout__welcome-button"
-								onClick={() => dispatch("app.new-game")}
-								title="Open a new game in the app scratch"
-								aria-label="Open a new game in the app scratch"
-							>
-								<NewGameIcon size={18} />
-								<span>New game</span>
-							</Button>
-						</div>
-					</Show>
-				</main>
-				<GlobalConfirmDialog />
-				<ToastRegion class="toast-region">
-					<ToastList class="toast-list" />
-				</ToastRegion>
+		<div class="app-layout" classList={{ "app-layout--resizing": isResizing() }}>
+			<div class="app-layout__sidebar" style={{ width: sidebarPercent() + "%" }}>
+				<FileExplorer
+					onDatabaseOpen={handleDatabaseOpen}
+					activeDbPath={openDatabase()?.path ?? null}
+					onClipboardOpen={handleClipboardOpen}
+					activeClipboard={clipboardOpen()}
+				/>
 			</div>
-		</ConfigProvider>
+			<div class="app-layout__divider" onMouseDown={handleDividerMouseDown} />
+			<main class="app-layout__main">
+				<Show when={openDatabase()} keyed>
+					{(db) => (
+						<>
+							<DatabaseHeader name={db.name} />
+							<DatabasePane database={db} onClose={handleCloseDatabase} />
+						</>
+					)}
+				</Show>
+				<Show when={!openDatabase() && clipboardOpen()}>
+					<>
+						<DatabaseHeader name="Clipboard" />
+						<ClipboardPane />
+					</>
+				</Show>
+				<Show when={!openDatabase() && !clipboardOpen()}>
+					<div class="app-layout__welcome">
+						<span class="app-layout__welcome-icon">
+							<ChessIcon size={48} />
+						</span>
+						<p>Open a chess database to browse games</p>
+						<Button
+							variant="primary"
+							class="app-layout__welcome-button"
+							onClick={() => dispatch("app.new-game")}
+							title="Open a new game in the app scratch"
+							aria-label="Open a new game in the app scratch"
+						>
+							<NewGameIcon size={18} />
+							<span>New game</span>
+						</Button>
+					</div>
+				</Show>
+			</main>
+			<GlobalConfirmDialog />
+			<ToastRegion class="toast-region">
+				<ToastList class="toast-list" />
+			</ToastRegion>
+		</div>
 	);
 }
 
 export function App() {
-	return <AppContent />;
+	const configStore = createConfigStore();
+	return (
+		<ConfigProvider store={configStore}>
+			<AppContent />
+		</ConfigProvider>
+	);
 }
