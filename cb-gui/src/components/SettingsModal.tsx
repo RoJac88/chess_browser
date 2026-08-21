@@ -2,7 +2,12 @@ import { createMemo, createSignal, For, onMount, Show } from "solid-js";
 import type { Config, EngineConfig, GameViewerConfig } from "../commands";
 import { getStyleCatalog } from "../commands";
 import { showError } from "../notify";
-import { applyThemeConfig, getThemeNames, isThemeMode } from "../themes";
+import {
+	applyThemeConfig,
+	formatThemeName,
+	getThemeNames,
+	isThemeMode,
+} from "../themes";
 import { isIconSize, setToolbarIconSize } from "../uiPreferences";
 import { capitalize } from "../utils";
 import { useConfig } from "../stores/configStore";
@@ -226,10 +231,17 @@ export function SettingsModal(props: SettingsModalProps) {
 	};
 
 	const themes = createMemo(() => configStore.config()?.themes ?? null);
-	const themeOptions = createMemo(() => {
+	const lightThemeOptions = createMemo(() => {
 		const t = themes();
 		const custom = t
-			? getThemeNames(t).filter((name) => name !== "default")
+			? getThemeNames(t, "light").filter((name) => name !== "default")
+			: [];
+		return ["default", ...custom];
+	});
+	const darkThemeOptions = createMemo(() => {
+		const t = themes();
+		const custom = t
+			? getThemeNames(t, "dark").filter((name) => name !== "default")
 			: [];
 		return ["default", ...custom];
 	});
@@ -302,7 +314,8 @@ export function SettingsModal(props: SettingsModalProps) {
 					<div class="settings-modal__content" role="tabpanel">
 						<Show when={activeTab() === "appearance"}>
 							<AppearanceTab
-								themeOptions={themeOptions()}
+								lightThemeOptions={lightThemeOptions()}
+								darkThemeOptions={darkThemeOptions()}
 								currentThemeMode={currentThemeMode()}
 								currentLightTheme={currentLightTheme()}
 								currentDarkTheme={currentDarkTheme()}
@@ -352,7 +365,8 @@ export function SettingsModal(props: SettingsModalProps) {
 }
 
 function AppearanceTab(props: {
-	themeOptions: string[];
+	lightThemeOptions: string[];
+	darkThemeOptions: string[];
 	currentThemeMode: string;
 	currentLightTheme: string;
 	currentDarkTheme: string;
@@ -402,9 +416,9 @@ function AppearanceTab(props: {
 
 				<Field label="Light Theme">
 						<SelectField
-							options={props.themeOptions}
+							options={props.lightThemeOptions}
 							optionValue={(opt: string) => opt}
-							optionLabel={(opt: string) => capitalize(opt)}
+							optionLabel={(opt: string) => formatThemeName(opt)}
 							placeholder="Select light theme"
 							value={props.currentLightTheme}
 							onChange={props.onLightThemeChange}
@@ -414,9 +428,9 @@ function AppearanceTab(props: {
 
 				<Field label="Dark Theme">
 						<SelectField
-							options={props.themeOptions}
+							options={props.darkThemeOptions}
 							optionValue={(opt: string) => opt}
-							optionLabel={(opt: string) => capitalize(opt)}
+							optionLabel={(opt: string) => formatThemeName(opt)}
 							placeholder="Select dark theme"
 							value={props.currentDarkTheme}
 							onChange={props.onDarkThemeChange}

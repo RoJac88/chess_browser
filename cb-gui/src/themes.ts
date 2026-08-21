@@ -4,6 +4,8 @@ export type { ThemeMode } from "./types";
 export type ThemeScheme = "light" | "dark";
 
 const THEME_MODES: ThemeMode[] = ["light", "dark", "system"];
+// Themes without an explicit _light or _dark suffix are dark themes.
+const DEFAULT_THEME_SCHEME: ThemeScheme = "dark";
 
 export function isThemeMode(value: unknown): value is ThemeMode {
 	return typeof value === "string" && (THEME_MODES as string[]).includes(value);
@@ -96,6 +98,20 @@ export function applyThemeConfig(config: Config): void {
 
 export function getThemeNames(
 	themes: Record<string, Record<string, string>> | null,
+	scheme: ThemeScheme,
 ): string[] {
-	return themes ? Object.keys(themes) : [];
+	if (!themes) return [];
+
+	return Object.keys(themes).filter((name) => {
+		if (name.endsWith("_light")) return scheme === "light";
+		if (name.endsWith("_dark")) return scheme === "dark";
+		return scheme === DEFAULT_THEME_SCHEME;
+	});
+}
+
+export function formatThemeName(name: string): string {
+	return name
+		.replace(/_(light|dark)$/, "")
+		.replace(/_/g, " ")
+		.replace(/^./, (char) => char.toUpperCase());
 }

@@ -4,8 +4,8 @@ import type { FileProperties } from "../types";
 import { Button } from "./ui/Button";
 import { DialogFooter } from "./ui/DialogFooter";
 import { Modal } from "./ui/Modal";
-import { Section } from "./ui/Section";
 import { StatusMessage } from "./ui/StatusMessage";
+import { FileEntryIcon } from "./FileEntryIcon";
 import "./PropertiesDialog.css";
 
 interface PropertiesDialogProps {
@@ -49,9 +49,28 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 	};
 
 	return (
-		<Modal onClose={props.onClose} ariaLabel="Properties">
-			<div class="dialog__body">
-				<h2 class="dialog__title">Properties</h2>
+		<Modal
+			onClose={props.onClose}
+			ariaLabel="Properties"
+			wide
+			class="properties-dialog"
+		>
+			<div class="dialog__body properties-dialog__body">
+				<div class="properties-dialog__header">
+					<Show when={data()}>
+						{(p) => (
+							<div class="properties-dialog__file-icon">
+								<FileEntryIcon type={p().entryType} />
+							</div>
+						)}
+					</Show>
+					<div>
+						<h2 class="dialog__title">Properties</h2>
+						<Show when={data()}>
+							{(p) => <p class="properties-dialog__subtitle">{p().name}</p>}
+						</Show>
+					</div>
+				</div>
 				<Show when={error()}>
 					<StatusMessage variant="danger" class="status-message--inline">
 						{error()}
@@ -95,17 +114,22 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 							</div>
 
 						<Show when={p().entryType === "database"}>
-							<Show when={p().importedFiles.length > 0}>
-								<Section variant="divider" title="Imported files">
-								<div class="properties-dialog__table">
+							<div class="properties-dialog__collections">
+								<section class="properties-dialog__collection">
+									<div class="properties-dialog__collection-header">
+										<div>
+											<h3>Imported files</h3>
+											<p>PGN sources used to build this database</p>
+										</div>
+										<FileEntryIcon type="pgn_file" />
+									</div>
+									<div class="properties-dialog__table">
 										<For each={p().importedFiles}>
 											{(f) => (
 												<div class="properties-dialog__table-row">
-													<span
-														class="properties-dialog__table-name"
-														title={f.path}
-													>
-														{f.name}
+													<span class="properties-dialog__table-name" title={f.path}>
+														<FileEntryIcon type="pgn_file" />
+														<span>{f.name}</span>
 													</span>
 													<span class="properties-dialog__table-size">
 														{f.exists && f.sizeBytes !== null
@@ -114,29 +138,37 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 													</span>
 												</div>
 											)}
-									</For>
-								</div>
-								</Section>
-							</Show>
+										</For>
+									</div>
+									<div class="properties-dialog__collection-footer">
+										{p().importedFiles.length.toLocaleString()} {p().importedFiles.length === 1 ? "file" : "files"}
+									</div>
+								</section>
 
-							<Show when={p().indexes.length > 0}>
-								<Section variant="divider" title="Indexes">
-								<div class="properties-dialog__table">
+								<section class="properties-dialog__collection">
+									<div class="properties-dialog__collection-header">
+										<div>
+											<h3>Indexes</h3>
+											<p>On-disk structures used for search</p>
+										</div>
+										<FileEntryIcon type="database" />
+									</div>
+									<div class="properties-dialog__table">
 										<For each={p().indexes}>
 											{(i) => (
 												<div class="properties-dialog__table-row">
 													<span class="properties-dialog__table-name">
-														{i.name}
+														<span>{i.name}</span>
 													</span>
 													<span class="properties-dialog__table-size">
 														{formatBytes(i.sizeBytes)}
 													</span>
 												</div>
 											)}
-									</For>
-								</div>
-								</Section>
-							</Show>
+										</For>
+									</div>
+								</section>
+							</div>
 							</Show>
 						</>
 					)}
