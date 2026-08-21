@@ -52,7 +52,7 @@
 .settings-modal__tab--active,
 .settings-modal__tab--active:hover {
 	background: var(--color-selection-bg);
-	color: var(--color-text-primary);
+	color: var(--color-selection-fg);
 }
 
 .settings-modal__tab-icon {

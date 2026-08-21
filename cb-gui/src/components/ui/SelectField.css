@@ -131,6 +131,7 @@
 
 .select-field__item[data-selected] {
 	background: var(--color-selection-bg);
+	color: var(--color-selection-fg);
 	font-weight: var(--font-weight-semibold);
 	box-shadow: inset 3px 0 0 var(--color-accent);
 }

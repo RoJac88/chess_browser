@@ -96,7 +96,7 @@
 .nag-group__option--pressed {
 	background: var(--color-selection-bg);
 	border-color: var(--color-accent);
-	color: var(--color-text-primary);
+	color: var(--color-selection-fg);
 	font-weight: var(--font-weight-semibold);
 }
 

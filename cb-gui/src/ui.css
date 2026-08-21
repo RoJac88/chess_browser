@@ -399,6 +399,7 @@
 .list-row--selected,
 .list-row--selected:hover {
 	background: var(--color-selection-bg);
+	color: var(--color-selection-fg);
 }
 
 .list-row--drag-over {

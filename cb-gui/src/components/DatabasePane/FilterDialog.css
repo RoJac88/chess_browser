@@ -67,7 +67,7 @@
 
 .board-filter__mode-indicator--exact {
 	background: var(--color-selection-bg-soft);
-	color: var(--color-selection-text);
+	color: var(--color-selection-fg);
 }
 
 .board-filter__board {

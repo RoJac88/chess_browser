@@ -61,6 +61,11 @@
 .file-explorer__clipboard--active,
 .file-explorer__clipboard--active:hover {
 	background: var(--color-selection-bg);
+	color: var(--color-selection-fg);
+}
+
+.file-explorer__clipboard--active .file-explorer__clipboard-icon {
+	color: var(--color-selection-fg);
 }
 
 .file-explorer__clipboard-icon {

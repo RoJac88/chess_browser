@@ -22,7 +22,7 @@
 	height: 42px;
 	border-radius: var(--border-radius-md);
 	background: var(--color-selection-bg);
-	color: var(--color-accent);
+	color: var(--color-selection-fg);
 	font-size: var(--font-size-lg);
 }
 
