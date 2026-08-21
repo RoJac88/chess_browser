@@ -222,10 +222,16 @@ fn load_config() -> Config {
 
 pub fn style_catalog() -> StyleCatalog {
     StyleCatalog {
-        // These are the complete board and piece CSS assets shipped by the
-        // currently installed Chessground package.
+        // These are the complete board and piece assets shipped with the app.
         piece_sets: vec!["cburnett".into()],
-        board_styles: vec!["brown".into()],
+        board_styles: vec![
+            "brown".into(),
+            "blue-marble".into(),
+            "green-plastic".into(),
+            "maple".into(),
+            "metal".into(),
+            "wood".into(),
+        ],
     }
 }
 
@@ -703,11 +709,88 @@ mod tests {
         let content = fs::read_to_string(&path).expect("generated config");
         assert!(content.contains("[keybindings]"));
         assert!(content.contains("\"game.save\" = [\"Primary+S\"]"));
-        assert_eq!(
-            toml::from_str::<ConfigFile>(&content).unwrap().keybindings,
-            result.config.keybindings
-        );
+        assert!(content.contains("[themes.solarized_dark]"));
+        assert!(content.contains("color_selection_fg = \"#000000\""));
+        assert!(content.contains("[boards.wood]"));
+        assert!(content.contains("background = \"/boards/wood.jpg\""));
+        let generated: Config = toml::from_str::<ConfigFile>(&content)
+            .expect("parse generated config")
+            .into();
+        assert_eq!(generated.keybindings, result.config.keybindings);
+        assert_eq!(generated.themes, result.config.themes);
+        for name in ["blue-marble", "green-plastic", "maple", "metal", "wood"] {
+            assert_eq!(
+                generated.boards.as_ref().unwrap()[name].background,
+                result.config.boards.as_ref().unwrap()[name].background
+            );
+        }
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn default_config_includes_bundled_board_styles() {
+        let boards = Config::default().boards.expect("default boards");
+        let expected = [
+            ("blue-marble", "/boards/blue-marble.jpg"),
+            ("green-plastic", "/boards/green-plastic.png"),
+            ("maple", "/boards/maple.jpg"),
+            ("metal", "/boards/metal.jpg"),
+            ("wood", "/boards/wood.jpg"),
+        ];
+
+        for (name, background) in expected {
+            let board = boards.get(name).expect("bundled board style");
+            assert_eq!(board.background.as_deref(), Some(background));
+            assert_eq!(board.background_size.as_deref(), Some("cover"));
+            assert!(board.builtin.is_none());
+        }
+    }
+
+    #[test]
+    fn style_catalog_includes_bundled_board_styles() {
+        assert_eq!(
+            style_catalog().board_styles,
+            vec![
+                "brown",
+                "blue-marble",
+                "green-plastic",
+                "maple",
+                "metal",
+                "wood",
+            ]
+        );
+    }
+
+    #[test]
+    fn default_themes_share_the_schema() {
+        let themes = Config::default().themes.expect("default themes");
+        assert_eq!(themes.len(), 6);
+        assert!(themes.contains_key("claude_light"));
+        assert!(themes.contains_key("solarized_light"));
+        assert!(themes.contains_key("nord"));
+        assert!(themes.contains_key("gruvbox"));
+        assert!(themes.contains_key("claude_dark"));
+        assert!(themes.contains_key("solarized_dark"));
+
+        let schema = themes
+            .values()
+            .next()
+            .expect("at least one theme")
+            .keys()
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(schema.len(), 44);
+        for theme in themes.values() {
+            assert_eq!(
+                theme.keys().collect::<std::collections::HashSet<_>>(),
+                schema
+            );
+            assert!(theme.contains_key("color_selection_fg"));
+            assert!(!theme.contains_key("color_selection_text"));
+            assert!(!theme.contains_key("color_up_button_bg"));
+            assert!(!theme.contains_key("color_up_button_disabled"));
+            assert!(!theme.contains_key("color_up_button_hover"));
+            assert!(!theme.contains_key("color_up_button_text"));
+        }
     }
 
     #[test]

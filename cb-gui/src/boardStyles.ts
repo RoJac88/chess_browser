@@ -47,7 +47,9 @@ function unwrap(value: string): string {
 
 async function resolveAsset(value: string): Promise<string> {
 	const trimmed = unwrap(value);
-	return isRemote(trimmed) ? trimmed : resolveConfigAsset(trimmed);
+	if (isRemote(trimmed)) return trimmed;
+	if (trimmed.startsWith("/boards/")) return new URL(trimmed, document.baseURI).toString();
+	return resolveConfigAsset(trimmed);
 }
 
 function loadImage(source: string): Promise<void> {
