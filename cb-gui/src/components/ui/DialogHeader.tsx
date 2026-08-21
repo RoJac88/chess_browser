@@ -1,5 +1,6 @@
 import type { JSX } from "solid-js";
 import { Show, splitProps } from "solid-js";
+import { useDispatch } from "../../actions";
 import { CloseIcon } from "../icons";
 import { IconButton } from "./IconButton";
 import "./DialogHeader.css";
@@ -15,6 +16,7 @@ interface DialogHeaderProps {
 }
 
 export function DialogHeader(props: DialogHeaderProps) {
+	const dispatch = useDispatch();
 	const [local, others] = splitProps(props, [
 		"title",
 		"subtitle",
@@ -41,7 +43,7 @@ export function DialogHeader(props: DialogHeaderProps) {
 					type="button"
 					title="Close"
 					aria-label="Close"
-					onClick={local.close}
+					onClick={() => dispatch("dialog.cancel")}
 				>
 					<CloseIcon size={14} />
 				</IconButton>

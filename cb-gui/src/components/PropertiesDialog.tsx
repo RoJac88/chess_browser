@@ -1,4 +1,5 @@
 import { createSignal, For, onMount, Show } from "solid-js";
+import { useAction, useDispatch } from "../actions";
 import { extractError, getFileProperties } from "../commands";
 import type { FileProperties } from "../types";
 import { Button } from "./ui/Button";
@@ -30,6 +31,8 @@ function formatDate(unixSecs: number): string {
 }
 
 export function PropertiesDialog(props: PropertiesDialogProps) {
+	const dispatch = useDispatch();
+	useAction({ id: "dialog.cancel", run: props.onClose });
 	const [data, setData] = createSignal<FileProperties | null>(null);
 	const [error, setError] = createSignal<string | null>(null);
 
@@ -50,7 +53,7 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 
 	return (
 		<Modal
-			onClose={props.onClose}
+			onClose={() => dispatch("dialog.cancel")}
 			ariaLabel="Properties"
 			wide
 			class="properties-dialog"
@@ -175,7 +178,7 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 				</Show>
 			</div>
 			<DialogFooter>
-				<Button variant="cancel" onClick={props.onClose}>
+				<Button variant="cancel" onClick={() => dispatch("dialog.cancel")}>
 					Close
 				</Button>
 			</DialogFooter>

@@ -1,4 +1,5 @@
 import { createMemo, createSignal, Show } from "solid-js";
+import { useAction, useDispatch } from "../../actions";
 import { getConfig, saveConfig } from "../../commands";
 import { showError } from "../../notify";
 import type { EngineConfig } from "../../types";
@@ -48,6 +49,8 @@ function parseLines(raw: string): number {
 }
 
 export function EngineSettingsModal(props: EngineSettingsModalProps) {
+	const dispatch = useDispatch();
+	useAction({ id: "dialog.cancel", run: props.onClose });
 	const configStore = useGameViewerConfig();
 	const [showConfigDialog, setShowConfigDialog] = createSignal(false);
 
@@ -104,7 +107,7 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 
 	return (
 		<Modal
-			onClose={props.onClose}
+			onClose={() => dispatch("dialog.cancel")}
 			class="engine-settings-modal"
 			ariaLabel="Engine settings"
 		>
@@ -208,7 +211,7 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 			</div>
 
 			<DialogFooter>
-				<Button variant="cancel" onClick={props.onClose}>
+					<Button variant="cancel" onClick={() => dispatch("dialog.cancel")}>
 					Cancel
 				</Button>
 				<Button variant="primary" onClick={handleSave}>

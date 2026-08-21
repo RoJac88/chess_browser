@@ -1,4 +1,5 @@
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
+import { useAction, useDispatch } from "../actions";
 import type { Config, EngineConfig, GameViewerConfig } from "../commands";
 import { getStyleCatalog } from "../commands";
 import { showError } from "../notify";
@@ -40,6 +41,8 @@ const SETTINGS_TABS = [
 ] as const;
 
 export function SettingsModal(props: SettingsModalProps) {
+	const dispatch = useDispatch();
+	useAction({ id: "dialog.cancel", run: props.onClose });
 	const configStore = useConfig();
 	const [styleCatalog, setStyleCatalog] = createSignal({
 		pieceSets: [] as string[],
@@ -271,7 +274,7 @@ export function SettingsModal(props: SettingsModalProps) {
 
 	return (
 		<Modal
-			onClose={props.onClose}
+				onClose={() => dispatch("dialog.cancel")}
 			wide
 			class="settings-modal"
 			ariaLabel="Settings"

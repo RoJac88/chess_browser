@@ -1,4 +1,5 @@
 import { ChoiceDialog } from "../ui/ChoiceDialog";
+import { useDispatch } from "../../actions";
 
 interface InsertMoveDialogProps {
 	uci: string;
@@ -9,6 +10,7 @@ interface InsertMoveDialogProps {
 }
 
 export function InsertMoveDialog(props: InsertMoveDialogProps) {
+	const dispatch = useDispatch();
 	const moveLabel = (() => {
 		const uci = props.uci;
 		const from = uci.substring(0, 2);
@@ -24,7 +26,7 @@ export function InsertMoveDialog(props: InsertMoveDialogProps) {
 			class="choice-dialog--mono-title"
 			title={`Insert move: ${moveLabel}`}
 			ariaLabel="Insert move"
-			onClose={props.onCancel}
+			onClose={() => dispatch("move.cancel-insert")}
 			options={[
 				{
 					label: "As new variation",
@@ -32,12 +34,12 @@ export function InsertMoveDialog(props: InsertMoveDialogProps) {
 					title: props.canInsertVariation
 						? undefined
 						: "Maximum variation nesting depth reached",
-					onSelect: props.onInsertAsVariation,
+					onSelect: () => dispatch("move.insert-variation"),
 				},
 				{
 					variant: "primary",
 					label: "As mainline (replace)",
-					onSelect: props.onInsertAsMainline,
+					onSelect: () => dispatch("move.insert-mainline"),
 				},
 			]}
 		/>

@@ -1,4 +1,5 @@
 import { For, Show } from "solid-js";
+import { useDispatch } from "../actions";
 import type { FavoriteEntry } from "../types";
 import { ErrorIcon, StarIcon } from "./icons";
 import { FileEntryIcon } from "./FileEntryIcon";
@@ -24,6 +25,7 @@ interface FavoritesListProps {
 }
 
 export function FavoritesList(props: FavoritesListProps) {
+	const dispatch = useDispatch();
 	const handleDragOver = (entry: FavoriteEntry, e: DragEvent) => {
 		if (entry.entry_type === "database") {
 			e.preventDefault();
@@ -67,10 +69,10 @@ export function FavoritesList(props: FavoritesListProps) {
 								</Show>
 							}
 							name={entry.name}
-							onClick={() => props.onActivate(entry)}
+							onClick={() => dispatch("explorer.activate", entry)}
 							onDblClick={
 								entry.entry_type === "database" || entry.entry_type === "pgn_file"
-									? () => props.onOpenInWindow?.(entry)
+									? () => dispatch("explorer.open-new-window", entry)
 									: undefined
 							}
 							onContextMenu={(e) => props.onContextMenu(entry, e)}

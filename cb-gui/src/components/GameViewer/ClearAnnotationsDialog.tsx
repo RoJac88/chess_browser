@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import { useDialogActions } from "../../actions";
+import { useAction, useDialogActions, useDispatch } from "../../actions";
 import { CheckboxRow } from "../ui/CheckboxRow";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 
@@ -13,6 +13,7 @@ interface ClearAnnotationsDialogProps {
 }
 
 export function ClearAnnotationsDialog(props: ClearAnnotationsDialogProps) {
+	const dispatch = useDispatch();
 	const [nags, setNags] = createSignal(false);
 	const [variations, setVariations] = createSignal(false);
 	const [comments, setComments] = createSignal(false);
@@ -25,10 +26,8 @@ export function ClearAnnotationsDialog(props: ClearAnnotationsDialogProps) {
 		});
 	};
 
-	useDialogActions({
-		confirm: collectAndConfirm,
-		cancel: props.onCancel,
-	});
+	useAction({ id: "annotations.clear.confirm", run: collectAndConfirm });
+	useDialogActions({ cancel: props.onCancel });
 
 	return (
 		<ConfirmDialog
@@ -37,8 +36,8 @@ export function ClearAnnotationsDialog(props: ClearAnnotationsDialogProps) {
 			confirmLabel="Clear"
 			danger
 			registerActions={false}
-			onConfirm={collectAndConfirm}
-			onCancel={props.onCancel}
+			onConfirm={() => dispatch("annotations.clear.confirm")}
+			onCancel={() => dispatch("dialog.cancel")}
 		>
 			<div class="checkbox-list">
 				<CheckboxRow

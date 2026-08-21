@@ -1,4 +1,5 @@
 import { ChoiceDialog } from "../ui/ChoiceDialog";
+import { useAction, useDispatch } from "../../actions";
 import "./PasteConflictDialog.css";
 
 interface PasteConflictDialogProps {
@@ -18,11 +19,15 @@ function moveLabel(ply: number, san: string): string {
 }
 
 export function PasteConflictDialog(props: PasteConflictDialogProps) {
+	const dispatch = useDispatch();
+	useAction({ id: "game.paste-as-mainline", run: props.onInsertAsMainline });
+	useAction({ id: "game.paste-as-variation", run: props.onInsertAsVariation });
+	useAction({ id: "game.cancel-paste", run: props.onCancel });
 	return (
 		<ChoiceDialog
 			title="The pasted game diverges here"
 			ariaLabel="The pasted game diverges here"
-			onClose={props.onCancel}
+			onClose={() => dispatch("game.cancel-paste")}
 			children={
 				<div class="paste-conflict__moves">
 					<div class="paste-conflict__move">
@@ -49,7 +54,7 @@ export function PasteConflictDialog(props: PasteConflictDialogProps) {
 					title: props.canInsertVariation
 						? undefined
 						: "Maximum variation nesting depth reached",
-					onSelect: props.onInsertAsVariation,
+					onSelect: () => dispatch("game.paste-as-variation"),
 				},
 				{
 					variant: "primary",
@@ -62,7 +67,7 @@ export function PasteConflictDialog(props: PasteConflictDialogProps) {
 							</span>
 						</>
 					),
-					onSelect: props.onInsertAsMainline,
+					onSelect: () => dispatch("game.paste-as-mainline"),
 				},
 			]}
 		/>

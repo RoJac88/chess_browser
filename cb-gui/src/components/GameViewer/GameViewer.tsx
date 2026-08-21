@@ -1192,7 +1192,6 @@ export function GameViewer(props: GameViewerProps) {
 									/>
 								<BoardViewToolbar
 									dispatch={dispatch}
-										onOpenSettings={() => dispatch("board.open-settings")}
 									showDrawingShapes={configStore.showDrawingShapes()}
 									showNavButtons={showNavButtons()}
 								/>
@@ -1242,7 +1241,6 @@ export function GameViewer(props: GameViewerProps) {
 									/>
 								</Show>
 							<MoveList
-								onJumpToPly={(path) => dispatch("move.jump-to-ply", { path: path ?? [] })}
 								onDoubleClick={(entry) => {
 									dispatch("move.jump-to-ply", { path: entry.path });
 									dispatch("game.edit-comment", entry);
@@ -1255,7 +1253,6 @@ export function GameViewer(props: GameViewerProps) {
 										dispatch={dispatch}
 										windowLabel={windowLabel()}
 										onInfo={handleEngineInfo}
-										onOpenSettings={() => dispatch("engine.open-settings")}
 									/>
 								</Show>
 							</div>

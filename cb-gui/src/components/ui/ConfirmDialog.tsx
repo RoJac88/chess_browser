@@ -33,7 +33,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
 	}
 
 	return (
-		<Modal onClose={props.onCancel} busy={props.busy} closeOnEscape={false}>
+		<Modal onClose={() => dispatch("dialog.cancel")} busy={props.busy} closeOnEscape={false}>
 			<Show when={props.busy}>
 				<div class="dialog__body">
 					<h2 class="dialog__title">{props.busyTitle ?? props.title}</h2>
@@ -61,7 +61,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
 						Cancel
 					</Button>
 					<Show when={props.secondaryLabel && props.onSecondary}>
-						<Button variant="primary" onClick={props.onSecondary}>
+						<Button variant="primary" onClick={() => dispatch("dialog.discard")}>
 							{props.secondaryLabel}
 						</Button>
 					</Show>

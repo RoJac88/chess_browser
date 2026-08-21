@@ -19,7 +19,6 @@ interface EvalPaneProps {
 	dispatch: (id: ActionId, context?: unknown) => void;
 	windowLabel: string | null;
 	onInfo: (info: EngineInfo | null) => void;
-	onOpenSettings: () => void;
 }
 
 function nodeAtPath(tree: GameTreeNode, path: number[]): GameTreeNode | null {
@@ -199,7 +198,7 @@ export function EvalPane(props: EvalPaneProps) {
 					<IconButton
 						title="Engine settings"
 						aria-label="Engine settings"
-						onClick={props.onOpenSettings}
+							onClick={() => props.dispatch("engine.open-settings")}
 					>
 						<GearIcon size={14} />
 					</IconButton>

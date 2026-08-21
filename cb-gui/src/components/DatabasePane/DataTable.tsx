@@ -179,7 +179,11 @@ export function DataTable<T, K extends string | number>(
 
 	const tableOwnsFocus = (e: KeyboardEvent | Event) =>
 		(e.target as HTMLElement | null)?.closest(".data-table__scroll") === containerRef;
-	const activate = () => {
+	const activate = (ctx?: unknown) => {
+		if (ctx !== undefined) {
+			props.onActivate(ctx as K);
+			return;
+		}
 		const first = props.selectedKeys.values().next().value;
 		if (first !== undefined) props.onActivate(first);
 	};
@@ -393,7 +397,7 @@ export function DataTable<T, K extends string | number>(
 										style={`position: absolute; top: ${row.item.start}px; width: 100%;`}
 										draggable={props.onDragStart != null}
 										onClick={(e) => handleRowClick(row.key, row.item.index, e)}
-										onDblClick={() => props.onActivate(row.key)}
+										onDblClick={() => dispatch("table.activate", row.key)}
 										onDragStart={(e) => props.onDragStart?.(data, row.key, e)}
 									>
 										<For each={props.columns}>

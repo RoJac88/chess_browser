@@ -1,4 +1,5 @@
 import { createSignal, Show } from "solid-js";
+import { useAction, useDispatch } from "../actions";
 import { extractError } from "../commands";
 import { Button } from "./ui/Button";
 import { DialogFooter } from "./ui/DialogFooter";
@@ -17,6 +18,7 @@ interface NameInputDialogProps {
 }
 
 export function NameInputDialog(props: NameInputDialogProps) {
+	const dispatch = useDispatch();
 	const [name, setName] = createSignal("");
 	const [creating, setCreating] = createSignal(false);
 	const [error, setError] = createSignal<string | null>(null);
@@ -33,9 +35,11 @@ export function NameInputDialog(props: NameInputDialogProps) {
 			setCreating(false);
 		}
 	};
+	useAction({ id: "name-dialog.submit", run: () => void submit() });
+	useAction({ id: "dialog.cancel", run: props.onClose });
 
 	return (
-		<Modal onClose={props.onClose} busy={creating()}>
+		<Modal onClose={() => dispatch("dialog.cancel")} busy={creating()}>
 			<div class="dialog__body">
 				<h2 class="dialog__title">{props.title}</h2>
 				<p class="dialog__path">Create in: {props.path}</p>
@@ -45,7 +49,7 @@ export function NameInputDialog(props: NameInputDialogProps) {
 					onChange={setName}
 					placeholder={props.placeholder}
 					autofocus
-					onEnter={submit}
+					onEnter={() => dispatch("name-dialog.submit")}
 					disabled={creating()}
 				/>
 				<Show when={error()}>
@@ -55,12 +59,12 @@ export function NameInputDialog(props: NameInputDialogProps) {
 				</Show>
 			</div>
 			<DialogFooter>
-				<Button variant="cancel" onClick={props.onClose} disabled={creating()}>
+				<Button variant="cancel" onClick={() => dispatch("dialog.cancel")} disabled={creating()}>
 					Cancel
 				</Button>
 				<Button
 					variant="primary"
-					onClick={submit}
+					onClick={() => dispatch("name-dialog.submit")}
 					disabled={creating() || !name().trim()}
 				>
 					{creating() ? props.submittingLabel : props.submitLabel}

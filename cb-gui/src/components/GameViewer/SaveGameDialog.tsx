@@ -1,4 +1,5 @@
 import { createSignal, Show } from "solid-js";
+import { useAction, useDispatch } from "../../actions";
 import { extractError } from "../../commands";
 import type { GameTagsView } from "../../types";
 import { GAME_RESULTS } from "../../types";
@@ -38,6 +39,7 @@ function eloText(elo: number | null): string {
 }
 
 export function SaveGameDialog(props: SaveGameDialogProps) {
+	const dispatch = useDispatch();
 	const [white, setWhite] = createSignal(props.tags.white);
 	const [black, setBlack] = createSignal(props.tags.black);
 	const [whiteElo, setWhiteElo] = createSignal(eloText(props.tags.white_elo));
@@ -86,8 +88,11 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
 		}
 	}
 
+	useAction({ id: "game.save-confirm", run: () => void handleSave() });
+	useAction({ id: "dialog.cancel", run: props.onCancel });
+
 	return (
-		<Modal onClose={props.onCancel} busy={saving()} wide ariaLabel="Save game">
+		<Modal onClose={() => dispatch("dialog.cancel")} busy={saving()} wide ariaLabel="Save game">
 			<DialogHeader title="Save game" stacked>
 				<div class="dialog-header__info">
 					<span class="dialog-header__info-item" title={props.dbPath}>
@@ -209,10 +214,10 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
 				</Show>
 			</div>
 			<DialogFooter>
-				<Button variant="cancel" onClick={props.onCancel} disabled={saving()}>
+				<Button variant="cancel" onClick={() => dispatch("dialog.cancel")} disabled={saving()}>
 					Cancel
 				</Button>
-				<Button variant="primary" onClick={handleSave} disabled={saving()}>
+				<Button variant="primary" onClick={() => dispatch("game.save-confirm")} disabled={saving()}>
 					{saving() ? "Saving..." : "Save"}
 				</Button>
 			</DialogFooter>

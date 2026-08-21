@@ -1,5 +1,6 @@
 import { For } from "solid-js";
 import { Dynamic } from "solid-js/web";
+import { useDispatch } from "../../actions";
 import { Modal } from "../ui/Modal";
 import "@lichess-org/chessground/assets/chessground.base.css";
 import "@lichess-org/chessground/assets/chessground.cburnett.css";
@@ -22,9 +23,10 @@ interface PromotionDialogProps {
 }
 
 export function PromotionDialog(props: PromotionDialogProps) {
+	const dispatch = useDispatch();
 	const squareLabel = `${props.destSquare[0].toUpperCase()}${props.destSquare[1]}`;
 	return (
-		<Modal onClose={props.onCancel} class="promotion-dialog" ariaLabel="Promote pawn">
+		<Modal onClose={() => dispatch("move.cancel-promotion")} class="promotion-dialog" ariaLabel="Promote pawn">
 			<div class="dialog__body">
 				<h2 class="dialog__title">
 					Promote pawn on {squareLabel} to...
@@ -35,7 +37,7 @@ export function PromotionDialog(props: PromotionDialogProps) {
 							<button
 								type="button"
 								class="promotion-dialog__piece"
-								onClick={() => props.onSelect(piece.role)}
+								onClick={() => dispatch("move.promote-pawn", { role: piece.role })}
 								aria-label={piece.label}
 								title={piece.label}
 							>
@@ -46,7 +48,7 @@ export function PromotionDialog(props: PromotionDialogProps) {
 				</div>
 			</div>
 			<div class="dialog__footer">
-				<button type="button" class="button button--cancel" onClick={props.onCancel}>
+				<button type="button" class="button button--cancel" onClick={() => dispatch("move.cancel-promotion")}>
 					Cancel
 				</button>
 			</div>

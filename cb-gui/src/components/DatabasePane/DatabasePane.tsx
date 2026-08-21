@@ -935,9 +935,9 @@ export function DatabasePane(props: DatabasePaneProps) {
 									<button
 										type="button"
 										class="context-menu__item"
-										onClick={() => {
+											onClick={() => {
 											setEmptyContextMenu(null);
-											handleCreate();
+											dispatch("db.new-game");
 										}}
 									>
 										<span class="context-menu__item-icon"><NewGameIcon size={14} /></span>
@@ -946,9 +946,9 @@ export function DatabasePane(props: DatabasePaneProps) {
 									<button
 										type="button"
 										class="context-menu__item"
-										onClick={() => {
+											onClick={() => {
 											setEmptyContextMenu(null);
-											void handlePasteSystem();
+											dispatch("db.paste-games");
 										}}
 									>
 										<span class="context-menu__item-icon"><PasteIcon size={14} /></span>
@@ -957,9 +957,9 @@ export function DatabasePane(props: DatabasePaneProps) {
 									<button
 										type="button"
 										class="context-menu__item"
-										onClick={() => {
+											onClick={() => {
 											setEmptyContextMenu(null);
-											void handlePasteScratch();
+											dispatch("db.paste-games");
 										}}
 									>
 										<span class="context-menu__item-icon"><ClipboardPlusIcon size={14} /></span>

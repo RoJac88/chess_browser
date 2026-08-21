@@ -1,4 +1,5 @@
 import { createEffect, createSignal, onCleanup } from "solid-js";
+import { useAction, useDispatch } from "../actions";
 import type { GameTransferReport, ImportProgressDto } from "../commands";
 import { pluralize } from "../utils";
 import type {
@@ -40,6 +41,7 @@ function formatDuration(durationMs: number): string {
 }
 
 export function GameTransferDialog(props: GameTransferDialogProps) {
+	const dispatch = useDispatch();
 	const [timing, setTiming] = createSignal<ImportTiming | null>(null);
 	let preparingStartedAt: number | null = null;
 	let copyDialogShownAt: number | null = null;
@@ -122,6 +124,9 @@ export function GameTransferDialog(props: GameTransferDialogProps) {
 		if (confirmedAt === null) confirmedAt = performance.now();
 		props.onConfirm();
 	};
+	useAction({ id: "game-transfer.confirm", run: confirm });
+	useAction({ id: "game-transfer.cancel", run: props.onClose });
+	useAction({ id: "game-transfer.abort", run: () => props.onAbort?.() });
 	const timingContent = () => {
 		const value = timing();
 		if (!value) return null;
@@ -167,9 +172,9 @@ export function GameTransferDialog(props: GameTransferDialogProps) {
 					/>
 				</>
 			}
-			onConfirm={confirm}
-			onClose={props.onClose}
-			onAbort={props.onAbort}
+			onConfirm={() => dispatch("game-transfer.confirm")}
+			onClose={() => dispatch("game-transfer.cancel")}
+			onAbort={() => dispatch("game-transfer.abort")}
 			ariaLabel="Copy games"
 		/>
 	);

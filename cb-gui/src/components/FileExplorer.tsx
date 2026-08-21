@@ -37,7 +37,7 @@ import {
 } from "../utils";
 import { AddressBar } from "./AddressBar";
 import { EntryList } from "./EntryList";
-import { useAction } from "../actions";
+import { useAction, useDispatch } from "../actions";
 import { FavoritesList } from "./FavoritesList";
 import { ImportDialog } from "./ImportDialog";
 import {
@@ -118,6 +118,7 @@ interface FileExplorerProps {
 }
 
 export function FileExplorer(props: FileExplorerProps) {
+	const dispatch = useDispatch();
 	const configStore = useConfig();
 	const [currentPath, setCurrentPath] = createSignal(FALLBACK_PATH);
 	const [entries, setEntries] = createSignal<FsEntry[]>([]);
@@ -779,7 +780,14 @@ export function FileExplorer(props: FileExplorerProps) {
 	};
 	useAction({ id: "explorer.select-next", when: explorerOwnsFocus, run: selectNext });
 	useAction({ id: "explorer.select-previous", when: explorerOwnsFocus, run: selectPrevious });
-	useAction({ id: "explorer.activate", when: (e) => explorerOwnsFocus(e) && selectedIndex() !== null && !!entries()[selectedIndex()!], run: () => handleActivate(entries()[selectedIndex()!]!) });
+	useAction({
+		id: "explorer.activate",
+		when: (e) => explorerOwnsFocus(e) && selectedIndex() !== null && !!entries()[selectedIndex()!],
+		run: (ctx) => {
+			const entry = (ctx as FsEntry | undefined) ?? entries()[selectedIndex()!];
+			if (entry) void handleActivate(entry);
+		},
+	});
 	useAction({ id: "explorer.clear-selection", when: explorerOwnsFocus, run: handleClearSelection });
 	useAction({ id: "explorer.select-all", when: explorerOwnsFocus, run: selectAll });
 
@@ -866,6 +874,47 @@ export function FileExplorer(props: FileExplorerProps) {
 		void configStore.save({ explorerSort: next }).catch(() => {});
 	};
 
+	useAction({ id: "app.open-settings", run: () => setSettingsOpen(true) });
+	useAction({ id: "explorer.new-database", run: () => { closeEmptyContextMenu(); setNewDbOpen(true); } });
+	useAction({ id: "explorer.new-pgn-database", run: () => { closeEmptyContextMenu(); setNewPgnOpen(true); } });
+	useAction({ id: "explorer.new-folder", run: () => { closeEmptyContextMenu(); setNewFolderOpen(true); } });
+	useAction({
+		id: "explorer.open-new-window",
+		run: (ctx) => {
+			const entry = (ctx as FsEntry | undefined) ?? contextMenu()?.entry;
+			if (!entry) return;
+			closeContextMenu();
+			handleOpenInWindow(entry);
+		},
+	});
+	useAction({
+		id: "explorer.purge-deleted",
+		run: (ctx) => {
+			const entry = (ctx as FsEntry | undefined) ?? contextMenu()?.entry;
+			if (!entry) return;
+			closeContextMenu();
+			setPurgeTarget({ entry, state: "confirm", error: null });
+		},
+	});
+	useAction({
+		id: "explorer.toggle-favorite",
+		run: (ctx) => void toggleFavoriteBatch((ctx as FsEntry[] | undefined) ?? getContextMenuEntries()),
+	});
+	useAction({
+		id: "explorer.open-properties",
+		run: (ctx) => {
+			const entry = (ctx as FsEntry | undefined) ?? contextMenu()?.entry;
+			if (!entry) return;
+			closeContextMenu();
+			setPropertiesEntry(entry);
+		},
+	});
+	useAction({ id: "explorer.sort-by-name", run: () => updateExplorerSort("name") });
+	useAction({ id: "explorer.sort-by-type", run: () => updateExplorerSort("type") });
+	useAction({ id: "explorer.sort-by-size", run: () => updateExplorerSort("size") });
+	useAction({ id: "explorer.sort-ascending", run: () => updateExplorerSort(sortConfig().sortBy, "asc") });
+	useAction({ id: "explorer.sort-descending", run: () => updateExplorerSort(sortConfig().sortBy, "desc") });
+
 	createEffect(() => {
 		if (props.activeDbPath == null) {
 			setSelectedIndex(null);
@@ -949,8 +998,8 @@ export function FileExplorer(props: FileExplorerProps) {
 				selectedIndex={selectedIndex()}
 				activePath={props.activeDbPath}
 				onSelect={handleSelect}
-				onActivate={handleActivate}
-				onOpenInWindow={handleOpenInWindow}
+				onActivate={(entry) => dispatch("explorer.activate", entry)}
+				onOpenInWindow={(entry) => dispatch("explorer.open-new-window", entry)}
 				onClearSelection={handleClearSelection}
 				onContextMenu={handleContextMenu}
 				onEmptyContextMenu={handleEmptyContextMenu}
@@ -977,8 +1026,7 @@ export function FileExplorer(props: FileExplorerProps) {
 							type="button"
 							class="context-menu__item"
 							onClick={() => {
-								closeEmptyContextMenu();
-								setNewDbOpen(true);
+								dispatch("explorer.new-database");
 							}}
 						>
 							<span class="context-menu__item-icon"><DatabaseIcon size={14} /></span>
@@ -988,8 +1036,7 @@ export function FileExplorer(props: FileExplorerProps) {
 							type="button"
 							class="context-menu__item"
 							onClick={() => {
-								closeEmptyContextMenu();
-								setNewPgnOpen(true);
+								dispatch("explorer.new-pgn-database");
 							}}
 						>
 							<span class="context-menu__item-icon"><PgnFileIcon size={14} /></span>
@@ -999,8 +1046,7 @@ export function FileExplorer(props: FileExplorerProps) {
 							type="button"
 							class="context-menu__item"
 							onClick={() => {
-								closeEmptyContextMenu();
-								setNewFolderOpen(true);
+								dispatch("explorer.new-folder");
 							}}
 						>
 							<span class="context-menu__item-icon"><DirectoryIcon size={14} /></span>
@@ -1016,7 +1062,7 @@ export function FileExplorer(props: FileExplorerProps) {
 								<button
 									type="button"
 									class="context-menu__item"
-									onClick={() => updateExplorerSort(sortBy)}
+								onClick={() => dispatch(`explorer.sort-by-${sortBy}` as "explorer.sort-by-name" | "explorer.sort-by-type" | "explorer.sort-by-size")}
 								>
 									<span class="context-menu__item-icon"><SortIcon size={14} /></span>
 									<span class="context-menu__item-label">
@@ -1029,7 +1075,7 @@ export function FileExplorer(props: FileExplorerProps) {
 						<button
 							type="button"
 							class="context-menu__item"
-							onClick={() => updateExplorerSort(sortConfig().sortBy, "asc")}
+							onClick={() => dispatch("explorer.sort-ascending")}
 						>
 							<span class="context-menu__item-icon"><ArrowUpIcon size={14} /></span>
 							<span class="context-menu__item-label">
@@ -1039,7 +1085,7 @@ export function FileExplorer(props: FileExplorerProps) {
 						<button
 							type="button"
 							class="context-menu__item"
-							onClick={() => updateExplorerSort(sortConfig().sortBy, "desc")}
+							onClick={() => dispatch("explorer.sort-descending")}
 						>
 							<span class="context-menu__item-icon"><ArrowDownIcon size={14} /></span>
 							<span class="context-menu__item-label">
@@ -1065,9 +1111,7 @@ export function FileExplorer(props: FileExplorerProps) {
 							<button
 								class="context-menu__item"
 								onClick={() => {
-									const entry = menu().entry;
-									closeContextMenu();
-									handleOpenInWindow(entry);
+									dispatch("explorer.open-new-window", menu().entry);
 								}}
 							>
 								<span class="context-menu__item-icon"><ExternalLinkIcon size={14} /></span>
@@ -1078,9 +1122,7 @@ export function FileExplorer(props: FileExplorerProps) {
 							<button
 								class="context-menu__item"
 								onClick={() => {
-									const entry = menu().entry;
-									closeContextMenu();
-									setPurgeTarget({ entry, state: "confirm", error: null });
+									dispatch("explorer.purge-deleted", menu().entry);
 								}}
 							>
 								<span class="context-menu__item-icon"><EraserIcon size={14} /></span>
@@ -1089,7 +1131,7 @@ export function FileExplorer(props: FileExplorerProps) {
 						</Show>
 						<button
 							class="context-menu__item"
-							onClick={() => toggleFavoriteBatch(getContextMenuEntries())}
+							onClick={() => dispatch("explorer.toggle-favorite", getContextMenuEntries())}
 						>
 							<span class="context-menu__item-icon"><StarIcon size={14} /></span>
 							<span class="context-menu__item-label">
@@ -1115,9 +1157,7 @@ export function FileExplorer(props: FileExplorerProps) {
 						<button
 							class="context-menu__item"
 							onClick={() => {
-								const entry = menu().entry;
-								closeContextMenu();
-								setPropertiesEntry(entry);
+									dispatch("explorer.open-properties", menu().entry);
 							}}
 						>
 							<span class="context-menu__item-icon"><InfoIcon size={14} /></span>
@@ -1179,13 +1219,13 @@ export function FileExplorer(props: FileExplorerProps) {
 				<div class="file-explorer__toolbar-section">
 					<IconButton
 						title="New database"
-						onClick={() => setNewDbOpen(true)}
+						onClick={() => dispatch("explorer.new-database")}
 					>
 						<DatabaseIcon size={toolbarIconSize(16)} />
 					</IconButton>
 					<IconButton
 						title="New folder"
-						onClick={() => setNewFolderOpen(true)}
+						onClick={() => dispatch("explorer.new-folder")}
 					>
 						<DirectoryIcon size={toolbarIconSize(16)} />
 					</IconButton>
@@ -1193,7 +1233,7 @@ export function FileExplorer(props: FileExplorerProps) {
 				<div class="file-explorer__toolbar-section">
 					<IconButton
 						title="Settings"
-						onClick={() => setSettingsOpen(true)}
+						onClick={() => dispatch("app.open-settings")}
 					>
 						<GearIcon size={toolbarIconSize(16)} />
 					</IconButton>

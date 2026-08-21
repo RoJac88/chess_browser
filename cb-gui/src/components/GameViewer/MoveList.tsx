@@ -1,4 +1,5 @@
 import { createMemo, For, Show } from "solid-js";
+import { useDispatch } from "../../actions";
 import type { GameTreeNode, MoveEntry } from "../../types";
 import { useGameStore } from "../../stores/gameStore";
 import { DrawingIcon } from "../icons";
@@ -7,7 +8,6 @@ import { nagSymbolStr } from "./nagSymbols";
 import "./MoveList.css";
 
 interface MoveListProps {
-	onJumpToPly: (path?: number[]) => void;
 	onDoubleClick: (entry: MoveEntry) => void;
 	onContextMenu: (e: MouseEvent, entry: MoveEntry) => void;
 	onDrawingContextMenu: (e: MouseEvent, entry: MoveEntry) => void;
@@ -87,6 +87,7 @@ function hasDrawingAnnotations(node: GameTreeNode): boolean {
 }
 
 export function MoveList(props: MoveListProps) {
+	const dispatch = useDispatch();
 	const store = useGameStore();
 	const moveEntries = createMemo(() =>
 		flattenTree(store.gameData()!.tree, [], 0, 1, false),
@@ -142,7 +143,7 @@ export function MoveList(props: MoveListProps) {
 										entry.is_variation,
 								}}
 								data-ply={entry.ply}
-								onClick={() => props.onJumpToPly(entry.path)}
+								onClick={() => dispatch("move.jump-to-ply", { path: entry.path })}
 								onDblClick={() => props.onDoubleClick(entry)}
 								onContextMenu={(e) => props.onContextMenu(e, entry)}
 							>

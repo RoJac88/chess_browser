@@ -12,7 +12,6 @@ import "./BoardViewToolbar.css";
 
 interface BoardViewToolbarProps {
 	dispatch: (id: ActionId) => void;
-	onOpenSettings: () => void;
 	showDrawingShapes: boolean;
 	showNavButtons: boolean;
 }
@@ -56,7 +55,7 @@ export function BoardViewToolbar(props: BoardViewToolbarProps) {
 				size="sm"
 				title="Board and pieces settings"
 				aria-label="Board and pieces settings"
-				onClick={props.onOpenSettings}
+				onClick={() => props.dispatch("board.open-settings")}
 			>
 				<GearIcon size={toolbarIconSize(14)} />
 			</IconButton>

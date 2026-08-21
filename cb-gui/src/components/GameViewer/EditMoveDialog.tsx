@@ -5,7 +5,7 @@ import { Button } from "../ui/Button";
 import { Chip } from "../ui/Chip";
 import { IconButton } from "../ui/IconButton";
 import { Modal } from "../ui/Modal";
-import { useAction } from "../../actions";
+import { useAction, useDispatch } from "../../actions";
 import { NumberInput } from "../ui/NumberInput";
 import { TabsBar } from "../ui/TabsBar";
 import type { NagCategory, NagCategoryId } from "./nagCategories";
@@ -90,6 +90,7 @@ function clockParts(value: string) {
 }
 
 export function EditMoveDialog(props: EditMoveDialogProps) {
+	const dispatch = useDispatch();
 	const [activePane, setActivePane] = createSignal<EditMovePane>(
 		props.activePane,
 	);
@@ -216,10 +217,11 @@ export function EditMoveDialog(props: EditMoveDialogProps) {
 	}
 
 	useAction({ id: "move-edit.save", run: save });
+	useAction({ id: "dialog.cancel", run: props.onCancel });
 
 	return (
 		<Modal
-			onClose={props.onCancel}
+			onClose={() => dispatch("dialog.cancel")}
 			class="edit-move-dialog"
 			ariaLabel={`Edit move ${props.moveLabel}`}
 		>
@@ -385,8 +387,8 @@ export function EditMoveDialog(props: EditMoveDialogProps) {
 				</div>
 			</div>
 			<div class="edit-move-dialog__actions">
-				<Button variant="cancel" onClick={props.onCancel}>Cancel</Button>
-				<Button variant="primary" onClick={save}>Save</Button>
+				<Button variant="cancel" onClick={() => dispatch("dialog.cancel")}>Cancel</Button>
+				<Button variant="primary" onClick={() => dispatch("move-edit.save")}>Save</Button>
 			</div>
 		</Modal>
 	);

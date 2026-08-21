@@ -14,6 +14,7 @@ import { showError, showSuccess } from "./notify";
 import { loadSidebarWidth, loadSidebarWidthPercent, saveSidebarWidthPercent } from "./utils";
 import { closeCurrentWindow, openGameWindow } from "./webview";
 import { ConfigProvider, createConfigStore } from "./stores/configStore";
+import { useAction, useDispatch } from "./actions";
 import { GlobalConfirmDialog } from "./components/ui/GlobalConfirmDialog";
 import "./App.css";
 import "./toasts.css";
@@ -102,6 +103,7 @@ function getDatabaseWindowParams(): DatabaseWindowParams | null {
 }
 
 function AppContent() {
+	const dispatch = useDispatch();
 	const configStore = createConfigStore();
 
 	const [newGameParams] = createSignal(getNewGameViewerParams());
@@ -252,6 +254,7 @@ function AppContent() {
 		const label = `game-new-clipboard-scratch-${Date.now()}`;
 		openGameWindow(label, url, "New game");
 	};
+	useAction({ id: "app.new-game", run: handleNewGameInScratch });
 
 	const handleDividerMouseDown = (e: MouseEvent) => {
 		e.preventDefault();
@@ -316,7 +319,7 @@ function AppContent() {
 							<Button
 								variant="primary"
 								class="app-layout__welcome-button"
-								onClick={handleNewGameInScratch}
+								onClick={() => dispatch("app.new-game")}
 								title="Open a new game in the app scratch"
 								aria-label="Open a new game in the app scratch"
 							>

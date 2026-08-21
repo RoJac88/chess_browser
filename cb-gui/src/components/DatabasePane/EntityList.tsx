@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, Show } from "solid-js";
 import type { EntityEntry, SortState } from "../../types";
 import { toolbarIconSize } from "../../uiPreferences";
-import { useAction } from "../../actions";
+import { useAction, useDispatch } from "../../actions";
 import { loadColumnOrder, loadColumnWidths, saveColumnOrder, saveColumnWidths } from "../../utils";
 import { CloseIcon, SearchIcon } from "../icons";
 import { IconButton } from "../ui/IconButton";
@@ -54,6 +54,7 @@ function compareEntries(
 }
 
 export function EntityList(props: EntityListProps) {
+	const dispatch = useDispatch();
 	const [selection, setSelection] = createSignal<Set<string>>(new Set());
 	const [lastClickedIndex, setLastClickedIndex] = createSignal<number | null>(
 		null,
@@ -200,7 +201,7 @@ export function EntityList(props: EntityListProps) {
 					active={query() !== ""}
 					title={`Search ${props.countLabel}`}
 					aria-label={`Search ${props.countLabel}`}
-					onClick={submitSearch}
+					onClick={() => dispatch("entity-search.submit")}
 				>
 					<SearchIcon size={toolbarIconSize(16)} />
 				</IconButton>

@@ -1,4 +1,5 @@
 import { Show } from "solid-js";
+import { useAction, useDispatch } from "../actions";
 import type { ImportProgressDto, IngestReport } from "../commands";
 import { ImportResult } from "./ImportResult";
 import { ImportFlowDialog } from "./ui/ImportFlowDialog";
@@ -17,6 +18,10 @@ interface ImportDialogProps {
 }
 
 export function ImportDialog(props: ImportDialogProps) {
+	const dispatch = useDispatch();
+	useAction({ id: "explorer.import-confirm", run: props.onConfirm });
+	useAction({ id: "explorer.import-cancel", run: props.onClose });
+	useAction({ id: "explorer.import-abort", run: () => props.onAbort?.() });
 	const progressValue = () => {
 		const progress = props.progress;
 		if (!progress || progress.totalWork <= 0) return undefined;
@@ -88,9 +93,9 @@ export function ImportDialog(props: ImportDialogProps) {
 			progress={progressValue()}
 			resultTitle={props.error ? "Import failed" : "Import complete"}
 			resultContent={<ImportResult result={props.result} error={props.error} />}
-			onConfirm={props.onConfirm}
-			onClose={props.onClose}
-			onAbort={props.onAbort}
+			onConfirm={() => dispatch("explorer.import-confirm")}
+			onClose={() => dispatch("explorer.import-cancel")}
+			onAbort={() => dispatch("explorer.import-abort")}
 			ariaLabel="Import PGN files"
 		/>
 	);

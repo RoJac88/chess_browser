@@ -36,7 +36,7 @@ export function VariationSelector(props: VariationSelectorProps) {
 
 	return (
 		<Modal
-			onClose={props.onCancel}
+			onClose={() => dispatch("variation.cancel")}
 			class="variation-selector"
 			ariaLabel="Select continuation"
 		>
@@ -48,9 +48,9 @@ export function VariationSelector(props: VariationSelectorProps) {
 						classList={{
 							"variation-selector__option--selected": i() === selectedIndex(),
 						}}
-							 onClick={() => {
-									dispatch("variation.select", { index: i() });
-									confirm();
+						onClick={() => {
+							dispatch("variation.select", { index: i() });
+							dispatch("variation.confirm");
 						}}
 					>
 						<span class="variation-selector__marker">
