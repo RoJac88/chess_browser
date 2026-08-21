@@ -165,8 +165,8 @@ function setCustomCss(css: string): void {
 }
 
 export async function applyBoardStyles(config: Config): Promise<StyleApplyResult> {
-	const pieceName = config.pieceSet ?? "cburnett";
-	const boardName = config.boardStyle ?? "brown";
+	const pieceName = config.pieceSet;
+	const boardName = config.boardStyle;
 	const pieceSet = config.pieceSets?.[pieceName];
 	const board = config.boards?.[boardName];
 	const errors: string[] = [];

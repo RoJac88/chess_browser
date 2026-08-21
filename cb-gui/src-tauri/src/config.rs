@@ -1,16 +1,15 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::dto::{Config, ConfigDiagnostic, ConfigFile, ExplorerSortConfig, StyleCatalog};
+use crate::dto::{
+    default_keybindings, Config, ConfigDiagnostic, ConfigFile, ConfigLoadResult, ConfigLoadStatus,
+    StyleCatalog,
+};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::collections::HashMap;
 use tauri::Emitter;
 
-const DEFAULT_MAX_DEPTH: u32 = 18;
-const DEFAULT_WRITE_EVAL_POLICY: &str = "never";
 const VALID_WRITE_EVAL_POLICIES: [&str; 3] = ["overwrite", "write_missing", "never"];
-const DEFAULT_EXPLORER_SORT_BY: &str = "type";
-const DEFAULT_EXPLORER_SORT_DIRECTION: &str = "asc";
 const VALID_EXPLORER_SORT_BY: [&str; 3] = ["name", "type", "size"];
 const VALID_EXPLORER_SORT_DIRECTION: [&str; 2] = ["asc", "desc"];
 
@@ -23,8 +22,9 @@ fn config_path() -> PathBuf {
 
 fn sanitize_config(config: &mut Config) -> bool {
     let mut changed = false;
+    let defaults = Config::default();
     if config.max_depth.map_or(true, |depth| depth < 1) {
-        config.max_depth = Some(DEFAULT_MAX_DEPTH);
+        config.max_depth = defaults.max_depth;
         changed = true;
     }
     let policy_is_valid = config
@@ -32,7 +32,7 @@ fn sanitize_config(config: &mut Config) -> bool {
         .as_deref()
         .map_or(false, |policy| VALID_WRITE_EVAL_POLICIES.contains(&policy));
     if !policy_is_valid {
-        config.write_eval_policy = Some(DEFAULT_WRITE_EVAL_POLICY.into());
+        config.write_eval_policy = defaults.write_eval_policy;
         changed = true;
     }
     let sort_is_valid = config.explorer_sort.as_ref().is_some_and(|sort| {
@@ -40,10 +40,7 @@ fn sanitize_config(config: &mut Config) -> bool {
             && VALID_EXPLORER_SORT_DIRECTION.contains(&sort.direction.as_str())
     });
     if !sort_is_valid {
-        config.explorer_sort = Some(ExplorerSortConfig {
-            sort_by: DEFAULT_EXPLORER_SORT_BY.into(),
-            direction: DEFAULT_EXPLORER_SORT_DIRECTION.into(),
-        });
+        config.explorer_sort = defaults.explorer_sort;
         changed = true;
     }
     changed
@@ -82,71 +79,145 @@ fn contains_legacy_key(value: &toml::Value) -> bool {
     }
 }
 
-fn parse_config(content: &str) -> Result<(Config, bool), toml::de::Error> {
+fn parse_config(content: &str) -> Result<(Config, bool, bool), toml::de::Error> {
     let value = toml::from_str::<toml::Value>(content)?;
     if contains_legacy_key(&value) {
-        Ok((toml::from_str::<Config>(content)?, true))
+        let mut config = toml::from_str::<Config>(content)?;
+        let keybindings_changed = merge_default_keybindings(&mut config);
+        Ok((config, true, keybindings_changed))
     } else {
-        Ok((toml::from_str::<ConfigFile>(content)?.into(), false))
+        let mut config: Config = toml::from_str::<ConfigFile>(content)?.into();
+        let keybindings_changed = merge_default_keybindings(&mut config);
+        Ok((config, false, keybindings_changed))
     }
+}
+
+fn merge_default_keybindings(config: &mut Config) -> bool {
+    let mut changed = false;
+    for (action, bindings) in default_keybindings() {
+        if let std::collections::hash_map::Entry::Vacant(entry) = config.keybindings.entry(action) {
+            entry.insert(bindings);
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn load_config_from_path(path: &Path, announce: bool) -> ConfigLoadResult {
+    let path_display = path.to_string_lossy().into_owned();
+    let content = match fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let config = Config::default();
+            match write_config_file_at(path, &config) {
+                Ok(()) => {
+                    if announce {
+                        println!("Generated new config file: {path_display}");
+                    }
+                    return ConfigLoadResult {
+                        config,
+                        status: ConfigLoadStatus {
+                            kind: "created".into(),
+                            path: path_display,
+                            message: None,
+                        },
+                    };
+                }
+                Err(write_error) => {
+                    if announce {
+                        eprintln!("Failed to generate config file '{path_display}': {write_error}");
+                        println!(
+                            "Config file could not be generated; using defaults: {path_display}"
+                        );
+                    }
+                    return ConfigLoadResult {
+                        config,
+                        status: ConfigLoadStatus {
+                            kind: "error".into(),
+                            path: path_display,
+                            message: Some(write_error),
+                        },
+                    };
+                }
+            }
+        }
+        Err(error) => {
+            let message = format!("failed to read config file '{path_display}': {error}");
+            if announce {
+                eprintln!("{message}");
+                println!("Config file could not be loaded; using defaults: {path_display}");
+            }
+            return ConfigLoadResult {
+                config: Config::default(),
+                status: ConfigLoadStatus {
+                    kind: "invalid".into(),
+                    path: path_display,
+                    message: Some(message),
+                },
+            };
+        }
+    };
+
+    if announce {
+        println!("Found config file: {path_display}");
+    }
+    let (mut config, migrated, keybindings_changed) = match parse_config(&content) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            let message = format!("invalid config file '{path_display}': {error}");
+            if announce {
+                eprintln!("{message}");
+                println!("Config file is invalid; using defaults: {path_display}");
+            }
+            return ConfigLoadResult {
+                config: Config::default(),
+                status: ConfigLoadStatus {
+                    kind: "invalid".into(),
+                    path: path_display,
+                    message: Some(message),
+                },
+            };
+        }
+    };
+
+    let sanitized = sanitize_config(&mut config);
+    let status = if migrated || keybindings_changed || sanitized {
+        match write_config_file_at(path, &config) {
+            Ok(()) => {
+                if announce {
+                    println!("Updated config file: {path_display}");
+                }
+                ConfigLoadStatus {
+                    kind: "updated".into(),
+                    path: path_display,
+                    message: None,
+                }
+            }
+            Err(error) => {
+                let message = format!("failed to update config file '{path_display}': {error}");
+                if announce {
+                    eprintln!("{message}");
+                }
+                ConfigLoadStatus {
+                    kind: "error".into(),
+                    path: path_display,
+                    message: Some(message),
+                }
+            }
+        }
+    } else {
+        ConfigLoadStatus {
+            kind: "found".into(),
+            path: path_display,
+            message: None,
+        }
+    };
+
+    ConfigLoadResult { config, status }
 }
 
 fn load_config() -> Config {
-    let path = config_path();
-    let (mut config, migrated) = fs::read_to_string(&path)
-        .ok()
-        .and_then(|content| parse_config(&content).ok())
-        .unwrap_or_else(|| (default_config(), false));
-    if migrated || sanitize_config(&mut config) {
-        let _ = write_config_file(&config);
-    }
-    config
-}
-
-fn default_config() -> Config {
-    let mut piece_sets = HashMap::new();
-    piece_sets.insert(
-        "cburnett".into(),
-        crate::dto::PieceSetConfig {
-            builtin: Some("cburnett".into()),
-            ..Default::default()
-        },
-    );
-    let mut boards = HashMap::new();
-    boards.insert(
-        "brown".into(),
-        crate::dto::BoardStyleConfig {
-            builtin: Some("brown".into()),
-            ..Default::default()
-        },
-    );
-    Config {
-        favorites: vec![],
-        default_directory: None,
-        max_history: Some(100),
-        font_size: Some(0.95),
-        icon_size: None,
-        columns: None,
-        theme_mode: Some("system".into()),
-        light_theme: None,
-        dark_theme: None,
-        themes: None,
-        piece_set: Some("cburnett".into()),
-        board_style: Some("brown".into()),
-        piece_sets: Some(piece_sets),
-        boards: Some(boards),
-        engines: None,
-        max_depth: Some(DEFAULT_MAX_DEPTH),
-        write_eval_policy: Some(DEFAULT_WRITE_EVAL_POLICY.into()),
-        explorer_sort: Some(ExplorerSortConfig {
-            sort_by: DEFAULT_EXPLORER_SORT_BY.into(),
-            direction: DEFAULT_EXPLORER_SORT_DIRECTION.into(),
-        }),
-        game_viewer: Some(crate::dto::GameViewerConfig::default()),
-        board_behavior: Some(crate::dto::BoardBehaviorConfig::default()),
-        board_animation_duration: Some(150),
-        keybindings: None,
-    }
+    load_config_from_path(&config_path(), false).config
 }
 
 pub fn style_catalog() -> StyleCatalog {
@@ -233,7 +304,10 @@ fn validate_style_structure(config: &Config) -> Result<(), String> {
 }
 
 fn write_config_file(config: &Config) -> Result<(), String> {
-    let path = config_path();
+    write_config_file_at(&config_path(), config)
+}
+
+fn write_config_file_at(path: &Path, config: &Config) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create config directory: {}", e))?;
@@ -247,6 +321,11 @@ fn write_config_file(config: &Config) -> Result<(), String> {
 #[tauri::command]
 pub fn get_config() -> Config {
     load_config()
+}
+
+#[tauri::command]
+pub fn get_config_startup() -> ConfigLoadResult {
+    load_config_from_path(&config_path(), true)
 }
 
 #[tauri::command]
@@ -317,7 +396,7 @@ pub fn get_config_diagnostics() -> Vec<ConfigDiagnostic> {
         return Vec::new();
     };
     match parse_config(&content) {
-        Ok((config, _)) => config_diagnostics(&config),
+        Ok((config, _, _)) => config_diagnostics(&config),
         Err(error) => vec![ConfigDiagnostic {
             category: "parse".into(),
             name: None,
@@ -370,8 +449,22 @@ pub fn save_keybindings(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dto::{BoardStyleConfig, EngineConfig, EngineSettings, PieceSetConfig};
+    use crate::dto::{
+        BoardStyleConfig, EngineConfig, EngineSettings, ExplorerSortConfig, PieceSetConfig,
+    };
     use std::collections::HashMap;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn test_config_path(label: &str) -> std::path::PathBuf {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "cb-gui-config-{label}-{}-{suffix}.toml",
+            std::process::id()
+        ))
+    }
 
     fn sample_config() -> Config {
         let mut advanced = HashMap::new();
@@ -413,10 +506,7 @@ mod tests {
             game_viewer: None,
             board_behavior: None,
             board_animation_duration: Some(150),
-            keybindings: Some(HashMap::from([(
-                "game.save".into(),
-                vec!["Primary+S".into()],
-            )])),
+            keybindings: HashMap::from([("game.save".into(), vec!["Primary+S".into()])]),
         }
     }
 
@@ -560,7 +650,7 @@ mod tests {
 
     #[test]
     fn config_defaults_max_depth_to_18() {
-        let config = default_config();
+        let config = Config::default();
         assert_eq!(config.max_depth, Some(18));
     }
 
@@ -586,8 +676,75 @@ mod tests {
 
     #[test]
     fn config_defaults_write_eval_policy_to_never() {
-        let config = default_config();
+        let config = Config::default();
         assert_eq!(config.write_eval_policy.as_deref(), Some("never"));
+    }
+
+    #[test]
+    fn serde_empty_config_uses_canonical_defaults() {
+        let parsed: Config = toml::from_str::<ConfigFile>("")
+            .expect("parse empty config")
+            .into();
+        let defaults = Config::default();
+        assert_eq!(parsed.max_history, defaults.max_history);
+        assert_eq!(parsed.font_size, defaults.font_size);
+        assert_eq!(parsed.piece_set, defaults.piece_set);
+        assert_eq!(parsed.game_viewer.as_ref().unwrap().mouse_wheel, "mainline");
+        assert_eq!(parsed.board_behavior.as_ref().unwrap().show_dests, true);
+        assert_eq!(parsed.keybindings, defaults.keybindings);
+    }
+
+    #[test]
+    fn missing_config_is_generated_with_all_defaults() {
+        let path = test_config_path("created");
+        let result = load_config_from_path(&path, false);
+        assert_eq!(result.status.kind, "created");
+        assert_eq!(result.status.path, path.to_string_lossy());
+        let content = fs::read_to_string(&path).expect("generated config");
+        assert!(content.contains("[keybindings]"));
+        assert!(content.contains("\"game.save\" = [\"Primary+S\"]"));
+        assert_eq!(
+            toml::from_str::<ConfigFile>(&content).unwrap().keybindings,
+            result.config.keybindings
+        );
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn sanitized_config_is_updated() {
+        let path = test_config_path("updated");
+        fs::write(&path, "max_depth = 0\n").unwrap();
+        let result = load_config_from_path(&path, false);
+        assert_eq!(result.status.kind, "updated");
+        assert!(fs::read_to_string(&path)
+            .unwrap()
+            .contains("max_depth = 18"));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn invalid_config_uses_defaults_without_overwriting_file() {
+        let path = test_config_path("invalid");
+        let original = "max_depth = [not valid toml\n";
+        fs::write(&path, original).unwrap();
+        let result = load_config_from_path(&path, false);
+        assert_eq!(result.status.kind, "invalid");
+        assert!(result
+            .status
+            .message
+            .unwrap()
+            .contains("invalid config file"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn partial_keybindings_keep_new_action_defaults_and_allow_empty_overrides() {
+        let (mut config, _, _) =
+            parse_config("[keybindings]\n\"game.save\" = []\n").expect("parse partial keybindings");
+        merge_default_keybindings(&mut config);
+        assert!(config.keybindings["game.save"].is_empty());
+        assert_eq!(config.keybindings["game.copy"], vec!["Primary+C"]);
     }
 
     #[test]
@@ -616,7 +773,7 @@ sortBy = "type"
 direction = "asc"
 "#;
 
-        let (config, migrated) = parse_config(legacy).expect("parse legacy config");
+        let (config, migrated, _) = parse_config(legacy).expect("parse legacy config");
         assert!(migrated);
         assert_eq!(config.font_size, Some(0.95));
         assert_eq!(config.max_depth, Some(22));
@@ -638,7 +795,7 @@ direction = "asc"
             ..Default::default()
         };
         assert!(sanitize_config(&mut config));
-        assert_eq!(config.max_depth, Some(DEFAULT_MAX_DEPTH));
+        assert_eq!(config.max_depth, Config::default().max_depth);
     }
 
     #[test]
@@ -648,7 +805,7 @@ direction = "asc"
             ..Default::default()
         };
         assert!(sanitize_config(&mut config));
-        assert_eq!(config.max_depth, Some(DEFAULT_MAX_DEPTH));
+        assert_eq!(config.max_depth, Config::default().max_depth);
     }
 
     #[test]

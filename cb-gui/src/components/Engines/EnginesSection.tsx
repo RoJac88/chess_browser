@@ -18,8 +18,6 @@ interface DialogState {
 	engine?: Engine;
 }
 
-const DEFAULT_MAX_DEPTH = 18;
-
 interface EnginesSectionProps {
 	engines: EngineConfig[];
 	onEnginesChange: (engines: EngineConfig[]) => void;
@@ -221,14 +219,10 @@ export function EnginesSection(props: EnginesSectionProps) {
 				<Field label="Max depth">
 						<NumberInput
 							defaultValue={String(
-								props.maxDepth != null && props.maxDepth > 0
-									? props.maxDepth
-									: DEFAULT_MAX_DEPTH,
+								props.maxDepth ?? 0,
 							)}
 							value={maxDepthPreview() ?? String(
-								props.maxDepth != null && props.maxDepth > 0
-									? props.maxDepth
-									: DEFAULT_MAX_DEPTH,
+								props.maxDepth ?? 0,
 							)}
 							min={1}
 							onInput={(value) => {
@@ -238,9 +232,7 @@ export function EnginesSection(props: EnginesSectionProps) {
 								setMaxDepthPreview(null);
 								const parsed = Number.parseInt(value, 10);
 								props.onMaxDepthChange(
-									Number.isNaN(parsed) || parsed < 1
-										? DEFAULT_MAX_DEPTH
-										: parsed,
+									Number.isNaN(parsed) || parsed < 1 ? 0 : parsed,
 								);
 							}}
 							ariaLabel="Max depth"

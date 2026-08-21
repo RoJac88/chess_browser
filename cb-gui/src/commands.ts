@@ -11,6 +11,7 @@ import type {
 	ClipboardWriteBack,
 	Config,
 	ConfigDiagnostic,
+	ConfigLoadResult,
 	StyleCatalog,
 	CopyGameRequest,
 	EngineConfig,
@@ -30,7 +31,7 @@ import type {
 	PgnListResult,
 } from "./types";
 
-export type { BoardBehaviorConfig, ColumnConfig, Config, ConfigDiagnostic, EngineConfig, GameViewerConfig, StyleCatalog, ThemeMode } from "./types";
+export type { BoardBehaviorConfig, ColumnConfig, Config, ConfigDiagnostic, ConfigLoadResult, EngineConfig, GameViewerConfig, StyleCatalog, ThemeMode } from "./types";
 
 export interface CommandError {
 	code: string;
@@ -353,6 +354,10 @@ export function listBoardStates(): Promise<BoardStateInfo[]> {
 
 export function getConfig(): Promise<Config> {
 	return request<Config>("get_config", {});
+}
+
+export function getConfigStartup(): Promise<ConfigLoadResult> {
+	return request<ConfigLoadResult>("get_config_startup", {});
 }
 
 export function getConfigDirectory(): Promise<string> {

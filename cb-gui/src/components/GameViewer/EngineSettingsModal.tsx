@@ -18,7 +18,6 @@ import { SelectField } from "../ui/SelectField";
 import { Section } from "../ui/Section";
 import "./EngineSettingsModal.css";
 
-const DEFAULT_MAX_DEPTH = 18;
 const DEFAULT_LINES = 1;
 const MAX_LINES = 12;
 
@@ -38,7 +37,7 @@ interface EngineSettingsModalProps {
 
 function parseMaxDepth(raw: string): number {
 	const parsed = Number.parseInt(raw, 10);
-	return Number.isNaN(parsed) || parsed < 1 ? DEFAULT_MAX_DEPTH : parsed;
+	return Number.isNaN(parsed) || parsed < 1 ? 1 : parsed;
 }
 
 function parseLines(raw: string): number {

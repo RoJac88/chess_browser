@@ -73,13 +73,7 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 		const previous = props.config;
 		if (!previous) return;
 
-		const current: BoardBehaviorConfig = previous.boardBehavior ?? {
-			showDests: true,
-			draggable: true,
-			highlightLastMove: true,
-			highlightCheck: true,
-			showCoordinates: true,
-		};
+		const current = previous.boardBehavior;
 		const updated = { ...current, ...patch };
 		const next = { ...previous, boardBehavior: updated };
 		props.onConfigChange(next);
@@ -132,7 +126,7 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 								options={boardOptions()}
 								optionValue={(option) => option}
 								optionLabel={(option) => capitalize(option)}
-								value={props.config?.boardStyle ?? "brown"}
+								value={props.config?.boardStyle ?? ""}
 								onChange={(value) => value && void applyChange({ boardStyle: value })}
 								ariaLabel="Board style"
 								disabled={busy()}
@@ -144,7 +138,7 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 								options={pieceOptions()}
 								optionValue={(option) => option}
 								optionLabel={(option) => capitalize(option)}
-								value={props.config?.pieceSet ?? "cburnett"}
+								value={props.config?.pieceSet ?? ""}
 								onChange={(value) => value && void applyChange({ pieceSet: value })}
 								ariaLabel="Piece set"
 								disabled={busy()}
@@ -166,27 +160,27 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 			>
 				<div class="board-styles-section__checkbox-list">
 					<CheckboxRow
-						checked={props.config?.boardBehavior?.showDests ?? true}
+						checked={props.config?.boardBehavior?.showDests ?? false}
 						onChange={(v) => handleBehaviorChange({ showDests: v })}
 						label="Show legal move destinations when a piece is selected"
 					/>
 					<CheckboxRow
-						checked={props.config?.boardBehavior?.draggable ?? true}
+						checked={props.config?.boardBehavior?.draggable ?? false}
 						onChange={(v) => handleBehaviorChange({ draggable: v })}
 						label="Allow drag-and-drop to make moves"
 					/>
 					<CheckboxRow
-						checked={props.config?.boardBehavior?.highlightLastMove ?? true}
+						checked={props.config?.boardBehavior?.highlightLastMove ?? false}
 						onChange={(v) => handleBehaviorChange({ highlightLastMove: v })}
 						label="Highlight the last move played"
 					/>
 					<CheckboxRow
-						checked={props.config?.boardBehavior?.highlightCheck ?? true}
+						checked={props.config?.boardBehavior?.highlightCheck ?? false}
 						onChange={(v) => handleBehaviorChange({ highlightCheck: v })}
 						label="Highlight the king when in check"
 					/>
 					<CheckboxRow
-						checked={props.config?.boardBehavior?.showCoordinates ?? true}
+						checked={props.config?.boardBehavior?.showCoordinates ?? false}
 						onChange={(v) => handleBehaviorChange({ showCoordinates: v })}
 						label="Show file and rank labels on the board"
 					/>
@@ -199,8 +193,8 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 					>
 						<div class="ui-slider-row">
 							<NumberInput
-								defaultValue={String(props.config?.boardAnimationDuration ?? 150)}
-								value={String(props.config?.boardAnimationDuration ?? 150)}
+								defaultValue={String(props.config?.boardAnimationDuration ?? 0)}
+								value={String(props.config?.boardAnimationDuration ?? 0)}
 								min={0}
 								max={1000}
 								step={10}
@@ -224,7 +218,7 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 								minValue={0}
 								maxValue={1000}
 								step={10}
-								value={[props.config?.boardAnimationDuration ?? 150]}
+								value={[props.config?.boardAnimationDuration ?? 0]}
 								onChange={(v) => {
 									void handleAnimationDurationChange(v[0], false);
 								}}

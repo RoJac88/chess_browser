@@ -25,9 +25,6 @@ interface SettingsModalProps {
 	onClose: () => void;
 }
 
-const DEFAULT_FONT_SIZE = 0.95;
-const DEFAULT_ICON_SIZE = "medium";
-
 type SettingsTab = "appearance" | "board" | "engines" | "gameViewer";
 
 const SETTINGS_TABS = [
@@ -70,10 +67,8 @@ export function SettingsModal(props: SettingsModalProps) {
 					lightTheme: cfg.lightTheme,
 					darkTheme: cfg.darkTheme,
 				});
-				setOriginalFontSize(cfg.fontSize ?? DEFAULT_FONT_SIZE);
-				setOriginalIconSize(
-					isIconSize(cfg.iconSize) ? cfg.iconSize : DEFAULT_ICON_SIZE,
-				);
+				setOriginalFontSize(cfg.fontSize);
+				setOriginalIconSize(cfg.iconSize);
 			}
 		} catch {
 			// catalog load failed
@@ -159,10 +154,7 @@ export function SettingsModal(props: SettingsModalProps) {
 		if (!saved) {
 			showError("Failed to save icon size", "Configuration could not be persisted");
 			const originalSize = originalIconSize();
-			const original = isIconSize(originalSize)
-				? originalSize
-				: DEFAULT_ICON_SIZE;
-			setToolbarIconSize(original);
+			if (isIconSize(originalSize)) setToolbarIconSize(originalSize);
 		}
 	};
 
@@ -171,11 +163,11 @@ export function SettingsModal(props: SettingsModalProps) {
 	};
 
 	const handleResetFontSize = async () => {
-		await handleFontSizeChange(originalFontSize() ?? DEFAULT_FONT_SIZE);
+		await handleFontSizeChange(originalFontSize());
 	};
 
 	const handleResetIconSize = async () => {
-		await handleIconSizeChange(originalIconSize() ?? DEFAULT_ICON_SIZE);
+		await handleIconSizeChange(originalIconSize());
 	};
 
 	const handleEnginesChange = async (engines: EngineConfig[]) => {
@@ -196,10 +188,12 @@ export function SettingsModal(props: SettingsModalProps) {
 	};
 
 	const handleMaxDepthChange = (depth: number | null) => {
+		if (depth == null) return;
 		saveCommonPatch({ maxDepth: depth }, "Failed to save max depth");
 	};
 
 	const handleWriteEvalPolicyChange = (policy: string | null) => {
+		if (policy == null) return;
 		saveCommonPatch(
 			{ writeEvalPolicy: policy },
 			"Failed to save write eval policy",
@@ -210,28 +204,16 @@ export function SettingsModal(props: SettingsModalProps) {
 		if (!persist) {
 			const prev = configStore.config();
 			if (!prev) return;
-			const current: GameViewerConfig = prev.gameViewer ?? {
-				mouseWheel: "mainline",
-				boardOrientation: "last_used",
-				clockPane: "when_available",
-				enginePane: "always",
-				showNavigationButtons: false,
-				autoplayIntervalMs: 3000,
-			};
+			const current = prev.gameViewer;
 			configStore.update(() => ({ ...prev, gameViewer: { ...current, ...patch } }));
 			return;
 		}
 
+		const config = configStore.config();
+		if (!config) return;
 		const saved = await configStore.save({
 			gameViewer: {
-				...(configStore.config()?.gameViewer ?? {
-					mouseWheel: "mainline",
-					boardOrientation: "last_used",
-					clockPane: "when_available",
-					enginePane: "always",
-					showNavigationButtons: false,
-					autoplayIntervalMs: 3000,
-				}),
+				...config.gameViewer,
 				...patch,
 			},
 		});
@@ -268,11 +250,11 @@ export function SettingsModal(props: SettingsModalProps) {
 		);
 	});
 	const currentFontSize = createMemo(
-		() => configStore.config()?.fontSize ?? DEFAULT_FONT_SIZE,
+		() => configStore.config()?.fontSize ?? 0,
 	);
 	const currentIconSize = createMemo(() => {
 		const s = configStore.config()?.iconSize;
-		return isIconSize(s) ? s : DEFAULT_ICON_SIZE;
+		return isIconSize(s) ? s : "medium";
 	});
 
 	return (
@@ -350,24 +332,15 @@ export function SettingsModal(props: SettingsModalProps) {
 							<EnginesSection
 								engines={configStore.config()?.engines ?? []}
 								onEnginesChange={handleEnginesChange}
-								maxDepth={configStore.config()?.maxDepth ?? null}
-								writeEvalPolicy={configStore.config()?.writeEvalPolicy ?? null}
+								maxDepth={configStore.config()?.maxDepth ?? 0}
+								writeEvalPolicy={configStore.config()?.writeEvalPolicy ?? "never"}
 								onMaxDepthChange={handleMaxDepthChange}
 								onWriteEvalPolicyChange={handleWriteEvalPolicyChange}
 							/>
 						</Show>
 						<Show when={activeTab() === "gameViewer"}>
 							<GameViewerTab
-								config={
-									configStore.config()?.gameViewer ?? {
-										mouseWheel: "mainline",
-										boardOrientation: "last_used",
-										clockPane: "when_available",
-										enginePane: "always",
-										showNavigationButtons: false,
-										autoplayIntervalMs: 3000,
-									}
-								}
+								config={configStore.config()?.gameViewer!}
 								onChange={handleGameViewerChange}
 							/>
 						</Show>

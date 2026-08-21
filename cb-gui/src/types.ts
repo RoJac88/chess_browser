@@ -293,26 +293,26 @@ export type ThemeMode = "light" | "dark" | "system";
 export interface Config {
 	favorites: string[];
 	defaultDirectory: string | null;
-	maxHistory: number | null;
-	fontSize: number | null;
-	iconSize: string | null;
+	maxHistory: number;
+	fontSize: number;
+	iconSize: string;
 	columns: ColumnConfig[] | null;
 	themeMode: ThemeMode | null;
 	lightTheme: string | null;
 	darkTheme: string | null;
 	themes: Record<string, Record<string, string>> | null;
-	pieceSet: string | null;
-	boardStyle: string | null;
-	pieceSets: Record<string, PieceSetConfig> | null;
-	boards: Record<string, BoardStyleConfig> | null;
+	pieceSet: string;
+	boardStyle: string;
+	pieceSets: Record<string, PieceSetConfig>;
+	boards: Record<string, BoardStyleConfig>;
 	engines: EngineConfig[] | null;
-	maxDepth: number | null;
-	writeEvalPolicy: string | null;
-	explorerSort: ExplorerSortConfig | null;
-	gameViewer: GameViewerConfig | null;
-	boardBehavior: BoardBehaviorConfig | null;
-	boardAnimationDuration: number | null;
-	keybindings: Record<string, string[]> | null;
+	maxDepth: number;
+	writeEvalPolicy: string;
+	explorerSort: ExplorerSortConfig;
+	gameViewer: GameViewerConfig;
+	boardBehavior: BoardBehaviorConfig;
+	boardAnimationDuration: number;
+	keybindings: Record<string, string[]>;
 }
 
 export interface PieceSetConfig {
@@ -350,6 +350,17 @@ export interface ConfigDiagnostic {
 	name: string | null;
 	key: string | null;
 	message: string;
+}
+
+export interface ConfigLoadStatus {
+	kind: "found" | "created" | "updated" | "invalid" | "error";
+	path: string;
+	message: string | null;
+}
+
+export interface ConfigLoadResult {
+	config: Config;
+	status: ConfigLoadStatus;
 }
 
 export interface UciOption {

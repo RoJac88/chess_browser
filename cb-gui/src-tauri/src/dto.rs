@@ -288,8 +288,9 @@ pub struct PasteSourcesDto {
     pub app: PasteSourceDto,
 }
 
-#[derive(Serialize, Deserialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
+#[serde(default)]
 pub struct Config {
     pub favorites: Vec<String>,
     pub default_directory: Option<String>,
@@ -312,12 +313,58 @@ pub struct Config {
     pub game_viewer: Option<GameViewerConfig>,
     pub board_behavior: Option<BoardBehaviorConfig>,
     pub board_animation_duration: Option<u32>,
-    pub keybindings: Option<HashMap<String, Vec<String>>>,
+    pub keybindings: HashMap<String, Vec<String>>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        let mut piece_sets = HashMap::new();
+        piece_sets.insert(
+            "cburnett".into(),
+            PieceSetConfig {
+                builtin: Some("cburnett".into()),
+                ..Default::default()
+            },
+        );
+        let mut boards = HashMap::new();
+        boards.insert(
+            "brown".into(),
+            BoardStyleConfig {
+                builtin: Some("brown".into()),
+                ..Default::default()
+            },
+        );
+        Self {
+            favorites: Vec::new(),
+            default_directory: None,
+            max_history: Some(100),
+            font_size: Some(0.95),
+            icon_size: Some("medium".into()),
+            columns: None,
+            theme_mode: Some("system".into()),
+            light_theme: None,
+            dark_theme: None,
+            themes: None,
+            piece_set: Some("cburnett".into()),
+            board_style: Some("brown".into()),
+            piece_sets: Some(piece_sets),
+            boards: Some(boards),
+            engines: None,
+            max_depth: Some(18),
+            write_eval_policy: Some("never".into()),
+            explorer_sort: Some(ExplorerSortConfig::default()),
+            game_viewer: Some(GameViewerConfig::default()),
+            board_behavior: Some(BoardBehaviorConfig::default()),
+            board_animation_duration: Some(150),
+            keybindings: default_keybindings(),
+        }
+    }
 }
 
 /// The on-disk representation. Keep this separate from the Tauri DTO because
 /// TOML is snake_case while the frontend contract is camelCase.
-#[derive(Serialize, Deserialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
 pub struct ConfigFile {
     pub favorites: Vec<String>,
     pub default_directory: Option<String>,
@@ -340,7 +387,110 @@ pub struct ConfigFile {
     pub game_viewer: Option<GameViewerConfigFile>,
     pub board_behavior: Option<BoardBehaviorConfigFile>,
     pub board_animation_duration: Option<u32>,
-    pub keybindings: Option<HashMap<String, Vec<String>>>,
+    pub keybindings: HashMap<String, Vec<String>>,
+}
+
+impl Default for ConfigFile {
+    fn default() -> Self {
+        Self::from(&Config::default())
+    }
+}
+
+pub fn default_keybindings() -> HashMap<String, Vec<String>> {
+    let mut bindings = HashMap::new();
+    macro_rules! bind {
+        ($id:literal => [$($key:literal),* $(,)?]) => {
+            bindings.insert($id.into(), vec![$($key.into()),*]);
+        };
+    }
+    bind!("game.save" => ["Primary+S"]);
+    bind!("game.copy" => ["Primary+C"]);
+    bind!("game.paste" => ["Primary+V"]);
+    bind!("game.undo" => ["Primary+Z"]);
+    bind!("game.redo" => ["Primary+Shift+Z", "Primary+Y"]);
+    bind!("game.play-pause" => []);
+    bind!("game.edit-metadata" => []);
+    bind!("game.clear-annotations" => []);
+    bind!("move.advance" => ["ArrowRight", "J"]);
+    bind!("move.advance-mainline" => []);
+    bind!("move.back" => ["ArrowLeft", "K"]);
+    bind!("move.first" => ["ArrowUp"]);
+    bind!("move.last" => ["ArrowDown"]);
+    bind!("move.insert" => []);
+    bind!("move.insert-mainline" => []);
+    bind!("move.insert-variation" => []);
+    bind!("move.jump-to-ply" => []);
+    bind!("move.user-move" => []);
+    bind!("move.promote-pawn" => []);
+    bind!("move.cancel-promotion" => []);
+    bind!("move.cancel-insert" => []);
+    bind!("game.dismiss-menus" => ["Escape"]);
+    bind!("game.edit-comment" => []);
+    bind!("game.edit-annotations" => []);
+    bind!("game.remove-comment" => []);
+    bind!("game.remove-drawings" => []);
+    bind!("game.delete-variation" => []);
+    bind!("game.promote-variation" => []);
+    bind!("game.delete-from-here" => []);
+    bind!("game.toggle-clocks-hidden" => []);
+    bind!("game.toggle-clocks-seconds" => []);
+    bind!("game.toggle-clocks-fractional" => []);
+    bind!("board.flip" => []);
+    bind!("board.toggle-drawings" => []);
+    bind!("board.toggle-nav" => ["N"]);
+    bind!("board.change-drawings" => []);
+    bind!("board.open-settings" => []);
+    bind!("engine.toggle" => []);
+    bind!("engine.toggle-pause" => []);
+    bind!("engine.open-settings" => []);
+    bind!("variation.select" => []);
+    bind!("variation.previous" => ["ArrowUp", "K"]);
+    bind!("variation.next" => ["ArrowDown", "J"]);
+    bind!("variation.confirm" => ["ArrowRight", "Enter"]);
+    bind!("variation.cancel" => ["ArrowLeft"]);
+    bind!("move-edit.save" => ["Primary+Enter"]);
+    bind!("annotations.clear.confirm" => ["Primary+Enter"]);
+    bind!("context-menu.dismiss" => ["Escape"]);
+    bind!("board-filter.clear-palette" => ["Escape"]);
+    bind!("explorer.select-next" => ["ArrowDown"]);
+    bind!("explorer.select-previous" => ["ArrowUp"]);
+    bind!("explorer.activate" => ["Enter"]);
+    bind!("explorer.clear-selection" => ["Escape"]);
+    bind!("explorer.select-all" => ["Primary+A"]);
+    bind!("table.select-row" => []);
+    bind!("table.range-select" => []);
+    bind!("table.toggle-select" => []);
+    bind!("table.select-next" => ["ArrowDown", "J"]);
+    bind!("table.select-previous" => ["ArrowUp", "K"]);
+    bind!("table.extend-selection-down" => ["Shift+J"]);
+    bind!("table.extend-selection-up" => ["Shift+K"]);
+    bind!("table.activate" => ["Enter"]);
+    bind!("table.clear-selection" => ["Escape"]);
+    bind!("table.select-all" => ["Primary+A"]);
+    bind!("table.copy" => ["Primary+C"]);
+    bind!("table.paste" => ["Primary+V"]);
+    bind!("table.delete" => ["Delete"]);
+    bind!("address.navigate" => ["Enter"]);
+    bind!("entity-search.submit" => ["Enter"]);
+    bind!("name-dialog.submit" => ["Enter"]);
+    bind!("db.toggle-filter" => []);
+    bind!("db.clear-filter" => []);
+    bind!("db.new-game" => []);
+    bind!("db.open-game" => []);
+    bind!("db.copy-games" => []);
+    bind!("db.append-to-scratch" => []);
+    bind!("db.paste-games" => []);
+    bind!("db.delete-games" => []);
+    bind!("db.import-games" => []);
+    bind!("clipboard.open-game" => []);
+    bind!("clipboard.new-game" => []);
+    bind!("clipboard.move-games" => []);
+    bind!("clipboard.clear-scratch" => []);
+    bind!("clipboard.delete-games" => []);
+    bind!("dialog.confirm" => []);
+    bind!("dialog.cancel" => []);
+    bind!("dialog.discard" => []);
+    bindings
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -371,14 +521,25 @@ pub struct BoardStyleConfigFile {
     pub squares: HashMap<String, String>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
 pub struct ExplorerSortConfigFile {
     pub sort_by: String,
     pub direction: String,
 }
 
+impl Default for ExplorerSortConfigFile {
+    fn default() -> Self {
+        Self {
+            sort_by: "type".into(),
+            direction: "asc".into(),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
+#[serde(default)]
 pub struct BoardBehaviorConfig {
     #[serde(default = "default_bool_true")]
     pub show_dests: bool,
@@ -405,6 +566,7 @@ impl Default for BoardBehaviorConfig {
 }
 
 #[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
 pub struct BoardBehaviorConfigFile {
     #[serde(default = "default_bool_true")]
     pub show_dests: bool,
@@ -420,12 +582,13 @@ pub struct BoardBehaviorConfigFile {
 
 impl Default for BoardBehaviorConfigFile {
     fn default() -> Self {
+        let defaults = BoardBehaviorConfig::default();
         Self {
-            show_dests: true,
-            draggable: true,
-            highlight_last_move: true,
-            highlight_check: true,
-            show_coordinates: true,
+            show_dests: defaults.show_dests,
+            draggable: defaults.draggable,
+            highlight_last_move: defaults.highlight_last_move,
+            highlight_check: defaults.highlight_check,
+            show_coordinates: defaults.show_coordinates,
         }
     }
 }
@@ -451,6 +614,7 @@ fn default_autoplay_interval_ms() -> u32 {
 }
 
 #[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
 pub struct GameViewerConfigFile {
     #[serde(default = "default_mouse_wheel")]
     pub mouse_wheel: String,
@@ -481,6 +645,7 @@ impl Default for GameViewerConfigFile {
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
+#[serde(default)]
 pub struct GameViewerConfig {
     pub mouse_wheel: String,
     pub board_orientation: String,
@@ -503,7 +668,17 @@ impl Default for GameViewerConfig {
     }
 }
 
+impl Default for ExplorerSortConfig {
+    fn default() -> Self {
+        Self {
+            sort_by: "type".into(),
+            direction: "asc".into(),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
 pub struct EngineConfigFile {
     pub name: String,
     pub path: String,
@@ -512,7 +687,8 @@ pub struct EngineConfigFile {
     pub advanced: HashMap<String, serde_json::Value>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
 pub struct EngineSettingsFile {
     pub threads: i64,
     pub hash: i64,
@@ -521,6 +697,21 @@ pub struct EngineSettingsFile {
     pub ponder: bool,
     pub own_book: bool,
     pub limit_strength: bool,
+}
+
+impl Default for EngineSettingsFile {
+    fn default() -> Self {
+        let defaults = EngineSettings::default();
+        Self {
+            threads: defaults.threads,
+            hash: defaults.hash,
+            multi_pv: defaults.multi_pv,
+            move_overhead: defaults.move_overhead,
+            ponder: defaults.ponder,
+            own_book: defaults.own_book,
+            limit_strength: defaults.limit_strength,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -872,8 +1063,24 @@ pub struct ConfigDiagnostic {
     pub message: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Default)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
+pub struct ConfigLoadStatus {
+    pub kind: String,
+    pub path: String,
+    pub message: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigLoadResult {
+    pub config: Config,
+    pub status: ConfigLoadStatus,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+#[serde(default)]
 pub struct ExplorerSortConfig {
     pub sort_by: String,
     pub direction: String,
@@ -881,6 +1088,7 @@ pub struct ExplorerSortConfig {
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
+#[serde(default)]
 pub struct EngineConfig {
     pub name: String,
     pub path: String,
@@ -889,8 +1097,9 @@ pub struct EngineConfig {
     pub advanced: HashMap<String, serde_json::Value>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
+#[serde(default)]
 pub struct EngineSettings {
     pub threads: i64,
     pub hash: i64,
@@ -899,6 +1108,20 @@ pub struct EngineSettings {
     pub ponder: bool,
     pub own_book: bool,
     pub limit_strength: bool,
+}
+
+impl Default for EngineSettings {
+    fn default() -> Self {
+        Self {
+            threads: 4,
+            hash: 128,
+            multi_pv: 1,
+            move_overhead: 10,
+            ponder: false,
+            own_book: true,
+            limit_strength: false,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone)]

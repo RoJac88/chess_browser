@@ -10,7 +10,7 @@ import { ChessIcon, NewGameIcon } from "./components/icons";
 import { Button } from "./components/ui/Button";
 import type { ClipboardPaneKind, DbKind, OpenDatabase } from "./types";
 import { applyUiPreferences } from "./uiPreferences";
-import { showError } from "./notify";
+import { showError, showSuccess } from "./notify";
 import { loadSidebarWidth, loadSidebarWidthPercent, saveSidebarWidthPercent } from "./utils";
 import { closeCurrentWindow, openGameWindow } from "./webview";
 import { ConfigProvider, createConfigStore } from "./stores/configStore";
@@ -109,16 +109,26 @@ function AppContent() {
 	const [dbWindowParams] = createSignal(getDatabaseWindowParams());
 
 	let uiPreferencesApplied = false;
+	let configStatusShown = false;
 
 	createEffect(() => {
 		const config = configStore.config();
+		const loadStatus = configStore.loadStatus();
+		if (loadStatus && !configStatusShown) {
+			configStatusShown = true;
+			if (loadStatus.kind === "created") {
+				showSuccess("Configuration created", `New config file generated at ${loadStatus.path}`);
+			} else if (loadStatus.kind === "invalid" || loadStatus.kind === "error") {
+				showError("Configuration error", loadStatus.message ?? `Could not load ${loadStatus.path}`);
+			}
+		}
 		if (config && !uiPreferencesApplied) {
 			uiPreferencesApplied = true;
 			void (async () => {
 				await applyUiPreferences(config);
 				try {
 					const diagnostics = await getConfigDiagnostics();
-					for (const diagnostic of diagnostics) {
+					for (const diagnostic of diagnostics.filter((item) => item.category !== "parse")) {
 						showError("Configuration fallback", diagnostic.message);
 					}
 				} catch {
