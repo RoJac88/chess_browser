@@ -2,6 +2,7 @@
 	flex-shrink: 0;
 	max-height: 40%;
 	overflow-y: auto;
+	overflow-x: hidden;
 	background: var(--color-bg-primary);
 }
 
