@@ -1,7 +1,7 @@
 import { createMemo, createSignal, Show } from "solid-js";
 import type { BoardBehaviorConfig, Config, StyleCatalog } from "../types";
 import { applyBoardStyles } from "../boardStyles";
-import { saveConfig } from "../commands";
+import { extractError, saveConfig } from "../commands";
 import { showError } from "../notify";
 import { capitalize } from "../utils";
 import { CheckboxRow } from "./ui/CheckboxRow";
@@ -61,7 +61,7 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 				throw error;
 			}
 		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
+			const message = extractError(error).message;
 			showError("Failed to save board settings", message);
 			setDiagnostics([message]);
 		} finally {

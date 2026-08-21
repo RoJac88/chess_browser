@@ -362,6 +362,26 @@ fn bundled_board(background: &str) -> BoardStyleConfig {
     }
 }
 
+fn bundled_piece_set(name: &str, extension: &str) -> PieceSetConfig {
+    let asset =
+        |color: &str, piece: &str| Some(format!("/piece/{name}/{color}{piece}.{extension}"));
+    PieceSetConfig {
+        builtin: None,
+        wp: asset("w", "P"),
+        wn: asset("w", "N"),
+        wb: asset("w", "B"),
+        wr: asset("w", "R"),
+        wq: asset("w", "Q"),
+        wk: asset("w", "K"),
+        bp: asset("b", "P"),
+        bn: asset("b", "N"),
+        bb: asset("b", "B"),
+        br: asset("b", "R"),
+        bq: asset("b", "Q"),
+        bk: asset("b", "K"),
+    }
+}
+
 use chess_browser_core::{
     parse_square, GameDate, GameResult, ListedGame, MaskConstraint, PgnListedGame,
 };
@@ -687,6 +707,15 @@ impl Default for Config {
                 ..Default::default()
             },
         );
+        for (name, extension) in [
+            ("alpha", "svg"),
+            ("chessbase", "png"),
+            ("companion", "svg"),
+            ("fresca", "svg"),
+            ("merida", "svg"),
+        ] {
+            piece_sets.insert(name.into(), bundled_piece_set(name, extension));
+        }
         let mut boards = HashMap::new();
         boards.insert(
             "brown".into(),

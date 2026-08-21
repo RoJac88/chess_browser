@@ -223,7 +223,14 @@ fn load_config() -> Config {
 pub fn style_catalog() -> StyleCatalog {
     StyleCatalog {
         // These are the complete board and piece assets shipped with the app.
-        piece_sets: vec!["cburnett".into()],
+        piece_sets: vec![
+            "cburnett".into(),
+            "alpha".into(),
+            "chessbase".into(),
+            "companion".into(),
+            "fresca".into(),
+            "merida".into(),
+        ],
         board_styles: vec![
             "brown".into(),
             "blue-marble".into(),
@@ -713,6 +720,8 @@ mod tests {
         assert!(content.contains("color_selection_fg = \"#000000\""));
         assert!(content.contains("[boards.wood]"));
         assert!(content.contains("background = \"/boards/wood.jpg\""));
+        assert!(content.contains("[piece_sets.alpha]"));
+        assert!(content.contains("wp = \"/piece/alpha/wP.svg\""));
         let generated: Config = toml::from_str::<ConfigFile>(&content)
             .expect("parse generated config")
             .into();
@@ -724,7 +733,35 @@ mod tests {
                 result.config.boards.as_ref().unwrap()[name].background
             );
         }
+        for name in ["alpha", "chessbase", "companion", "fresca", "merida"] {
+            assert_eq!(
+                generated.piece_sets.as_ref().unwrap()[name].wp,
+                result.config.piece_sets.as_ref().unwrap()[name].wp
+            );
+        }
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn default_config_includes_bundled_piece_sets() {
+        let piece_sets = Config::default().piece_sets.expect("default piece sets");
+        let expected = [
+            ("alpha", "svg"),
+            ("chessbase", "png"),
+            ("companion", "svg"),
+            ("fresca", "svg"),
+            ("merida", "svg"),
+        ];
+
+        for (name, extension) in expected {
+            let set = piece_sets.get(name).expect("bundled piece set");
+            assert!(set.builtin.is_none());
+            assert_eq!(
+                set.wp.as_deref(),
+                Some(format!("/piece/{name}/wP.{extension}").as_str())
+            );
+            assert!(set.bk.is_some());
+        }
     }
 
     #[test]
@@ -757,6 +794,17 @@ mod tests {
                 "maple",
                 "metal",
                 "wood",
+            ]
+        );
+        assert_eq!(
+            style_catalog().piece_sets,
+            vec![
+                "cburnett",
+                "alpha",
+                "chessbase",
+                "companion",
+                "fresca",
+                "merida"
             ]
         );
     }

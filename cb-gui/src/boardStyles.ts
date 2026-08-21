@@ -3,8 +3,71 @@ import type { BoardStyleConfig, Config, PieceSetConfig } from "./types";
 import { showError } from "./notify";
 
 const STYLE_ELEMENT_ID = "chess-browser-custom-board-styles";
-const BUILTIN_PIECE_SETS = new Set(["cburnett"]);
-const BUILTIN_BOARD_STYLES = new Set(["brown"]);
+const BUILTIN_PIECE_SETS = new Set([
+	"cburnett",
+	"alpha",
+	"chessbase",
+	"companion",
+	"fresca",
+	"merida",
+]);
+const BUILTIN_BOARD_STYLES = new Set([
+	"brown",
+	"blue-marble",
+	"green-plastic",
+	"maple",
+	"metal",
+	"wood",
+]);
+const BUNDLED_BOARD_STYLES: Record<string, BoardStyleConfig> = {
+	"blue-marble": {
+		builtin: null,
+		background: "/boards/blue-marble.jpg",
+		backgroundSize: "cover",
+		light: null,
+		dark: null,
+		squares: {},
+	},
+	"green-plastic": {
+		builtin: null,
+		background: "/boards/green-plastic.png",
+		backgroundSize: "cover",
+		light: null,
+		dark: null,
+		squares: {},
+	},
+	maple: {
+		builtin: null,
+		background: "/boards/maple.jpg",
+		backgroundSize: "cover",
+		light: null,
+		dark: null,
+		squares: {},
+	},
+	metal: {
+		builtin: null,
+		background: "/boards/metal.jpg",
+		backgroundSize: "cover",
+		light: null,
+		dark: null,
+		squares: {},
+	},
+	wood: {
+		builtin: null,
+		background: "/boards/wood.jpg",
+		backgroundSize: "cover",
+		light: null,
+		dark: null,
+		squares: {},
+	},
+};
+const BUNDLED_PIECE_SETS: Record<string, PieceSetConfig> = {
+	alpha: bundledPieceSet("alpha", "svg"),
+	chessbase: bundledPieceSet("chessbase", "png"),
+	companion: bundledPieceSet("companion", "svg"),
+	fresca: bundledPieceSet("fresca", "svg"),
+	merida: bundledPieceSet("merida", "svg"),
+};
 
 export interface StyleApplyResult {
 	applied: boolean;
@@ -28,6 +91,24 @@ const PIECES: Array<[keyof PieceSetConfig, string]> = [
 	["bk", "king.black"],
 ];
 
+function bundledPieceSet(name: string, extension: string): PieceSetConfig {
+	return {
+		builtin: null,
+		wp: `/piece/${name}/wP.${extension}`,
+		wn: `/piece/${name}/wN.${extension}`,
+		wb: `/piece/${name}/wB.${extension}`,
+		wr: `/piece/${name}/wR.${extension}`,
+		wq: `/piece/${name}/wQ.${extension}`,
+		wk: `/piece/${name}/wK.${extension}`,
+		bp: `/piece/${name}/bP.${extension}`,
+		bn: `/piece/${name}/bN.${extension}`,
+		bb: `/piece/${name}/bB.${extension}`,
+		br: `/piece/${name}/bR.${extension}`,
+		bq: `/piece/${name}/bQ.${extension}`,
+		bk: `/piece/${name}/bK.${extension}`,
+	};
+}
+
 function isWrappedUrl(value: string): boolean {
 	return /^url\s*\(/i.test(value.trim());
 }
@@ -48,7 +129,9 @@ function unwrap(value: string): string {
 async function resolveAsset(value: string): Promise<string> {
 	const trimmed = unwrap(value);
 	if (isRemote(trimmed)) return trimmed;
-	if (trimmed.startsWith("/boards/")) return new URL(trimmed, document.baseURI).toString();
+	if (trimmed.startsWith("/boards/") || trimmed.startsWith("/piece/")) {
+		return new URL(trimmed, document.baseURI).toString();
+	}
 	return resolveConfigAsset(trimmed);
 }
 
@@ -169,8 +252,8 @@ function setCustomCss(css: string): void {
 export async function applyBoardStyles(config: Config): Promise<StyleApplyResult> {
 	const pieceName = config.pieceSet;
 	const boardName = config.boardStyle;
-	const pieceSet = config.pieceSets?.[pieceName];
-	const board = config.boards?.[boardName];
+	const pieceSet = config.pieceSets?.[pieceName] ?? BUNDLED_PIECE_SETS[pieceName];
+	const board = config.boards?.[boardName] ?? BUNDLED_BOARD_STYLES[boardName];
 	const errors: string[] = [];
 	let css = "";
 	if (!pieceSet && !BUILTIN_PIECE_SETS.has(pieceName)) {
