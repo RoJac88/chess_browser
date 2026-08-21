@@ -1,6 +1,7 @@
 .entry-list {
 	flex: 1;
 	overflow-y: auto;
+	overflow-x: hidden;
 	background: var(--color-bg-surface);
 	outline: none;
 }
