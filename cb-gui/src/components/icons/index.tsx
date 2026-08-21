@@ -5,6 +5,7 @@ import {
 	FaSolidArrowRotateLeft,
 	FaSolidArrowRotateRight,
 	FaSolidArrowDown,
+	FaSolidArrowLeft,
 	FaSolidArrowUp,
 	FaSolidArrowUpRightFromSquare,
 	FaSolidBackward,
@@ -122,6 +123,10 @@ export function ArrowUpIcon(props: IconProps) {
 
 export function ArrowDownIcon(props: IconProps) {
 	return <FaSolidArrowDown {...props} />;
+}
+
+export function ArrowLeftIcon(props: IconProps) {
+	return <FaSolidArrowLeft {...props} />;
 }
 
 export function ExternalLinkIcon(props: IconProps) {

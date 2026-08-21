@@ -1,8 +1,8 @@
 import { For, Show } from "solid-js";
 import { useDispatch } from "../actions";
 import type { FavoriteEntry } from "../types";
-import { ErrorIcon, StarIcon } from "./icons";
 import { FileEntryIcon } from "./FileEntryIcon";
+import { ErrorIcon, StarIcon } from "./icons";
 import { EmptyState } from "./ui/EmptyState";
 import { ListRow } from "./ui/ListRow";
 import "./FavoritesList.css";
@@ -22,6 +22,7 @@ interface FavoritesListProps {
 	onDragStart?: (entry: FavoriteEntry, e: DragEvent) => void;
 	onDragEnd?: (entry: FavoriteEntry, e: DragEvent) => void;
 	draggingPath?: string | null;
+	onContainerRef?: (element: HTMLDivElement) => void;
 }
 
 export function FavoritesList(props: FavoritesListProps) {
@@ -42,7 +43,7 @@ export function FavoritesList(props: FavoritesListProps) {
 	};
 
 	return (
-		<div class="favorites-list">
+		<div class="favorites-list" ref={props.onContainerRef} tabIndex={0}>
 			<div class="favorites-list__header">
 				<StarIcon size={12} /> Favorites
 			</div>
@@ -71,7 +72,8 @@ export function FavoritesList(props: FavoritesListProps) {
 							name={entry.name}
 							onClick={() => dispatch("explorer.activate", entry)}
 							onDblClick={
-								entry.entry_type === "database" || entry.entry_type === "pgn_file"
+								entry.entry_type === "database" ||
+								entry.entry_type === "pgn_file"
 									? () => dispatch("explorer.open-new-window", entry)
 									: undefined
 							}

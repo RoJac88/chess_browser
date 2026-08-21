@@ -16,6 +16,7 @@ import { closeCurrentWindow, openGameWindow } from "./webview";
 import { ConfigProvider, createConfigStore, useConfig } from "./stores/configStore";
 import { useAction, useDispatch } from "./actions";
 import { GlobalConfirmDialog } from "./components/ui/GlobalConfirmDialog";
+import { KeybindingsDialog } from "./components/ui/KeybindingsDialog";
 import "./App.css";
 import "./toasts.css";
 
@@ -151,6 +152,7 @@ function AppContent() {
 					mode="new"
 				/>
 				<GlobalConfirmDialog />
+				<KeybindingsDialog />
 				<ToastRegion class="toast-region">
 					<ToastList class="toast-list" />
 				</ToastRegion>
@@ -169,6 +171,7 @@ function AppContent() {
 					pane={params.pane}
 				/>
 				<GlobalConfirmDialog />
+				<KeybindingsDialog />
 				<ToastRegion class="toast-region">
 					<ToastList class="toast-list" />
 				</ToastRegion>
@@ -204,6 +207,7 @@ function AppContent() {
 					/>
 				)}
 				<GlobalConfirmDialog />
+				<KeybindingsDialog />
 				<ToastRegion class="toast-region">
 					<ToastList class="toast-list" />
 				</ToastRegion>
@@ -329,6 +333,7 @@ function AppContent() {
 				</Show>
 			</main>
 			<GlobalConfirmDialog />
+			<KeybindingsDialog />
 			<ToastRegion class="toast-region">
 				<ToastList class="toast-list" />
 			</ToastRegion>

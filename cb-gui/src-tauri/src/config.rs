@@ -100,8 +100,29 @@ fn merge_default_keybindings(config: &mut Config) -> bool {
             changed = true;
         }
     }
+    for (action, old_bindings, new_bindings) in STALE_KEYBINDING_DEFAULT_UPGRADES {
+        if let Some(bindings) = config.keybindings.get_mut(*action) {
+            let is_old_default = bindings
+                .iter()
+                .map(String::as_str)
+                .eq(old_bindings.iter().copied());
+            if is_old_default {
+                *bindings = new_bindings
+                    .iter()
+                    .map(|binding| (*binding).into())
+                    .collect();
+                changed = true;
+            }
+        }
+    }
     changed
 }
+
+// Upgrade defaults without overwriting user-customized bindings.
+const STALE_KEYBINDING_DEFAULT_UPGRADES: &[(&str, &[&str], &[&str])] = &[
+    ("explorer.select-next", &["ArrowDown"], &["ArrowDown", "J"]),
+    ("explorer.select-previous", &["ArrowUp"], &["ArrowUp", "K"]),
+];
 
 fn load_config_from_path(path: &Path, announce: bool) -> ConfigLoadResult {
     let path_display = path.to_string_lossy().into_owned();
@@ -886,6 +907,39 @@ mod tests {
         assert_eq!(config.keybindings["engine.decrease-lines"], vec!["Minus"]);
         assert!(config.keybindings["engine.open-pane"].is_empty());
         assert!(config.keybindings["engine.close-pane"].is_empty());
+    }
+
+    #[test]
+    fn stale_explorer_keybindings_are_upgraded() {
+        let (config, _, keybindings_changed) = parse_config(
+            "[keybindings]\n\"explorer.select-next\" = [\"ArrowDown\"]\n\"explorer.select-previous\" = [\"ArrowUp\"]\n",
+        )
+        .expect("parse stale keybindings");
+
+        assert!(keybindings_changed);
+        assert_eq!(
+            config.keybindings["explorer.select-next"],
+            ["ArrowDown", "J"]
+        );
+        assert_eq!(
+            config.keybindings["explorer.select-previous"],
+            ["ArrowUp", "K"]
+        );
+    }
+
+    #[test]
+    fn customized_or_empty_explorer_keybindings_are_preserved() {
+        let (mut config, _, _) = parse_config(
+            "[keybindings]\n\"explorer.select-next\" = [\"ArrowDown\", \"X\"]\n\"explorer.select-previous\" = []\n",
+        )
+        .expect("parse customized keybindings");
+
+        merge_default_keybindings(&mut config);
+        assert_eq!(
+            config.keybindings["explorer.select-next"],
+            ["ArrowDown", "X"]
+        );
+        assert!(config.keybindings["explorer.select-previous"].is_empty());
     }
 
     #[test]

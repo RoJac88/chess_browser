@@ -25,6 +25,7 @@ interface EntryListProps {
 	dragOverPath?: string | null;
 	draggingPath?: string | null;
 	onDragEnd?: (entry: FsEntry, e: DragEvent) => void;
+	onContainerRef?: (element: HTMLDivElement) => void;
 }
 
 export function EntryList(props: EntryListProps) {
@@ -43,6 +44,7 @@ export function EntryList(props: EntryListProps) {
 	return (
 		<div
 			class="entry-list"
+			ref={props.onContainerRef}
 			tabIndex={0}
 			onClick={handleContainerClick}
 			onContextMenu={handleContainerContextMenu}

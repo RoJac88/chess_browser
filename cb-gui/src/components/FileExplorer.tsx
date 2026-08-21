@@ -1,7 +1,9 @@
 import { Separator } from "@kobalte/core/separator";
 import { createEffect, createSignal, For, onMount, Show } from "solid-js";
+import { useAction, useDispatch } from "../actions";
 import type { ImportProgressDto, IngestReport } from "../commands";
 import {
+	cancelImport,
 	createDatabase,
 	createFolder,
 	createPgnDatabase,
@@ -14,11 +16,10 @@ import {
 	listDirectory,
 	purgeDeletedGames,
 	resolveFavorites,
-	cancelImport,
 } from "../commands";
-import { useConfig } from "../stores/configStore";
 import { useTauriEvent } from "../lib/composables";
 import { showError, showSuccess } from "../notify";
+import { useConfig } from "../stores/configStore";
 import type {
 	ExplorerSortBy,
 	ExplorerSortConfig,
@@ -37,7 +38,6 @@ import {
 } from "../utils";
 import { AddressBar } from "./AddressBar";
 import { EntryList } from "./EntryList";
-import { useAction, useDispatch } from "../actions";
 import { FavoritesList } from "./FavoritesList";
 import { ImportDialog } from "./ImportDialog";
 import {
@@ -58,9 +58,9 @@ import { NameInputDialog } from "./NameInputDialog";
 import { PropertiesDialog } from "./PropertiesDialog";
 import { PurgeDialog } from "./PurgeDialog";
 import { SettingsModal } from "./SettingsModal";
-import { StatusMessage } from "./ui/StatusMessage";
 import { ContextMenu } from "./ui/ContextMenu";
 import { IconButton } from "./ui/IconButton";
+import { StatusMessage } from "./ui/StatusMessage";
 import { Toolbar } from "./ui/Toolbar";
 import "./FileExplorer.css";
 import {
@@ -69,10 +69,11 @@ import {
 	readGameTransfer,
 	setGameTransfer as setTransferPayload,
 } from "../gameTransfer";
-import { GameTransferDialog } from "./GameTransferDialog";
 import { acceptImportProgress } from "../lib/importProgress";
+import { GameTransferDialog } from "./GameTransferDialog";
 
 const FALLBACK_PATH = "/";
+const MAX_PATH_HISTORY = 50;
 
 const DEFAULT_EXPLORER_SORT: ExplorerSortConfig = {
 	sortBy: "type",
@@ -83,12 +84,17 @@ function validExplorerSort(value: unknown): value is ExplorerSortConfig {
 	if (value == null || typeof value !== "object") return false;
 	const sort = value as Record<string, unknown>;
 	return (
-		(sort.sortBy === "name" || sort.sortBy === "type" || sort.sortBy === "size") &&
+		(sort.sortBy === "name" ||
+			sort.sortBy === "type" ||
+			sort.sortBy === "size") &&
 		(sort.direction === "asc" || sort.direction === "desc")
 	);
 }
 
-function sortEntries(entries: FsEntry[], config: ExplorerSortConfig): FsEntry[] {
+function sortEntries(
+	entries: FsEntry[],
+	config: ExplorerSortConfig,
+): FsEntry[] {
 	const typeOrder: Record<FsEntry["entry_type"], number> = {
 		database: 0,
 		directory: 1,
@@ -99,7 +105,9 @@ function sortEntries(entries: FsEntry[], config: ExplorerSortConfig): FsEntry[] 
 	return [...entries].sort((a, b) => {
 		let result = 0;
 		if (config.sortBy === "name") {
-			result = a.name.toLocaleLowerCase().localeCompare(b.name.toLocaleLowerCase());
+			result = a.name
+				.toLocaleLowerCase()
+				.localeCompare(b.name.toLocaleLowerCase());
 		} else if (config.sortBy === "type") {
 			result = typeOrder[a.entry_type] - typeOrder[b.entry_type];
 		} else {
@@ -121,6 +129,7 @@ export function FileExplorer(props: FileExplorerProps) {
 	const dispatch = useDispatch();
 	const configStore = useConfig();
 	const [currentPath, setCurrentPath] = createSignal(FALLBACK_PATH);
+	const [pathHistory, setPathHistory] = createSignal<string[]>([]);
 	const [entries, setEntries] = createSignal<FsEntry[]>([]);
 	const [sortConfig, setSortConfig] = createSignal<ExplorerSortConfig>(
 		DEFAULT_EXPLORER_SORT,
@@ -149,9 +158,14 @@ export function FileExplorer(props: FileExplorerProps) {
 	const [newPgnOpen, setNewPgnOpen] = createSignal(false);
 	const [newFolderOpen, setNewFolderOpen] = createSignal(false);
 	const [settingsOpen, setSettingsOpen] = createSignal(false);
-	const [selectedFavoritePath, setSelectedFavoritePath] = createSignal<string | null>(null);
+	const [selectedFavoritePath, setSelectedFavoritePath] = createSignal<
+		string | null
+	>(null);
 	const [selectedIndices, setSelectedIndices] = createSignal<Set<number>>(
 		new Set(),
+	);
+	const [lastExtendedIndex, setLastExtendedIndex] = createSignal<number | null>(
+		null,
 	);
 	const [lastClickedIndex, setLastClickedIndex] = createSignal<number | null>(
 		null,
@@ -190,6 +204,7 @@ export function FileExplorer(props: FileExplorerProps) {
 	const loadDirectory = async (path: string) => {
 		path = normalizeExplorerPath(path);
 		setSelectedIndex(null);
+		setLastExtendedIndex(null);
 		setSelectedFavoritePath(null);
 		setError(null);
 		try {
@@ -320,12 +335,19 @@ export function FileExplorer(props: FileExplorerProps) {
 		handleDatabaseOpenFailed,
 	);
 
-	const navigateTo = async (path: string) => {
+	const navigateTo = async (path: string, recordHistory = true) => {
 		path = normalizeExplorerPath(path);
+		const previousPath = currentPath();
+		if (!(await loadDirectory(path))) return false;
+		if (recordHistory && path !== previousPath) {
+			setPathHistory((history) =>
+				[...history, previousPath].slice(-MAX_PATH_HISTORY),
+			);
+		}
 		setCurrentPath(path);
-		await loadDirectory(path);
 		saveLastOpenedDir(path);
 		void configStore.save({ favorites: favoritePaths() }).catch(() => {});
+		return true;
 	};
 
 	const handleNavigate = async (path: string) => {
@@ -339,9 +361,19 @@ export function FileExplorer(props: FileExplorerProps) {
 		}
 	};
 
+	const handleBack = async () => {
+		const history = pathHistory();
+		const previousPath = history[history.length - 1];
+		if (!previousPath) return;
+		if (await navigateTo(previousPath, false)) {
+			setPathHistory(history.slice(0, -1));
+		}
+	};
+
 	const handleSelect = (index: number) => {
 		setSelectedIndex(index);
 		setLastClickedIndex(index);
+		setLastExtendedIndex(null);
 	};
 
 	const handleActivate = async (entry: FsEntry) => {
@@ -443,6 +475,7 @@ export function FileExplorer(props: FileExplorerProps) {
 		setSelectedIndex(null);
 		setSelectedIndices(new Set<number>());
 		setLastClickedIndex(null);
+		setLastExtendedIndex(null);
 	};
 
 	const handleMultiSelect = (index: number) => {
@@ -453,6 +486,7 @@ export function FileExplorer(props: FileExplorerProps) {
 			return next;
 		});
 		setLastClickedIndex(index);
+		setLastExtendedIndex(null);
 	};
 
 	const handleRangeSelect = (index: number) => {
@@ -471,6 +505,7 @@ export function FileExplorer(props: FileExplorerProps) {
 			}
 		}
 		setSelectedIndices(new Set(allSelectableIndices));
+		setLastExtendedIndex(null);
 	};
 
 	const handleWholeSourceDragStart = (entry: FsEntry, e: DragEvent) => {
@@ -615,7 +650,12 @@ export function FileExplorer(props: FileExplorerProps) {
 	const confirmGameTransfer = async () => {
 		const transfer = gameTransfer();
 		if (!transfer) return;
-		setGameTransfer({ ...transfer, state: "importing", error: null, progress: null });
+		setGameTransfer({
+			...transfer,
+			state: "importing",
+			error: null,
+			progress: null,
+		});
 		try {
 			const reports = await importGameTransfer(
 				transfer.transfer.sources.map((source) => ({
@@ -635,7 +675,7 @@ export function FileExplorer(props: FileExplorerProps) {
 							? {
 									...current,
 									progress: acceptImportProgress(current.progress, progress),
-							  }
+								}
 							: current,
 					),
 			);
@@ -754,44 +794,184 @@ export function FileExplorer(props: FileExplorerProps) {
 	};
 
 	const isMultiSelected = (index: number) => selectedIndices().has(index);
+	let favoritesRef: HTMLDivElement | undefined;
+	let entryListRef: HTMLDivElement | undefined;
 
 	const explorerOwnsFocus = (e: KeyboardEvent | Event) =>
 		(e.target as HTMLElement | null)?.closest(".entry-list") != null;
+	const favoritesOwnsFocus = (e: KeyboardEvent | Event) =>
+		(e.target as HTMLElement | null)?.closest(".favorites-list") != null;
 
 	const selectNext = () => {
 		const current = selectedIndex();
 		const items = entries();
-		if (current === null) setSelectedIndex(0);
-		else setSelectedIndex(Math.min(current + 1, items.length - 1));
+		if (items.length === 0) return;
+		const next = current === null ? 0 : Math.min(current + 1, items.length - 1);
+		setSelectedIndex(next);
+		setLastClickedIndex(next);
+		setLastExtendedIndex(null);
 	};
 	const selectPrevious = () => {
 		const current = selectedIndex();
 		const items = entries();
-		if (current === null) setSelectedIndex(items.length - 1);
-		else setSelectedIndex(Math.max(current - 1, 0));
+		if (items.length === 0) return;
+		const next = current === null ? items.length - 1 : Math.max(current - 1, 0);
+		setSelectedIndex(next);
+		setLastClickedIndex(next);
+		setLastExtendedIndex(null);
+	};
+	const selectFavorite = (direction: "next" | "previous") => {
+		const items = favorites();
+		if (items.length === 0) return;
+		const current = items.findIndex(
+			(entry) => entry.path === selectedFavoritePath(),
+		);
+		const next =
+			current < 0
+				? direction === "next"
+					? 0
+					: items.length - 1
+				: direction === "next"
+					? Math.min(current + 1, items.length - 1)
+					: Math.max(current - 1, 0);
+		setSelectedFavoritePath(items[next].path);
+	};
+	const selectTopVisibleEntry = () => {
+		const container = entryListRef;
+		const items = entries();
+		if (!container || items.length === 0) {
+			container?.focus();
+			return;
+		}
+		const top = container.getBoundingClientRect().top;
+		const rows = [...container.querySelectorAll<HTMLElement>(".list-row")];
+		const visibleIndex = rows.findIndex(
+			(row) => row.getBoundingClientRect().bottom > top,
+		);
+		handleSelect(visibleIndex >= 0 ? visibleIndex : 0);
+		container.focus();
+	};
+	const extendSelection = (direction: "down" | "up") => {
+		const items = entries();
+		if (items.length === 0) return;
+		const anchor = lastClickedIndex();
+		if (anchor == null) return;
+		const current = lastExtendedIndex() ?? anchor;
+		const next =
+			direction === "down"
+				? Math.min(current + 1, items.length - 1)
+				: Math.max(current - 1, 0);
+		if (next === current && lastExtendedIndex() != null) return;
+		const start = Math.min(anchor, next);
+		const end = Math.max(anchor, next);
+		const selected = new Set<number>();
+		for (let index = start; index <= end; index++) {
+			const entry = items[index];
+			if (
+				entry?.entry_type === "database" ||
+				entry?.entry_type === "pgn_file"
+			) {
+				selected.add(index);
+			}
+		}
+		setSelectedIndices(selected);
+		setLastExtendedIndex(next);
+		containerScrollToEntry(next);
+	};
+	const containerScrollToEntry = (index: number) => {
+		entryListRef
+			?.querySelectorAll<HTMLElement>(".list-row")
+			[index]?.scrollIntoView({ block: "nearest" });
 	};
 	const selectAll = () => {
 		const allDbIndices = new Set<number>();
 		for (let i = 0; i < entries().length; i++) {
 			const entry = entries()[i];
-			if (entry.entry_type === "database" || entry.entry_type === "pgn_file") allDbIndices.add(i);
+			if (entry.entry_type === "database" || entry.entry_type === "pgn_file")
+				allDbIndices.add(i);
 		}
 		setSelectedIndices(allDbIndices);
 	};
-	useAction({ id: "explorer.select-next", when: explorerOwnsFocus, run: selectNext });
-	useAction({ id: "explorer.select-previous", when: explorerOwnsFocus, run: selectPrevious });
+	useAction({
+		id: "explorer.select-next",
+		when: explorerOwnsFocus,
+		run: selectNext,
+	});
+	useAction({
+		id: "explorer.select-previous",
+		when: explorerOwnsFocus,
+		run: selectPrevious,
+	});
+	useAction({
+		id: "explorer.favorite-select-next",
+		when: favoritesOwnsFocus,
+		run: () => selectFavorite("next"),
+	});
+	useAction({
+		id: "explorer.favorite-select-previous",
+		when: favoritesOwnsFocus,
+		run: () => selectFavorite("previous"),
+	});
+	useAction({
+		id: "explorer.extend-selection-down",
+		when: explorerOwnsFocus,
+		run: () => extendSelection("down"),
+	});
+	useAction({
+		id: "explorer.extend-selection-up",
+		when: explorerOwnsFocus,
+		run: () => extendSelection("up"),
+	});
 	useAction({
 		id: "explorer.activate",
-		when: (e) => explorerOwnsFocus(e) && selectedIndex() !== null && !!entries()[selectedIndex()!],
+		when: (e) => favoritesOwnsFocus(e) && selectedFavoritePath() !== null,
+		run: () => {
+			const entry = favorites().find(
+				(item) => item.path === selectedFavoritePath(),
+			);
+			if (entry) void handleActivate(entry);
+		},
+	});
+	useAction({
+		id: "explorer.activate",
+		when: (e) =>
+			explorerOwnsFocus(e) &&
+			selectedIndex() !== null &&
+			!!entries()[selectedIndex()!],
 		run: (ctx) => {
 			const entry = (ctx as FsEntry | undefined) ?? entries()[selectedIndex()!];
 			if (entry) void handleActivate(entry);
 		},
 	});
-	useAction({ id: "explorer.clear-selection", when: explorerOwnsFocus, run: handleClearSelection });
-	useAction({ id: "explorer.select-all", when: explorerOwnsFocus, run: selectAll });
+	useAction({
+		id: "explorer.clear-selection",
+		when: explorerOwnsFocus,
+		run: handleClearSelection,
+	});
+	useAction({
+		id: "explorer.select-all",
+		when: explorerOwnsFocus,
+		run: selectAll,
+	});
 
 	const isRoot = () => parentPath(currentPath()) === currentPath();
+
+	useAction({
+		id: "explorer.navigate-back",
+		when: (event) => {
+			const target = event.target as HTMLElement | null;
+			return (
+				pathHistory().length > 0 &&
+				target?.closest("input, textarea, [contenteditable='true']") == null
+			);
+		},
+		run: handleBack,
+	});
+	useAction({
+		id: "explorer.go-up",
+		when: () => !isRoot(),
+		run: handleUp,
+	});
 
 	const isFavorite = (path: string) => favoritePaths().includes(path);
 
@@ -875,9 +1055,39 @@ export function FileExplorer(props: FileExplorerProps) {
 	};
 
 	useAction({ id: "app.open-settings", run: () => setSettingsOpen(true) });
-	useAction({ id: "explorer.new-database", run: () => { closeEmptyContextMenu(); setNewDbOpen(true); } });
-	useAction({ id: "explorer.new-pgn-database", run: () => { closeEmptyContextMenu(); setNewPgnOpen(true); } });
-	useAction({ id: "explorer.new-folder", run: () => { closeEmptyContextMenu(); setNewFolderOpen(true); } });
+	useAction({
+		id: "explorer.open-clipboard",
+		run: () => props.onClipboardOpen?.(),
+	});
+	useAction({
+		id: "explorer.focus-favorites",
+		run: () => {
+			setSelectedFavoritePath(favorites()[0]?.path ?? null);
+			favoritesRef?.focus();
+		},
+	});
+	useAction({ id: "explorer.focus-items", run: selectTopVisibleEntry });
+	useAction({
+		id: "explorer.new-database",
+		run: () => {
+			closeEmptyContextMenu();
+			setNewDbOpen(true);
+		},
+	});
+	useAction({
+		id: "explorer.new-pgn-database",
+		run: () => {
+			closeEmptyContextMenu();
+			setNewPgnOpen(true);
+		},
+	});
+	useAction({
+		id: "explorer.new-folder",
+		run: () => {
+			closeEmptyContextMenu();
+			setNewFolderOpen(true);
+		},
+	});
 	useAction({
 		id: "explorer.open-new-window",
 		run: (ctx) => {
@@ -898,7 +1108,10 @@ export function FileExplorer(props: FileExplorerProps) {
 	});
 	useAction({
 		id: "explorer.toggle-favorite",
-		run: (ctx) => void toggleFavoriteBatch((ctx as FsEntry[] | undefined) ?? getContextMenuEntries()),
+		run: (ctx) =>
+			void toggleFavoriteBatch(
+				(ctx as FsEntry[] | undefined) ?? getContextMenuEntries(),
+			),
 	});
 	useAction({
 		id: "explorer.open-properties",
@@ -909,11 +1122,26 @@ export function FileExplorer(props: FileExplorerProps) {
 			setPropertiesEntry(entry);
 		},
 	});
-	useAction({ id: "explorer.sort-by-name", run: () => updateExplorerSort("name") });
-	useAction({ id: "explorer.sort-by-type", run: () => updateExplorerSort("type") });
-	useAction({ id: "explorer.sort-by-size", run: () => updateExplorerSort("size") });
-	useAction({ id: "explorer.sort-ascending", run: () => updateExplorerSort(sortConfig().sortBy, "asc") });
-	useAction({ id: "explorer.sort-descending", run: () => updateExplorerSort(sortConfig().sortBy, "desc") });
+	useAction({
+		id: "explorer.sort-by-name",
+		run: () => updateExplorerSort("name"),
+	});
+	useAction({
+		id: "explorer.sort-by-type",
+		run: () => updateExplorerSort("type"),
+	});
+	useAction({
+		id: "explorer.sort-by-size",
+		run: () => updateExplorerSort("size"),
+	});
+	useAction({
+		id: "explorer.sort-ascending",
+		run: () => updateExplorerSort(sortConfig().sortBy, "asc"),
+	});
+	useAction({
+		id: "explorer.sort-descending",
+		run: () => updateExplorerSort(sortConfig().sortBy, "desc"),
+	});
 
 	createEffect(() => {
 		if (props.activeDbPath == null) {
@@ -956,7 +1184,9 @@ export function FileExplorer(props: FileExplorerProps) {
 								handleOpenClipboard();
 							}}
 						>
-							<span class="context-menu__item-icon"><ExternalLinkIcon size={14} /></span>
+							<span class="context-menu__item-icon">
+								<ExternalLinkIcon size={14} />
+							</span>
 							<span class="context-menu__item-label">Open in new window</span>
 						</button>
 					</ContextMenu>
@@ -978,13 +1208,18 @@ export function FileExplorer(props: FileExplorerProps) {
 				onDragStart={handleSourceDragStart}
 				onDragEnd={handleDragEnd}
 				draggingPath={draggingPath()}
+				onContainerRef={(element) => {
+					favoritesRef = element;
+				}}
 			/>
 			<Separator class="file-explorer__separator" />
 			<AddressBar
 				path={currentPath()}
 				error={error()}
 				onNavigate={handleNavigate}
-				onUp={handleUp}
+				onBack={() => dispatch("explorer.navigate-back")}
+				backDisabled={pathHistory().length === 0}
+				onUp={() => dispatch("explorer.go-up")}
 				upDisabled={isRoot()}
 			/>
 			<Separator class="file-explorer__separator" />
@@ -1014,6 +1249,9 @@ export function FileExplorer(props: FileExplorerProps) {
 				onDrop={handleDrop}
 				dragOverPath={dragOverPath()}
 				draggingPath={draggingPath()}
+				onContainerRef={(element) => {
+					entryListRef = element;
+				}}
 			/>
 			<Show when={emptyContextMenu()}>
 				{(menu) => (
@@ -1029,7 +1267,9 @@ export function FileExplorer(props: FileExplorerProps) {
 								dispatch("explorer.new-database");
 							}}
 						>
-							<span class="context-menu__item-icon"><DatabaseIcon size={14} /></span>
+							<span class="context-menu__item-icon">
+								<DatabaseIcon size={14} />
+							</span>
 							<span class="context-menu__item-label">New database</span>
 						</button>
 						<button
@@ -1039,7 +1279,9 @@ export function FileExplorer(props: FileExplorerProps) {
 								dispatch("explorer.new-pgn-database");
 							}}
 						>
-							<span class="context-menu__item-icon"><PgnFileIcon size={14} /></span>
+							<span class="context-menu__item-icon">
+								<PgnFileIcon size={14} />
+							</span>
 							<span class="context-menu__item-label">New PGN database</span>
 						</button>
 						<button
@@ -1049,24 +1291,40 @@ export function FileExplorer(props: FileExplorerProps) {
 								dispatch("explorer.new-folder");
 							}}
 						>
-							<span class="context-menu__item-icon"><DirectoryIcon size={14} /></span>
+							<span class="context-menu__item-icon">
+								<DirectoryIcon size={14} />
+							</span>
 							<span class="context-menu__item-label">New folder</span>
 						</button>
 						<div class="context-menu__separator" />
-						<For each={[
-							["name", "Name"],
-							["type", "Type"],
-							["size", "File size"],
-						] as [ExplorerSortBy, string][]}>
+						<For
+							each={
+								[
+									["name", "Name"],
+									["type", "Type"],
+									["size", "File size"],
+								] as [ExplorerSortBy, string][]
+							}
+						>
 							{([sortBy, label]) => (
 								<button
 									type="button"
 									class="context-menu__item"
-								onClick={() => dispatch(`explorer.sort-by-${sortBy}` as "explorer.sort-by-name" | "explorer.sort-by-type" | "explorer.sort-by-size")}
+									onClick={() =>
+										dispatch(
+											`explorer.sort-by-${sortBy}` as
+												| "explorer.sort-by-name"
+												| "explorer.sort-by-type"
+												| "explorer.sort-by-size",
+										)
+									}
 								>
-									<span class="context-menu__item-icon"><SortIcon size={14} /></span>
+									<span class="context-menu__item-icon">
+										<SortIcon size={14} />
+									</span>
 									<span class="context-menu__item-label">
-									{sortConfig().sortBy === sortBy ? "[x] " : "    "}Sort by {label}
+										{sortConfig().sortBy === sortBy ? "[x] " : "    "}Sort by{" "}
+										{label}
 									</span>
 								</button>
 							)}
@@ -1077,9 +1335,11 @@ export function FileExplorer(props: FileExplorerProps) {
 							class="context-menu__item"
 							onClick={() => dispatch("explorer.sort-ascending")}
 						>
-							<span class="context-menu__item-icon"><ArrowUpIcon size={14} /></span>
+							<span class="context-menu__item-icon">
+								<ArrowUpIcon size={14} />
+							</span>
 							<span class="context-menu__item-label">
-							{sortConfig().direction === "asc" ? "[x] " : "    "}Ascending
+								{sortConfig().direction === "asc" ? "[x] " : "    "}Ascending
 							</span>
 						</button>
 						<button
@@ -1087,9 +1347,11 @@ export function FileExplorer(props: FileExplorerProps) {
 							class="context-menu__item"
 							onClick={() => dispatch("explorer.sort-descending")}
 						>
-							<span class="context-menu__item-icon"><ArrowDownIcon size={14} /></span>
+							<span class="context-menu__item-icon">
+								<ArrowDownIcon size={14} />
+							</span>
 							<span class="context-menu__item-label">
-							{sortConfig().direction === "desc" ? "[x] " : "    "}Descending
+								{sortConfig().direction === "desc" ? "[x] " : "    "}Descending
 							</span>
 						</button>
 					</ContextMenu>
@@ -1097,11 +1359,7 @@ export function FileExplorer(props: FileExplorerProps) {
 			</Show>
 			<Show when={contextMenu()}>
 				{(menu) => (
-					<ContextMenu
-						x={menu().x}
-						y={menu().y}
-						onClose={closeContextMenu}
-					>
+					<ContextMenu x={menu().x} y={menu().y} onClose={closeContextMenu}>
 						<Show
 							when={
 								menu().entry.entry_type === "database" ||
@@ -1114,7 +1372,9 @@ export function FileExplorer(props: FileExplorerProps) {
 									dispatch("explorer.open-new-window", menu().entry);
 								}}
 							>
-								<span class="context-menu__item-icon"><ExternalLinkIcon size={14} /></span>
+								<span class="context-menu__item-icon">
+									<ExternalLinkIcon size={14} />
+								</span>
 								<span class="context-menu__item-label">Open in new window</span>
 							</button>
 						</Show>
@@ -1125,42 +1385,52 @@ export function FileExplorer(props: FileExplorerProps) {
 									dispatch("explorer.purge-deleted", menu().entry);
 								}}
 							>
-								<span class="context-menu__item-icon"><EraserIcon size={14} /></span>
-								<span class="context-menu__item-label">Remove deleted games</span>
+								<span class="context-menu__item-icon">
+									<EraserIcon size={14} />
+								</span>
+								<span class="context-menu__item-label">
+									Remove deleted games
+								</span>
 							</button>
 						</Show>
 						<button
 							class="context-menu__item"
-							onClick={() => dispatch("explorer.toggle-favorite", getContextMenuEntries())}
+							onClick={() =>
+								dispatch("explorer.toggle-favorite", getContextMenuEntries())
+							}
 						>
-							<span class="context-menu__item-icon"><StarIcon size={14} /></span>
+							<span class="context-menu__item-icon">
+								<StarIcon size={14} />
+							</span>
 							<span class="context-menu__item-label">
-							{(() => {
-								const entries = getContextMenuEntries();
-								if (entries.length <= 1) {
-									return isFavorite(entries[0]?.path)
-										? "Remove from favorites"
-										: "Add to favorites";
-								}
-								const favCount = entries.filter((e) =>
-									isFavorite(e.path),
-								).length;
-								const nonFavCount = entries.length - favCount;
-								if (favCount === 0)
-									return `Add to favorites (${entries.length})`;
-								if (nonFavCount === 0)
-									return `Remove from favorites (${entries.length})`;
-								return `Add to favorites (${nonFavCount})`;
-							})()}
+								{(() => {
+									const entries = getContextMenuEntries();
+									if (entries.length <= 1) {
+										return isFavorite(entries[0]?.path)
+											? "Remove from favorites"
+											: "Add to favorites";
+									}
+									const favCount = entries.filter((e) =>
+										isFavorite(e.path),
+									).length;
+									const nonFavCount = entries.length - favCount;
+									if (favCount === 0)
+										return `Add to favorites (${entries.length})`;
+									if (nonFavCount === 0)
+										return `Remove from favorites (${entries.length})`;
+									return `Add to favorites (${nonFavCount})`;
+								})()}
 							</span>
 						</button>
 						<button
 							class="context-menu__item"
 							onClick={() => {
-									dispatch("explorer.open-properties", menu().entry);
+								dispatch("explorer.open-properties", menu().entry);
 							}}
 						>
-							<span class="context-menu__item-icon"><InfoIcon size={14} /></span>
+							<span class="context-menu__item-icon">
+								<InfoIcon size={14} />
+							</span>
 							<span class="context-menu__item-label">Properties</span>
 						</button>
 					</ContextMenu>

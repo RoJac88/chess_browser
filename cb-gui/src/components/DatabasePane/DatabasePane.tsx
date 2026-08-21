@@ -1,8 +1,14 @@
 import { emit } from "@tauri-apps/api/event";
 import { batch, createEffect, createMemo, createSignal, Show } from "solid-js";
-import type { CommandError, ImportProgressDto, IngestReport } from "../../commands";
+import { useAction, useDispatch } from "../../actions";
+import type {
+	CommandError,
+	ImportProgressDto,
+	IngestReport,
+} from "../../commands";
 import {
 	appendGamesToScratchpad,
+	cancelImport,
 	copyGamesPgn,
 	deleteGames,
 	extractError,
@@ -19,7 +25,6 @@ import {
 	pgnListGames,
 	readClipboardText,
 	restoreGames,
-	cancelImport,
 } from "../../commands";
 import {
 	type GameTransferDestination,
@@ -35,7 +40,6 @@ import {
 } from "../../lib/composables";
 import { acceptImportProgress } from "../../lib/importProgress";
 import { showError, showSuccess } from "../../notify";
-import { useDispatch, useAction } from "../../actions";
 import type {
 	EntityEntry,
 	GameFilter,
@@ -56,22 +60,18 @@ import {
 } from "../../utils";
 import { openGameWindow } from "../../webview";
 import { GameTransferDialog } from "../GameTransferDialog";
-import {
-	ClipboardPlusIcon,
-	InfoIcon,
-	NewGameIcon,
-	PasteIcon,
-} from "../icons";
+import { ClipboardPlusIcon, InfoIcon, NewGameIcon, PasteIcon } from "../icons";
 import { PropertiesDialog } from "../PropertiesDialog";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { ContextMenu } from "../ui/ContextMenu";
 import { LoadingState } from "../ui/LoadingState";
 import { StatusBar } from "../ui/StatusBar";
 import { StatusMessage } from "../ui/StatusMessage";
 import type { ClipboardSource } from "./ClipboardSourceDialog";
 import { ClipboardSourceDialog } from "./ClipboardSourceDialog";
-import { ConfirmDialog } from "../ui/ConfirmDialog";
 import type { DatabaseTab } from "./DatabaseTabs";
 import { DatabaseTabs } from "./DatabaseTabs";
+import { ROW_HEIGHT } from "./DataTable";
 import { EntityList } from "./EntityList";
 import { FilterDialog } from "./FilterDialog";
 import { GamesTable } from "./GamesTable";
@@ -92,6 +92,7 @@ function hasFilter(f: GameFilter): boolean {
 }
 
 export function DatabasePane(props: DatabasePaneProps) {
+	let gamesTableAreaRef: HTMLDivElement | undefined;
 	const [allGames, setAllGames] = createSignal<GameRecord[]>([]);
 	const [filteredGames, setFilteredGames] = createSignal<GameRecord[]>([]);
 	const [filterLoading, setFilterLoading] = createSignal(false);
@@ -692,7 +693,12 @@ export function DatabasePane(props: DatabasePaneProps) {
 	const confirmGameTransfer = async () => {
 		const transfer = gameTransfer();
 		if (!transfer) return;
-		setGameTransfer({ ...transfer, state: "importing", error: null, progress: null });
+		setGameTransfer({
+			...transfer,
+			state: "importing",
+			error: null,
+			progress: null,
+		});
 		try {
 			const reports = await importGameTransfer(
 				transfer.transfer.sources.map((source) => ({
@@ -712,7 +718,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 							? {
 									...current,
 									progress: acceptImportProgress(current.progress, progress),
-							  }
+								}
 							: current,
 					),
 			);
@@ -750,8 +756,29 @@ export function DatabasePane(props: DatabasePaneProps) {
 		const label = `game-new-${hashString(props.database.path)}-${Date.now()}`;
 		openGameWindow(label, url, "New game");
 	};
+	const focusGames = () => {
+		setActiveTab("games");
+		requestAnimationFrame(() => {
+			const scroll = gamesTableAreaRef?.querySelector<HTMLElement>(
+				".data-table__scroll",
+			);
+			if (!scroll) return;
+			scroll.focus();
+			const ids = sortedFilteredIds();
+			if (ids.length === 0) return;
+			const index = Math.min(
+				Math.max(Math.floor(scroll.scrollTop / ROW_HEIGHT), 0),
+				ids.length - 1,
+			);
+			handleSelectionChange(new Set([ids[index]]), index);
+		});
+	};
 
-	useAction({ id: "db.toggle-filter", run: () => setFilterOpen((prev) => !prev) });
+	useAction({ id: "db.focus-games", run: focusGames });
+	useAction({
+		id: "db.toggle-filter",
+		run: () => setFilterOpen((prev) => !prev),
+	});
 	useAction({ id: "db.clear-filter", run: () => setActiveFilter({}) });
 	useAction({ id: "db.new-game", run: handleCreate });
 	useAction({ id: "db.append-to-scratch", run: handleAppendToScratch });
@@ -837,6 +864,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 					</Show>
 					<div
 						class="database-pane__table-area"
+						ref={gamesTableAreaRef}
 						onContextMenu={handleEmptyContextMenu}
 					>
 						<Show when={loading()}>
@@ -890,8 +918,9 @@ export function DatabasePane(props: DatabasePaneProps) {
 								message={
 									<>
 										Delete <strong>{deleteTarget()!.length}</strong> game
-										{deleteTarget()!.length !== 1 ? "s" : ""} from <strong>{props.database.name}</strong>?
-										This permanently removes them from the PGN file and cannot be undone.
+										{deleteTarget()!.length !== 1 ? "s" : ""} from{" "}
+										<strong>{props.database.name}</strong>? This permanently
+										removes them from the PGN file and cannot be undone.
 									</>
 								}
 								confirmLabel="Delete"
@@ -900,12 +929,13 @@ export function DatabasePane(props: DatabasePaneProps) {
 								busyMessage={
 									<>
 										Removing <strong>{deleteTarget()!.length}</strong> game
-										{deleteTarget()!.length !== 1 ? "s" : ""} from <strong>{props.database.name}</strong>...
+										{deleteTarget()!.length !== 1 ? "s" : ""} from{" "}
+										<strong>{props.database.name}</strong>...
 									</>
 								}
-							danger
-							onConfirm={handleConfirmDelete}
-							onCancel={() => setDeleteTarget(null)}
+								danger
+								onConfirm={handleConfirmDelete}
+								onCancel={() => setDeleteTarget(null)}
 							/>
 						</Show>
 						<Show when={clipboardConflict()}>
@@ -926,35 +956,45 @@ export function DatabasePane(props: DatabasePaneProps) {
 									<button
 										type="button"
 										class="context-menu__item"
-											onClick={() => {
+										onClick={() => {
 											setEmptyContextMenu(null);
 											dispatch("db.new-game");
 										}}
 									>
-										<span class="context-menu__item-icon"><NewGameIcon size={14} /></span>
+										<span class="context-menu__item-icon">
+											<NewGameIcon size={14} />
+										</span>
 										<span class="context-menu__item-label">New game</span>
 									</button>
 									<button
 										type="button"
 										class="context-menu__item"
-											onClick={() => {
+										onClick={() => {
 											setEmptyContextMenu(null);
 											dispatch("table.paste");
 										}}
 									>
-										<span class="context-menu__item-icon"><PasteIcon size={14} /></span>
-										<span class="context-menu__item-label">Paste from system clipboard</span>
+										<span class="context-menu__item-icon">
+											<PasteIcon size={14} />
+										</span>
+										<span class="context-menu__item-label">
+											Paste from system clipboard
+										</span>
 									</button>
 									<button
 										type="button"
 										class="context-menu__item"
-											onClick={() => {
+										onClick={() => {
 											setEmptyContextMenu(null);
 											dispatch("table.paste");
 										}}
 									>
-										<span class="context-menu__item-icon"><ClipboardPlusIcon size={14} /></span>
-										<span class="context-menu__item-label">Paste from app scratch</span>
+										<span class="context-menu__item-icon">
+											<ClipboardPlusIcon size={14} />
+										</span>
+										<span class="context-menu__item-label">
+											Paste from app scratch
+										</span>
 									</button>
 									<button
 										type="button"
@@ -964,8 +1004,12 @@ export function DatabasePane(props: DatabasePaneProps) {
 											setPropertiesOpen(true);
 										}}
 									>
-										<span class="context-menu__item-icon"><InfoIcon size={14} /></span>
-										<span class="context-menu__item-label">Database properties</span>
+										<span class="context-menu__item-icon">
+											<InfoIcon size={14} />
+										</span>
+										<span class="context-menu__item-label">
+											Database properties
+										</span>
 									</button>
 								</ContextMenu>
 							)}
