@@ -170,6 +170,9 @@ interface Actions {
 const ActionsContext = createContext<Actions>();
 
 function normalizedKey(key: string): string {
+	if (key === "Plus") return "+";
+	if (key === "Equals") return "=";
+	if (key === "Minus") return "-";
 	if (key.length === 1) return key.toUpperCase();
 	return key;
 }

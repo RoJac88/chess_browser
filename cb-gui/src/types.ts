@@ -419,6 +419,7 @@ export interface EngineInfo {
 	depth: number;
 	maxDepthReached: boolean;
 	nps: number;
+	supportsMultiPv: boolean;
 	lines: EngineLine[];
 	status: EngineStatus;
 }

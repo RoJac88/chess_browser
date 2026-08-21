@@ -879,6 +879,11 @@ mod tests {
         assert_eq!(config.keybindings["engine.toggle"], vec!["L"]);
         assert!(config.keybindings["engine.enable"].is_empty());
         assert!(config.keybindings["engine.disable"].is_empty());
+        assert_eq!(
+            config.keybindings["engine.increase-lines"],
+            vec!["Shift+Plus", "Equals"]
+        );
+        assert_eq!(config.keybindings["engine.decrease-lines"], vec!["Minus"]);
         assert!(config.keybindings["engine.open-pane"].is_empty());
         assert!(config.keybindings["engine.close-pane"].is_empty());
     }

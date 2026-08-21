@@ -1036,6 +1036,14 @@ export function GameViewer(props: GameViewerProps) {
 		},
 	});
 	useAction({ id: "engine.disable", run: () => configStore.setEngineRequestedEnabled(false) });
+	const adjustEngineLines = (delta: number) => {
+		if (!configStore.engineRequestedEnabled()) return;
+		const info = configStore.latestEngineInfo();
+		if (!info || info.status === "stopped" || !info.supportsMultiPv) return;
+		configStore.setLines((lines) => Math.max(1, Math.min(12, lines + delta)));
+	};
+	useAction({ id: "engine.increase-lines", run: () => adjustEngineLines(1) });
+	useAction({ id: "engine.decrease-lines", run: () => adjustEngineLines(-1) });
 	useAction({
 		id: "engine.toggle",
 		run: (ctx) => {

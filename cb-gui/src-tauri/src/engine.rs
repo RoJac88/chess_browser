@@ -335,6 +335,7 @@ fn emit_info(
     depth: u32,
     max_depth_reached: bool,
     nps: u64,
+    supports_multi_pv: bool,
     lines: &HashMap<u16, LineAggregate>,
     status: &str,
 ) {
@@ -343,6 +344,7 @@ fn emit_info(
         depth,
         max_depth_reached,
         nps,
+        supports_multi_pv,
         lines: build_lines_dto(lines, fen),
         status: status.to_string(),
     });
@@ -410,6 +412,7 @@ async fn run_engine_task(
     initial_fen: String,
     max_depth: u32,
     stop_at_max_depth: bool,
+    supports_multi_pv: bool,
     on_info: tauri::ipc::Channel<EngineInfoDto>,
     mut rx: mpsc::Receiver<EngineCommand>,
     registry: EngineTasks,
@@ -427,7 +430,16 @@ async fn run_engine_task(
     let mut lines: HashMap<u16, LineAggregate> = HashMap::new();
     let mut last_emit = std::time::Instant::now();
 
-    emit_info(&on_info, &fen, 0, false, 0, &lines, "searching");
+    emit_info(
+        &on_info,
+        &fen,
+        0,
+        false,
+        0,
+        supports_multi_pv,
+        &lines,
+        "searching",
+    );
 
     loop {
         tokio::select! {
@@ -465,7 +477,16 @@ async fn run_engine_task(
                             },
                         )
                         .await;
-                        emit_info(&on_info, &fen, 0, false, 0, &lines, "searching");
+                        emit_info(
+                            &on_info,
+                            &fen,
+                            0,
+                            false,
+                            0,
+                            supports_multi_pv,
+                            &lines,
+                            "searching",
+                        );
                     }
                     Some(EngineCommand::Pause) => {
                         if searching && !stop_requested {
@@ -491,6 +512,7 @@ async fn run_engine_task(
                                 best_depth,
                                 max_depth_reached,
                                 nps,
+                                supports_multi_pv,
                                 &lines,
                                 "searching",
                             );
@@ -513,6 +535,7 @@ async fn run_engine_task(
                                         best_depth,
                                         max_depth_reached,
                                         nps,
+                                        supports_multi_pv,
                                         &lines,
                                         "paused",
                                     );
@@ -545,6 +568,7 @@ async fn run_engine_task(
                                         best_depth,
                                         max_depth_reached,
                                         nps,
+                                        supports_multi_pv,
                                         &lines,
                                         "searching",
                                     );
@@ -559,6 +583,7 @@ async fn run_engine_task(
                             depth: best_depth,
                             max_depth_reached,
                             nps,
+                            supports_multi_pv,
                             lines: build_lines_dto(&lines, &fen),
                             status: "stopped".into(),
                         });
@@ -627,7 +652,10 @@ pub async fn engine_start(
     }
 
     let mut process = EngineProcess::spawn(&config.path)?;
-    process.handshake().await?;
+    let (_, _, options) = process.handshake().await?;
+    let supports_multi_pv = options
+        .iter()
+        .any(|option| option.get_name().eq_ignore_ascii_case("MultiPV"));
     for message in build_option_messages(&config) {
         process.send(&message).await?;
     }
@@ -660,6 +688,7 @@ pub async fn engine_start(
         fen,
         max_depth,
         stop_at_max_depth,
+        supports_multi_pv,
         on_info,
         rx,
         Arc::clone(&registry),

@@ -847,6 +847,8 @@ pub fn default_keybindings() -> HashMap<String, Vec<String>> {
     bind!("engine.toggle" => ["L"]);
     bind!("engine.enable" => []);
     bind!("engine.disable" => []);
+    bind!("engine.increase-lines" => ["Shift+Plus", "Equals"]);
+    bind!("engine.decrease-lines" => ["Minus"]);
     bind!("engine.open-pane" => []);
     bind!("engine.close-pane" => []);
     bind!("engine.toggle-pause" => []);
@@ -1869,6 +1871,7 @@ pub struct EngineInfoDto {
     pub depth: u32,
     pub max_depth_reached: bool,
     pub nps: u64,
+    pub supports_multi_pv: bool,
     pub lines: Vec<EngineLineDto>,
     pub status: String,
 }
