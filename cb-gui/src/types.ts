@@ -205,6 +205,7 @@ export interface GameViewData {
 	tree: GameTreeNode;
 	tags: GameTagsView;
 	clock_tag: "clk" | "clkc";
+	has_eval_tags: boolean;
 }
 
 export interface GameTagsView {

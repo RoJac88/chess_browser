@@ -30,6 +30,7 @@ pub struct GameViewData {
     pub tree: GameTreeNode,
     pub tags: GameTagsDto,
     pub clock_tag: String,
+    pub has_eval_tags: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -116,7 +117,25 @@ pub fn build_game_view(
         clock_tag: parsed_clock_tag
             .map(str::to_owned)
             .unwrap_or_else(|| clock_tag_convention(annotations)),
+        has_eval_tags: annotations_have_eval_tags(annotations),
     })
+}
+
+fn annotations_have_eval_tags(annotations: Option<&AnnotatedGame>) -> bool {
+    let Some(annotations) = annotations else {
+        return false;
+    };
+
+    annotations
+        .initial_tags
+        .iter()
+        .any(|tag| tag.key == "%eval")
+        || annotations.moves.iter().any(move_has_eval_tags)
+}
+
+fn move_has_eval_tags(mov: &AnnotatedMove) -> bool {
+    mov.tags.iter().any(|tag| tag.key == "%eval")
+        || mov.variations.iter().flatten().any(move_has_eval_tags)
 }
 
 fn clock_tag_convention(annotations: Option<&AnnotatedGame>) -> String {
@@ -425,4 +444,65 @@ fn chain_to_annotated(node: &GameTreeNode, extras: &[GameTreeNode]) -> Vec<Annot
     }
 
     moves
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::annotation::CommentTag;
+
+    fn annotated_move(tags: Vec<CommentTag>) -> AnnotatedMove {
+        AnnotatedMove {
+            san: "e4".into(),
+            uci: "e2e4".into(),
+            nags: Vec::new(),
+            comment: None,
+            tags,
+            variations: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn eval_tags_are_detected_in_initial_comments_and_moves() {
+        let initial = AnnotatedGame {
+            initial_comment: None,
+            initial_tags: vec![CommentTag::new("%eval", "0.34,12")],
+            moves: Vec::new(),
+        };
+        assert!(annotations_have_eval_tags(Some(&initial)));
+
+        let mainline = AnnotatedGame {
+            initial_comment: None,
+            initial_tags: Vec::new(),
+            moves: vec![annotated_move(vec![CommentTag::new("%eval", "0.34,12")])],
+        };
+        assert!(annotations_have_eval_tags(Some(&mainline)));
+    }
+
+    #[test]
+    fn eval_tags_are_detected_in_variations() {
+        let mut move_with_variation = annotated_move(Vec::new());
+        move_with_variation.variations = vec![vec![annotated_move(vec![CommentTag::new(
+            "%eval", "#3,18",
+        )])]];
+        let game = AnnotatedGame {
+            initial_comment: None,
+            initial_tags: Vec::new(),
+            moves: vec![move_with_variation],
+        };
+
+        assert!(annotations_have_eval_tags(Some(&game)));
+    }
+
+    #[test]
+    fn absent_eval_tags_are_not_detected() {
+        let game = AnnotatedGame {
+            initial_comment: None,
+            initial_tags: vec![CommentTag::new("%clk", "0:05:00")],
+            moves: vec![annotated_move(vec![CommentTag::new("%emt", "0:01")])],
+        };
+
+        assert!(!annotations_have_eval_tags(None));
+        assert!(!annotations_have_eval_tags(Some(&game)));
+    }
 }

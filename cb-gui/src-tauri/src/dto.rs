@@ -858,6 +858,7 @@ pub fn default_keybindings() -> HashMap<String, Vec<String>> {
     bind!("engine.decrease-lines" => ["Minus"]);
     bind!("engine.open-pane" => []);
     bind!("engine.close-pane" => []);
+    bind!("engine.toggle-pane" => ["Primary+E"]);
     bind!("engine.toggle-pause" => ["Shift+L"]);
     bind!("engine.open-settings" => []);
     bind!("variation.select" => []);

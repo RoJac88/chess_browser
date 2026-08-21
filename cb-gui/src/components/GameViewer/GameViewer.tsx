@@ -257,6 +257,10 @@ export function GameViewer(props: GameViewerProps) {
 		}
 	});
 
+	createEffect(() => {
+		configStore.setGameHasEvalTags(gameStore.gameData()?.has_eval_tags ?? false);
+	});
+
 	let evalWritePositionKey: string | null = null;
 	let lastEvalDepth = 0;
 	let evalHistoryKey: string | null = null;
@@ -1026,6 +1030,18 @@ export function GameViewer(props: GameViewerProps) {
 			configStore.setEngineRequestedEnabled(false);
 			configStore.setLatestEngineInfo(null);
 			configStore.setEnginePaneOpen(false);
+		},
+	});
+	useAction({
+		id: "engine.toggle-pane",
+		run: () => {
+			if (configStore.showEnginePane()) {
+				configStore.setEngineRequestedEnabled(false);
+				configStore.setLatestEngineInfo(null);
+				configStore.setEnginePaneOpen(false);
+			} else {
+				configStore.setEnginePaneOpen(true);
+			}
 		},
 	});
 	useAction({

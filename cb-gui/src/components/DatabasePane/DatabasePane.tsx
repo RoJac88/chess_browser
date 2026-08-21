@@ -130,7 +130,6 @@ export function DatabasePane(props: DatabasePaneProps) {
 		systemCount: number;
 		appCount: number;
 	} | null>(null);
-	const [clipboardOsText, setClipboardOsText] = createSignal<string>("");
 	const [gameTransfer, setGameTransfer] = createSignal<{
 		transfer: GameTransferPayload;
 		destination: GameTransferDestination;
@@ -524,7 +523,6 @@ export function DatabasePane(props: DatabasePaneProps) {
 			}
 			if (result.status === "conflict") {
 				const sources = result.sources!;
-				setClipboardOsText(osText);
 				setClipboardConflict({
 					systemCount: sources.system.count,
 					appCount: sources.app.count,
@@ -598,14 +596,6 @@ export function DatabasePane(props: DatabasePaneProps) {
 			reports: null,
 			error: null,
 		});
-	};
-
-	const handlePasteSystem = async () => {
-		await handlePaste();
-	};
-
-	const handlePasteScratch = async () => {
-		await handlePaste();
 	};
 
 	const transferSource = (): GameTransferPayload => ({

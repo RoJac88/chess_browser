@@ -56,6 +56,8 @@ export interface GameViewerConfigStoreValue {
 	setEnginePaneMode: Setter<"always" | "when_available" | "never">;
 	enginePaneOpen: Accessor<boolean | null>;
 	setEnginePaneOpen: Setter<boolean | null>;
+	gameHasEvalTags: Accessor<boolean>;
+	setGameHasEvalTags: Setter<boolean>;
 	engineRequestedEnabled: Accessor<boolean>;
 	setEngineRequestedEnabled: Setter<boolean>;
 	clocksHidden: Accessor<boolean>;
@@ -103,6 +105,7 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 	const [clockPaneMode, setClockPaneMode] = createSignal<"always" | "when_available" | "never">("when_available");
 	const [enginePaneMode, setEnginePaneMode] = createSignal<"always" | "when_available" | "never">("always");
 	const [enginePaneOpen, setEnginePaneOpen] = createSignal<boolean | null>(null);
+	const [gameHasEvalTags, setGameHasEvalTags] = createSignal(false);
 	const [engineRequestedEnabled, setEngineRequestedEnabled] = createSignal(false);
 	const [clocksHidden, setClocksHidden] = createSignal(false);
 	const [clocksShowSeconds, setClocksShowSeconds] = createSignal(true);
@@ -123,7 +126,7 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 			case "always":
 				return true;
 			case "when_available":
-				return selectedEngine() !== null;
+				return selectedEngine() !== null && gameHasEvalTags();
 		}
 	});
 	const showEnginePane = createMemo(() => enginePaneOpen() ?? configuredShowEnginePane());
@@ -209,6 +212,7 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 		clockPaneMode, setClockPaneMode,
 		enginePaneMode, setEnginePaneMode,
 		enginePaneOpen, setEnginePaneOpen,
+		gameHasEvalTags, setGameHasEvalTags,
 		engineRequestedEnabled, setEngineRequestedEnabled,
 		clocksHidden, setClocksHidden,
 		clocksShowSeconds, setClocksShowSeconds,
