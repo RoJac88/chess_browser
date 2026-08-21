@@ -340,12 +340,6 @@ export function DatabasePane(props: DatabasePaneProps) {
 		openGameWindow(label, url, title);
 	};
 
-	const handleOpenSelectedGame = () => {
-		const first = selection().values().next().value;
-		if (first === undefined) return;
-		handleActivate(first);
-	};
-
 	const handleOpenPlayer = (player: EntityEntry) => {
 		setActiveTab("games");
 		setActiveFilter({ player: player.name });
@@ -760,10 +754,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 	useAction({ id: "db.toggle-filter", run: () => setFilterOpen((prev) => !prev) });
 	useAction({ id: "db.clear-filter", run: () => setActiveFilter({}) });
 	useAction({ id: "db.new-game", run: handleCreate });
-	useAction({ id: "db.open-game", run: handleOpenSelectedGame });
-	useAction({ id: "db.copy-games", run: handleCopy });
 	useAction({ id: "db.append-to-scratch", run: handleAppendToScratch });
-	useAction({ id: "db.paste-games", run: handlePaste });
 	useAction({ id: "db.delete-games", run: handleDelete });
 
 	const columns = () => {
@@ -948,7 +939,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 										class="context-menu__item"
 											onClick={() => {
 											setEmptyContextMenu(null);
-											dispatch("db.paste-games");
+											dispatch("table.paste");
 										}}
 									>
 										<span class="context-menu__item-icon"><PasteIcon size={14} /></span>
@@ -959,7 +950,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 										class="context-menu__item"
 											onClick={() => {
 											setEmptyContextMenu(null);
-											dispatch("db.paste-games");
+											dispatch("table.paste");
 										}}
 									>
 										<span class="context-menu__item-icon"><ClipboardPlusIcon size={14} /></span>

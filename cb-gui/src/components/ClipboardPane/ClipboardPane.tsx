@@ -197,12 +197,6 @@ export function ClipboardPane() {
 		openGameWindow(label, url, `Game #${id}`);
 	};
 
-	const handleOpenSelected = () => {
-		const first = selection().values().next().value;
-		if (first === undefined) return;
-		handleActivate(first);
-	};
-
 	const handleNewGame = () => {
 		const pane = activePane();
 		const url = `/index.html?format=clipboard&pane=${pane}&new=1`;
@@ -428,7 +422,6 @@ export function ClipboardPane() {
 		}
 	};
 
-	useAction({ id: "clipboard.open-game", run: handleOpenSelected });
 	useAction({ id: "clipboard.new-game", run: handleNewGame });
 	useAction({ id: "clipboard.move-games", run: handleMove });
 	useAction({ id: "clipboard.clear-scratch", run: handleClear });
@@ -481,7 +474,7 @@ export function ClipboardPane() {
 			<Toolbar class="clipboard-pane__toolbar">
 				<IconButton
 					disabled={selectedCount() === 0}
-					onClick={() => dispatch("clipboard.open-game")}
+						onClick={() => dispatch("table.activate")}
 					title="Open selected game"
 					aria-label="Open selected game"
 				>

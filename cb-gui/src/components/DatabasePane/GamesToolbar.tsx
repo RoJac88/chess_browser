@@ -62,7 +62,7 @@ export function GamesToolbar(props: GamesToolbarProps) {
 				</Show>
 				<IconButton
 					disabled={props.selectionCount === 0}
-					onClick={() => props.dispatch("db.open-game")}
+					onClick={() => props.dispatch("table.activate")}
 					title="Open selected game"
 					aria-label="Open selected game"
 				>
@@ -70,7 +70,7 @@ export function GamesToolbar(props: GamesToolbarProps) {
 				</IconButton>
 				<IconButton
 					disabled={props.selectionCount === 0}
-					onClick={() => props.dispatch("db.copy-games")}
+					onClick={() => props.dispatch("table.copy")}
 					title="Copy selected games"
 					aria-label="Copy selected games"
 				>
@@ -85,7 +85,7 @@ export function GamesToolbar(props: GamesToolbarProps) {
 					<ClipboardPlusIcon size={toolbarIconSize(20)} />
 				</IconButton>
 				<IconButton
-					onClick={() => props.dispatch("db.paste-games")}
+					onClick={() => props.dispatch("table.paste")}
 					title="Paste games from clipboard"
 					aria-label="Paste games from clipboard"
 				>
