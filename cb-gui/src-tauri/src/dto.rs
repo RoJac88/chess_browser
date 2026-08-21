@@ -462,8 +462,14 @@ pub fn default_keybindings() -> HashMap<String, Vec<String>> {
     bind!("table.toggle-select" => []);
     bind!("table.select-next" => ["ArrowDown", "J"]);
     bind!("table.select-previous" => ["ArrowUp", "K"]);
+    bind!("table.select-first" => ["Home"]);
+    bind!("table.select-last" => ["End"]);
     bind!("table.extend-selection-down" => ["Shift+J"]);
     bind!("table.extend-selection-up" => ["Shift+K"]);
+    bind!("table.extend-selection-first" => ["Shift+Home"]);
+    bind!("table.extend-selection-last" => ["Shift+End"]);
+    bind!("table.page-up" => ["PageUp"]);
+    bind!("table.page-down" => ["PageDown"]);
     bind!("table.activate" => ["Enter"]);
     bind!("table.clear-selection" => ["Escape"]);
     bind!("table.select-all" => ["Primary+A"]);

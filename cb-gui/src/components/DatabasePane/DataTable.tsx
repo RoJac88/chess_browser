@@ -184,6 +184,23 @@ export function DataTable<T, K extends string | number>(
 		if (first !== undefined) props.onActivate(first);
 	};
 	const selectAll = () => props.onSelectionChange(new Set<K>(props.rows.map((row, index) => props.getKey(row, index))), null);
+	const selectBoundary = (index: number, extend: boolean) => {
+		if (props.rows.length === 0) return;
+		if (!extend || props.lastClickedIndex == null) {
+			setLastExtendIndex(null);
+			props.onSelectionChange(new Set<K>([props.getKey(props.rows[index], index)]), index);
+			return;
+		}
+		setLastExtendIndex(null);
+		const from = Math.min(props.lastClickedIndex, index);
+		const to = Math.max(props.lastClickedIndex, index);
+		const keys = new Set<K>();
+		for (let i = from; i <= to; i++) keys.add(props.getKey(props.rows[i], i));
+		props.onSelectionChange(keys, props.lastClickedIndex);
+	};
+	const page = (direction: "up" | "down") => {
+		containerRef?.scrollBy({ top: direction === "down" ? containerRef.clientHeight : -containerRef.clientHeight });
+	};
 
 	useAction({ id: "table.select-row", when: tableOwnsFocus, run: (ctx) => {
 		const c = ctx as SelectionContext;
@@ -209,8 +226,14 @@ export function DataTable<T, K extends string | number>(
 	}});
 	useAction({ id: "table.select-next", when: tableOwnsFocus, run: () => moveSelection("down") });
 	useAction({ id: "table.select-previous", when: tableOwnsFocus, run: () => moveSelection("up") });
+	useAction({ id: "table.select-first", when: tableOwnsFocus, run: () => selectBoundary(0, false) });
+	useAction({ id: "table.select-last", when: tableOwnsFocus, run: () => selectBoundary(props.rows.length - 1, false) });
 	useAction({ id: "table.extend-selection-down", when: tableOwnsFocus, run: () => moveSelection("down", true) });
 	useAction({ id: "table.extend-selection-up", when: tableOwnsFocus, run: () => moveSelection("up", true) });
+	useAction({ id: "table.extend-selection-first", when: tableOwnsFocus, run: () => selectBoundary(0, true) });
+	useAction({ id: "table.extend-selection-last", when: tableOwnsFocus, run: () => selectBoundary(props.rows.length - 1, true) });
+	useAction({ id: "table.page-up", when: tableOwnsFocus, run: () => page("up") });
+	useAction({ id: "table.page-down", when: tableOwnsFocus, run: () => page("down") });
 	useAction({ id: "table.activate", when: (e) => tableOwnsFocus(e) && props.selectedKeys.size > 0, run: activate });
 	useAction({ id: "table.clear-selection", when: tableOwnsFocus, run: () => {
 		setLastExtendIndex(null);
