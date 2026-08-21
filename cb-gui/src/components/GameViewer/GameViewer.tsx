@@ -295,8 +295,9 @@ export function GameViewer(props: GameViewerProps) {
 		configStore.setLatestEngineInfo(null);
 	});
 
-	function handleEngineInfo(info: EngineInfo) {
+	function handleEngineInfo(info: EngineInfo | null) {
 		configStore.setLatestEngineInfo(info);
+		if (!info) return;
 		if (!info.fen || info.fen !== gameStore.currentFen()) return;
 
 		const positionKey = `${gameStore.currentPath().join("/")}|${info.fen}`;
@@ -512,6 +513,52 @@ export function GameViewer(props: GameViewerProps) {
 		setShowInsertDialog(false);
 		setPendingInsertUci(null);
 		setPendingInsertResult(null);
+	}
+
+	type EngineMoveInsertMode = "prompt" | "mainline" | "variation";
+
+	async function insertEngineMove(mode: EngineMoveInsertMode) {
+		if (!shortcutsAllowed()) return;
+		const info = configStore.latestEngineInfo();
+		if (
+			!configStore.selectedEngine() ||
+			!info ||
+			info.status === "stopped" ||
+			info.fen !== gameStore.currentFen()
+		) {
+			return;
+		}
+
+		const uci = info.lines[0]?.uciPv[0];
+		if (!uci) return;
+
+		const node = gameStore.currentNode();
+		if (!node) return;
+		stopPlay();
+		const existingIndex = node.children.findIndex((child) => child.uci === uci);
+		if (existingIndex >= 0) {
+			gameStore.setCurrentPath([...gameStore.currentPath(), existingIndex]);
+			return;
+		}
+
+		try {
+			const result = await validateMove(node.fen, uci);
+			if (mode === "prompt") {
+				if (node.children.length === 0) {
+					gameStore.insertMoveAsMainline(uci, result);
+				} else {
+					setPendingInsertUci(uci);
+					setPendingInsertResult(result);
+					setShowInsertDialog(true);
+				}
+			} else if (mode === "mainline") {
+				gameStore.insertMoveAsMainline(uci, result);
+			} else if (gameStore.currentVariationDepth() < MAX_VARIATION_DEPTH) {
+				gameStore.insertMoveAsVariation(uci, result);
+			}
+		} catch {
+			return;
+		}
 	}
 
 	function handleContextMenu(e: MouseEvent, entry: MoveEntry) {
@@ -943,6 +990,7 @@ export function GameViewer(props: GameViewerProps) {
 			void handleUserMove(move.from, move.to, move.promotion);
 		},
 	});
+	useAction({ id: "move.insert-engine-move", run: () => void insertEngineMove("prompt") });
 	useAction({
 		id: "move.promote-pawn",
 		run: (ctx) => {
@@ -971,6 +1019,36 @@ export function GameViewer(props: GameViewerProps) {
 	});
 	useAction({ id: "board.open-settings", run: () => setShowBoardSettings(true) });
 	useAction({ id: "engine.open-settings", run: () => setShowEngineSettings(true) });
+	useAction({ id: "engine.open-pane", run: () => configStore.setEnginePaneOpen(true) });
+	useAction({
+		id: "engine.close-pane",
+		run: () => {
+			configStore.setEngineRequestedEnabled(false);
+			configStore.setLatestEngineInfo(null);
+			configStore.setEnginePaneOpen(false);
+		},
+	});
+	useAction({
+		id: "engine.enable",
+		run: () => {
+			configStore.setEnginePaneOpen(true);
+			configStore.setEngineRequestedEnabled(true);
+		},
+	});
+	useAction({ id: "engine.disable", run: () => configStore.setEngineRequestedEnabled(false) });
+	useAction({
+		id: "engine.toggle",
+		run: (ctx) => {
+			const requested = (ctx as { enabled?: boolean } | undefined)?.enabled;
+			const enabled = requested ?? !configStore.engineRequestedEnabled();
+			if (enabled) {
+				configStore.setEnginePaneOpen(true);
+				configStore.setEngineRequestedEnabled(true);
+			} else {
+				configStore.setEngineRequestedEnabled(false);
+			}
+		},
+	});
 	useAction({ id: "game.save", when: () => shortcutsAllowed() && !!gameStore.gameData() && !isSaving(), run: handleToolbarSave });
 	useAction({ id: "game.copy", when: shortcutsAllowed, run: () => void handleCopyGame() });
 	useAction({ id: "game.paste", when: shortcutsAllowed, run: () => void handlePasteGame() });
@@ -986,6 +1064,8 @@ export function GameViewer(props: GameViewerProps) {
 	useAction({ id: "move.last", when: shortcutsAllowed, run: goToEnd });
 	useAction({ id: "move.insert-mainline", run: confirmInsertAsMainline });
 	useAction({ id: "move.insert-variation", run: confirmInsertAsVariation });
+	useAction({ id: "move.insert-engine-move-mainline", run: () => void insertEngineMove("mainline") });
+	useAction({ id: "move.insert-engine-move-variation", run: () => void insertEngineMove("variation") });
 	useAction({ id: "game.dismiss-menus", when: shortcutsAllowed, run: () => { closeContextMenu(); closeClockMenu(); }, preventDefault: false });
 	useAction({ id: "game.edit-comment", run: (ctx) => {
 		const entry = (ctx as MoveEntry | undefined) ?? contextMenu()?.entry;

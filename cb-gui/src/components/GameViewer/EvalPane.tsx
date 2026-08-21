@@ -1,5 +1,5 @@
 import { Switch } from "@kobalte/core/switch";
-import { createMemo, For, Show } from "solid-js";
+import { createEffect, createMemo, For, onCleanup, Show, untrack } from "solid-js";
 import { useAction, type ActionId } from "../../actions";
 import { useEngineAnalysis } from "../../lib/engine";
 import { parseEvalTag } from "../../lib/evaluation";
@@ -18,7 +18,7 @@ import "./EvalPane.css";
 interface EvalPaneProps {
 	dispatch: (id: ActionId, context?: unknown) => void;
 	windowLabel: string | null;
-	onInfo: (info: EngineInfo) => void;
+	onInfo: (info: EngineInfo | null) => void;
 	onOpenSettings: () => void;
 }
 
@@ -105,6 +105,20 @@ export function EvalPane(props: EvalPaneProps) {
 		onInfo: props.onInfo,
 	});
 
+	createEffect(() => {
+		const requested = configStore.engineRequestedEnabled();
+		const enabled = untrack(() => engine.enabled());
+		if (requested) {
+			if (!configStore.selectedEngine() || enabled) return;
+			props.onInfo(null);
+			engine.toggleEnabled(true);
+		} else if (enabled) {
+			props.onInfo(null);
+			engine.toggleEnabled(false);
+		}
+	});
+	onCleanup(() => configStore.setEngineRequestedEnabled(false));
+
 	const pctEval = createMemo(() =>
 		evalAtPath(gameStore.gameData()!.tree, gameStore.currentPath(), gameStore.gameData()!.initial_tags),
 	);
@@ -136,7 +150,6 @@ export function EvalPane(props: EvalPaneProps) {
 		if (paused()) engine.continueAnalysis();
 		else engine.pauseAnalysis();
 	};
-	useAction({ id: "engine.toggle", run: (ctx) => engine.toggleEnabled((ctx as { enabled: boolean }).enabled) });
 	useAction({ id: "engine.toggle-pause", run: togglePaused });
 
 	return (

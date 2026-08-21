@@ -54,6 +54,10 @@ export interface GameViewerConfigStoreValue {
 	setClockPaneMode: Setter<"always" | "when_available" | "never">;
 	enginePaneMode: Accessor<"always" | "when_available" | "never">;
 	setEnginePaneMode: Setter<"always" | "when_available" | "never">;
+	enginePaneOpen: Accessor<boolean | null>;
+	setEnginePaneOpen: Setter<boolean | null>;
+	engineRequestedEnabled: Accessor<boolean>;
+	setEngineRequestedEnabled: Setter<boolean>;
 	clocksHidden: Accessor<boolean>;
 	setClocksHidden: Setter<boolean>;
 	clocksShowSeconds: Accessor<boolean>;
@@ -98,6 +102,8 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 	const [showNavButtons, setShowNavButtons] = createSignal(true);
 	const [clockPaneMode, setClockPaneMode] = createSignal<"always" | "when_available" | "never">("when_available");
 	const [enginePaneMode, setEnginePaneMode] = createSignal<"always" | "when_available" | "never">("always");
+	const [enginePaneOpen, setEnginePaneOpen] = createSignal<boolean | null>(null);
+	const [engineRequestedEnabled, setEngineRequestedEnabled] = createSignal(false);
 	const [clocksHidden, setClocksHidden] = createSignal(false);
 	const [clocksShowSeconds, setClocksShowSeconds] = createSignal(true);
 	const [clocksShowFractional, setClocksShowFractional] = createSignal(true);
@@ -110,7 +116,7 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 		return enginesList()[index] ?? null;
 	});
 
-	const showEnginePane = createMemo(() => {
+	const configuredShowEnginePane = createMemo(() => {
 		switch (enginePaneMode()) {
 			case "never":
 				return false;
@@ -120,6 +126,7 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 				return selectedEngine() !== null;
 		}
 	});
+	const showEnginePane = createMemo(() => enginePaneOpen() ?? configuredShowEnginePane());
 
 	onMount(async () => {
 		try {
@@ -201,6 +208,8 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 		showNavButtons, setShowNavButtons,
 		clockPaneMode, setClockPaneMode,
 		enginePaneMode, setEnginePaneMode,
+		enginePaneOpen, setEnginePaneOpen,
+		engineRequestedEnabled, setEngineRequestedEnabled,
 		clocksHidden, setClocksHidden,
 		clocksShowSeconds, setClocksShowSeconds,
 		clocksShowFractional, setClocksShowFractional,

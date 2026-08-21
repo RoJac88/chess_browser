@@ -718,9 +718,7 @@ impl Database {
                         new_games.push(game);
                     }
 
-                    if section % PROGRESS_INTERVAL == 0
-                        || section == estimated_total as usize
-                    {
+                    if section % PROGRESS_INTERVAL == 0 || section == estimated_total as usize {
                         on_progress(ImportProgress {
                             file: file.clone(),
                             phase: ImportPhase::Parsing,
@@ -776,12 +774,7 @@ impl Database {
                 errors: Vec::new(),
             }
         } else {
-            self.persist_new_games_with_progress(
-                new_games,
-                &to_restore,
-                None,
-                &mut on_progress,
-            )?
+            self.persist_new_games_with_progress(new_games, &to_restore, None, &mut on_progress)?
         };
 
         self.finish_import(None)?;
@@ -3585,7 +3578,10 @@ mod tests {
         assert_eq!(report.games_added, 0);
         assert_eq!(report.games_restored, 0);
         assert_eq!(report.games_skipped, 0);
-        assert_eq!(report.errors, vec![(0, "File already ingested".to_string())]);
+        assert_eq!(
+            report.errors,
+            vec![(0, "File already ingested".to_string())]
+        );
         assert_eq!(db.imported_files().len(), 2);
 
         db.close().unwrap();
@@ -3682,12 +3678,7 @@ mod tests {
         let deleted = HashSet::new();
 
         let report = db
-            .ingest_pgn_with_progress_cancel(
-                &pgn_path,
-                Some(&cancel),
-                &deleted,
-                |_| Ok(()),
-            )
+            .ingest_pgn_with_progress_cancel(&pgn_path, Some(&cancel), &deleted, |_| Ok(()))
             .unwrap();
 
         assert_eq!(report.games_added, 2);
@@ -3698,12 +3689,7 @@ mod tests {
         let pgn2_path = db_path.join("two2.pgn");
         two_game_pgn(&pgn2_path);
         let report2 = db
-            .ingest_pgn_with_progress_cancel(
-                &pgn2_path,
-                Some(&cancel2),
-                &deleted,
-                |_| Ok(()),
-            )
+            .ingest_pgn_with_progress_cancel(&pgn2_path, Some(&cancel2), &deleted, |_| Ok(()))
             .unwrap();
         assert_eq!(report2.games_added, 0);
         assert_eq!(db.game_count().unwrap(), 2);

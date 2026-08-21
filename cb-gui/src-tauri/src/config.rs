@@ -876,6 +876,11 @@ mod tests {
         merge_default_keybindings(&mut config);
         assert!(config.keybindings["game.save"].is_empty());
         assert_eq!(config.keybindings["game.copy"], vec!["Primary+C"]);
+        assert_eq!(config.keybindings["engine.toggle"], vec!["L"]);
+        assert!(config.keybindings["engine.enable"].is_empty());
+        assert!(config.keybindings["engine.disable"].is_empty());
+        assert!(config.keybindings["engine.open-pane"].is_empty());
+        assert!(config.keybindings["engine.close-pane"].is_empty());
     }
 
     #[test]

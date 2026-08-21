@@ -22,35 +22,32 @@ pub fn run_import(
         .deleted_ids()
         .map_err(|e| format!("Failed to load deleted IDs: {}", e))?;
     for (index, pgn_path) in pgn_paths.iter().enumerate() {
-        let result = db.ingest_pgn_with_progress_cancel(
-            Path::new(pgn_path),
-            cancel,
-            &deleted,
-            |progress| {
-            let file_work = match progress.phase {
-                ImportPhase::Opening => 0,
-                ImportPhase::Parsing | ImportPhase::Persisting => {
-                    let total = progress.total.unwrap_or(1).max(1);
-                    let ratio = progress.completed.min(total) as f64 / total as f64;
-                    match progress.phase {
-                        ImportPhase::Parsing => (ratio * 50.0) as u64,
-                        ImportPhase::Persisting => 50 + (ratio * 50.0) as u64,
-                        _ => 0,
+        let result =
+            db.ingest_pgn_with_progress_cancel(Path::new(pgn_path), cancel, &deleted, |progress| {
+                let file_work = match progress.phase {
+                    ImportPhase::Opening => 0,
+                    ImportPhase::Parsing | ImportPhase::Persisting => {
+                        let total = progress.total.unwrap_or(1).max(1);
+                        let ratio = progress.completed.min(total) as f64 / total as f64;
+                        match progress.phase {
+                            ImportPhase::Parsing => (ratio * 50.0) as u64,
+                            ImportPhase::Persisting => 50 + (ratio * 50.0) as u64,
+                            _ => 0,
+                        }
                     }
-                }
-                ImportPhase::Completed => 100,
-            };
-            on_progress(progress_dto(
-                index,
-                total,
-                progress,
-                operation_total,
-                Vec::new(),
-                None,
-                file_work,
-            ))
-            .map_err(ChessBrowserError::Other)
-        });
+                    ImportPhase::Completed => 100,
+                };
+                on_progress(progress_dto(
+                    index,
+                    total,
+                    progress,
+                    operation_total,
+                    Vec::new(),
+                    None,
+                    file_work,
+                ))
+                .map_err(ChessBrowserError::Other)
+            });
         let dto = match result {
             Ok(report) => IngestReportDto {
                 file: report.file.to_string_lossy().to_string(),

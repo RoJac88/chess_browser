@@ -665,10 +665,7 @@ pub async fn inspect_game_transfer(
             .iter()
             .map(|source| {
                 if cancel.load(Ordering::Relaxed) {
-                    return Err(CommandError::new(
-                        "import_cancelled",
-                        "Import cancelled",
-                    ));
+                    return Err(CommandError::new("import_cancelled", "Import cancelled"));
                 }
                 let ids = resolve_transfer_ids(&app, source)?;
                 Ok(TransferInspectionDto {
@@ -722,10 +719,7 @@ pub async fn import_game_transfer(
         .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??
     };
 
-    let source_games: Vec<u64> = source_id_lists
-        .iter()
-        .map(|ids| ids.len() as u64)
-        .collect();
+    let source_games: Vec<u64> = source_id_lists.iter().map(|ids| ids.len() as u64).collect();
     let source_work_totals: Vec<u64> = source_games.iter().map(|games| games * 2 + 1).collect();
     let operation_total: u64 = source_work_totals.iter().sum();
     let source_work_offsets: Vec<u64> = source_work_totals
@@ -864,8 +858,8 @@ pub async fn import_game_transfer(
     let destination_progress = on_progress.clone();
     let app_clone = app.clone();
     let reports = tauri::async_runtime::spawn_blocking(move || {
-        let mut db = Database::open_existing(Path::new(&destination).to_path_buf())
-            .map_err(cmd_error)?;
+        let mut db =
+            Database::open_existing(Path::new(&destination).to_path_buf()).map_err(cmd_error)?;
         let mut reports = Vec::new();
         for (index, source) in sources.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {

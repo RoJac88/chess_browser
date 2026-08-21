@@ -321,6 +321,7 @@ fn build_lines_dto(lines: &HashMap<u16, LineAggregate>, fen: &str) -> Vec<Engine
             let agg = &lines[idx];
             EngineLineDto {
                 pv: pv_to_san(fen, &agg.pv),
+                uci_pv: agg.pv.clone(),
                 score_cp: agg.score_cp.map(|v| if invert { -v } else { v }),
                 score_mate: agg.score_mate.map(|v| if invert { -v } else { v }),
             }
@@ -878,6 +879,7 @@ uciok";
         assert_eq!(dto.len(), 1);
         assert_eq!(dto[0].score_cp, Some(32));
         assert_eq!(dto[0].pv, vec!["e4"]);
+        assert_eq!(dto[0].uci_pv, vec!["e2e4"]);
     }
 
     #[test]

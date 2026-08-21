@@ -820,6 +820,9 @@ pub fn default_keybindings() -> HashMap<String, Vec<String>> {
     bind!("move.insert" => []);
     bind!("move.insert-mainline" => []);
     bind!("move.insert-variation" => []);
+    bind!("move.insert-engine-move" => ["Space"]);
+    bind!("move.insert-engine-move-mainline" => []);
+    bind!("move.insert-engine-move-variation" => []);
     bind!("move.jump-to-ply" => []);
     bind!("move.user-move" => []);
     bind!("move.promote-pawn" => []);
@@ -841,7 +844,11 @@ pub fn default_keybindings() -> HashMap<String, Vec<String>> {
     bind!("board.toggle-nav" => ["N"]);
     bind!("board.change-drawings" => []);
     bind!("board.open-settings" => []);
-    bind!("engine.toggle" => []);
+    bind!("engine.toggle" => ["L"]);
+    bind!("engine.enable" => []);
+    bind!("engine.disable" => []);
+    bind!("engine.open-pane" => []);
+    bind!("engine.close-pane" => []);
     bind!("engine.toggle-pause" => []);
     bind!("engine.open-settings" => []);
     bind!("variation.select" => []);
@@ -1850,6 +1857,7 @@ pub struct EngineHandshakeDto {
 #[serde(rename_all = "camelCase")]
 pub struct EngineLineDto {
     pub pv: Vec<String>,
+    pub uci_pv: Vec<String>,
     pub score_cp: Option<i32>,
     pub score_mate: Option<i32>,
 }

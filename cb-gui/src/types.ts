@@ -407,6 +407,7 @@ export type WriteEvalPolicy = (typeof WRITE_EVAL_POLICIES)[number]["value"];
 
 export interface EngineLine {
 	pv: string[];
+	uciPv: string[];
 	scoreCp: number | null;
 	scoreMate: number | null;
 }

@@ -470,9 +470,7 @@ impl MetadataDb {
     pub fn write_annotations(&self, game_id: u32, annotations: &AnnotatedGame) -> Result<()> {
         let tree = serde_json::to_string(annotations)?;
         self.conn
-            .prepare_cached(
-                "INSERT OR REPLACE INTO annotations (game_id, tree) VALUES (?1, ?2)",
-            )?
+            .prepare_cached("INSERT OR REPLACE INTO annotations (game_id, tree) VALUES (?1, ?2)")?
             .execute(rusqlite::params![game_id, tree])?;
         Ok(())
     }

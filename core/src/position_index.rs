@@ -413,9 +413,7 @@ impl PositionIndex {
         while i < all.len() {
             if i % cancel_check_interval == 0 {
                 if cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
-                    return Err(crate::ChessBrowserError::Other(
-                        "Import cancelled".into(),
-                    ));
+                    return Err(crate::ChessBrowserError::Other("Import cancelled".into()));
                 }
             }
             let key = all[i].0;
