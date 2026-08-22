@@ -249,8 +249,7 @@ impl Database {
     /// file bytes and records it so future imports can fast-path via
     /// [`Self::source_is_complete`].
     pub fn register_source_file(&mut self, path: &Path) -> Result<()> {
-        let bytes = std::fs::read(path)?;
-        let file_hash = xxhash_rust::xxh3::xxh3_64(&bytes);
+        let file_hash = pgn::hash_file(path)?;
         self.register_file(file_hash, path)
     }
 
@@ -316,11 +315,10 @@ impl Database {
             errors: 0,
         })?;
 
-        let bytes = std::fs::read(path)?;
-        let file_hash = xxhash_rust::xxh3::xxh3_64(&bytes);
+        let file_hash = pgn::hash_file(path)?;
 
         if self.ingested_files.contains_key(&file_hash) {
-            let source_hashes = pgn::collect_hashes_only_bytes(&bytes)?;
+            let source_hashes = pgn::collect_hashes_only_reader(File::open(path)?)?;
             if self.source_is_complete(&source_hashes)? {
                 let report = IngestReport {
                     file: path.to_path_buf(),
@@ -354,7 +352,7 @@ impl Database {
             errors: 0,
         })?;
 
-        let estimated_total = pgn::count_game_sections(&bytes) as u64;
+        let estimated_total = pgn::count_game_sections_reader(File::open(path)?)?;
         on_progress(ImportProgress {
             file: file.clone(),
             phase: ImportPhase::Parsing,
@@ -366,7 +364,8 @@ impl Database {
             errors: 0,
         })?;
 
-        let mut reader = Reader::new(bytes.as_slice());
+        let input = File::open(path)?;
+        let mut reader = Reader::new(BufReader::new(input));
         let mut visitor = pgn::MoveCollector::new();
         let mut seen_in_file = HashSet::new();
         let mut errors: Vec<(usize, String)> = Vec::new();
@@ -1682,6 +1681,11 @@ mod tests {
         assert_eq!(report.games_added, 2);
         assert_eq!(events.first().unwrap().0, ImportPhase::Opening);
         assert!(events.iter().any(|event| event.0 == ImportPhase::Parsing));
+        assert!(
+            events
+                .iter()
+                .any(|event| { event.0 == ImportPhase::Parsing && event.2 == Some(2) })
+        );
         assert!(
             events
                 .iter()

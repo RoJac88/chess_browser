@@ -1,7 +1,13 @@
 use regex::Regex;
 use smallvec::SmallVec;
 use std::collections::HashSet;
-use std::{ops::ControlFlow, path::Path, sync::OnceLock};
+use std::{
+    fs::File,
+    io::{BufReader, Read},
+    ops::ControlFlow,
+    path::Path,
+    sync::OnceLock,
+};
 
 use pgn_reader::{KnownOutcome, Nag, Outcome, RawComment, Reader, SanPlus, Skip, Visitor};
 
@@ -791,10 +797,121 @@ pub(crate) fn collect_hashes_only_bytes(bytes: &[u8]) -> Result<HashSet<u64>> {
     Ok(hashes)
 }
 
+pub(crate) fn collect_hashes_only_reader<R: Read>(reader: R) -> Result<HashSet<u64>> {
+    let mut reader = Reader::new(BufReader::new(reader));
+    let mut visitor = HashCollector::new();
+    let mut hashes = HashSet::new();
+    loop {
+        match reader.read_game(&mut visitor) {
+            Ok(None) => break,
+            Ok(Some(Ok(hash))) => {
+                hashes.insert(hash);
+            }
+            Ok(Some(Err(_))) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(hashes)
+}
+
+pub(crate) fn hash_file(path: &Path) -> Result<u64> {
+    use xxhash_rust::xxh3::Xxh3;
+
+    let mut file = BufReader::new(File::open(path)?);
+    let mut hasher = Xxh3::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Ok(hasher.digest())
+}
+
+pub(crate) fn count_game_sections_reader<R: Read>(mut reader: R) -> Result<u64> {
+    #[derive(Clone, Copy)]
+    enum State {
+        Free,
+        Comment,
+        PctComment,
+        TagValue,
+    }
+
+    let mut state = State::Free;
+    let mut escaped = false;
+    let mut after_tag_section = false;
+    let mut tag_closed = false;
+    let mut has_non_whitespace = false;
+    let mut count = 0u64;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let bytes = reader.read(&mut buffer)?;
+        if bytes == 0 {
+            break;
+        }
+        for &byte in &buffer[..bytes] {
+            has_non_whitespace |= !byte.is_ascii_whitespace();
+            match state {
+                State::Comment => {
+                    if byte == b'}' {
+                        state = State::Free;
+                    }
+                }
+                State::PctComment => {
+                    if byte == b'\n' {
+                        state = State::Free;
+                    }
+                }
+                State::TagValue => {
+                    if escaped {
+                        escaped = false;
+                    } else if byte == b'\\' {
+                        escaped = true;
+                    } else if byte == b'"' {
+                        state = State::Free;
+                    }
+                }
+                State::Free => match byte {
+                    b'{' => {
+                        state = State::Comment;
+                        after_tag_section = false;
+                        tag_closed = false;
+                    }
+                    b'%' => {
+                        state = State::PctComment;
+                        after_tag_section = false;
+                        tag_closed = false;
+                    }
+                    b'"' => state = State::TagValue,
+                    b'[' => {
+                        if !after_tag_section {
+                            count += 1;
+                        }
+                        after_tag_section = true;
+                        tag_closed = false;
+                    }
+                    b' ' | b'\t' | b'\r' | b'\n' if after_tag_section => {}
+                    b']' if after_tag_section => tag_closed = true,
+                    _ if tag_closed => {
+                        after_tag_section = false;
+                        tag_closed = false;
+                    }
+                    _ => {}
+                },
+            }
+        }
+    }
+    if count == 0 && has_non_whitespace {
+        count = 1;
+    }
+    Ok(count)
+}
+
 /// Estimates the number of PGN sections without parsing moves.
 pub fn estimate_game_count(path: &Path) -> Result<u64> {
-    let bytes = std::fs::read(path)?;
-    Ok(count_game_sections(&bytes) as u64)
+    count_game_sections_reader(File::open(path)?)
 }
 
 /// Finds the byte offset of the first tag of every game in a PGN file.
@@ -1095,6 +1212,19 @@ mod tests {
     fn test_count_games_empty() {
         let path = write_pgn("");
         assert_eq!(count_games(&path).unwrap(), 0);
+    }
+
+    #[test]
+    fn test_streaming_count_and_hash_match_bytes() {
+        let pgn = b"[Event \"One\"]\n[White \"A\"]\n[Black \"B\"]\n\n1. e4 *\n\n[Event \"Two\"]\n[White \"C\"]\n[Black \"D\"]\n\n1. d4 *\n";
+        assert_eq!(
+            count_game_sections_reader(std::io::Cursor::new(pgn)).unwrap(),
+            count_game_sections(pgn) as u64
+        );
+        assert_eq!(
+            collect_hashes_only_reader(std::io::Cursor::new(pgn)).unwrap(),
+            collect_hashes_only_bytes(pgn).unwrap()
+        );
     }
 
     #[test]
