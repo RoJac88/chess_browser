@@ -1,5 +1,5 @@
 import { emit } from "@tauri-apps/api/event";
-import { batch, createEffect, createMemo, createSignal, Show } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
 import type {
 	CommandError,
@@ -12,12 +12,13 @@ import {
 	copyGamesPgn,
 	deleteGames,
 	extractError,
-	filterGames,
+	queryGames,
+	type GameSelector,
 	type GameTransferReport,
+	type SelectionStats,
 	importGameTransfer,
 	inspectGameTransfer,
 	listEvents,
-	listGames,
 	listPlayers,
 	openDatabase,
 	pasteFromClipboard,
@@ -25,6 +26,7 @@ import {
 	pgnListGames,
 	readClipboardText,
 	restoreGames,
+	selectionStats,
 } from "../../commands";
 import {
 	type GameTransferDestination,
@@ -94,7 +96,20 @@ function hasFilter(f: GameFilter): boolean {
 export function DatabasePane(props: DatabasePaneProps) {
 	let gamesTableAreaRef: HTMLDivElement | undefined;
 	const [allGames, setAllGames] = createSignal<GameRecord[]>([]);
-	const [filteredGames, setFilteredGames] = createSignal<GameRecord[]>([]);
+	const [totalCount, setTotalCount] = createSignal(0);
+	const pageCache = new Map<number, GameRecord[]>();
+	const [cacheVersion, setCacheVersion] = createSignal(0);
+	const PAGE_SIZE = 500;
+	const MAX_CACHED_PAGES = 20;
+	/**
+	 * All-matching selection: captures the filter at the moment select-all was
+	 * pressed. `selection` then holds *exclusions* until the mode is left.
+	 */
+	const [allMatching, setAllMatching] = createSignal<{
+		filterSnapshot: GameFilter;
+		snapshotTotal: number;
+	} | null>(null);
+	const [stats, setStats] = createSignal<SelectionStats | null>(null);
 	const [filterLoading, setFilterLoading] = createSignal(false);
 	const [activeFilter, setActiveFilter] = createSignal<GameFilter>({});
 	const [loadError, setLoadError] = createSignal<CommandError | null>(null);
@@ -160,6 +175,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 		isPgn() ? ["games"] : ["games", "players", "events"];
 
 	let loadGeneration = 0;
+	let queryGeneration = 0;
 
 	createEffect(() => {
 		const gen = ++loadGeneration;
@@ -168,7 +184,10 @@ export function DatabasePane(props: DatabasePaneProps) {
 		setLoading(true);
 		setLoadError(null);
 		setAllGames([]);
-		setFilteredGames([]);
+		setTotalCount(0);
+		setAllMatching(null);
+		pageCache.clear();
+		setCacheVersion((v) => v + 1);
 		clearSelection();
 		setActiveFilter({});
 		setActiveTab("games");
@@ -188,21 +207,14 @@ export function DatabasePane(props: DatabasePaneProps) {
 				}
 				if (gen !== loadGeneration) return;
 
-				const result = isPgn()
-					? await pgnListGames(path)
-					: await listGames(path);
+				const result = isPgn() ? await pgnListGames(path) : undefined;
 				if (gen !== loadGeneration) return;
-				if (isPgn() && "errors" in result) {
+				if (isPgn() && result && "errors" in result) {
 					batch(() => {
 						setAllGames(result.games);
-						setFilteredGames(result.games);
+						setTotalCount(result.games.length);
 					});
 					setPgnErrors(result.errors);
-				} else {
-					batch(() => {
-						setAllGames(result as GameRecord[]);
-						setFilteredGames(result as GameRecord[]);
-					});
 				}
 
 				if (!isPgn()) {
@@ -230,17 +242,20 @@ export function DatabasePane(props: DatabasePaneProps) {
 	const refreshGames = async () => {
 		const gen = loadGeneration;
 		try {
-			const result = isPgn()
-				? await pgnListGames(props.database.path)
-				: await listGames(props.database.path);
+			const result = isPgn() ? await pgnListGames(props.database.path) : undefined;
 			if (gen !== loadGeneration) return;
-			if (isPgn() && "errors" in result) {
+			if (isPgn() && result && "errors" in result) {
 				batch(() => {
 					setAllGames(result.games);
+					setTotalCount(result.games.length);
 					setPgnErrors(result.errors);
 				});
-			} else {
-				setAllGames(result as GameRecord[]);
+			}
+			if (!isPgn()) {
+				pageCache.clear();
+				setCacheVersion((v) => v + 1);
+				pageLoader.markWanted(0);
+				await pageLoader.fetchPage(0);
 			}
 			setLoadError(null);
 		} catch (err) {
@@ -275,35 +290,192 @@ export function DatabasePane(props: DatabasePaneProps) {
 		}
 	});
 
-	createEffect(() => {
-		const filter = activeFilter();
-		const games = allGames();
-		const gen = loadGeneration;
-		if (!hasFilter(filter)) {
-			setFilteredGames(games);
-			setFilterLoading(false);
-			return;
-		}
-		setFilterLoading(true);
-		filterGames(props.database.path, filter)
-			.then((games) => {
-				if (gen === loadGeneration) setFilteredGames(games);
-			})
-			.catch((err) => {
-				if (gen === loadGeneration) {
-					setFilteredGames(games);
-					reportOpenError(err);
+	// Page loader: dedups concurrent requests, caps backend concurrency, and
+	// keeps a scrollbar drag's stale completions from ever evicting the
+	// visible viewport.
+	//
+	// Freshness is tracked with a demand epoch instead of wall-clock time:
+	// every render that touches a row re-marks its page, so a page demanded
+	// after its fetch was issued is (still) on screen. A response commits
+	// only when its page was re-demanded meanwhile OR nothing was rendered
+	// at all since the fetch started (idle initial load / keyboard nav).
+	const MAX_PAGE_FETCHES = 4;
+	const pageLoader = (() => {
+		type Ticket = {
+			gens: { load: number; query: number };
+			promise: Promise<void>;
+		};
+		let demandEpoch = 0;
+		const inflight = new Map<number, Ticket>();
+		const lastWanted = new Map<number, number>();
+		const failedUntil = new Map<number, number>();
+		let active = 0;
+		const MAX_QUEUED_PAGE_FETCHES = 32;
+		type WaitingJob = {
+			epoch: number;
+			run: () => void;
+			cancel: () => void;
+		};
+		const waiting: WaitingJob[] = [];
+
+		const schedule = (page: number, job: () => Promise<void>): Promise<void> =>
+			new Promise((resolve, reject) => {
+				const run = () => {
+					active++;
+					Promise.resolve()
+						.then(job)
+						.then(resolve, reject)
+						.finally(() => {
+							active--;
+							if (waiting.length > 0) {
+								// Most recently demanded pages are the ones currently
+								// visible after a fast scrollbar jump.
+								let next = 0;
+								for (let i = 1; i < waiting.length; i++) {
+									if (waiting[i].epoch > waiting[next].epoch) next = i;
+								}
+								waiting.splice(next, 1)[0].run();
+							}
+						});
+				};
+				if (active < MAX_PAGE_FETCHES) {
+					run();
+					return;
 				}
-			})
-			.finally(() => {
-				if (gen === loadGeneration) setFilterLoading(false);
+				const queued: WaitingJob = {
+					epoch: lastWanted.get(page) ?? demandEpoch,
+					run,
+					cancel: () => resolve(),
+				};
+				waiting.push(queued);
+				if (waiting.length > MAX_QUEUED_PAGE_FETCHES) {
+					let oldest = 0;
+					for (let i = 1; i < waiting.length; i++) {
+						if (waiting[i].epoch < waiting[oldest].epoch) oldest = i;
+					}
+					waiting.splice(oldest, 1)[0].cancel();
+				}
 			});
+
+		const markWanted = (page: number) => {
+			lastWanted.set(page, ++demandEpoch);
+		};
+
+		const evictOldestDemanded = () => {
+			while (pageCache.size > MAX_CACHED_PAGES) {
+				let victim = -1;
+				let victimEpoch = Infinity;
+				for (const cachedPage of pageCache.keys()) {
+					if (inflight.has(cachedPage)) continue;
+					const epoch = lastWanted.get(cachedPage) ?? 0;
+					if (epoch < victimEpoch) {
+						victim = cachedPage;
+						victimEpoch = epoch;
+					}
+				}
+				if (victim < 0) break;
+				pageCache.delete(victim);
+				lastWanted.delete(victim);
+			}
+		};
+
+		const fetchPage = (page: number): Promise<void> => {
+			if (isPgn()) return Promise.resolve();
+			const cached = pageCache.get(page);
+			if (cached) {
+				markWanted(page);
+				return Promise.resolve();
+			}
+			if ((failedUntil.get(page) ?? 0) > Date.now()) return Promise.resolve();
+
+			const gens = { load: loadGeneration, query: queryGeneration };
+			const existing = inflight.get(page);
+			if (existing && existing.gens.load === gens.load && existing.gens.query === gens.query) {
+				return existing.promise;
+			}
+
+			const promise = schedule(page, () => {
+				// A fast scroll can leave many jobs queued. Do not query pages
+				// that are no longer demanded by the current viewport.
+				if (
+					!lastWanted.has(page) ||
+					gens.load !== loadGeneration ||
+					gens.query !== queryGeneration
+				) {
+					return Promise.resolve();
+				}
+				return queryGames(
+					props.database.path,
+					activeFilter(),
+					page * PAGE_SIZE,
+					PAGE_SIZE,
+					sortState().column,
+					sortState().direction === "desc",
+					page === 0,
+				)
+					.then((result) => {
+						if (
+							gens.load !== loadGeneration ||
+							gens.query !== queryGeneration
+						) {
+							return;
+						}
+						// Only page 0 asks the backend for the COUNT;
+						// deeper pages return 0 there and must not clobber it.
+						if (page === 0) {
+							if (result.total === 0 && result.games.length > 0) {
+								console.warn(
+									"[cbdb] page 0 returned no total despite rows; check queryGames includeTotal wiring",
+								);
+							}
+							setTotalCount(result.total);
+						}
+						if (!lastWanted.has(page)) return;
+						pageCache.set(page, result.games);
+						evictOldestDemanded();
+						setCacheVersion((v) => v + 1);
+					})
+					.catch((err) => {
+						failedUntil.set(page, Date.now() + 2000);
+						// Page-0 failures always surface; a stale generation must
+						// never silently swallow the initial load error.
+						if (page === 0) {
+							reportOpenError(err);
+						}
+					})
+					.finally(() => {
+						if (inflight.get(page)?.promise === promise) inflight.delete(page);
+					});
+			});
+			inflight.set(page, { gens, promise });
+			return promise;
+		};
+
+		return { markWanted, fetchPage };
+	})();
+
+	createEffect(() => {
+		activeFilter(); sortState();
+		if (isPgn()) return;
+		const queryGen = ++queryGeneration;
+		setAllMatching(null);
+		clearSelection();
+		pageCache.clear(); setCacheVersion((v) => v + 1); setFilterLoading(true);
+		pageLoader.markWanted(0);
+		void pageLoader
+			.fetchPage(0)
+			.finally(() => {
+				if (queryGen === queryGeneration) setFilterLoading(false);
+			})
+			.catch(() => {});
 	});
 
 	const derived = createMemo(() => {
-		const sorted = sortGames(filteredGames(), sortState());
+		cacheVersion();
+		const games = allGames();
+		const sorted = isPgn() ? sortGames(games, sortState()) : games;
 		return {
-			filtered: filteredGames(),
+			filtered: isPgn() ? games : [],
 			sorted,
 			displayIds: sorted.map((g) => g.id),
 			filterActive: hasFilter(activeFilter()),
@@ -313,22 +485,68 @@ export function DatabasePane(props: DatabasePaneProps) {
 	const sortedFilteredIds = () => derived().displayIds;
 	const filterActive = () => derived().filterActive;
 
-	const selectedGames = createMemo(() =>
-		allGames().filter((g) => selection().has(g.id)),
-	);
-
-	const selectedAllDeleted = createMemo(() => {
-		if (isPgn()) return false;
-		const sel = selectedGames();
-		return sel.length > 0 && sel.every((g) => g.deleted);
+	const selectedGames = createMemo(() => {
+		const loaded = isPgn() ? allGames() : [...pageCache.values()].flat();
+		return loaded.filter((g) => selection().has(g.id));
 	});
+
+	/** The selection as a backend selector, or null when nothing is selected. */
+	const currentSelector = (): GameSelector | null => {
+		if (isPgn()) {
+			if (selection().size === 0) return null;
+			return { kind: "ids", ids: [...selection()] };
+		}
+		const all = allMatching();
+		if (all) {
+			return {
+				kind: "allMatching",
+				filter: all.filterSnapshot,
+				excludeIds: [...selection()],
+			};
+		}
+		if (selection().size === 0) return null;
+		return { kind: "ids", ids: [...selection()] };
+	};
+
+	const selectedCount = () => {
+		const all = allMatching();
+		if (all) return Math.max(all.snapshotTotal - selection().size, 0);
+		return selection().size;
+	};
+
+	let statsGeneration = 0;
+	createEffect(() => {
+		const sel = currentSelector();
+		if (!sel) {
+			statsGeneration++;
+			setStats(null);
+			return;
+		}
+		const gen = ++statsGeneration;
+		const timer = setTimeout(() => {
+			selectionStats(props.database.path, sel)
+				.then((s) => {
+					if (gen === statsGeneration) setStats(s);
+				})
+				.catch(() => {});
+		}, 120);
+		onCleanup(() => clearTimeout(timer));
+	});
+
+	const restoreMode = () => {
+		if (isPgn()) return false;
+		const s = stats();
+		return !!s && s.total > 0 && s.deletable === 0 && s.restorable > 0;
+	};
 
 	createEffect(() => {
 		saveActiveTab(activeTab());
 	});
 
 	const handleActivate = (id: number) => {
-		const game = allGames().find((g) => g.id === id);
+		const game = (isPgn() ? allGames() : [...pageCache.values()].flat()).find(
+			(g) => g.id === id,
+		);
 		if (game?.deleted) return;
 		const dbPath = encodeURIComponent(props.database.path);
 		const format = isPgn() ? "&format=pgn" : "";
@@ -351,63 +569,31 @@ export function DatabasePane(props: DatabasePaneProps) {
 	};
 
 	const handleDelete = () => {
-		const selected = selectedGames();
-		if (selected.length === 0) return;
-
 		if (isPgn()) {
+			const selected = selectedGames();
+			if (selected.length === 0) return;
 			setDeleteTarget(selected.map((g) => g.id));
 			return;
 		}
 
-		const toDelete = selected.filter((g) => !g.deleted).map((g) => g.id);
-		const toRestore = selectedAllDeleted() ? selected.map((g) => g.id) : [];
+		const sel = currentSelector();
+		if (!sel) return;
 
-		setAllGames((prev) =>
-			prev.map((g) => {
-				if (toDelete.includes(g.id)) return { ...g, deleted: true };
-				if (toRestore.includes(g.id)) return { ...g, deleted: false };
-				return g;
-			}),
-		);
-
-		const ops: { kind: "delete" | "restore"; promise: Promise<number> }[] = [];
-		if (toDelete.length > 0) {
-			ops.push({
-				kind: "delete",
-				promise: deleteGames(props.database.path, toDelete),
-			});
-		}
-		if (toRestore.length > 0) {
-			ops.push({
-				kind: "restore",
-				promise: restoreGames(props.database.path, toRestore),
-			});
-		}
-
-		Promise.allSettled(ops.map((op) => op.promise)).then((results) => {
-			const failed = results.some((r) => r.status === "rejected");
-			if (failed) {
-				showError("Operation failed", "Some changes could not be saved.");
-				refreshGames();
-				return;
-			}
-			for (let i = 0; i < results.length; i++) {
-				const result = results[i];
-				if (result.status !== "fulfilled") continue;
-				const count = result.value;
-				if (ops[i].kind === "delete" && count > 0) {
-					showSuccess(
-						"Deleted",
-						`${count} ${pluralize(count, "game")} deleted.`,
-					);
-				} else if (ops[i].kind === "restore" && count > 0) {
-					showSuccess(
-						"Restored",
-						`${count} ${pluralize(count, "game")} restored.`,
-					);
-				}
-			}
-		});
+		const doRestore = restoreMode();
+		setDeleting(true);
+		const promise = doRestore
+			? restoreGames(props.database.path, sel)
+			: deleteGames(props.database.path, sel);
+		promise
+			.then((count) => {
+				const verb = doRestore ? "restored" : "deleted";
+				showSuccess(
+					doRestore ? "Restored" : "Deleted",
+					`${count} ${pluralize(count, "game")} ${verb}.`,
+				);
+			})
+			.catch((e) => showError("Operation failed", extractError(e).message))
+			.finally(() => setDeleting(false));
 	};
 
 	const handleConfirmDelete = async () => {
@@ -433,13 +619,13 @@ export function DatabasePane(props: DatabasePaneProps) {
 	};
 
 	const handleCopy = async () => {
-		const ids = [...selection()];
-		if (ids.length === 0) return;
+		const sel = currentSelector();
+		if (!sel) return;
 		try {
 			const result = await copyGamesPgn(
 				props.database.path,
 				isPgn() ? "pgn" : "chess_browser",
-				ids,
+				sel,
 			);
 			if (result.count === 0) {
 				showError("Nothing to copy", "No copyable games are selected.");
@@ -462,13 +648,13 @@ export function DatabasePane(props: DatabasePaneProps) {
 	};
 
 	const handleAppendToScratch = async () => {
-		const ids = [...selection()];
-		if (ids.length === 0) return;
+		const sel = currentSelector();
+		if (!sel) return;
 		try {
 			const count = await appendGamesToScratchpad(
 				props.database.path,
 				isPgn() ? "pgn" : "chess_browser",
-				ids,
+				sel,
 			);
 			if (count === 0) {
 				showError("Nothing to append", "No appendable games are selected.");
@@ -598,20 +784,26 @@ export function DatabasePane(props: DatabasePaneProps) {
 		});
 	};
 
-	const transferSource = (): GameTransferPayload => ({
-		version: 1,
-		sources: [
-			{
-				sourceKind: isPgn() ? "pgn" : "chess_browser",
-				sourcePath: props.database.path,
-				sourcePane: null,
-				sourceIds: [...selection()],
-				allGames: false,
-				sourceName: props.database.name,
-				count: selection().size,
-			},
-		],
-	});
+	const transferSource = (): GameTransferPayload => {
+		const all = allMatching();
+		return {
+			version: 1,
+			sources: [
+				{
+					sourceKind: isPgn() ? "pgn" : "chess_browser",
+					sourcePath: props.database.path,
+					sourcePane: null,
+					sourceIds: all ? [] : [...selection()],
+					allGames: !!all,
+					selector: all
+						? { kind: "allMatching", filter: all.filterSnapshot }
+						: null,
+					sourceName: props.database.name,
+					count: all ? selectedCount() : selection().size,
+				},
+			],
+		};
+	};
 
 	const handleGameDrop = async (e: DragEvent) => {
 		const source = readGameTransfer(e);
@@ -646,6 +838,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 					sourcePane: item.sourcePane,
 					sourceIds: item.sourceIds,
 					allGames: item.allGames,
+					selector: item.selector ?? null,
 					sourceName: item.sourceName,
 				})),
 			);
@@ -697,6 +890,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 					sourcePane: source.sourcePane,
 					sourceIds: source.sourceIds,
 					allGames: source.allGames,
+					selector: source.selector ?? null,
 					sourceName: source.sourceName,
 				})),
 				transfer.destination.kind,
@@ -754,6 +948,23 @@ export function DatabasePane(props: DatabasePaneProps) {
 			);
 			if (!scroll) return;
 			scroll.focus();
+			if (!isPgn()) {
+				const total = totalCount();
+				if (total === 0) return;
+				const index = Math.min(
+					Math.max(Math.floor(scroll.scrollTop / ROW_HEIGHT), 0),
+					total - 1,
+				);
+				cacheVersion();
+				const page = Math.floor(index / PAGE_SIZE);
+				pageLoader.markWanted(page);
+				pageLoader.fetchPage(page).catch(() => {});
+				const game = pageCache.get(page)?.[index % PAGE_SIZE];
+				if (game && !game.deleted) {
+					handleSelectionChange(new Set([game.id]), index);
+				}
+				return;
+			}
 			const ids = sortedFilteredIds();
 			if (ids.length === 0) return;
 			const index = Math.min(
@@ -838,8 +1049,8 @@ export function DatabasePane(props: DatabasePaneProps) {
 						dispatch={dispatch}
 						filterOpen={filterOpen()}
 						filterActive={filterActive()}
-						selectionCount={selection().size}
-						restoreMode={selectedAllDeleted()}
+						selectionCount={selectedCount()}
+						restoreMode={restoreMode()}
 						deleting={deleting()}
 						showFilter={!isPgn()}
 						showCreateGame={true}
@@ -867,12 +1078,42 @@ export function DatabasePane(props: DatabasePaneProps) {
 							<GamesTable
 								allGames={allGames()}
 								displayIds={sortedFilteredIds()}
+								rowCount={isPgn() ? allGames().length : totalCount()}
+								getGameAt={(index) => {
+									if (isPgn()) return allGames()[index];
+									cacheVersion();
+									const page = Math.floor(index / PAGE_SIZE);
+									pageLoader.markWanted(page);
+									pageLoader.fetchPage(page).catch(() => {});
+									return pageCache.get(page)?.[index % PAGE_SIZE];
+								}}
 								selection={selection()}
+								selectAllActive={!!allMatching()}
 								columns={columns()}
 								sortState={sortState()}
 								lastClickedIndex={lastClickedIndex()}
 								onSortChange={handleSortChange}
-								onSelectionChange={handleSelectionChange}
+								onSelectionChange={(keys, index) => {
+									setAllMatching(null);
+									handleSelectionChange(keys, index);
+								}}
+								onToggleExclude={(id) => {
+									const next = new Set(selection());
+									if (next.has(id)) next.delete(id);
+									else next.add(id);
+									handleSelectionChange(next, lastClickedIndex());
+								}}
+								onSelectAll={() => {
+									if (!isPgn()) {
+										setAllMatching({
+											filterSnapshot: activeFilter(),
+											snapshotTotal: totalCount(),
+										});
+										handleSelectionChange(new Set(), null);
+									} else {
+										handleSelectionChange(new Set(allGames().map((g) => g.id)), null);
+									}
+								}}
 								onColumnResize={handleColumnResize}
 								onColumnReorder={handleColumnReorder}
 								onActivate={handleActivate}
@@ -1012,9 +1253,9 @@ export function DatabasePane(props: DatabasePaneProps) {
 						</Show>
 					</div>
 					<StatusBar
-						totalCount={allGames().length}
-						filteredCount={derived().filtered.length}
-						selectedCount={selection().size}
+						totalCount={isPgn() ? allGames().length : totalCount()}
+						filteredCount={isPgn() ? derived().filtered.length : totalCount()}
+						selectedCount={selectedCount()}
 						filterActive={filterActive()}
 						loading={loading()}
 						filterLoading={filterLoading()}

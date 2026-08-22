@@ -163,6 +163,45 @@ pub fn append_to_scratch(
     Ok(())
 }
 
+/// Incremental scratch writer: appends batches without ever holding the full
+/// clipboard text in memory. Tracks whether a separator is due between games.
+pub struct ScratchAppender {
+    path: PathBuf,
+    pending_sep: bool,
+}
+
+impl ScratchAppender {
+    /// Prepares an appender for the scratch file at `path`. The caller is
+    /// responsible for registering the slot in `AppState`.
+    pub fn open(path: PathBuf) -> Self {
+        let pending_sep = fs::metadata(&path).map(|m| m.len() > 0).unwrap_or(false);
+        Self { path, pending_sep }
+    }
+
+    pub fn append(&mut self, text: &str) -> Result<(), CommandError> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        use std::io::Write;
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+            .map_err(|e| {
+                CommandError::new("io_error", format!("Failed to open app clipboard: {e}"))
+            })?;
+        if self.pending_sep {
+            file.write_all(b"\n\n").map_err(|e| {
+                CommandError::new("io_error", format!("Failed to write app clipboard: {e}"))
+            })?;
+        }
+        self.pending_sep = true;
+        file.write_all(text.as_bytes()).map_err(|e| {
+            CommandError::new("io_error", format!("Failed to write app clipboard: {e}"))
+        })
+    }
+}
+
 pub async fn system_write_back(
     state: &tauri::State<'_, crate::AppState>,
     app: &tauri::AppHandle,

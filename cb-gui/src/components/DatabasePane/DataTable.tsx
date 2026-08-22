@@ -11,6 +11,8 @@ export const ROW_HEIGHT = 28;
 const OVERSCAN = 8;
 const MIN_COL_WIDTH = 40;
 const MAX_COL_WIDTH = 600;
+// WebViews cap an element's scrollable height near 2^24 pixels.
+const MAX_PHYSICAL_SCROLL_HEIGHT = 16_000_000;
 
 export interface DataTableColumn<T> {
 	key: string;
@@ -23,12 +25,23 @@ export interface DataTableColumn<T> {
 
 interface DataTableProps<T, K extends string | number> {
 	rows: T[];
+	rowCount?: number;
+	getRowAt?: (index: number) => T | undefined;
 	getKey: (row: T, index: number) => K;
 	columns: DataTableColumn<T>[];
 	multiSelect?: boolean;
 	selectedKeys: ReadonlySet<K>;
+	/**
+	 * When true the selection is inverted: every row is considered selected
+	 * except the keys in `selectedKeys` (exclusions). Used for huge
+	 * "select all matching" selections resolved on the backend.
+	 */
+	selectAllActive?: boolean;
 	lastClickedIndex?: number | null;
 	onSelectionChange: (keys: Set<K>, lastClickedIndex: number | null) => void;
+	/** Invoked for ctrl+click while `selectAllActive` toggles an exclusion. */
+	onToggleExclude?: (key: K) => void;
+	onSelectAll?: () => void;
 	onActivate: (key: K) => void;
 	sortState?: SortState<string>;
 	onSortChange?: (key: string) => void;
@@ -62,10 +75,69 @@ export function DataTable<T, K extends string | number>(
 	const [lastExtendIndex, setLastExtendIndex] = createSignal<number | null>(
 		null,
 	);
+	// Deferred navigation waiting for an unloaded page to arrive.
+	const [pendingNav, setPendingNav] = createSignal<
+		| { mode: "select"; index: number }
+		| { mode: "extend"; index: number }
+		| { mode: "range"; from: number; to: number }
+		| null
+	>(null);
+
+	const count = () => props.rowCount ?? props.rows.length;
+	const physicalCount = () =>
+		Math.min(
+			count(),
+			Math.max(1, Math.floor(MAX_PHYSICAL_SCROLL_HEIGHT / ROW_HEIGHT)),
+		);
+	const compressedScroll = () => physicalCount() < count();
+	const toPhysicalIndex = (index: number) => {
+		if (!compressedScroll()) return index;
+		return Math.round(
+			(index * (physicalCount() - 1)) / Math.max(1, count() - 1),
+		);
+	};
+	const toLogicalIndex = (index: number) => {
+		if (!compressedScroll()) return index;
+		return Math.min(
+			count() - 1,
+			Math.round(
+				(index * (count() - 1)) / Math.max(1, physicalCount() - 1),
+			),
+		);
+	};
+
+	/** Returns the key at `index`, or undefined while the row is unloaded. */
+	const keyAt = (index: number): K | undefined => {
+		if (index < 0 || index >= count()) return undefined;
+		const data = props.getRowAt?.(index) ?? props.rows[index];
+		return data == null ? undefined : props.getKey(data, index);
+	};
+
+	const selectIndexDeferred = (index: number) => {
+		const key = keyAt(index);
+		if (key !== undefined) {
+			props.onSelectionChange(new Set<K>([key]), index);
+			return;
+		}
+		setPendingNav({ mode: "select", index });
+	};
+
+	const selectRangeDeferred = (from: number, to: number) => {
+		const keys = new Set<K>();
+		for (let i = from; i <= to; i++) {
+			const key = keyAt(i);
+			if (key === undefined) {
+				setPendingNav({ mode: "range", from, to });
+				return;
+			}
+			keys.add(key);
+		}
+		props.onSelectionChange(keys, props.lastClickedIndex ?? null);
+	};
 
 	const virtualizer = createVirtualizer({
 		get count() {
-			return props.rows.length;
+			return physicalCount();
 		},
 		getScrollElement: () => containerRef ?? null,
 		estimateSize: () => ROW_HEIGHT,
@@ -78,10 +150,13 @@ export function DataTable<T, K extends string | number>(
 		scrollTick();
 		return virtualizer
 			.getVirtualItems()
-			.filter((item) => item.index >= 0 && item.index < props.rows.length)
+			.filter((item) => item.index >= 0 && item.index < physicalCount())
 			.map((item) => ({
 				item,
-				key: props.getKey(props.rows[item.index], item.index),
+				index: toLogicalIndex(item.index),
+				data:
+					props.getRowAt?.(toLogicalIndex(item.index)) ??
+					props.rows[toLogicalIndex(item.index)],
 			}));
 	});
 
@@ -99,17 +174,52 @@ export function DataTable<T, K extends string | number>(
 		}));
 	});
 
+	// Completes navigation/range requests once the target pages finish
+	// loading. Re-runs whenever the row source changes because `keyAt`
+	// reads through `getRowAt`, which tracks the page cache.
+	createEffect(() => {
+		const pending = pendingNav();
+		if (!pending) return;
+		if (pending.mode === "select") {
+			const key = keyAt(pending.index);
+			if (key !== undefined) {
+				setPendingNav(null);
+				props.onSelectionChange(new Set<K>([key]), pending.index);
+			}
+			return;
+		}
+		if (pending.mode === "extend") {
+			const key = keyAt(pending.index);
+			if (key !== undefined) {
+				setPendingNav(null);
+				const keys = new Set<K>(props.selectedKeys);
+				keys.add(key);
+				setLastExtendIndex(pending.index);
+				props.onSelectionChange(keys, props.lastClickedIndex ?? null);
+			}
+			return;
+		}
+		const keys = new Set<K>();
+		for (let i = pending.from; i <= pending.to; i++) {
+			const key = keyAt(i);
+			if (key === undefined) return;
+			keys.add(key);
+		}
+		setPendingNav(null);
+		props.onSelectionChange(keys, props.lastClickedIndex ?? null);
+	});
+
 	createEffect(() => {
 		const idx = props.lastClickedIndex;
-		if (idx != null && idx >= 0 && idx < props.rows.length) {
-			virtualizer.scrollToIndex(idx, { align: "auto" });
+		if (idx != null && idx >= 0 && idx < (props.rowCount ?? props.rows.length)) {
+			virtualizer.scrollToIndex(toPhysicalIndex(idx), { align: "auto" });
 		}
 	});
 
 	createEffect(() => {
 		const idx = lastExtendIndex();
-		if (idx != null && idx >= 0 && idx < props.rows.length) {
-			virtualizer.scrollToIndex(idx, { align: "auto" });
+		if (idx != null && idx >= 0 && idx < (props.rowCount ?? props.rows.length)) {
+			virtualizer.scrollToIndex(toPhysicalIndex(idx), { align: "auto" });
 		}
 	});
 
@@ -161,23 +271,19 @@ export function DataTable<T, K extends string | number>(
 	};
 
 	const moveSelection = (direction: "down" | "up", extend = false) => {
-		const count = props.rows.length;
-		if (count === 0) return;
+		if (count() === 0) return;
 		if (!extend) {
 			const from = props.lastClickedIndex;
 			let next: number;
 			if (from == null || from < 0) {
-				next = direction === "down" ? 0 : count - 1;
+				next = direction === "down" ? 0 : count() - 1;
 			} else {
 				next =
 					direction === "down"
-						? Math.min(from + 1, count - 1)
+						? Math.min(from + 1, count() - 1)
 						: Math.max(from - 1, 0);
 			}
-			props.onSelectionChange(
-				new Set<K>([props.getKey(props.rows[next], next)]),
-				next,
-			);
+			selectIndexDeferred(next);
 			return;
 		}
 		const anchor = props.lastClickedIndex;
@@ -188,25 +294,27 @@ export function DataTable<T, K extends string | number>(
 		} else if (anchor != null && anchor >= 0) {
 			from = anchor;
 		} else {
-			const next = direction === "down" ? 0 : count - 1;
-			props.onSelectionChange(
-				new Set<K>([props.getKey(props.rows[next], next)]),
-				next,
-			);
+			const next = direction === "down" ? 0 : count() - 1;
+			selectIndexDeferred(next);
 			setLastExtendIndex(next);
 			return;
 		}
 		const next =
 			direction === "down"
-				? Math.min(from + 1, count - 1)
+				? Math.min(from + 1, count() - 1)
 				: Math.max(from - 1, 0);
 		if (next === from) return;
+		const nextKey = keyAt(next);
+		if (nextKey === undefined) {
+			// Target page not loaded yet: scroll there and retry after load.
+			setLastExtendIndex(next);
+			virtualizer.scrollToIndex(toPhysicalIndex(next), { align: "auto" });
+			setPendingNav({ mode: "extend", index: next });
+			return;
+		}
 		const keys = new Set<K>(props.selectedKeys);
-		const nextKey = props.getKey(props.rows[next], next);
 		if (keys.has(nextKey)) {
-			if (tip != null) {
-				keys.delete(props.getKey(props.rows[tip], tip));
-			}
+			keys.delete(nextKey);
 			setLastExtendIndex(next === anchor ? null : next);
 		} else {
 			keys.add(nextKey);
@@ -227,26 +335,18 @@ export function DataTable<T, K extends string | number>(
 		if (first !== undefined) props.onActivate(first);
 	};
 	const selectAll = () =>
-		props.onSelectionChange(
-			new Set<K>(props.rows.map((row, index) => props.getKey(row, index))),
-			null,
-		);
+		props.onSelectAll?.();
 	const selectBoundary = (index: number, extend: boolean) => {
-		if (props.rows.length === 0) return;
+		if (count() === 0) return;
 		if (!extend || props.lastClickedIndex == null) {
 			setLastExtendIndex(null);
-			props.onSelectionChange(
-				new Set<K>([props.getKey(props.rows[index], index)]),
-				index,
-			);
+			selectIndexDeferred(index);
 			return;
 		}
 		setLastExtendIndex(null);
 		const from = Math.min(props.lastClickedIndex, index);
 		const to = Math.max(props.lastClickedIndex, index);
-		const keys = new Set<K>();
-		for (let i = from; i <= to; i++) keys.add(props.getKey(props.rows[i], i));
-		props.onSelectionChange(keys, props.lastClickedIndex);
+		selectRangeDeferred(from, to);
 	};
 	const page = (direction: "up" | "down") => {
 		containerRef?.scrollBy({
@@ -274,9 +374,7 @@ export function DataTable<T, K extends string | number>(
 			setLastExtendIndex(null);
 			const from = Math.min(props.lastClickedIndex!, c.index);
 			const to = Math.max(props.lastClickedIndex!, c.index);
-			const keys = new Set<K>();
-			for (let i = from; i <= to; i++) keys.add(props.getKey(props.rows[i], i));
-			props.onSelectionChange(keys, props.lastClickedIndex ?? null);
+			selectRangeDeferred(from, to);
 		},
 	});
 	useAction({
@@ -285,6 +383,10 @@ export function DataTable<T, K extends string | number>(
 		run: (ctx) => {
 			const c = ctx as SelectionContext;
 			setLastExtendIndex(null);
+			if (props.selectAllActive && props.onToggleExclude) {
+				props.onToggleExclude(c.key as K);
+				return;
+			}
 			const next = new Set<K>(props.selectedKeys);
 			if (next.has(c.key as K)) next.delete(c.key as K);
 			else next.add(c.key as K);
@@ -309,7 +411,7 @@ export function DataTable<T, K extends string | number>(
 	useAction({
 		id: "table.select-last",
 		when: tableOwnsFocus,
-		run: () => selectBoundary(props.rows.length - 1, false),
+		run: () => selectBoundary(count() - 1, false),
 	});
 	useAction({
 		id: "table.extend-selection-down",
@@ -329,7 +431,7 @@ export function DataTable<T, K extends string | number>(
 	useAction({
 		id: "table.extend-selection-last",
 		when: tableOwnsFocus,
-		run: () => selectBoundary(props.rows.length - 1, true),
+		run: () => selectBoundary(count() - 1, true),
 	});
 	useAction({
 		id: "table.page-up",
@@ -504,7 +606,7 @@ export function DataTable<T, K extends string | number>(
 				onDragOver={props.onDragOver}
 				onDrop={props.onDrop}
 			>
-				{props.rows.length === 0 && props.emptyMessage ? (
+				{(props.rowCount ?? props.rows.length) === 0 && props.emptyMessage ? (
 					<EmptyState message={props.emptyMessage} />
 				) : (
 					<div
@@ -516,22 +618,34 @@ export function DataTable<T, K extends string | number>(
 					>
 						<For each={visibleRows()}>
 							{(row) => {
-								const data = props.rows[row.item.index];
+								const data = row.data;
+								if (!data) {
+									return (
+										<div
+											class="data-table__row data-table__row--placeholder"
+											style={`position: absolute; top: ${row.item.start}px; width: 100%;`}>
+											<For each={props.columns}>
+												{(col) => <div class="data-table__cell" style={columnStyle(col)} />}
+											</For>
+										</div>
+									);
+								}
+								const key = props.getKey(data, row.index);
 								const rowClass = props.getRowClass?.(data) ?? "";
 								return (
 									<div
 										class="data-table__row"
 										classList={{
-											"data-table__row--selected": props.selectedKeys.has(
-												row.key,
-											),
+											"data-table__row--selected": props.selectAllActive
+												? !props.selectedKeys.has(key)
+												: props.selectedKeys.has(key),
 											[rowClass]: rowClass !== "",
 										}}
 										style={`position: absolute; top: ${row.item.start}px; width: 100%;`}
 										draggable={props.onDragStart != null}
-										onClick={(e) => handleRowClick(row.key, row.item.index, e)}
-										onDblClick={() => dispatch("table.activate", row.key)}
-										onDragStart={(e) => props.onDragStart?.(data, row.key, e)}
+										onClick={(e) => handleRowClick(key, row.index, e)}
+										onDblClick={() => dispatch("table.activate", key)}
+										onDragStart={(e) => props.onDragStart?.(data, key, e)}
 									>
 										<For each={props.columns}>
 											{(col) => {

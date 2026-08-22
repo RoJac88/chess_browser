@@ -123,15 +123,54 @@ export function openDatabase(path: string): Promise<void> {
 	return request<void>("open_database", { path }, { silent: true });
 }
 
-export function listGames(path: string): Promise<GameRecord[]> {
-	return request<GameRecord[]>("list_games", { path }, { silent: true });
+export interface GamesPage {
+	total: number;
+	offset: number;
+	games: GameRecord[];
 }
 
-export function filterGames(
+/**
+ * Selects games either by explicit ids (user clicks, bounded) or as "all
+ * games matching a filter" (resolved server-side; huge selections never
+ * cross the IPC boundary).
+ */
+export type GameSelector =
+	| { kind: "ids"; ids: number[] }
+	| {
+			kind: "allMatching";
+			filter?: GameFilter | null;
+			excludeIds?: number[];
+	  };
+
+export function idsSelector(ids: number[]): GameSelector {
+	return { kind: "ids", ids };
+}
+
+export interface SelectionStats {
+	total: number;
+	deletable: number;
+	restorable: number;
+}
+
+export interface GameIdsPage {
+	total: number;
+	offset: number;
+	ids: number[];
+}
+
+export function queryGames(
 	path: string,
 	filter: GameFilter,
-): Promise<GameRecord[]> {
-	return request<GameRecord[]>("filter_games", { path, filter });
+	offset: number,
+	limit: number,
+	sortColumn: keyof GameRecord,
+	descending: boolean,
+	includeTotal = true,
+): Promise<GamesPage> {
+	return request<GamesPage>("query_games", {
+		path,
+		query: { filter, offset, limit, sortColumn, descending, includeTotal },
+	}, { silent: true });
 }
 
 export function listPlayers(path: string): Promise<EntityEntry[]> {
@@ -236,20 +275,55 @@ export function createGame(
 	);
 }
 
-export function deleteGames(dbPath: string, ids: number[]): Promise<number> {
+export function deleteGames(
+	dbPath: string,
+	selector: GameSelector,
+): Promise<number> {
 	return request<number>(
 		"delete_games",
-		{ path: dbPath, ids },
+		{ path: dbPath, selector },
 		{ silent: true },
 	);
 }
 
-export function restoreGames(dbPath: string, ids: number[]): Promise<number> {
+export function restoreGames(
+	dbPath: string,
+	selector: GameSelector,
+): Promise<number> {
 	return request<number>(
 		"restore_games",
-		{ path: dbPath, ids },
+		{ path: dbPath, selector },
 		{ silent: true },
 	);
+}
+
+export function selectionStats(
+	dbPath: string,
+	selector: GameSelector,
+): Promise<SelectionStats> {
+	return request<SelectionStats>(
+		"selection_stats",
+		{ path: dbPath, selector },
+		{ silent: true },
+	);
+}
+
+export function queryGameIds(
+	path: string,
+	filter: GameFilter | null,
+	sortColumn: keyof GameRecord,
+	descending: boolean,
+	offset: number,
+	limit: number,
+): Promise<GameIdsPage> {
+	return request<GameIdsPage>("query_game_ids", {
+		path,
+		filter,
+		sortColumn,
+		descending,
+		offset,
+		limit,
+	}, { silent: true });
 }
 
 export function purgeDeletedGames(dbPath: string): Promise<number> {
@@ -417,11 +491,11 @@ export interface PasteResolveResult {
 export function copyGamesPgn(
 	path: string,
 	format: string,
-	ids: number[],
+	selector: GameSelector,
 ): Promise<CopyGamesPgnResult> {
 	return request<CopyGamesPgnResult>(
 		"copy_games_pgn",
-		{ path, format, ids },
+		{ path, format, selector },
 		{ silent: true },
 	);
 }
@@ -642,11 +716,11 @@ export function clipboardCopyGame(
 export function appendGamesToScratchpad(
 	path: string,
 	format: "chess_browser" | "pgn",
-	ids: number[],
+	selector: GameSelector,
 ): Promise<number> {
 	return request<number>(
 		"append_games_to_scratchpad",
-		{ path, format, ids },
+		{ path, format, selector },
 		{ silent: true },
 	);
 }
@@ -666,6 +740,8 @@ export interface TransferSourceCommand {
 	sourcePane: "system" | "scratch" | null;
 	sourceIds: number[];
 	allGames: boolean;
+	/** Selector refinement for cbdb sources carrying an all-matching selection. */
+	selector?: GameSelector | null;
 	sourceName: string;
 }
 

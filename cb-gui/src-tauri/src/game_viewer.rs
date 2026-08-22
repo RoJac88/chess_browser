@@ -39,9 +39,7 @@ pub async fn save_game(
     })
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
-    .map(|()| {
-        state.games_cache.lock().unwrap().remove(&path);
-    });
+    .map(|()| {});
     result
 }
 

@@ -1464,6 +1464,128 @@ impl Database {
         self.metadata_db.list_all()
     }
 
+    pub fn list_games_page(
+        &self,
+        metadata: &MetadataQuery,
+        sort: &str,
+        descending: bool,
+        offset: u64,
+        limit: u32,
+        include_total: bool,
+    ) -> Result<(u64, Vec<ListedGame>)> {
+        self.metadata_db
+            .list_page_full(metadata, sort, descending, offset, limit, include_total)
+    }
+
+    pub fn mark_matching(&mut self, metadata: &MetadataQuery, deleted: bool) -> Result<u32> {
+        self.metadata_db.mark_matching(metadata, deleted)
+    }
+
+    pub fn mark_matching_excluding(
+        &mut self,
+        metadata: &MetadataQuery,
+        deleted: bool,
+        excluded: &[CbdbGameId],
+    ) -> Result<u32> {
+        self.metadata_db
+            .mark_matching_excluding(metadata, deleted, excluded)
+    }
+
+    /// Paged listing restricted to a position-search candidate set.
+    pub fn list_games_page_candidates(
+        &self,
+        metadata: &MetadataQuery,
+        candidates: &[CbdbGameId],
+        sort: &str,
+        descending: bool,
+        offset: u64,
+        limit: u32,
+        include_total: bool,
+    ) -> Result<(u64, Vec<ListedGame>)> {
+        self.metadata_db.page_rows(
+            metadata,
+            Some(candidates),
+            sort,
+            descending,
+            offset,
+            limit,
+            include_total,
+        )
+    }
+
+    /// Paged game-id slices over the same ordering used by [`Self::list_games_page`].
+    pub fn page_game_ids(
+        &self,
+        metadata: &MetadataQuery,
+        candidates: Option<&[CbdbGameId]>,
+        sort: &str,
+        descending: bool,
+        offset: u64,
+        limit: u32,
+    ) -> Result<(u64, Vec<CbdbGameId>)> {
+        self.metadata_db
+            .page_ids(metadata, candidates, sort, descending, offset, limit)
+    }
+
+    pub fn count_matching_games(
+        &self,
+        metadata: &MetadataQuery,
+        deleted: Option<bool>,
+        excluded: &[CbdbGameId],
+    ) -> Result<u64> {
+        self.metadata_db.count_matching(metadata, deleted, excluded)
+    }
+
+    /// Counts games in a position-search candidate set (already filtered by
+    /// the metadata query), optionally restricted to active/deleted rows.
+    pub fn count_candidate_games(
+        &self,
+        candidates: &[CbdbGameId],
+        deleted: Option<bool>,
+    ) -> Result<u64> {
+        self.metadata_db.count_candidates(candidates, deleted)
+    }
+
+    /// All non-deleted (or all) game ids matching a metadata query.
+    pub fn matching_game_ids(
+        &self,
+        metadata: &MetadataQuery,
+        only_active: bool,
+    ) -> Result<Vec<CbdbGameId>> {
+        self.metadata_db.matching_ids(metadata, only_active)
+    }
+
+    /// Counts how many of the given game ids exist, optionally restricted to
+    /// active/deleted rows.
+    pub fn count_game_ids(&self, ids: &[CbdbGameId], deleted: Option<bool>) -> Result<u64> {
+        self.metadata_db.count_ids(ids, deleted)
+    }
+
+    /// Deduped game ids matching a board filter intersected with an optional
+    /// metadata query. Memory is bounded by the number of position matches
+    /// (4 bytes per id plus dedupe bookkeeping), never by full game rows.
+    pub fn position_candidate_ids(
+        &mut self,
+        board: &BoardFilter,
+        metadata: &MetadataQuery,
+    ) -> Result<Vec<CbdbGameId>> {
+        let matches = match board {
+            BoardFilter::Exact(fen) => self.search_by_position(fen)?,
+            BoardFilter::Mask(constraints) => self.search_by_mask(constraints)?,
+        };
+        let mut seen = HashSet::with_capacity(matches.len());
+        let mut ids = Vec::new();
+        for pm in matches {
+            if seen.insert(pm.game_id.0) {
+                ids.push(pm.game_id);
+            }
+        }
+        if ids.is_empty() || !Self::has_metadata_filter(metadata) {
+            return Ok(ids);
+        }
+        self.metadata_db.search(metadata, Some(&ids))
+    }
+
     pub fn list_players(&self) -> Result<Vec<PlayerEntry>> {
         self.metadata_db.list_players()
     }

@@ -383,7 +383,8 @@ fn bundled_piece_set(name: &str, extension: &str) -> PieceSetConfig {
 }
 
 use chess_browser_core::{
-    parse_square, GameDate, GameResult, ListedGame, MaskConstraint, PgnListedGame,
+    parse_square, CbdbGameId, Database, GameDate, GameResult, ListedGame, MaskConstraint,
+    MetadataQuery, PgnListedGame,
 };
 
 #[derive(Serialize)]
@@ -441,6 +442,111 @@ pub struct GameRecordDto {
     pub result: String,
     pub moves: u32,
     pub deleted: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GamesQueryDto {
+    #[serde(default)]
+    pub filter: FilterDto,
+    #[serde(default = "default_page_limit")]
+    pub limit: u32,
+    #[serde(default)]
+    pub offset: u64,
+    #[serde(default = "default_sort_column")]
+    pub sort_column: String,
+    #[serde(default)]
+    pub descending: bool,
+    /// Only the first page of a query generation needs the total; skipping
+    /// the COUNT(*) on subsequent pages keeps deep paging cheap.
+    #[serde(default = "default_true")]
+    pub include_total: bool,
+}
+
+fn default_page_limit() -> u32 {
+    500
+}
+fn default_sort_column() -> String {
+    "date".into()
+}
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GamesPageDto {
+    pub total: u64,
+    pub offset: u64,
+    pub games: Vec<GameRecordDto>,
+}
+
+/// Selects a set of games either by explicit ids (user clicks, bounded) or as
+/// "all games matching a filter" with optional exclusions, resolved entirely
+/// on the backend so huge selections never cross the IPC boundary.
+#[derive(Clone, Deserialize)]
+#[serde(tag = "kind")]
+pub enum GameSelectorDto {
+    #[serde(rename = "ids")]
+    Ids { ids: Vec<u32> },
+    #[serde(rename = "allMatching")]
+    AllMatching {
+        #[serde(default)]
+        filter: Option<FilterDto>,
+        #[serde(default, rename = "excludeIds")]
+        exclude_ids: Vec<u32>,
+    },
+}
+
+impl GameSelectorDto {
+    /// Resolves the selector into concrete game ids.
+    ///
+    /// Only used where the caller genuinely needs every id (e.g. transfer
+    /// inspection); streaming consumers iterate chunks instead.
+    pub fn resolve_ids(
+        &self,
+        db: &mut Database,
+    ) -> Result<Vec<CbdbGameId>, chess_browser_core::ChessBrowserError> {
+        match self {
+            GameSelectorDto::Ids { ids } => Ok(ids.iter().copied().map(CbdbGameId).collect()),
+            GameSelectorDto::AllMatching {
+                filter,
+                exclude_ids,
+            } => {
+                let metadata: MetadataQuery = filter
+                    .as_ref()
+                    .map(filter_to_metadata_query)
+                    .unwrap_or_default();
+                let board = filter.as_ref().and_then(filter_to_board_filter);
+                let mut ids = match &board {
+                    None => db.matching_game_ids(&metadata, true)?,
+                    Some(board) => db.position_candidate_ids(board, &metadata)?,
+                };
+                if !exclude_ids.is_empty() {
+                    use std::collections::HashSet;
+                    let excluded: HashSet<u32> = exclude_ids.iter().copied().collect();
+                    ids.retain(|id| !excluded.contains(&id.0));
+                }
+                Ok(ids)
+            }
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectionStatsDto {
+    pub total: u64,
+    pub deletable: u64,
+    pub restorable: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameIdsPageDto {
+    pub total: u64,
+    pub offset: u64,
+    pub ids: Vec<u32>,
 }
 
 pub fn game_result_str(r: &Option<GameResult>) -> &str {
@@ -522,7 +628,7 @@ pub fn parse_date(s: &str) -> Option<GameDate> {
     GameDate::from_html_string(s)
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FilterDto {
     pub player: Option<String>,
@@ -549,7 +655,7 @@ pub struct FilterDto {
     pub board_pieces: Option<Vec<BoardPieceDto>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BoardPieceDto {
     pub piece: String,
@@ -1606,8 +1712,14 @@ pub struct TransferSourceDto {
     pub source_kind: String,
     pub source_path: String,
     pub source_pane: Option<String>,
+    #[serde(default)]
     pub source_ids: Vec<u32>,
+    #[serde(default)]
     pub all_games: bool,
+    /// Optional selector refinement for cbdb sources carrying an
+    /// all-matching selection (filter snapshot + exclusions).
+    #[serde(default)]
+    pub selector: Option<GameSelectorDto>,
     pub source_name: String,
 }
 

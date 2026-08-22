@@ -830,6 +830,340 @@ impl MetadataDb {
         }
         Ok(games)
     }
+
+    pub fn list_page(
+        &self,
+        query: &MetadataQuery,
+        sort: &str,
+        descending: bool,
+        offset: u64,
+        limit: u32,
+    ) -> Result<(u64, Vec<ListedGame>)> {
+        self.page_rows(query, None, sort, descending, offset, limit, true)
+    }
+
+    /// Like [`Self::list_page`] but lets the caller skip the COUNT(*) scan
+    /// when the total is already known (deep paging).
+    pub fn list_page_full(
+        &self,
+        query: &MetadataQuery,
+        sort: &str,
+        descending: bool,
+        offset: u64,
+        limit: u32,
+        include_total: bool,
+    ) -> Result<(u64, Vec<ListedGame>)> {
+        self.page_rows(query, None, sort, descending, offset, limit, include_total)
+    }
+
+    /// Paged listing over an optional candidate set (position-search results).
+    ///
+    /// When candidates are provided they are loaded into a temporary table
+    /// and joined against `metadata`, so only matching games are counted and
+    /// paged; memory stays bounded by the page size.
+    pub fn page_rows(
+        &self,
+        query: &MetadataQuery,
+        candidates: Option<&[CbdbGameId]>,
+        sort: &str,
+        descending: bool,
+        offset: u64,
+        limit: u32,
+        include_total: bool,
+    ) -> Result<(u64, Vec<ListedGame>)> {
+        let (from_sql, where_values) = self.prepare_paged_source(query, candidates)?;
+        let total = if include_total {
+            let count_sql = format!("SELECT COUNT(*) FROM {from_sql}");
+            count_rows(&self.conn, &count_sql, &where_values)? as u64
+        } else {
+            0
+        };
+
+        let direction = if descending { "DESC" } else { "ASC" };
+        let sql = format!(
+            "SELECT metadata.game_id, metadata.white, metadata.black, \
+                    metadata.white_elo, metadata.black_elo, metadata.event, \
+                    metadata.site, metadata.date_year, metadata.date_month, \
+                    metadata.date_day, metadata.round, metadata.result, \
+                    metadata.moves, metadata.deleted \
+             FROM {from_sql} \
+             ORDER BY {}, metadata.game_id {direction} LIMIT ? OFFSET ?",
+            ordered_expression(qualified_sort_expression(sort), direction)
+        );
+        let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = where_values;
+        params.push(Box::new(limit as i64));
+        params.push(Box::new(offset as i64));
+        let refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|v| v.as_ref()).collect();
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(refs.as_slice(), row_to_listed_game)?;
+        Ok((total, rows.collect::<rusqlite::Result<Vec<_>>>()?))
+    }
+
+    /// Paged game-id slices over the same ordering used by [`Self::page_rows`].
+    pub fn page_ids(
+        &self,
+        query: &MetadataQuery,
+        candidates: Option<&[CbdbGameId]>,
+        sort: &str,
+        descending: bool,
+        offset: u64,
+        limit: u32,
+    ) -> Result<(u64, Vec<CbdbGameId>)> {
+        let (from_sql, where_values) = self.prepare_paged_source(query, candidates)?;
+        let count_sql = format!("SELECT COUNT(*) FROM {from_sql}");
+        let total = count_rows(&self.conn, &count_sql, &where_values)? as u64;
+
+        let direction = if descending { "DESC" } else { "ASC" };
+        let sql = format!(
+            "SELECT metadata.game_id FROM {from_sql} \
+             ORDER BY {}, metadata.game_id {direction} LIMIT ? OFFSET ?",
+            ordered_expression(qualified_sort_expression(sort), direction)
+        );
+        let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = where_values;
+        params.push(Box::new(limit as i64));
+        params.push(Box::new(offset as i64));
+        let refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|v| v.as_ref()).collect();
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(refs.as_slice(), |row| row.get::<_, i64>(0))?;
+        let mut ids = Vec::with_capacity(limit as usize);
+        for row in rows {
+            ids.push(CbdbGameId(row? as u32));
+        }
+        Ok((total, ids))
+    }
+
+    /// Counts rows matching `query`, optionally restricted to a deleted flag,
+    /// minus any of the given excluded ids that also match. Exclusions are
+    /// probed in chunks so the parameter limit is never exceeded.
+    pub fn count_matching(
+        &self,
+        query: &MetadataQuery,
+        deleted: Option<bool>,
+        excluded: &[CbdbGameId],
+    ) -> Result<u64> {
+        let deleted_sql = match deleted {
+            Some(true) => " AND deleted = 1",
+            Some(false) => " AND deleted = 0",
+            None => "",
+        };
+        let (where_clause, values) = build_where_clause(query);
+        let sql = format!("SELECT COUNT(*) FROM metadata {where_clause}{deleted_sql}");
+        let total = count_rows(&self.conn, &sql, &values)? as u64;
+        if excluded.is_empty() {
+            return Ok(total);
+        }
+
+        let mut excluded_total = 0u64;
+        for chunk in excluded.chunks(CANDIDATE_BATCH_SIZE) {
+            let placeholders = (0..chunk.len()).map(|_| "?").collect::<Vec<_>>().join(", ");
+            let sql = format!(
+                "SELECT COUNT(*) FROM metadata {where_clause}{deleted_sql} \
+                 AND game_id IN ({placeholders})"
+            );
+            // Rebuild the parameter list per chunk; the boxed values cannot be
+            // cloned. The deleted flag is inlined as a literal above, so only
+            // the where-clause values and the chunk ids are bound here.
+            let (_, values) = build_where_clause(query);
+            let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = values;
+            params.extend(chunk.iter().map(|id| Box::new(id.0 as i64) as _));
+            excluded_total += count_rows(&self.conn, &sql, &params)? as u64;
+        }
+        Ok(total.saturating_sub(excluded_total))
+    }
+
+    /// Counts how many of the given game ids exist, optionally restricted to
+    /// active/deleted rows. Probes in chunks to respect the parameter limit.
+    pub fn count_ids(&self, ids: &[CbdbGameId], deleted: Option<bool>) -> Result<u64> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let deleted_sql = match deleted {
+            Some(true) => " AND deleted = 1",
+            Some(false) => " AND deleted = 0",
+            None => "",
+        };
+        let mut total = 0u64;
+        for chunk in ids.chunks(CANDIDATE_BATCH_SIZE) {
+            let placeholders = (0..chunk.len()).map(|_| "?").collect::<Vec<_>>().join(", ");
+            let sql = format!(
+                "SELECT COUNT(*) FROM metadata WHERE game_id IN ({placeholders}){deleted_sql}"
+            );
+            let refs: Vec<&dyn rusqlite::types::ToSql> = chunk
+                .iter()
+                .map(|id| &id.0 as &dyn rusqlite::types::ToSql)
+                .collect();
+            total += self
+                .conn
+                .query_row(&sql, refs.as_slice(), |row| row.get::<_, i64>(0))?
+                as u64;
+        }
+        Ok(total)
+    }
+
+    /// All non-deleted (or all) game ids matching a metadata query, ordered by
+    /// id. Used to resolve all-matching selectors into concrete id lists.
+    pub fn matching_ids(
+        &self,
+        query: &MetadataQuery,
+        only_active: bool,
+    ) -> Result<Vec<CbdbGameId>> {
+        let (mut where_clause, values) = build_where_clause(query);
+        if only_active {
+            where_clause.push_str(" AND deleted = 0");
+        }
+        let sql = format!("SELECT game_id FROM metadata {where_clause} ORDER BY game_id");
+        let refs: Vec<&dyn rusqlite::types::ToSql> = values.iter().map(|v| v.as_ref()).collect();
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(refs.as_slice(), |row| row.get::<_, i64>(0))?;
+        let mut ids = Vec::new();
+        for row in rows {
+            ids.push(CbdbGameId(row? as u32));
+        }
+        Ok(ids)
+    }
+
+    /// Counts games among a position-search candidate set, optionally
+    /// restricted to active/deleted rows.
+    pub fn count_candidates(
+        &self,
+        candidates: &[CbdbGameId],
+        deleted: Option<bool>,
+    ) -> Result<u64> {
+        if candidates.is_empty() {
+            return Ok(0);
+        }
+        self.load_paged_candidates(candidates)?;
+        let deleted_sql = match deleted {
+            Some(true) => " AND m.deleted = 1",
+            Some(false) => " AND m.deleted = 0",
+            None => "",
+        };
+        let sql = format!(
+            "SELECT COUNT(*) FROM _paged_candidates c \
+             INNER JOIN metadata m ON c.game_id = m.game_id{deleted_sql}"
+        );
+        Ok(self.conn.query_row(&sql, [], |row| row.get::<_, i64>(0))? as u64)
+    }
+
+    /// Soft-deletes/restores every game matching `query` except `excluded`,
+    /// returning the number of rows whose flag actually changed.
+    pub fn mark_matching_excluding(
+        &mut self,
+        query: &MetadataQuery,
+        deleted: bool,
+        excluded: &[CbdbGameId],
+    ) -> Result<u32> {
+        if excluded.is_empty() {
+            return self.mark_matching(query, deleted);
+        }
+        let mut changed = 0u32;
+        for chunk in excluded.chunks(CANDIDATE_BATCH_SIZE) {
+            let placeholders = (0..chunk.len()).map(|_| "?").collect::<Vec<_>>().join(", ");
+            let (where_clause, values) = build_where_clause(query);
+            let sql = format!(
+                "UPDATE metadata SET deleted = ? {where_clause} \
+                 AND deleted <> ? AND game_id NOT IN ({placeholders})"
+            );
+            let mut params: Vec<Box<dyn rusqlite::types::ToSql>> =
+                vec![Box::new(deleted as i64), Box::new(deleted as i64)];
+            params.extend(values);
+            params.extend(chunk.iter().map(|id| Box::new(id.0 as i64) as _));
+            let refs: Vec<&dyn rusqlite::types::ToSql> =
+                params.iter().map(|v| v.as_ref()).collect();
+            changed += self.conn.execute(&sql, refs.as_slice())? as u32;
+        }
+        Ok(changed)
+    }
+
+    /// Builds the `<table/joins> <where>` source for paged queries, creating
+    /// the temporary candidate table when needed.
+    fn prepare_paged_source(
+        &self,
+        query: &MetadataQuery,
+        candidates: Option<&[CbdbGameId]>,
+    ) -> Result<(String, Vec<Box<dyn rusqlite::types::ToSql>>)> {
+        let (where_clause, values) = build_where_clause(query);
+        match candidates {
+            None => Ok((format!("metadata {where_clause}"), values)),
+            Some(ids) if ids.is_empty() => Ok(("metadata WHERE 0".to_string(), Vec::new())),
+            Some(ids) => {
+                self.load_paged_candidates(ids)?;
+                Ok((
+                    format!(
+                        "_paged_candidates c INNER JOIN metadata \
+                         ON c.game_id = metadata.game_id {where_clause}"
+                    ),
+                    values,
+                ))
+            }
+        }
+    }
+
+    fn load_paged_candidates(&self, candidates: &[CbdbGameId]) -> Result<()> {
+        self.conn.execute_batch(
+            "DROP TABLE IF EXISTS _paged_candidates;\
+             CREATE TEMPORARY TABLE _paged_candidates (game_id INTEGER PRIMARY KEY)",
+        )?;
+        for chunk in candidates.chunks(CANDIDATE_BATCH_SIZE) {
+            let placeholders = (0..chunk.len())
+                .map(|_| "(?)")
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!("INSERT INTO _paged_candidates VALUES {placeholders}");
+            self.conn.execute(
+                &sql,
+                rusqlite::params_from_iter(chunk.iter().map(|id| id.0 as i64)),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn mark_matching(&mut self, query: &MetadataQuery, deleted: bool) -> Result<u32> {
+        let (where_clause, values) = build_where_clause(query);
+        let sql = format!("UPDATE metadata SET deleted = ? {where_clause} AND deleted <> ?");
+        let mut params: Vec<Box<dyn rusqlite::types::ToSql>> =
+            vec![Box::new(deleted as i64), Box::new(deleted as i64)];
+        params.extend(values);
+        let refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|v| v.as_ref()).collect();
+        let changed = self.conn.execute(&sql, refs.as_slice())?;
+        Ok(changed as u32)
+    }
+}
+
+/// Sort expressions qualified with the `metadata` table so they stay
+/// unambiguous under a join.
+fn qualified_sort_expression(sort: &str) -> &'static str {
+    match sort {
+        "id" => "metadata.game_id",
+        "white" => "metadata.white COLLATE NOCASE",
+        "black" => "metadata.black COLLATE NOCASE",
+        "white_elo" => "metadata.white_elo",
+        "black_elo" => "metadata.black_elo",
+        "event" => "metadata.event COLLATE NOCASE",
+        "site" => "metadata.site COLLATE NOCASE",
+        "result" => "metadata.result",
+        "moves" => "metadata.moves",
+        "round" => "metadata.round COLLATE NOCASE",
+        _ => "metadata.date_year, metadata.date_month, metadata.date_day",
+    }
+}
+
+/// Applies a sort direction to every term of a comma-separated ORDER BY
+/// expression so multi-column sorts (e.g. date) flip as a whole.
+fn ordered_expression(expr: &str, direction: &str) -> String {
+    expr.split(", ")
+        .map(|term| format!("{term} {direction}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn count_rows(
+    conn: &Connection,
+    full_count_sql: &str,
+    values: &[Box<dyn rusqlite::types::ToSql>],
+) -> Result<i64> {
+    let refs: Vec<&dyn rusqlite::types::ToSql> = values.iter().map(|v| v.as_ref()).collect();
+    Ok(conn.query_row(full_count_sql, refs.as_slice(), |row| row.get::<_, i64>(0))?)
 }
 
 fn add_date_min_constraint(
@@ -1604,5 +1938,197 @@ mod tests {
         // Empty remap is a no-op when there are no survivors to renumber.
         db.purge(&HashMap::new()).unwrap();
         assert_eq!(db.len().unwrap(), 2);
+    }
+
+    fn tags_for(name: &str, year: u16, result: GameResult) -> GameTags {
+        GameTags {
+            white: Some(format!("Player {name}")),
+            black: Some("Opponent".into()),
+            event: Some(format!("Event {name}")),
+            date: Some(GameDate {
+                year: Some(year),
+                month: None,
+                day: None,
+            }),
+            result: Some(result),
+            ..GameTags::default()
+        }
+    }
+
+    fn seed_paged(db: &mut MetadataDb) {
+        for i in 0..7u32 {
+            let moves = ((i + 1) * 10) as u16;
+            db.append(
+                i,
+                &tags_for(&i.to_string(), 2000 + i as u16, GameResult::Draw),
+                moves,
+            )
+            .unwrap();
+        }
+        db.soft_delete(0).unwrap();
+        db.soft_delete(6).unwrap();
+    }
+
+    #[test]
+    fn test_page_rows_ordering_and_tiebreak() {
+        let (_dir, mut db) = setup_db();
+        seed_paged(&mut db);
+
+        let query = MetadataQuery::default();
+        // Same-year rows tie-break by game_id ascending.
+        let (total, rows_asc) = db
+            .page_rows(&query, None, "date", false, 0, 100, true)
+            .unwrap();
+        assert_eq!(total, 7);
+        let ids_asc: Vec<u32> = rows_asc.iter().map(|g| g.id.0).collect();
+        assert_eq!(ids_asc, vec![0, 1, 2, 3, 4, 5, 6]);
+
+        let (_, rows_desc) = db
+            .page_rows(&query, None, "date", true, 0, 100, true)
+            .unwrap();
+        let ids_desc: Vec<u32> = rows_desc.iter().map(|g| g.id.0).collect();
+        assert_eq!(ids_desc, vec![6, 5, 4, 3, 2, 1, 0]);
+
+        // Unknown sort column falls back to the date ordering.
+        let (_, fallback) = db
+            .page_rows(&query, None, "nonsense", false, 0, 100, true)
+            .unwrap();
+        let ids_fallback: Vec<u32> = fallback.iter().map(|g| g.id.0).collect();
+        assert_eq!(ids_fallback, ids_asc);
+    }
+
+    #[test]
+    fn test_page_rows_pagination_edges() {
+        let (_dir, mut db) = setup_db();
+        seed_paged(&mut db);
+        let query = MetadataQuery::default();
+
+        let (total, page1) = db.page_rows(&query, None, "id", false, 0, 3, true).unwrap();
+        assert_eq!(total, 7);
+        let page1_ids: Vec<u32> = page1.iter().map(|g| g.id.0).collect();
+        assert_eq!(page1_ids, vec![0, 1, 2]);
+
+        let (_, page_last) = db.page_rows(&query, None, "id", false, 6, 3, true).unwrap();
+        assert_eq!(page_last.len(), 1);
+
+        // Offset past the end yields no rows but keeps the total.
+        let (total, empty) = db
+            .page_rows(&query, None, "id", false, 50, 3, true)
+            .unwrap();
+        assert_eq!(total, 7);
+        assert!(empty.is_empty());
+
+        // Zero candidates short-circuits to an empty page set.
+        let (total_c, rows_c) = db
+            .page_rows(&query, Some(&[]), "id", false, 0, 10, true)
+            .unwrap();
+        assert_eq!((total_c, rows_c.len()), (0, 0));
+
+        // Skipping the total still returns the correct rows.
+        let (skipped, rows_no_total) = db
+            .page_rows(&query, None, "id", false, 3, 2, false)
+            .unwrap();
+        assert_eq!(skipped, 0);
+        let skipped_ids: Vec<u32> = rows_no_total.iter().map(|g| g.id.0).collect();
+        assert_eq!(skipped_ids, vec![3, 4]);
+    }
+
+    #[test]
+    fn test_page_rows_with_candidates_matches_plain() {
+        let (_dir, mut db) = setup_db();
+        seed_paged(&mut db);
+        let query = MetadataQuery::default();
+
+        let candidates: Vec<CbdbGameId> = [1u32, 6, 3].iter().copied().map(CbdbGameId).collect();
+        let (total, rows) = db
+            .page_rows(&query, Some(&candidates), "date", false, 0, 10, true)
+            .unwrap();
+        assert_eq!(total, 3);
+        let ids: Vec<u32> = rows.iter().map(|g| g.id.0).collect();
+        assert_eq!(ids, vec![1, 3, 6]);
+
+        // Candidate paging respects offset/limit under the join too.
+        let (total, rows_mid) = db
+            .page_rows(&query, Some(&candidates), "date", false, 1, 1, true)
+            .unwrap();
+        assert_eq!(total, 3);
+        assert_eq!(rows_mid[0].id.0, 3);
+
+        // page_ids mirrors page_rows ordering.
+        let (total_ids, ids_page) = db
+            .page_ids(&query, Some(&candidates), "date", true, 0, 10)
+            .unwrap();
+        assert_eq!(total_ids, 3);
+        let id_values: Vec<u32> = ids_page.iter().map(|id| id.0).collect();
+        assert_eq!(id_values, vec![6, 3, 1]);
+    }
+
+    #[test]
+    fn test_count_matching_and_matching_ids() {
+        let (_dir, mut db) = setup_db();
+        seed_paged(&mut db);
+        let query = MetadataQuery::default();
+
+        assert_eq!(db.count_matching(&query, None, &[]).unwrap(), 7);
+        assert_eq!(db.count_matching(&query, Some(false), &[]).unwrap(), 5);
+        assert_eq!(db.count_matching(&query, Some(true), &[]).unwrap(), 2);
+
+        let excluded = vec![CbdbGameId(1), CbdbGameId(0)];
+        assert_eq!(db.count_matching(&query, None, &excluded).unwrap(), 5);
+        assert_eq!(
+            db.count_matching(&query, Some(false), &excluded).unwrap(),
+            4
+        );
+
+        let active = db.matching_ids(&query, true).unwrap();
+        let active_ids: Vec<u32> = active.iter().map(|id| id.0).collect();
+        assert_eq!(active_ids, vec![1, 2, 3, 4, 5]);
+
+        let all = db.matching_ids(&query, false).unwrap();
+        assert_eq!(all.len(), 7);
+
+        assert_eq!(db.count_ids(&active, None).unwrap(), 5);
+        assert_eq!(db.count_ids(&all, Some(true)).unwrap(), 2);
+        assert_eq!(db.count_ids(&[], None).unwrap(), 0);
+    }
+
+    #[test]
+    fn test_mark_matching_excluding() {
+        let (_dir, mut db) = setup_db();
+        seed_paged(&mut db);
+        let query = MetadataQuery::default();
+
+        // Delete all active games except 1 and 3.
+        let changed = db
+            .mark_matching_excluding(&query, true, &[CbdbGameId(1), CbdbGameId(3)])
+            .unwrap();
+        assert_eq!(changed, 3); // 2, 4, 5
+        assert_eq!(db.count_matching(&query, Some(false), &[]).unwrap(), 2);
+
+        // Re-running changes nothing extra (flag already matches).
+        let again = db
+            .mark_matching_excluding(&query, true, &[CbdbGameId(1), CbdbGameId(3)])
+            .unwrap();
+        assert_eq!(again, 0);
+
+        // Restore everything except 2. Seed deletions 0 and 6 flip too, so
+        // this restores 0, 4, 5, 6 while 1 and 3 were already active.
+        let restored = db
+            .mark_matching_excluding(&query, false, &[CbdbGameId(2)])
+            .unwrap();
+        assert_eq!(restored, 4);
+        assert_eq!(db.count_matching(&query, Some(true), &[]).unwrap(), 1);
+    }
+
+    #[test]
+    fn test_count_candidates() {
+        let (_dir, mut db) = setup_db();
+        seed_paged(&mut db);
+
+        let candidates: Vec<CbdbGameId> = [0u32, 1, 6].iter().copied().map(CbdbGameId).collect();
+        assert_eq!(db.count_candidates(&candidates, None).unwrap(), 3);
+        assert_eq!(db.count_candidates(&candidates, Some(false)).unwrap(), 1);
+        assert_eq!(db.count_candidates(&candidates, Some(true)).unwrap(), 2);
+        assert_eq!(db.count_candidates(&[], None).unwrap(), 0);
     }
 }

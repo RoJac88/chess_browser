@@ -138,7 +138,6 @@ pub async fn import_pgns(
     .await
     .map_err(|e| format!("Import task panicked: {}", e))
     .and_then(|r| r);
-    state.games_cache.lock().unwrap().remove(&db_path);
     if result.is_ok() {
         let _ = app.emit("games-changed", GamesChangedDto { path: db_path });
     }
@@ -169,7 +168,6 @@ pub async fn import_pgns_with_progress(
     .await
     .map_err(|e| format!("Import task panicked: {}", e))
     .and_then(|r| r);
-    state.games_cache.lock().unwrap().remove(&db_path);
     if result.is_ok() {
         let _ = app.emit("games-changed", GamesChangedDto { path: db_path });
     }

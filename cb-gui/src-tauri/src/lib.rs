@@ -22,10 +22,11 @@ mod pgn;
 
 pub struct AppState {
     pub board_states: Mutex<HashMap<String, board_state::BoardStateEntry>>,
-    pub games_cache: Mutex<HashMap<String, String>>,
     pub pgn_clipboard: Mutex<Option<clipboard::PgnClipboardSlot>>,
     pub engine_tasks: EngineTasks,
     pub import_cancel: Arc<AtomicBool>,
+    /// Bounds how many game-page queries may hit SQLite concurrently.
+    pub page_permits: Arc<tokio::sync::Semaphore>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -50,10 +51,10 @@ pub fn run() {
         })
         .manage(AppState {
             board_states: Mutex::new(HashMap::new()),
-            games_cache: Mutex::new(HashMap::new()),
             pgn_clipboard: Mutex::new(None),
             engine_tasks: Arc::new(Mutex::new(HashMap::new())),
             import_cancel: Arc::new(AtomicBool::new(false)),
+            page_permits: Arc::new(tokio::sync::Semaphore::new(8)),
         })
         .invoke_handler(tauri::generate_handler![
             filesystem::list_directory,
@@ -62,8 +63,9 @@ pub fn run() {
             filesystem::create_database,
             filesystem::create_pgn_database,
             filesystem::create_folder,
-            games::list_games,
-            games::filter_games,
+            games::query_games,
+            games::query_game_ids,
+            games::selection_stats,
             games::list_players,
             games::list_events,
             game_viewer::load_game,
@@ -270,5 +272,72 @@ mod tests {
         assert_eq!(json["options"][2]["type"], "combo");
         assert_eq!(json["options"][2]["vars"][1], "Risky");
         assert!(json["options"][2]["min"].is_null());
+    }
+
+    #[test]
+    fn game_selector_dto_accepts_frontend_wire_format() {
+        let ids: GameSelectorDto =
+            serde_json::from_str(r#"{"kind":"ids","ids":[3,1,2]}"#).expect("ids selector");
+        match &ids {
+            GameSelectorDto::Ids { ids } => assert_eq!(ids, &[3, 1, 2]),
+            _ => panic!("expected ids variant"),
+        }
+
+        let bare: GameSelectorDto = serde_json::from_str(r#"{"kind":"allMatching"}"#)
+            .expect("all-matching selector without filter");
+        match &bare {
+            GameSelectorDto::AllMatching {
+                filter,
+                exclude_ids,
+            } => {
+                assert!(filter.is_none());
+                assert!(exclude_ids.is_empty());
+            }
+            _ => panic!("expected allMatching variant"),
+        }
+
+        let excluded: GameSelectorDto = serde_json::from_str(
+            r#"{"kind":"allMatching","filter":{"event":"Zürich"},"excludeIds":[7,9]}"#,
+        )
+        .expect("all-matching selector with filter and exclusions");
+        match &excluded {
+            GameSelectorDto::AllMatching {
+                filter,
+                exclude_ids,
+            } => {
+                assert_eq!(
+                    filter.as_ref().and_then(|f| f.event.clone()).as_deref(),
+                    Some("Zürich")
+                );
+                assert_eq!(exclude_ids, &[7, 9]);
+            }
+            _ => panic!("expected allMatching variant"),
+        }
+
+        let unknown: Result<GameSelectorDto, _> = serde_json::from_str(r#"{"kind":"everything"}"#);
+        assert!(unknown.is_err(), "unknown kinds must be rejected");
+    }
+
+    #[test]
+    fn selection_stats_and_game_ids_page_serde_shape() {
+        let stats = SelectionStatsDto {
+            total: 250_000,
+            deletable: 249_000,
+            restorable: 1_000,
+        };
+        let json = serde_json::to_value(stats).unwrap();
+        assert_eq!(json["total"], 250_000);
+        assert_eq!(json["deletable"], 249_000);
+        assert_eq!(json["restorable"], 1_000);
+
+        let page = GameIdsPageDto {
+            total: 12,
+            offset: 4,
+            ids: vec![5, 6],
+        };
+        let json = serde_json::to_value(page).unwrap();
+        assert_eq!(json["total"], 12);
+        assert_eq!(json["offset"], 4);
+        assert_eq!(json["ids"], serde_json::json!([5, 6]));
     }
 }

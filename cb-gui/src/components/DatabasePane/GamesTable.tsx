@@ -8,7 +8,10 @@ import { DataTable } from "./DataTable";
 interface GamesTableProps {
 	allGames: GameRecord[];
 	displayIds: number[];
+	rowCount?: number;
+	getGameAt?: (index: number) => GameRecord | undefined;
 	selection: Set<number>;
+	selectAllActive?: boolean;
 	lastClickedIndex: number | null;
 	columns: ColumnDef[];
 	sortState: SortState;
@@ -17,6 +20,8 @@ interface GamesTableProps {
 		keys: Set<number>,
 		lastClickedIndex: number | null,
 	) => void;
+	onToggleExclude?: (id: number) => void;
+	onSelectAll?: () => void;
 	onColumnResize: (key: string, width: number) => void;
 	onColumnReorder?: (newOrder: string[]) => void;
 	onActivate: (id: number) => void;
@@ -63,12 +68,17 @@ export function GamesTable(props: GamesTableProps) {
 	return (
 		<DataTable<GameRecord, number>
 			rows={rows()}
+			rowCount={props.rowCount}
+			getRowAt={props.getGameAt}
 			getKey={(g) => g.id}
 			columns={columns()}
 			multiSelect
 			selectedKeys={props.selection}
+			selectAllActive={props.selectAllActive}
 			lastClickedIndex={props.lastClickedIndex}
 			onSelectionChange={props.onSelectionChange}
+			onToggleExclude={props.onToggleExclude}
+			onSelectAll={props.onSelectAll}
 			onActivate={props.onActivate}
 			sortState={props.sortState}
 			onSortChange={(key) => props.onSortChange(key as keyof GameRecord)}
@@ -82,6 +92,11 @@ export function GamesTable(props: GamesTableProps) {
 			onDragStart={(_game, key, e) => {
 				if (!props.transfer) return;
 				const source = props.transfer.sources[0];
+				if (props.selectAllActive) {
+					// Payload already describes the whole matching selection.
+					setGameTransfer(e, props.transfer);
+					return;
+				}
 				const ids = source.sourceIds.includes(Number(key))
 					? source.sourceIds
 					: [Number(key)];

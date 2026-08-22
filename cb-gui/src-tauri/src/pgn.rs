@@ -74,7 +74,6 @@ pub async fn pgn_save_game(
 pub async fn pgn_create_game(
     path: String,
     req: crate::dto::CreateGameRequest,
-    state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
 ) -> Result<u32, CommandError> {
     let save_path = path.clone();
@@ -92,7 +91,6 @@ pub async fn pgn_create_game(
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
     .map(|game_id| {
-        state.games_cache.lock().unwrap().remove(&path);
         let _ = app.emit("games-changed", crate::dto::GamesChangedDto { path });
         game_id
     });

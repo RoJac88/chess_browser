@@ -10,7 +10,6 @@ use crate::error::{cmd_error, CommandError};
 pub async fn create_game(
     path: String,
     req: crate::dto::CreateGameRequest,
-    state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
 ) -> Result<u32, CommandError> {
     let save_path = path.clone();
@@ -28,7 +27,6 @@ pub async fn create_game(
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
     .map(|game_id| {
-        state.games_cache.lock().unwrap().remove(&path);
         let _ = app.emit("games-changed", GamesChangedDto { path });
         game_id
     });
@@ -39,7 +37,6 @@ pub async fn create_game(
 pub async fn delete_game(
     path: String,
     game_id: u32,
-    state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
 ) -> Result<(), CommandError> {
     let delete_path = path.clone();
@@ -51,7 +48,6 @@ pub async fn delete_game(
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
     .map(|()| {
-        state.games_cache.lock().unwrap().remove(&path);
         let _ = app.emit("games-changed", GamesChangedDto { path });
     });
     result
@@ -60,21 +56,18 @@ pub async fn delete_game(
 #[tauri::command]
 pub async fn delete_games(
     path: String,
-    ids: Vec<u32>,
-    state: tauri::State<'_, crate::AppState>,
+    selector: crate::dto::GameSelectorDto,
     app: tauri::AppHandle,
 ) -> Result<u32, CommandError> {
     let delete_path = path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let db =
+        let mut db =
             Database::open_existing(Path::new(&delete_path).to_path_buf()).map_err(cmd_error)?;
-        db.delete_games(&ids.iter().copied().map(CbdbGameId).collect::<Vec<_>>())
-            .map_err(cmd_error)
+        crate::games::apply_selection_deleted(&mut db, &selector, true)
     })
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
     .map(|count| {
-        state.games_cache.lock().unwrap().remove(&path);
         let _ = app.emit("games-changed", GamesChangedDto { path });
         count
     });
@@ -84,21 +77,18 @@ pub async fn delete_games(
 #[tauri::command]
 pub async fn restore_games(
     path: String,
-    ids: Vec<u32>,
-    state: tauri::State<'_, crate::AppState>,
+    selector: crate::dto::GameSelectorDto,
     app: tauri::AppHandle,
 ) -> Result<u32, CommandError> {
     let restore_path = path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let db =
+        let mut db =
             Database::open_existing(Path::new(&restore_path).to_path_buf()).map_err(cmd_error)?;
-        db.restore_games(&ids.iter().copied().map(CbdbGameId).collect::<Vec<_>>())
-            .map_err(cmd_error)
+        crate::games::apply_selection_deleted(&mut db, &selector, false)
     })
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
     .map(|count| {
-        state.games_cache.lock().unwrap().remove(&path);
         let _ = app.emit("games-changed", GamesChangedDto { path });
         count
     });
@@ -106,11 +96,7 @@ pub async fn restore_games(
 }
 
 #[tauri::command]
-pub async fn purge_deleted_games(
-    path: String,
-    state: tauri::State<'_, crate::AppState>,
-    app: tauri::AppHandle,
-) -> Result<u32, CommandError> {
+pub async fn purge_deleted_games(path: String, app: tauri::AppHandle) -> Result<u32, CommandError> {
     let purge_path = path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let mut db =
@@ -120,7 +106,6 @@ pub async fn purge_deleted_games(
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
     .map(|count| {
-        state.games_cache.lock().unwrap().remove(&path);
         let _ = app.emit("games-changed", GamesChangedDto { path });
         count
     });

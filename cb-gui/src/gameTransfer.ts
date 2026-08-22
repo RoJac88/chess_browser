@@ -1,11 +1,15 @@
 export const GAME_TRANSFER_MIME = "application/x-chess-browser-games";
 
+import type { GameSelector } from "./commands";
+
 export interface GameTransferSource {
 	sourceKind: "chess_browser" | "pgn" | "clipboard";
 	sourcePath: string;
 	sourcePane: "system" | "scratch" | null;
 	sourceIds: number[];
 	allGames: boolean;
+	/** All-matching selection descriptor for cbdb sources. */
+	selector?: GameSelector | null;
 	sourceName: string;
 	count: number;
 }
