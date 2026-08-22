@@ -86,8 +86,9 @@ pub fn run_import(
         ))?;
         reports.push(dto);
     }
-    db.finish_import(cancel)
-        .map_err(|e| format!("Failed to compact indexes: {}", e))?;
+    // Compaction is best-effort. A failed compaction leaves the indexes marked
+    // dirty; the next search rebuilds them without discarding import results.
+    let _ = db.finish_import(cancel);
     Ok(reports)
 }
 

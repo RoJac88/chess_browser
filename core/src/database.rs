@@ -146,13 +146,13 @@ impl Database {
             match std::fs::metadata(&file) {
                 Ok(metadata) if metadata.is_file() => {}
                 Ok(_) => {
-                    return Err(crate::ChessBrowserError::InvalidFormat(format!(
+                    return Err(crate::ChessBrowserError::DatabaseCorrupt(format!(
                         "Database component is not a file: {}",
                         file.display()
                     )));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    return Err(crate::ChessBrowserError::InvalidFormat(format!(
+                    return Err(crate::ChessBrowserError::DatabaseCorrupt(format!(
                         "Database is missing required file: {}",
                         file.display()
                     )));
@@ -174,7 +174,7 @@ impl Database {
         let metadata_db =
             MetadataDb::open_existing(&path).map_err(|e| existing_open_error(&path, e))?;
         let ingested_files = Self::load_file_registry(&path)?;
-        Ok(Self {
+        let mut database = Self {
             path,
             storage,
             position_index,
@@ -182,7 +182,11 @@ impl Database {
             metadata_db,
             ingested_files,
             hash_to_ids: None,
-        })
+        };
+        if database.position_index.was_repaired() || database.mask_index.was_repaired() {
+            database.mark_indexes_dirty()?;
+        }
+        Ok(database)
     }
 
     fn registry_path(db_path: &Path) -> PathBuf {
@@ -776,7 +780,9 @@ impl Database {
             self.persist_new_games_with_progress(new_games, &to_restore, None, &mut on_progress)?
         };
 
-        self.finish_import(None)?;
+        // Index compaction is an optimization. A failed compaction marks the
+        // indexes dirty and they will be rebuilt lazily before a search.
+        let _ = self.finish_import(None);
 
         let mut report = report;
         report.file = report_file.clone();
@@ -1699,7 +1705,7 @@ impl Database {
 fn existing_open_error(path: &Path, error: crate::ChessBrowserError) -> crate::ChessBrowserError {
     match error {
         crate::ChessBrowserError::Io(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            crate::ChessBrowserError::Other(format!(
+            crate::ChessBrowserError::DatabaseCorrupt(format!(
                 "Database component is missing or disappeared while opening {}: {}",
                 path.display(),
                 error
@@ -1827,6 +1833,22 @@ mod tests {
 
         assert!(result.is_err());
         assert!(!positions.exists());
+    }
+
+    #[test]
+    fn open_existing_reports_missing_database_component_as_corruption() {
+        let db_path = temp_db();
+        Database::create(db_path.clone()).unwrap();
+        let games = db_path.join("games.dat");
+        std::fs::remove_file(&games).unwrap();
+
+        let result = Database::open_existing(db_path);
+
+        assert!(matches!(
+            result,
+            Err(crate::ChessBrowserError::DatabaseCorrupt(message))
+                if message.contains("games.dat")
+        ));
     }
 
     #[test]

@@ -40,6 +40,7 @@ pub struct PositionIndex {
     dir: PathBuf,
     segments: Vec<SegmentId>,
     kind: IndexKind,
+    repaired: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -68,7 +69,16 @@ impl SegmentCursor {
             IndexKind::Mask => 2,
         };
 
-        let mut idx_file = File::open(idx_path)?;
+        let mut idx_file = File::open(idx_path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                crate::ChessBrowserError::DatabaseCorrupt(format!(
+                    "Database index segment is missing: {}",
+                    idx_path.display()
+                ))
+            } else {
+                crate::ChessBrowserError::Io(error)
+            }
+        })?;
         PositionIndex::check_header(&mut idx_file, "compact idx")?;
         let idx_len = idx_file.metadata()?.len();
         let entry_count = (idx_len as usize - format::HEADER_SIZE) / entry_size;
@@ -78,7 +88,16 @@ impl SegmentCursor {
 
         let mut cursor = Self {
             idx: BufReader::new(idx_file),
-            dat: BufReader::new(File::open(dat_path)?),
+            dat: BufReader::new(File::open(dat_path).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    crate::ChessBrowserError::DatabaseCorrupt(format!(
+                        "Database index segment is missing: {}",
+                        dat_path.display()
+                    ))
+                } else {
+                    crate::ChessBrowserError::Io(error)
+                }
+            })?),
             entry_size,
             key_size,
             remaining_entries: entry_count,
@@ -124,23 +143,43 @@ impl PositionIndex {
             dir,
             segments,
             kind,
+            repaired: false,
         })
     }
 
     pub fn open_existing(db_path: &Path, subdir: &str, kind: IndexKind) -> Result<Self> {
         let dir = db_path.join(subdir);
         if !dir.is_dir() {
-            return Err(crate::ChessBrowserError::InvalidFormat(format!(
+            return Err(crate::ChessBrowserError::DatabaseCorrupt(format!(
                 "Database is missing required index directory: {}",
                 dir.display()
             )));
         }
-        let segments = Self::read_manifest(&dir)?;
-        Ok(Self {
+        let manifest_segments = Self::read_manifest(&dir)?;
+        let segments: Vec<_> = manifest_segments
+            .iter()
+            .copied()
+            .filter(|&id| {
+                dir.join(format!("seg_{id:05}.idx")).is_file()
+                    && dir.join(format!("seg_{id:05}.dat")).is_file()
+            })
+            .collect();
+        let repaired = segments.len() != manifest_segments.len();
+        let index = Self {
             dir,
             segments,
             kind,
-        })
+            repaired,
+        };
+        if repaired {
+            index.write_manifest(&index.segments)?;
+        }
+        Self::cleanup_orphaned_segments(&index.dir, &index.segments)?;
+        Ok(index)
+    }
+
+    pub(crate) fn was_repaired(&self) -> bool {
+        self.repaired
     }
 
     fn manifest_path(dir: &Path) -> PathBuf {
@@ -397,14 +436,18 @@ impl PositionIndex {
             return Err(error);
         }
 
-        // Delete old segments only after the new segment is complete.
-        for &old_id in &self.segments {
-            let _ = fs::remove_file(self.segment_idx_path(old_id));
-            let _ = fs::remove_file(self.segment_dat_path(old_id));
-        }
+        // Publish the new manifest before deleting old segments. If interrupted
+        // after this point, old files are harmless orphans; if interrupted
+        // before it, the old manifest still points to complete segments.
+        let old_segments = self.segments.clone();
         self.segments.clear();
         self.segments.push(seg_id);
         self.write_manifest(&self.segments)?;
+
+        for old_id in old_segments {
+            let _ = fs::remove_file(self.segment_idx_path(old_id));
+            let _ = fs::remove_file(self.segment_dat_path(old_id));
+        }
 
         Ok(())
     }
@@ -664,6 +707,79 @@ mod tests {
         assert_eq!(index.query(7).unwrap(), before);
         assert_eq!(index.query(9).unwrap().len(), 3);
 
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn open_existing_repairs_manifest_with_missing_segments() {
+        let path = temp_path();
+        let mut index = PositionIndex::open(&path, "positions", IndexKind::Exact).unwrap();
+
+        for segment in 0..3 {
+            let mut postings = vec![ExactPosting {
+                hash: segment as u64,
+                game_id: CbdbGameId(segment),
+                ply: 0,
+            }];
+            index.append_exact_segment(&mut postings).unwrap();
+        }
+
+        fs::remove_file(path.join("positions/seg_00001.idx")).unwrap();
+        fs::remove_file(path.join("positions/seg_00001.dat")).unwrap();
+
+        let repaired = PositionIndex::open_existing(&path, "positions", IndexKind::Exact).unwrap();
+        assert!(repaired.was_repaired());
+        assert_eq!(repaired.segment_count(), 2);
+        assert!(
+            !fs::read_to_string(path.join("positions/manifest"))
+                .unwrap()
+                .contains("seg_00001")
+        );
+
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn open_existing_repairs_each_missing_segment_file() {
+        for missing_extension in ["idx", "dat"] {
+            let path = temp_path();
+            let mut index = PositionIndex::open(&path, "positions", IndexKind::Exact).unwrap();
+            let mut postings = vec![ExactPosting {
+                hash: 1,
+                game_id: CbdbGameId(1),
+                ply: 0,
+            }];
+            index.append_exact_segment(&mut postings).unwrap();
+
+            fs::remove_file(path.join(format!("positions/seg_00000.{missing_extension}"))).unwrap();
+
+            let repaired =
+                PositionIndex::open_existing(&path, "positions", IndexKind::Exact).unwrap();
+            assert!(repaired.was_repaired());
+            assert_eq!(repaired.segment_count(), 0);
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+
+    #[test]
+    fn open_existing_removes_orphaned_segments() {
+        let path = temp_path();
+        let mut index = PositionIndex::open(&path, "positions", IndexKind::Exact).unwrap();
+        let mut postings = vec![ExactPosting {
+            hash: 1,
+            game_id: CbdbGameId(1),
+            ply: 0,
+        }];
+        index.append_exact_segment(&mut postings).unwrap();
+        let orphan_idx = path.join("positions/seg_99999.idx");
+        let orphan_dat = path.join("positions/seg_99999.dat");
+        fs::write(&orphan_idx, b"orphan").unwrap();
+        fs::write(&orphan_dat, b"orphan").unwrap();
+
+        PositionIndex::open_existing(&path, "positions", IndexKind::Exact).unwrap();
+
+        assert!(!orphan_idx.exists());
+        assert!(!orphan_dat.exists());
         let _ = fs::remove_dir_all(path);
     }
 }

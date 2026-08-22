@@ -89,11 +89,15 @@ impl PgnDatabase {
     pub fn open_existing(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         let metadata = std::fs::metadata(path).map_err(|e| {
-            ChessBrowserError::Other(format!(
-                "Could not access PGN file {}: {}",
-                path.display(),
-                e
-            ))
+            if e.kind() == std::io::ErrorKind::NotFound {
+                ChessBrowserError::PgnFileNotFound(path.display().to_string())
+            } else {
+                ChessBrowserError::Other(format!(
+                    "Could not access PGN file {}: {}",
+                    path.display(),
+                    e
+                ))
+            }
         })?;
         if !metadata.is_file() {
             return Err(ChessBrowserError::Other(format!(
@@ -101,7 +105,12 @@ impl PgnDatabase {
                 path.display()
             )));
         }
-        Self::open(path)
+        Self::open(path).map_err(|error| match error {
+            ChessBrowserError::Io(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                ChessBrowserError::PgnFileNotFound(path.display().to_string())
+            }
+            error => error,
+        })
     }
 
     fn from_bytes(path: PathBuf, file_bytes: Vec<u8>) -> Result<Self> {
@@ -1141,6 +1150,20 @@ mod tests {
                 TEST_COUNTER.fetch_add(1, Ordering::SeqCst)
             ));
         assert!(PgnDatabase::open(&path).is_err());
+    }
+
+    #[test]
+    fn open_existing_reports_missing_pgn_file() {
+        let path = std::env::temp_dir().join(format!(
+            "chess_browser_missing_source_{}.pgn",
+            TEST_COUNTER.fetch_add(1, Ordering::SeqCst)
+        ));
+
+        assert!(matches!(
+            PgnDatabase::open_existing(&path),
+            Err(ChessBrowserError::PgnFileNotFound(message))
+                if message == path.display().to_string()
+        ));
     }
 
     #[test]

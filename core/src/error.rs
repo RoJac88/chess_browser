@@ -32,6 +32,12 @@ pub enum ChessBrowserError {
     #[error("Invalid format: {0}")]
     InvalidFormat(String),
 
+    #[error("Database corruption: {0}")]
+    DatabaseCorrupt(String),
+
+    #[error("PGN file was not found: {0}")]
+    PgnFileNotFound(String),
+
     #[error("Incompatible version: found {found}, supported {supported}")]
     IncompatibleVersion { found: u16, supported: u16 },
 
