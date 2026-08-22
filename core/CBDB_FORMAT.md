@@ -105,6 +105,31 @@ stored games. An advisory lock serializes concurrent rebuilds. A successful
 rebuild clears the marker, while a failed or interrupted rebuild leaves it in
 place so the next query retries.
 
+### Index Recovery
+
+The `manifest` in each index directory is the authoritative list of active
+segments. On open, Chess Browser checks that every listed segment has both its
+`.idx` and `.dat` files. Missing segment files are removed from the active
+manifest, and the repaired manifest is written atomically. The database is
+then marked dirty so the indexes can be rebuilt from the authoritative game
+data before the next position query.
+
+Segment files not referenced by the manifest are orphaned files. They are safe
+to remove and are cleaned up during database open. Recovery preserves the game
+data and metadata; rebuilding the derived indexes may still be expensive.
+
+Index compaction writes a complete replacement segment and publishes its new
+manifest before deleting old segments. If compaction is interrupted, the
+database therefore retains either the old valid manifest or the new valid
+manifest. Any old files left behind are harmless orphans and can be cleaned
+up on a later open.
+
+Automatic recovery is not possible when required database components are
+missing, including `games.dat`, `games.idx`, `metadata.db`, `positions/`, or
+`mask/`. Invalid segment headers or malformed segment contents also require
+restoring the database or rebuilding it from a valid source. These conditions
+are reported as database corruption rather than as a missing database file.
+
 ## Deletion and Compaction
 
 Deleting a game initially changes only its SQLite metadata row. This makes
