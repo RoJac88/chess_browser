@@ -63,3 +63,27 @@ export function readGameTransfer(e: DragEvent): GameTransferPayload | null {
 		return null;
 	}
 }
+
+export const FILE_MOVE_MIME = "application/x-chess-browser-file-move";
+
+export function setFileMove(e: DragEvent, paths: string[]): void {
+	e.dataTransfer?.setData(FILE_MOVE_MIME, JSON.stringify(paths));
+	if (e.dataTransfer && e.dataTransfer.effectAllowed === "copy") {
+		e.dataTransfer.effectAllowed = "copyMove";
+	}
+}
+
+export function readFileMovePaths(e: DragEvent): string[] | null {
+	const raw = e.dataTransfer?.getData(FILE_MOVE_MIME);
+	if (!raw) return null;
+	try {
+		const value = JSON.parse(raw) as unknown;
+		if (!Array.isArray(value)) return null;
+		const paths = value.filter(
+			(path): path is string => typeof path === "string" && path.length > 0,
+		);
+		return paths.length > 0 ? paths : null;
+	} catch {
+		return null;
+	}
+}

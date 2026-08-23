@@ -42,6 +42,10 @@ import {
 } from "../../lib/composables";
 import { acceptImportProgress } from "../../lib/importProgress";
 import { showError, showSuccess } from "../../notify";
+import {
+	DATABASES_CHANGED_EVENT,
+	type DatabasesChangedPayload,
+} from "../../fsEvents";
 import type {
 	EntityEntry,
 	GameFilter,
@@ -50,6 +54,7 @@ import type {
 	PgnParseError,
 } from "../../types";
 import { DEFAULT_COLUMNS } from "../../types";
+import { getWindowKind } from "../../windowKind";
 import {
 	applyColumnDefaults,
 	hashString,
@@ -91,6 +96,13 @@ function hasFilter(f: GameFilter): boolean {
 		if (Array.isArray(v)) return v.length > 0;
 		return v != null && v !== "" && !(typeof v === "number" && isNaN(v));
 	});
+}
+
+function openErrorTitle(code: string): string {
+	if (code === "incompatible_version") return "Incompatible database";
+	if (code === "database_not_found") return "Database deleted";
+	if (code === "database_moved") return "Database moved";
+	return "Could not open database";
 }
 
 export function DatabasePane(props: DatabasePaneProps) {
@@ -168,6 +180,34 @@ export function DatabasePane(props: DatabasePaneProps) {
 			message: commandError.message,
 		}).catch(() => {});
 	};
+
+	// A database deleted, renamed, or moved elsewhere (e.g. through another
+	// window's explorer) breaks every further query against the old path.
+	// Standalone database windows surface this through the error banner; in
+	// the main window App owns the lifecycle and closes/follows instead.
+	useTauriEvent<DatabasesChangedPayload>(
+		DATABASES_CHANGED_EVENT,
+		(payload) => {
+			if (getWindowKind() === "main") return;
+			if (payload.deletedPaths.includes(props.database.path)) {
+				setLoadError({
+					code: "database_not_found",
+					message: "This database was deleted.",
+				});
+				return;
+			}
+			if (
+				payload.renamedPaths.some(
+					(entry) => entry.from === props.database.path,
+				)
+			) {
+				setLoadError({
+					code: "database_moved",
+					message: "This database was moved or renamed.",
+				});
+			}
+		},
+	);
 
 	const isPgn = () => props.database.kind === "pgn";
 
@@ -1026,11 +1066,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 					<StatusMessage
 						variant="danger"
 						class="status-message--standalone"
-						title={
-							err().code === "incompatible_version"
-								? "Incompatible database"
-								: "Could not open database"
-						}
+						title={openErrorTitle(err().code)}
 						onDismiss={props.onClose}
 						dismissLabel="Close"
 					>

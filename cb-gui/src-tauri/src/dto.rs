@@ -426,6 +426,24 @@ pub enum FsEntryType {
 }
 
 #[derive(Serialize)]
+pub struct EntryOperationFailure {
+    pub path: String,
+    pub message: String,
+}
+
+#[derive(Serialize)]
+pub struct EntryOperationReport {
+    pub succeeded: Vec<String>,
+    pub failed: Vec<EntryOperationFailure>,
+}
+
+#[derive(Serialize)]
+pub struct EntryMoveReport {
+    pub moved: Vec<FsEntry>,
+    pub failed: Vec<EntryOperationFailure>,
+}
+
+#[derive(Serialize)]
 pub struct GameRecordDto {
     pub id: u32,
     pub white: String,
@@ -995,6 +1013,9 @@ pub fn default_keybindings() -> HashMap<String, Vec<String>> {
     bind!("explorer.new-database" => []);
     bind!("explorer.new-pgn-database" => []);
     bind!("explorer.new-folder" => []);
+    bind!("explorer.delete" => ["Delete"]);
+    bind!("explorer.rename" => ["F2"]);
+    bind!("explorer.refresh" => ["F5"]);
     bind!("explorer.open-new-window" => ["Alt+Enter"]);
     bind!("explorer.purge-deleted" => []);
     bind!("explorer.toggle-favorite" => []);

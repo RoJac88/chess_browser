@@ -12,14 +12,15 @@ interface NameInputDialogProps {
 	submitLabel: string;
 	submittingLabel: string;
 	placeholder: string;
-	path: string;
+	path?: string;
+	initialValue?: string;
 	onCreate: (name: string) => Promise<void>;
 	onClose: () => void;
 }
 
 export function NameInputDialog(props: NameInputDialogProps) {
 	const dispatch = useDispatch();
-	const [name, setName] = createSignal("");
+	const [name, setName] = createSignal(props.initialValue ?? "");
 	const [creating, setCreating] = createSignal(false);
 	const [error, setError] = createSignal<string | null>(null);
 
@@ -42,7 +43,9 @@ export function NameInputDialog(props: NameInputDialogProps) {
 		<Modal onClose={() => dispatch("dialog.cancel")} busy={creating()}>
 			<div class="dialog__body">
 				<h2 class="dialog__title">{props.title}</h2>
-				<p class="dialog__path">Create in: {props.path}</p>
+				<Show when={props.path}>
+					<p class="dialog__path">Create in: {props.path}</p>
+				</Show>
 				<LabeledTextField
 					label="Name"
 					value={name()}

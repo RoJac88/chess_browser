@@ -18,6 +18,8 @@ import type {
 	EngineHandshake,
 	EngineInfo,
 	EntityEntry,
+	EntryMoveReport,
+	EntryOperationReport,
 	FavoriteEntry,
 	FileProperties,
 	FsEntry,
@@ -115,6 +117,37 @@ export function createFolder(
 	return request<FsEntry>(
 		"create_folder",
 		{ parentPath, name },
+		{ silent: true },
+	);
+}
+
+export function renameEntry(path: string, newName: string): Promise<FsEntry> {
+	return request<FsEntry>("rename_entry", { path, newName }, { silent: true });
+}
+
+export function trashEntries(paths: string[]): Promise<EntryOperationReport> {
+	return request<EntryOperationReport>(
+		"trash_entries",
+		{ paths },
+		{ silent: true },
+	);
+}
+
+export function deleteEntries(paths: string[]): Promise<EntryOperationReport> {
+	return request<EntryOperationReport>(
+		"delete_entries",
+		{ paths },
+		{ silent: true },
+	);
+}
+
+export function moveEntries(
+	paths: string[],
+	destinationDir: string,
+): Promise<EntryMoveReport> {
+	return request<EntryMoveReport>(
+		"move_entries",
+		{ paths, destinationDir },
 		{ silent: true },
 	);
 }

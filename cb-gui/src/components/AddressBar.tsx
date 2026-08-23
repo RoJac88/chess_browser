@@ -1,10 +1,10 @@
 import { TextField } from "@kobalte/core/text-field";
 import { Tooltip } from "@kobalte/core/tooltip";
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createSignal, Show } from "solid-js";
 import { useAction } from "../actions";
 import { toolbarIconSize } from "../uiPreferences";
 import { normalizeExplorerPath } from "../utils";
-import { ArrowLeftIcon, ArrowUpIcon } from "./icons";
+import { ArrowLeftIcon, ArrowUpIcon, RefreshIcon } from "./icons";
 import "./AddressBar.css";
 
 interface AddressBarProps {
@@ -15,6 +15,7 @@ interface AddressBarProps {
 	backDisabled: boolean;
 	onUp: () => void;
 	upDisabled: boolean;
+	onRefresh?: () => void;
 }
 
 export function AddressBar(props: AddressBarProps) {
@@ -87,6 +88,22 @@ export function AddressBar(props: AddressBarProps) {
 					placeholder="Enter a path..."
 				/>
 			</TextField>
+			<Show when={props.onRefresh}>
+				<Tooltip>
+					<Tooltip.Trigger
+						class="icon-button"
+						onClick={props.onRefresh}
+						aria-label="Refresh"
+					>
+						<RefreshIcon size={toolbarIconSize(14)} />
+					</Tooltip.Trigger>
+					<Tooltip.Portal>
+						<Tooltip.Content class="address-bar__tooltip">
+							Refresh
+						</Tooltip.Content>
+					</Tooltip.Portal>
+				</Tooltip>
+			</Show>
 		</div>
 	);
 }

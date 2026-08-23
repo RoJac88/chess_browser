@@ -65,11 +65,7 @@ export function EntryList(props: EntryListProps) {
 								? () => props.onOpenInWindow!(entry)
 								: undefined
 						}
-						onContextMenu={
-							entry.entry_type !== "directory"
-								? (e: MouseEvent) => props.onContextMenu?.(entry, e)
-								: undefined
-						}
+						onContextMenu={(e: MouseEvent) => props.onContextMenu?.(entry, e)}
 						onMultiSelect={() => props.onMultiSelect?.(index())}
 						onRangeSelect={() => props.onRangeSelect?.(index())}
 						onDragStart={props.onDragStart}

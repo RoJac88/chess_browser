@@ -7,6 +7,7 @@ import {
 	createDatabase,
 	createFolder,
 	createPgnDatabase,
+	deleteEntries,
 	extractError,
 	type GameTransferReport,
 	getDefaultDirectory,
@@ -14,9 +15,14 @@ import {
 	importPgnsWithProgress,
 	inspectGameTransfer,
 	listDirectory,
+	moveEntries,
 	purgeDeletedGames,
+	renameEntry,
 	resolveFavorites,
+	trashEntries,
 } from "../commands";
+import { emitDatabasesChanged } from "../fsEvents";
+import { readFileMovePaths, setFileMove } from "../gameTransfer";
 import { useTauriEvent } from "../lib/composables";
 import { showError, showSuccess } from "../notify";
 import { useConfig } from "../stores/configStore";
@@ -45,12 +51,15 @@ import {
 	ArrowUpIcon,
 	ClipboardIcon,
 	DatabaseIcon,
+	DeleteIcon,
 	DirectoryIcon,
+	EditIcon,
 	EraserIcon,
 	ExternalLinkIcon,
 	GearIcon,
 	InfoIcon,
 	PgnFileIcon,
+	RefreshIcon,
 	SortIcon,
 	StarIcon,
 } from "./icons";
@@ -58,6 +67,7 @@ import { NameInputDialog } from "./NameInputDialog";
 import { PropertiesDialog } from "./PropertiesDialog";
 import { PurgeDialog } from "./PurgeDialog";
 import { SettingsModal } from "./SettingsModal";
+import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { ContextMenu } from "./ui/ContextMenu";
 import { IconButton } from "./ui/IconButton";
 import { StatusMessage } from "./ui/StatusMessage";
@@ -116,6 +126,13 @@ function sortEntries(
 		if (result !== 0) return result * direction;
 		return a.name.toLocaleLowerCase().localeCompare(b.name.toLocaleLowerCase());
 	});
+}
+
+function formatDeleteLabels(labels: string[]): string {
+	if (labels.length === 1) return labels[0];
+	if (labels.length <= 3) return labels.join(", ");
+	const rest = labels.length - 3;
+	return `${labels.slice(0, 3).join(", ")} and ${rest} more`;
 }
 
 interface FileExplorerProps {
@@ -200,6 +217,12 @@ export function FileExplorer(props: FileExplorerProps) {
 		state: "confirm" | "purging";
 		error: string | null;
 	} | null>(null);
+	const [renameTarget, setRenameTarget] = createSignal<FsEntry | null>(null);
+	const [deleteConfirm, setDeleteConfirm] = createSignal<{
+		paths: string[];
+		labels: string[];
+	} | null>(null);
+	const [deleting, setDeleting] = createSignal(false);
 
 	const loadDirectory = async (path: string) => {
 		path = normalizeExplorerPath(path);
@@ -508,24 +531,35 @@ export function FileExplorer(props: FileExplorerProps) {
 		setLastExtendedIndex(null);
 	};
 
-	const handleWholeSourceDragStart = (entry: FsEntry, e: DragEvent) => {
-		const selected = selectedIndices();
-		const selectedEntries = [...selected]
-			.map((index) => entries()[index])
-			.filter(
-				(item): item is FsEntry =>
-					item != null &&
-					(item.entry_type === "database" || item.entry_type === "pgn_file"),
-			);
-		const entriesToDrag = selectedEntries.some(
-			(item) => item.path === entry.path,
-		)
-			? selectedEntries
-			: [entry];
-		if (entriesToDrag.length === 0) return;
+	const isGameEntry = (entry: FsEntry) =>
+		entry.entry_type === "database" || entry.entry_type === "pgn_file";
+
+	const dragSelection = (entry: FsEntry): FsEntry[] => {
+		const multi = selectedIndices();
+		if (multi.size > 0) {
+			const selectedEntries = [...multi]
+				.map((index) => entries()[index])
+				.filter((item): item is FsEntry => item != null && isGameEntry(item));
+			return selectedEntries.some((item) => item.path === entry.path)
+				? selectedEntries
+				: [entry];
+		}
+		return [entry];
+	};
+
+	const handleSourceDragStart = (entry: FsEntry, e: DragEvent) => {
+		const dragged = dragSelection(entry);
+		if (dragged.length === 0) return;
+		setDraggingPath(entry.path);
+		setFileMove(
+			e,
+			dragged.map((item) => item.path),
+		);
+		const gameEntries = dragged.filter(isGameEntry);
+		if (gameEntries.length === 0) return;
 		setTransferPayload(e, {
 			version: 1,
-			sources: entriesToDrag.map((item) => ({
+			sources: gameEntries.map((item) => ({
 				sourceKind: item.entry_type === "pgn_file" ? "pgn" : "chess_browser",
 				sourcePath: item.path,
 				sourcePane: null,
@@ -537,17 +571,12 @@ export function FileExplorer(props: FileExplorerProps) {
 		});
 	};
 
-	const handleSourceDragStart = (entry: FsEntry, e: DragEvent) => {
-		setDraggingPath(entry.path);
-		handleWholeSourceDragStart(entry, e);
-	};
-
 	const handleDragEnd = (entry: FsEntry, _e: DragEvent) => {
 		if (draggingPath() === entry.path) setDraggingPath(null);
 	};
 
 	const handleDragEnter = (entry: FsEntry, _e: DragEvent) => {
-		if (entry.entry_type === "database") {
+		if (entry.entry_type === "database" || entry.entry_type === "directory") {
 			setDragOverPath(entry.path);
 		}
 	};
@@ -558,6 +587,13 @@ export function FileExplorer(props: FileExplorerProps) {
 
 	const handleDrop = async (entry: FsEntry, e: DragEvent) => {
 		setDragOverPath(null);
+		if (entry.entry_type === "directory") {
+			const movePaths = readFileMovePaths(e);
+			if (!movePaths) return;
+			e.preventDefault();
+			await performMove(movePaths, entry.path);
+			return;
+		}
 		const gameSource = readGameTransfer(e);
 		if (gameSource && entry.entry_type === "database") {
 			e.preventDefault();
@@ -793,6 +829,197 @@ export function FileExplorer(props: FileExplorerProps) {
 		if (idx >= 0) setSelectedIndex(idx);
 	};
 
+	const currentSelection = (): FsEntry[] => {
+		const multi = selectedIndices();
+		if (multi.size > 0) {
+			return [...multi]
+				.map((index) => entries()[index])
+				.filter((item): item is FsEntry => item != null && isGameEntry(item));
+		}
+		const single = selectedIndex();
+		if (single == null) return [];
+		const entry = entries()[single];
+		return entry ? [entry] : [];
+	};
+
+	const pruneFavorites = async (removedPaths: string[]) => {
+		const remaining = favoritePaths().filter(
+			(path) => !removedPaths.includes(path),
+		);
+		if (remaining.length === favoritePaths().length) return;
+		setFavoritePaths(remaining);
+		await saveFavorites(remaining);
+		await loadFavorites();
+	};
+
+	const handleRefresh = async () => {
+		const anchorIndex = selectedIndex();
+		const anchor = anchorIndex != null ? entries()[anchorIndex]?.path : null;
+		if (!(await loadDirectory(currentPath()))) return;
+		if (anchor != null) {
+			const idx = entries().findIndex((entry) => entry.path === anchor);
+			if (idx >= 0) setSelectedIndex(idx);
+		}
+	};
+
+	const handleRenameSubmit = async (newName: string) => {
+		const target = renameTarget();
+		if (!target) return;
+		const renamed = await renameEntry(target.path, newName);
+		setRenameTarget(null);
+		void emitDatabasesChanged({
+			deletedPaths: [],
+			renamedPaths: [{ from: target.path, to: renamed.path }],
+		});
+		await loadDirectory(currentPath());
+		const idx = entries().findIndex((entry) => entry.path === renamed.path);
+		if (idx >= 0) setSelectedIndex(idx);
+		if (favoritePaths().includes(target.path)) {
+			const updated = favoritePaths().map((path) =>
+				path === target.path ? renamed.path : path,
+			);
+			setFavoritePaths(updated);
+			await saveFavorites(updated);
+			await loadFavorites();
+		}
+	};
+
+	const handleDelete = async (targets?: FsEntry[]) => {
+		const selected = targets ?? currentSelection();
+		if (selected.length === 0) return;
+		closeContextMenu();
+		closeEmptyContextMenu();
+		const paths = selected.map((item) => item.path);
+		try {
+			const report = await trashEntries(paths);
+			if (report.succeeded.length > 0) {
+				void emitDatabasesChanged({
+					deletedPaths: selected
+						.filter(
+							(item) =>
+								isGameEntry(item) && report.succeeded.includes(item.path),
+						)
+						.map((item) => item.path),
+					renamedPaths: [],
+				});
+				await loadDirectory(currentPath());
+				await pruneFavorites(report.succeeded);
+				showSuccess(
+					"Moved to trash",
+					`Moved ${report.succeeded.length} ${pluralize(report.succeeded.length, "item")} to the trash.`,
+				);
+			}
+			const blocked = report.failed.filter((failure) =>
+				failure.message.includes("not empty"),
+			);
+			const rest = report.failed.filter(
+				(failure) => !failure.message.includes("not empty"),
+			);
+			if (blocked.length > 0) {
+				showError(
+					"Folder is not empty",
+					blocked.map((failure) => failure.message).join("\n"),
+				);
+			}
+			if (rest.length > 0) {
+				// The trash is unavailable or refused these entries; fall back to
+				// an explicit permanent-deletion confirmation.
+				const failedLabels = selected
+					.filter((item) => rest.some((failure) => failure.path === item.path))
+					.map((item) => item.name);
+				setDeleteConfirm({
+					paths: rest.map((failure) => failure.path),
+					labels: failedLabels,
+				});
+			}
+		} catch (e) {
+			showError("Delete failed", extractError(e).message);
+		}
+	};
+
+	const confirmPermanentDelete = async () => {
+		const pending = deleteConfirm();
+		if (!pending || deleting()) return;
+		setDeleting(true);
+		try {
+			const report = await deleteEntries(pending.paths);
+			setDeleting(false);
+			setDeleteConfirm(null);
+			if (report.failed.length > 0) {
+				showError(
+					"Delete failed",
+					report.failed.map((failure) => failure.message).join("\n"),
+				);
+			}
+			if (report.succeeded.length > 0) {
+				// Consumers only react to paths they hold open, which are always
+				// chess databases, so the raw succeeded paths are sufficient here.
+				void emitDatabasesChanged({
+					deletedPaths: report.succeeded,
+					renamedPaths: [],
+				});
+				await loadDirectory(currentPath());
+				await pruneFavorites(report.succeeded);
+				showSuccess(
+					"Deleted",
+					`Permanently deleted ${report.succeeded.length} ${pluralize(report.succeeded.length, "item")}.`,
+				);
+			}
+		} catch (e) {
+			setDeleting(false);
+			showError("Delete failed", extractError(e).message);
+		}
+	};
+
+	const performMove = async (paths: string[], destinationDir: string) => {
+		try {
+			const report = await moveEntries(paths, destinationDir);
+			await loadDirectory(currentPath());
+			if (report.moved.length > 0) {
+				const idx = entries().findIndex(
+					(entry) => entry.path === report.moved[0].path,
+				);
+				if (idx >= 0) setSelectedIndex(idx);
+				const failedSet = new Set(report.failed.map((failure) => failure.path));
+				const movedSources = paths.filter((path) => !failedSet.has(path));
+				let favoritesChanged = false;
+				const updated = favoritePaths().map((favorite) => {
+					if (!movedSources.includes(favorite)) return favorite;
+					const base = favorite.substring(favorite.lastIndexOf("/") + 1);
+					favoritesChanged = true;
+					return `${destinationDir.replace(/\/$/, "")}/${base}`;
+				});
+				if (favoritesChanged) {
+					setFavoritePaths(updated);
+					await saveFavorites(updated);
+					await loadFavorites();
+				}
+				const renamedPaths = report.moved.map((moved) => {
+					const base = moved.path.substring(moved.path.lastIndexOf("/") + 1);
+					const from =
+						movedSources.find(
+							(source) =>
+								source.substring(source.lastIndexOf("/") + 1) === base,
+						) ?? moved.path;
+					return { from, to: moved.path };
+				});
+				void emitDatabasesChanged({ deletedPaths: [], renamedPaths });
+				showSuccess(
+					"Moved",
+					`Moved ${report.moved.length} ${pluralize(report.moved.length, "item")}.`,
+				);
+			}
+			if (report.failed.length > 0) {
+				showError(
+					"Move incomplete",
+					report.failed.map((failure) => failure.message).join("\n"),
+				);
+			}
+		} catch (e) {
+			showError("Move failed", extractError(e).message);
+		}
+	};
+
 	const isMultiSelected = (index: number) => selectedIndices().has(index);
 	let favoritesRef: HTMLDivElement | undefined;
 	let entryListRef: HTMLDivElement | undefined;
@@ -955,6 +1182,8 @@ export function FileExplorer(props: FileExplorerProps) {
 	});
 
 	const isRoot = () => parentPath(currentPath()) === currentPath();
+	const deleteEnabled = () => currentSelection().length > 0;
+	const renameEnabled = () => currentSelection().length === 1;
 
 	useAction({
 		id: "explorer.navigate-back",
@@ -1142,6 +1371,25 @@ export function FileExplorer(props: FileExplorerProps) {
 		id: "explorer.sort-descending",
 		run: () => updateExplorerSort(sortConfig().sortBy, "desc"),
 	});
+	useAction({
+		id: "explorer.refresh",
+		run: () => void handleRefresh(),
+	});
+	useAction({
+		id: "explorer.delete",
+		when: (e) => explorerOwnsFocus(e) && currentSelection().length > 0,
+		run: (ctx) => void handleDelete(ctx as FsEntry[] | undefined),
+	});
+	useAction({
+		id: "explorer.rename",
+		when: (e) => explorerOwnsFocus(e) && currentSelection().length === 1,
+		run: (ctx) => {
+			const batch = (ctx as FsEntry[] | undefined) ?? currentSelection();
+			if (batch.length !== 1) return;
+			closeContextMenu();
+			setRenameTarget(batch[0]);
+		},
+	});
 
 	createEffect(() => {
 		if (props.activeDbPath == null) {
@@ -1221,6 +1469,7 @@ export function FileExplorer(props: FileExplorerProps) {
 				backDisabled={pathHistory().length === 0}
 				onUp={() => dispatch("explorer.go-up")}
 				upDisabled={isRoot()}
+				onRefresh={() => dispatch("explorer.refresh")}
 			/>
 			<Separator class="file-explorer__separator" />
 			<Show when={error()}>
@@ -1295,6 +1544,17 @@ export function FileExplorer(props: FileExplorerProps) {
 								<DirectoryIcon size={14} />
 							</span>
 							<span class="context-menu__item-label">New folder</span>
+						</button>
+						<div class="context-menu__separator" />
+						<button
+							type="button"
+							class="context-menu__item"
+							onClick={() => dispatch("explorer.refresh")}
+						>
+							<span class="context-menu__item-icon">
+								<RefreshIcon size={14} />
+							</span>
+							<span class="context-menu__item-label">Refresh</span>
 						</button>
 						<div class="context-menu__separator" />
 						<For
@@ -1422,17 +1682,53 @@ export function FileExplorer(props: FileExplorerProps) {
 								})()}
 							</span>
 						</button>
+						<Show when={getContextMenuEntries().length === 1}>
+							<button
+								type="button"
+								class="context-menu__item"
+								onClick={() => dispatch("explorer.rename", [menu().entry])}
+							>
+								<span class="context-menu__item-icon">
+									<EditIcon size={14} />
+								</span>
+								<span class="context-menu__item-label">Rename</span>
+							</button>
+						</Show>
 						<button
+							type="button"
 							class="context-menu__item"
-							onClick={() => {
-								dispatch("explorer.open-properties", menu().entry);
-							}}
+							onClick={() =>
+								dispatch("explorer.delete", getContextMenuEntries())
+							}
 						>
 							<span class="context-menu__item-icon">
-								<InfoIcon size={14} />
+								<DeleteIcon size={14} />
 							</span>
-							<span class="context-menu__item-label">Properties</span>
+							<span class="context-menu__item-label">
+								{(() => {
+									const count = getContextMenuEntries().length;
+									return count > 1 ? `Delete (${count})` : "Delete";
+								})()}
+							</span>
 						</button>
+						<Show
+							when={
+								menu().entry.entry_type === "database" ||
+								menu().entry.entry_type === "pgn_file"
+							}
+						>
+							<button
+								class="context-menu__item"
+								onClick={() => {
+									dispatch("explorer.open-properties", menu().entry);
+								}}
+							>
+								<span class="context-menu__item-icon">
+									<InfoIcon size={14} />
+								</span>
+								<span class="context-menu__item-label">Properties</span>
+							</button>
+						</Show>
 					</ContextMenu>
 				)}
 			</Show>
@@ -1494,10 +1790,30 @@ export function FileExplorer(props: FileExplorerProps) {
 						<DatabaseIcon size={toolbarIconSize(16)} />
 					</IconButton>
 					<IconButton
+						title="New PGN database"
+						onClick={() => dispatch("explorer.new-pgn-database")}
+					>
+						<PgnFileIcon size={toolbarIconSize(16)} />
+					</IconButton>
+					<IconButton
 						title="New folder"
 						onClick={() => dispatch("explorer.new-folder")}
 					>
 						<DirectoryIcon size={toolbarIconSize(16)} />
+					</IconButton>
+					<IconButton
+						title="Rename"
+						disabled={!renameEnabled()}
+						onClick={() => dispatch("explorer.rename")}
+					>
+						<EditIcon size={toolbarIconSize(16)} />
+					</IconButton>
+					<IconButton
+						title="Delete"
+						disabled={!deleteEnabled()}
+						onClick={() => dispatch("explorer.delete")}
+					>
+						<DeleteIcon size={toolbarIconSize(16)} />
 					</IconButton>
 				</div>
 				<div class="file-explorer__toolbar-section">
@@ -1541,6 +1857,39 @@ export function FileExplorer(props: FileExplorerProps) {
 					onCreate={handleCreateFolder}
 					onClose={() => setNewFolderOpen(false)}
 				/>
+			</Show>
+			<Show when={renameTarget()}>
+				{(target) => (
+					<NameInputDialog
+						title="Rename"
+						submitLabel="Rename"
+						submittingLabel="Renaming..."
+						placeholder="new name"
+						initialValue={target().name}
+						onCreate={handleRenameSubmit}
+						onClose={() => setRenameTarget(null)}
+					/>
+				)}
+			</Show>
+			<Show when={deleteConfirm()}>
+				{(pending) => (
+					<ConfirmDialog
+						title="Delete permanently?"
+						message={
+							<>
+								Moving to the trash is not available here. Permanently delete{" "}
+								<strong>{formatDeleteLabels(pending().labels)}</strong>? This
+								action cannot be undone.
+							</>
+						}
+						confirmLabel="Delete permanently"
+						busy={deleting()}
+						busyTitle="Deleting..."
+						danger
+						onConfirm={confirmPermanentDelete}
+						onCancel={() => setDeleteConfirm(null)}
+					/>
+				)}
 			</Show>
 			<Show when={settingsOpen()}>
 				<SettingsModal onClose={() => setSettingsOpen(false)} />

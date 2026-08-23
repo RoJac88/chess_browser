@@ -298,6 +298,12 @@ export const actionRegistry = {
 		label: "New PGN database",
 	},
 	"explorer.new-folder": { id: "explorer.new-folder", label: "New folder" },
+	"explorer.delete": {
+		id: "explorer.delete",
+		label: "Delete selected items",
+	},
+	"explorer.rename": { id: "explorer.rename", label: "Rename item" },
+	"explorer.refresh": { id: "explorer.refresh", label: "Refresh" },
 	"explorer.open-new-window": {
 		id: "explorer.open-new-window",
 		label: "Open in new window",

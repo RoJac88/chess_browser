@@ -1,11 +1,11 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chess_browser_core::Database;
 
 use crate::dto::{
-    FavoriteEntry, FavoriteStatus, FilePropertiesDto, FsEntry, FsEntryType, ImportedFileDto,
-    IndexDto,
+    EntryMoveReport, EntryOperationFailure, EntryOperationReport, FavoriteEntry, FavoriteStatus,
+    FilePropertiesDto, FsEntry, FsEntryType, ImportedFileDto, IndexDto,
 };
 use crate::error::cmd_error;
 
@@ -50,13 +50,99 @@ fn database_display_name(name: impl Into<String>) -> String {
 }
 
 fn database_path(parent_path: &str, name: &str) -> (String, std::path::PathBuf) {
-    let name = if name.to_ascii_lowercase().ends_with(".cbdb") {
-        name.to_string()
-    } else {
-        format!("{name}.cbdb")
-    };
+    let name = with_extension_suffix(name, "cbdb");
     let path = Path::new(parent_path).join(&name);
     (name, path)
+}
+
+fn with_extension_suffix(name: &str, extension: &str) -> String {
+    if name
+        .to_ascii_lowercase()
+        .ends_with(&format!(".{extension}"))
+    {
+        name.to_string()
+    } else {
+        format!("{name}.{extension}")
+    }
+}
+
+fn validate_entry_name(kind: &str, name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(format!("{kind} name cannot be empty"));
+    }
+    if name == "."
+        || name == ".."
+        || name.starts_with('.')
+        || name.contains('/')
+        || name.contains('\\')
+    {
+        return Err(format!("Invalid {kind} name: {name}"));
+    }
+    Ok(name.to_string())
+}
+
+fn is_database_dir(path: &Path) -> bool {
+    path.is_dir() && path.join("games.idx").exists() && path.join("games.dat").exists()
+}
+
+fn entry_type_of(path: &Path) -> FsEntryType {
+    if path.is_dir() {
+        if is_database_dir(path) {
+            FsEntryType::Database
+        } else {
+            FsEntryType::Directory
+        }
+    } else {
+        FsEntryType::PgnFile
+    }
+}
+
+fn fs_entry_for(path: &Path) -> FsEntry {
+    let raw_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| display_path(path));
+    let entry_type = entry_type_of(path);
+    let size_bytes = match entry_type {
+        FsEntryType::Directory => None,
+        _ => Some(entry_size(path)),
+    };
+    FsEntry {
+        name: match entry_type {
+            FsEntryType::Database => database_display_name(raw_name),
+            _ => raw_name,
+        },
+        path: display_path(path),
+        entry_type,
+        size_bytes,
+    }
+}
+
+/// Folders that are plain directories may only be removed while they are
+/// empty; deleting non-empty folders by hand is considered too risky.
+fn validate_deletable(path: &Path) -> Result<(), String> {
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|e| format!("Could not access {}: {}", display_path(path), e))?;
+    if metadata.is_dir() && !is_database_dir(path) && !is_dir_empty(path)? {
+        return Err(format!("Folder is not empty: {}", display_path(path)));
+    }
+    Ok(())
+}
+
+fn is_dir_empty(path: &Path) -> Result<bool, String> {
+    let mut entries = fs::read_dir(path).map_err(|e| format!("Failed to read directory: {}", e))?;
+    Ok(entries.next().is_none())
+}
+
+async fn run_blocking<T, F>(operation: F) -> Result<T, String>
+where
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+    T: Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(operation)
+        .await
+        .map_err(|e| format!("Task panicked: {e}"))?
 }
 
 #[tauri::command]
@@ -148,18 +234,7 @@ pub async fn open_database(path: String) -> Result<(), crate::error::CommandErro
 
 #[tauri::command]
 pub fn create_database(parent_path: String, name: String) -> Result<FsEntry, String> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err("Database name cannot be empty".to_string());
-    }
-    if name == "."
-        || name == ".."
-        || name.starts_with('.')
-        || name.contains('/')
-        || name.contains('\\')
-    {
-        return Err(format!("Invalid database name: {}", name));
-    }
+    let name = validate_entry_name("Database", &name)?;
 
     let (name, dir) = database_path(&parent_path, &name);
     if dir.exists() {
@@ -179,24 +254,7 @@ pub fn create_database(parent_path: String, name: String) -> Result<FsEntry, Str
 
 #[tauri::command]
 pub fn create_pgn_database(parent_path: String, name: String) -> Result<FsEntry, String> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err("PGN database name cannot be empty".to_string());
-    }
-    if name == "."
-        || name == ".."
-        || name.starts_with('.')
-        || name.contains('/')
-        || name.contains('\\')
-    {
-        return Err(format!("Invalid PGN database name: {}", name));
-    }
-
-    let name = if name.to_ascii_lowercase().ends_with(".pgn") {
-        name
-    } else {
-        format!("{}.pgn", name)
-    };
+    let name = with_extension_suffix(&validate_entry_name("PGN database", &name)?, "pgn");
     let path = Path::new(&parent_path).join(&name);
     if path.exists() {
         return Err(format!("{} already exists", name));
@@ -214,18 +272,7 @@ pub fn create_pgn_database(parent_path: String, name: String) -> Result<FsEntry,
 
 #[tauri::command]
 pub fn create_folder(parent_path: String, name: String) -> Result<FsEntry, String> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err("Folder name cannot be empty".to_string());
-    }
-    if name == "."
-        || name == ".."
-        || name.starts_with('.')
-        || name.contains('/')
-        || name.contains('\\')
-    {
-        return Err(format!("Invalid folder name: {}", name));
-    }
+    let name = validate_entry_name("Folder", &name)?;
 
     let dir = Path::new(&parent_path).join(&name);
     if dir.exists() {
@@ -240,6 +287,163 @@ pub fn create_folder(parent_path: String, name: String) -> Result<FsEntry, Strin
         entry_type: FsEntryType::Directory,
         size_bytes: Some(0),
     })
+}
+
+#[tauri::command]
+pub async fn rename_entry(path: String, new_name: String) -> Result<FsEntry, String> {
+    run_blocking(move || rename_entry_sync(&path, &new_name)).await
+}
+
+fn rename_entry_sync(path: &str, new_name: &str) -> Result<FsEntry, String> {
+    let source = PathBuf::from(path);
+    if !source.exists() {
+        return Err(format!("Path does not exist: {}", path));
+    }
+    let raw_name = validate_entry_name("Entry", new_name)?;
+    let parent = source
+        .parent()
+        .ok_or_else(|| format!("Cannot rename {}", display_path(&source)))?;
+    let final_name = match entry_type_of(&source) {
+        FsEntryType::Database => with_extension_suffix(&raw_name, "cbdb"),
+        FsEntryType::PgnFile => with_extension_suffix(&raw_name, "pgn"),
+        FsEntryType::Directory => raw_name,
+    };
+    let target = parent.join(&final_name);
+    if target.exists() && !is_same_file(&source, &target) {
+        return Err(format!("{} already exists", final_name));
+    }
+    fs::rename(&source, &target)
+        .map_err(|e| format!("Failed to rename {}: {}", display_path(&source), e))?;
+    Ok(fs_entry_for(&target))
+}
+
+fn is_same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn remove_entry(path: &Path) -> Result<(), String> {
+    match entry_type_of(path) {
+        FsEntryType::PgnFile => fs::remove_file(path)
+            .map_err(|e| format!("Failed to delete {}: {}", display_path(path), e)),
+        // Plain folders are validated as empty beforehand; databases are
+        // self-contained directories and may be removed recursively.
+        FsEntryType::Directory => fs::remove_dir(path)
+            .map_err(|e| format!("Failed to delete {}: {}", display_path(path), e)),
+        FsEntryType::Database => fs::remove_dir_all(path)
+            .map_err(|e| format!("Failed to delete {}: {}", display_path(path), e)),
+    }
+}
+
+#[tauri::command]
+pub async fn trash_entries(paths: Vec<String>) -> Result<EntryOperationReport, String> {
+    run_blocking(move || trash_paths_sync(&paths)).await
+}
+
+fn trash_paths_sync(paths: &[String]) -> Result<EntryOperationReport, String> {
+    let mut report = EntryOperationReport {
+        succeeded: Vec::new(),
+        failed: Vec::new(),
+    };
+    for path_str in paths {
+        let path = PathBuf::from(path_str);
+        if let Err(message) = validate_deletable(&path).and_then(|()| {
+            trash::delete(&path).map_err(|e| format!("Failed to trash {}: {}", path_str, e))
+        }) {
+            report.failed.push(EntryOperationFailure {
+                path: path_str.clone(),
+                message,
+            });
+        } else {
+            report.succeeded.push(path_str.clone());
+        }
+    }
+    Ok(report)
+}
+
+#[tauri::command]
+pub async fn delete_entries(paths: Vec<String>) -> Result<EntryOperationReport, String> {
+    run_blocking(move || delete_paths_sync(paths)).await
+}
+
+fn delete_paths_sync(paths: Vec<String>) -> Result<EntryOperationReport, String> {
+    let mut report = EntryOperationReport {
+        succeeded: Vec::new(),
+        failed: Vec::new(),
+    };
+    for path_str in paths {
+        let path = PathBuf::from(&path_str);
+        if let Err(message) = validate_deletable(&path).and_then(|()| remove_entry(&path)) {
+            report.failed.push(EntryOperationFailure {
+                path: path_str,
+                message,
+            });
+        } else {
+            report.succeeded.push(path_str);
+        }
+    }
+    Ok(report)
+}
+
+#[tauri::command]
+pub async fn move_entries(
+    paths: Vec<String>,
+    destination_dir: String,
+) -> Result<EntryMoveReport, String> {
+    run_blocking(move || move_paths_sync(&paths, &destination_dir)).await
+}
+
+fn move_paths_sync(paths: &[String], destination_dir: &str) -> Result<EntryMoveReport, String> {
+    let dest_dir = PathBuf::from(destination_dir);
+    if !dest_dir.is_dir() {
+        return Err(format!("Not a directory: {}", destination_dir));
+    }
+    let mut report = EntryMoveReport {
+        moved: Vec::new(),
+        failed: Vec::new(),
+    };
+    for path_str in paths {
+        match move_entry_sync(&PathBuf::from(path_str), &dest_dir) {
+            Ok(entry) => report.moved.push(entry),
+            Err(message) => report.failed.push(EntryOperationFailure {
+                path: path_str.clone(),
+                message,
+            }),
+        }
+    }
+    Ok(report)
+}
+
+fn move_entry_sync(source: &Path, dest_dir: &Path) -> Result<FsEntry, String> {
+    if !source.exists() {
+        return Err(format!("Path does not exist: {}", display_path(source)));
+    }
+    let file_name = source
+        .file_name()
+        .ok_or_else(|| format!("Invalid path: {}", display_path(source)))?
+        .to_string_lossy()
+        .to_string();
+    let target = dest_dir.join(&file_name);
+    if target.exists() && !is_same_file(source, &target) {
+        return Err(format!("{} already exists in destination", file_name));
+    }
+    if source.is_dir() && is_within(source, dest_dir) {
+        return Err(format!("Cannot move {} into itself", display_path(source)));
+    }
+    fs::rename(source, &target)
+        .map_err(|e| format!("Failed to move {}: {}", display_path(source), e))?;
+    Ok(fs_entry_for(&target))
+}
+
+/// True when `candidate` is `root` itself or lives underneath it.
+fn is_within(root: &Path, candidate: &Path) -> bool {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let candidate = candidate
+        .canonicalize()
+        .unwrap_or_else(|_| candidate.to_path_buf());
+    candidate.starts_with(&root)
 }
 
 #[tauri::command]
@@ -403,6 +607,22 @@ mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    fn temp_root(tag: &str) -> PathBuf {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock before epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("chess-browser-{tag}-{suffix}"));
+        fs::create_dir(&root).expect("create test directory");
+        root
+    }
+
+    fn write_pgn(dir: &Path, name: &str) -> PathBuf {
+        let path = dir.join(name);
+        fs::write(&path, b"[Event \"Test\"]\n").expect("write pgn");
+        path
+    }
+
     #[test]
     fn display_path_uses_forward_slashes() {
         assert_eq!(display_path(Path::new(r"C:\Users\Chess")), "C:/Users/Chess");
@@ -483,6 +703,171 @@ mod tests {
             .expect("legacy database entry");
         assert_eq!(legacy.name, "legacy");
         assert!(matches!(legacy.entry_type, FsEntryType::Database));
+
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn rename_appends_missing_extensions() {
+        let root = temp_root("rename-suffix");
+
+        let pgn = write_pgn(&root, "games.pgn");
+        let renamed =
+            rename_entry_sync(pgn.to_string_lossy().as_ref(), "old-games").expect("rename pgn");
+        assert_eq!(renamed.name, "old-games.pgn");
+        assert!(!pgn.exists());
+        assert!(root.join("old-games.pgn").is_file());
+
+        create_database(root.to_string_lossy().into_owned(), "opening".into())
+            .expect("create database");
+        let renamed = rename_entry_sync(
+            root.join("opening.cbdb").to_string_lossy().as_ref(),
+            "endgame",
+        )
+        .expect("rename database");
+        assert_eq!(renamed.name, "endgame");
+        assert!(matches!(renamed.entry_type, FsEntryType::Database));
+        assert!(root.join("endgame.cbdb").is_dir());
+
+        fs::create_dir(root.join("plain")).expect("create plain folder");
+        rename_entry_sync(
+            root.join("plain").to_string_lossy().as_ref(),
+            "renamed-folder",
+        )
+        .expect("rename folder");
+        assert!(root.join("renamed-folder").is_dir());
+        assert!(!root.join("renamed-folder.pgn").exists());
+
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn rename_rejects_collisions_and_invalid_names() {
+        let root = temp_root("rename-invalid");
+        write_pgn(&root, "a.pgn");
+        write_pgn(&root, "b.pgn");
+
+        let error = rename_entry_sync(root.join("a.pgn").to_string_lossy().as_ref(), "b")
+            .err()
+            .expect("collision must fail");
+        assert!(error.contains("already exists"), "unexpected: {error}");
+        assert!(root.join("a.pgn").is_file());
+
+        assert!(
+            rename_entry_sync(root.join("a.pgn").to_string_lossy().as_ref(), "../escape").is_err()
+        );
+        assert!(rename_entry_sync(root.join("a.pgn").to_string_lossy().as_ref(), "   ").is_err());
+        assert!(
+            rename_entry_sync(root.join("missing.pgn").to_string_lossy().as_ref(), "x").is_err()
+        );
+
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn delete_removes_files_databases_and_empty_folders_only() {
+        let root = temp_root("delete");
+        write_pgn(&root, "games.pgn");
+        create_database(root.to_string_lossy().into_owned(), "opening".into())
+            .expect("create database");
+        fs::create_dir(root.join("empty-folder")).expect("create empty folder");
+        fs::create_dir(root.join("full-folder")).expect("create full folder");
+        write_pgn(&root.join("full-folder"), "nested.pgn");
+
+        let report = delete_paths_sync(vec![
+            root.join("games.pgn").to_string_lossy().into_owned(),
+            root.join("opening.cbdb").to_string_lossy().into_owned(),
+            root.join("empty-folder").to_string_lossy().into_owned(),
+            root.join("full-folder").to_string_lossy().into_owned(),
+        ])
+        .expect("delete report");
+
+        assert_eq!(
+            report.succeeded,
+            vec![
+                root.join("games.pgn").to_string_lossy().into_owned(),
+                root.join("opening.cbdb").to_string_lossy().into_owned(),
+                root.join("empty-folder").to_string_lossy().into_owned(),
+            ]
+        );
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(
+            report.failed[0].path,
+            root.join("full-folder").to_string_lossy()
+        );
+        assert!(report.failed[0].message.contains("not empty"));
+        assert!(root.join("full-folder").is_dir());
+        assert!(!root.join("games.pgn").exists());
+        assert!(!root.join("opening.cbdb").exists());
+        assert!(!root.join("empty-folder").exists());
+
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn trash_validates_before_touching_the_recycle_bin() {
+        let root = temp_root("trash-validate");
+        fs::create_dir(root.join("full-folder")).expect("create full folder");
+        write_pgn(&root.join("full-folder"), "nested.pgn");
+
+        let report = trash_paths_sync(&[
+            root.join("missing.pgn").to_string_lossy().into_owned(),
+            root.join("full-folder").to_string_lossy().into_owned(),
+        ])
+        .expect("trash report");
+
+        // Nothing may be trashed when validation fails; a missing path and a
+        // non-empty folder both end up in `failed`.
+        assert!(report.succeeded.is_empty());
+        assert_eq!(report.failed.len(), 2);
+        assert!(root.join("full-folder").is_dir());
+
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn move_into_subdirectory_with_collision_and_self_move_failures() {
+        let root = temp_root("move");
+        write_pgn(&root, "a.pgn");
+        write_pgn(&root, "b.pgn");
+        fs::create_dir(root.join("sub")).expect("create sub folder");
+        write_pgn(&root.join("sub"), "a.pgn");
+        fs::create_dir(root.join("parent")).expect("create parent folder");
+        fs::create_dir(root.join("parent").join("child")).expect("create child folder");
+
+        let error = move_paths_sync(
+            &[root.join("parent").to_string_lossy().into_owned()],
+            &root.join("parent/child").to_string_lossy(),
+        )
+        .expect("move report")
+        .failed;
+        assert_eq!(error.len(), 1);
+        assert!(error[0].message.contains("into itself"));
+        assert!(root.join("parent").is_dir());
+
+        let report = move_paths_sync(
+            &[
+                root.join("a.pgn").to_string_lossy().into_owned(),
+                root.join("b.pgn").to_string_lossy().into_owned(),
+                root.join("parent").to_string_lossy().into_owned(),
+            ],
+            &root.join("sub").to_string_lossy(),
+        )
+        .expect("move report");
+
+        assert_eq!(report.moved.len(), 2);
+        assert!(report
+            .moved
+            .iter()
+            .any(|entry| entry.path == root.join("sub/b.pgn").to_string_lossy()));
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(report.failed[0].path, root.join("a.pgn").to_string_lossy());
+        assert!(report.failed[0].message.contains("already exists"));
+        assert!(root.join("a.pgn").is_file(), "source stays on collision");
+        assert!(root.join("sub/a.pgn").is_file());
+        assert!(!root.join("b.pgn").exists());
+        assert!(!root.join("parent").exists(), "sibling move succeeds");
+        assert!(root.join("sub/parent").is_dir());
 
         fs::remove_dir_all(root).expect("remove test directory");
     }

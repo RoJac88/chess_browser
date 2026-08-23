@@ -7,6 +7,21 @@ export interface FsEntry {
 	size_bytes?: number;
 }
 
+export interface EntryOperationFailure {
+	path: string;
+	message: string;
+}
+
+export interface EntryOperationReport {
+	succeeded: string[];
+	failed: EntryOperationFailure[];
+}
+
+export interface EntryMoveReport {
+	moved: FsEntry[];
+	failed: EntryOperationFailure[];
+}
+
 export type ExplorerSortBy = "name" | "type" | "size";
 
 export type ExplorerSortDirection = "asc" | "desc";

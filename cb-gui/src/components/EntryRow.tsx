@@ -1,4 +1,5 @@
 import { Button } from "@kobalte/core/button";
+import { FILE_MOVE_MIME } from "../gameTransfer";
 import type { FsEntry } from "../types";
 import { FileEntryIcon } from "./FileEntryIcon";
 
@@ -37,19 +38,28 @@ export function EntryRow(props: EntryRowProps) {
 		if (props.entry.entry_type !== "directory") props.onActivate();
 	};
 
+	const acceptsDrop = (e: DragEvent) => {
+		if (props.entry.entry_type === "database") return true;
+		return (
+			props.entry.entry_type === "directory" &&
+			(e.dataTransfer?.types.includes(FILE_MOVE_MIME) ?? false)
+		);
+	};
+
 	const handleDragOver = (e: DragEvent) => {
-		if (props.entry.entry_type === "database") {
-			e.preventDefault();
-			e.dataTransfer!.dropEffect = "copy";
-			props.onDragOver?.(props.entry, e);
+		if (!acceptsDrop(e)) return;
+		e.preventDefault();
+		if (e.dataTransfer) {
+			e.dataTransfer.dropEffect =
+				props.entry.entry_type === "directory" ? "move" : "copy";
 		}
+		props.onDragOver?.(props.entry, e);
 	};
 
 	const handleDrop = (e: DragEvent) => {
-		if (props.entry.entry_type === "database") {
-			e.preventDefault();
-			props.onDrop?.(props.entry, e);
-		}
+		if (!acceptsDrop(e)) return;
+		e.preventDefault();
+		props.onDrop?.(props.entry, e);
 	};
 
 	const handleDoubleClick = () => {
@@ -125,17 +135,12 @@ export function EntryRow(props: EntryRowProps) {
 				"list-row--dragging": props.dragging,
 			}}
 			onDblClick={handleDoubleClick}
-			draggable={props.entry.entry_type === "database"}
-			onDragStart={
-				props.entry.entry_type === "database"
-					? (e: DragEvent) => props.onDragStart?.(props.entry, e)
-					: undefined
+			draggable={
+				props.entry.entry_type === "database" ||
+				props.entry.entry_type === "directory"
 			}
-			onDragEnd={
-				props.entry.entry_type === "database"
-					? (e: DragEvent) => props.onDragEnd?.(props.entry, e)
-					: undefined
-			}
+			onDragStart={(e: DragEvent) => props.onDragStart?.(props.entry, e)}
+			onDragEnd={(e: DragEvent) => props.onDragEnd?.(props.entry, e)}
 		>
 			{content}
 		</Button>

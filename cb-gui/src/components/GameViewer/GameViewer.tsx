@@ -34,6 +34,11 @@ import {
 	formatEvalTag,
 	isWriteEvalPolicy,
 } from "../../lib/evaluation";
+import {
+	DATABASES_CHANGED_EVENT,
+	type DatabasesChangedPayload,
+} from "../../fsEvents";
+import { useTauriEvent } from "../../lib/composables";
 import { showError, showInfo, showSuccess } from "../../notify";
 import {
 	useAction,
@@ -177,6 +182,30 @@ export function GameViewer(props: GameViewerProps) {
 	const [showUnsavedDialog, setShowUnsavedDialog] = createSignal(false);
 	const [closingWindow, setClosingWindow] = createSignal(false);
 	const [showEngineSettings, setShowEngineSettings] = createSignal(false);
+
+	/**
+	 * Set when the database backing this game is deleted, moved, or renamed
+	 * elsewhere. Viewing and editing keep working, but persisting changes to
+	 * the old source path is blocked with a clear error.
+	 */
+	const [sourceGone, setSourceGone] = createSignal<
+		"deleted" | "moved" | null
+	>(null);
+	useTauriEvent<DatabasesChangedPayload>(
+		DATABASES_CHANGED_EVENT,
+		(payload) => {
+			if (props.format === "clipboard") return;
+			if (payload.deletedPaths.includes(props.dbPath)) {
+				setSourceGone("deleted");
+				return;
+			}
+			if (
+				payload.renamedPaths.some((entry) => entry.from === props.dbPath)
+			) {
+				setSourceGone("moved");
+			}
+		},
+	);
 
 	const gameId = () => props.gameId ?? 0;
 	let contentElement: HTMLDivElement | undefined;
@@ -650,6 +679,16 @@ export function GameViewer(props: GameViewerProps) {
 	async function persistGame(tags: GameTagsView): Promise<void> {
 		const data = gameStore.gameData();
 		if (!data) return;
+		const gone = sourceGone();
+		if (gone && props.format !== "clipboard") {
+			throw {
+				code: "source_gone",
+				message:
+					gone === "deleted"
+						? "The database containing this game was deleted."
+						: "The database containing this game was moved or renamed.",
+			};
+		}
 		const isPgn = props.format === "pgn";
 		const isClipboard = props.format === "clipboard";
 		const annotations = await treeToAnnotations(

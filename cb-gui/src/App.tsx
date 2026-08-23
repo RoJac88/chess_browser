@@ -9,6 +9,12 @@ import { GameViewer } from "./components/GameViewer/GameViewer";
 import { ChessIcon, NewGameIcon } from "./components/icons";
 import { Button } from "./components/ui/Button";
 import type { ClipboardPaneKind, DbKind, OpenDatabase } from "./types";
+import {
+	DATABASES_CHANGED_EVENT,
+	type DatabasesChangedPayload,
+	displayNameFromPath,
+} from "./fsEvents";
+import { useTauriEvent } from "./lib/composables";
 import { applyUiPreferences } from "./uiPreferences";
 import { showError, showSuccess } from "./notify";
 import { loadSidebarWidth, loadSidebarWidthPercent, saveSidebarWidthPercent } from "./utils";
@@ -252,6 +258,31 @@ function AppContent() {
 	const handleCloseDatabase = () => {
 		setOpenDatabase(null);
 	};
+
+	// React to databases being deleted, renamed, or moved from the file
+	// explorer (possibly in another window): close the right pane for deleted
+	// databases and follow renames so browsing keeps working.
+	useTauriEvent<DatabasesChangedPayload>(
+		DATABASES_CHANGED_EVENT,
+		(payload) => {
+			const active = openDatabase();
+			if (!active) return;
+			if (payload.deletedPaths.includes(active.path)) {
+				setOpenDatabase(null);
+				return;
+			}
+			const rename = payload.renamedPaths.find(
+				(entry) => entry.from === active.path,
+			);
+			if (rename) {
+				setOpenDatabase({
+					...active,
+					path: rename.to,
+					name: displayNameFromPath(rename.to),
+				});
+			}
+		},
+	);
 
 	const handleNewGameInScratch = () => {
 		const url = `/index.html?format=clipboard&pane=scratch&new=1`;
