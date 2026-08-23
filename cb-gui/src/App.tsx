@@ -17,7 +17,7 @@ import {
 import { useTauriEvent } from "./lib/composables";
 import { applyUiPreferences } from "./uiPreferences";
 import { showError, showSuccess } from "./notify";
-import { loadSidebarWidth, loadSidebarWidthPercent, saveSidebarWidthPercent } from "./utils";
+import { hashString, loadSidebarWidth, loadSidebarWidthPercent, saveSidebarWidthPercent } from "./utils";
 import { closeCurrentWindow, openGameWindow } from "./webview";
 import { ConfigProvider, createConfigStore, useConfig } from "./stores/configStore";
 import { useAction, useDispatch } from "./actions";
@@ -284,12 +284,23 @@ function AppContent() {
 		},
 	);
 
-	const handleNewGameInScratch = () => {
+	const handleNewGame = () => {
+		const db = openDatabase();
+		if (db) {
+			const format = db.kind === "pgn" ? "&format=pgn" : "";
+			const url = `/index.html?db=${encodeURIComponent(db.path)}&new=1${format}`;
+			const label = `game-new-${hashString(db.path)}-${Date.now()}`;
+			openGameWindow(label, url, "New game");
+			return;
+		}
+		// The clipboard pane owns new-game while it is open, including its
+		// system/scratch pane selection.
+		if (clipboardOpen()) return;
 		const url = `/index.html?format=clipboard&pane=scratch&new=1`;
 		const label = `game-new-clipboard-scratch-${Date.now()}`;
 		openGameWindow(label, url, "New game");
 	};
-	useAction({ id: "app.new-game", run: handleNewGameInScratch });
+	useAction({ id: "game.new-game", run: handleNewGame });
 
 	const handleDividerMouseDown = (e: MouseEvent) => {
 		e.preventDefault();
@@ -353,7 +364,7 @@ function AppContent() {
 						<Button
 							variant="primary"
 							class="app-layout__welcome-button"
-							onClick={() => dispatch("app.new-game")}
+							onClick={() => dispatch("game.new-game")}
 							title="Open a new game in the app scratch"
 							aria-label="Open a new game in the app scratch"
 						>

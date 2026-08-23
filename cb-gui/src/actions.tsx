@@ -259,7 +259,7 @@ export const actionRegistry = {
 		label: "Submit entity search",
 	},
 	"name-dialog.submit": { id: "name-dialog.submit", label: "Submit name" },
-	"app.new-game": { id: "app.new-game", label: "New scratch game" },
+	"game.new-game": { id: "game.new-game", label: "New game" },
 	"app.open-settings": { id: "app.open-settings", label: "Open settings" },
 	"app.toggle-keybindings": {
 		id: "app.toggle-keybindings",
@@ -363,13 +363,11 @@ export const actionRegistry = {
 	"db.focus-games": { id: "db.focus-games", label: "Focus game list" },
 	"db.toggle-filter": { id: "db.toggle-filter", label: "Toggle game filter" },
 	"db.clear-filter": { id: "db.clear-filter", label: "Clear game filter" },
-	"db.new-game": { id: "db.new-game", label: "New game" },
 	"db.append-to-scratch": {
 		id: "db.append-to-scratch",
 		label: "Append to app scratch",
 	},
 	"db.delete-games": { id: "db.delete-games", label: "Delete selected games" },
-	"clipboard.new-game": { id: "clipboard.new-game", label: "New game" },
 	"clipboard.move-games": {
 		id: "clipboard.move-games",
 		label: "Move to other clipboard",

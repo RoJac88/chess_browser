@@ -1001,7 +1001,7 @@ pub fn default_keybindings() -> HashMap<String, Vec<String>> {
     bind!("explorer.select-all" => ["Primary+A"]);
     bind!("explorer.navigate-back" => ["Backspace"]);
     bind!("explorer.go-up" => ["Alt+ArrowUp"]);
-    bind!("app.new-game" => []);
+    bind!("game.new-game" => ["Primary+N"]);
     bind!("app.open-settings" => ["Primary+,"]);
     bind!("explorer.focus-address" => ["Primary+L"]);
     bind!("explorer.open-clipboard" => ["Alt+C"]);
@@ -1055,10 +1055,8 @@ pub fn default_keybindings() -> HashMap<String, Vec<String>> {
     bind!("name-dialog.submit" => ["Enter"]);
     bind!("db.toggle-filter" => ["Alt+F"]);
     bind!("db.clear-filter" => []);
-    bind!("db.new-game" => ["Primary+N"]);
     bind!("db.append-to-scratch" => []);
     bind!("db.delete-games" => []);
-    bind!("clipboard.new-game" => []);
     bind!("clipboard.move-games" => []);
     bind!("clipboard.clear-scratch" => []);
     bind!("clipboard.delete-games" => []);

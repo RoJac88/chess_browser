@@ -1021,7 +1021,12 @@ export function DatabasePane(props: DatabasePaneProps) {
 		run: () => setFilterOpen((prev) => !prev),
 	});
 	useAction({ id: "db.clear-filter", run: () => setActiveFilter({}) });
-	useAction({ id: "db.new-game", run: handleCreate });
+	useAction({
+		id: "game.new-game",
+		run: () => {
+			if (getWindowKind() === "database") handleCreate();
+		},
+	});
 	useAction({ id: "db.append-to-scratch", run: handleAppendToScratch });
 	useAction({ id: "db.delete-games", run: handleDelete });
 
@@ -1225,7 +1230,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 										class="context-menu__item"
 										onClick={() => {
 											setEmptyContextMenu(null);
-											dispatch("db.new-game");
+											dispatch("game.new-game");
 										}}
 									>
 										<span class="context-menu__item-icon">

@@ -66,6 +66,7 @@ import type {
 	PasteMode,
 } from "../../types";
 import {
+	hashString,
 	loadMovesWidth,
 	loadMovesWidthPercent,
 	saveMovesWidthPercent,
@@ -74,6 +75,7 @@ import {
 	destroyCurrentWindow,
 	getCurrentWindowLabel,
 	listenCurrentWindowCloseRequested,
+	openGameWindow,
 	setCurrentWindowTitle,
 } from "../../webview";
 import { StatusMessage } from "../ui/StatusMessage";
@@ -208,6 +210,25 @@ export function GameViewer(props: GameViewerProps) {
 	);
 
 	const gameId = () => props.gameId ?? 0;
+	const handleNewGame = () => {
+		const timestamp = Date.now();
+		if (props.format === "clipboard") {
+			const pane = props.pane ?? "system";
+			openGameWindow(
+				`game-new-clipboard-${pane}-${timestamp}`,
+				`/index.html?format=clipboard&pane=${pane}&new=1`,
+				"New game",
+			);
+			return;
+		}
+		const format = props.format === "pgn" ? "&format=pgn" : "";
+		openGameWindow(
+			`game-new-${hashString(props.dbPath)}-${timestamp}`,
+			`/index.html?db=${encodeURIComponent(props.dbPath)}&new=1${format}`,
+			"New game",
+		);
+	};
+	useAction({ id: "game.new-game", run: handleNewGame });
 	let contentElement: HTMLDivElement | undefined;
 	const savedMovesWidthPercent = loadMovesWidthPercent();
 	const savedMovesWidthPixels = loadMovesWidth();

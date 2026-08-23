@@ -53,7 +53,7 @@ export function GamesToolbar(props: GamesToolbarProps) {
 				</Show>
 				<Show when={props.showCreateGame !== false}>
 					<IconButton
-						onClick={() => props.dispatch("db.new-game")}
+						onClick={() => props.dispatch("game.new-game")}
 						title="New game"
 						aria-label="New game"
 					>

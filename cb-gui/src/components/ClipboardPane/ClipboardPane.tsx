@@ -422,7 +422,7 @@ export function ClipboardPane() {
 		}
 	};
 
-	useAction({ id: "clipboard.new-game", run: handleNewGame });
+	useAction({ id: "game.new-game", run: handleNewGame });
 	useAction({ id: "clipboard.move-games", run: handleMove });
 	useAction({ id: "clipboard.clear-scratch", run: handleClear });
 	useAction({ id: "clipboard.delete-games", run: handleDelete });
@@ -481,7 +481,7 @@ export function ClipboardPane() {
 					<OpenGameIcon size={toolbarIconSize(20)} />
 				</IconButton>
 				<IconButton
-					onClick={() => dispatch("clipboard.new-game")}
+						onClick={() => dispatch("game.new-game")}
 					title="New game"
 					aria-label="New game"
 				>
