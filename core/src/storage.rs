@@ -405,60 +405,30 @@ impl Storage {
         Ok(headers)
     }
 
+    /// Opens a sequential scan over every stored game, reading one game at a
+    /// time so memory stays bounded regardless of database size.
+    pub fn iter_all_games(&self) -> Result<StoredGamesIter> {
+        Self::open_stored_games_iter(&self.data_path, &self.idx_path)
+    }
+
     pub fn read_all_games(&self) -> Result<Vec<StoredGame>> {
-        let mut data_file = File::open(&self.data_path)?;
-        let mut idx_file = File::open(&self.idx_path)?;
+        let mut games = Vec::new();
+        for game in Self::open_stored_games_iter(&self.data_path, &self.idx_path)? {
+            games.push(game?);
+        }
+        Ok(games)
+    }
+
+    fn open_stored_games_iter(data_path: &Path, idx_path: &Path) -> Result<StoredGamesIter> {
+        let mut data_file = File::open(data_path)?;
+        let idx_file = File::open(idx_path)?;
 
         data_file.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
 
-        let mut games = Vec::new();
-
-        loop {
-            let mut id_bytes = [0u8; 4];
-            match data_file.read_exact(&mut id_bytes) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-                Err(e) => return Err(e.into()),
-            }
-
-            let mut fen_len_bytes = [0u8; 2];
-            data_file.read_exact(&mut fen_len_bytes)?;
-            let fen_len = u16::from_le_bytes(fen_len_bytes) as usize;
-
-            let mut fen_buf = vec![0u8; fen_len];
-            data_file.read_exact(&mut fen_buf)?;
-            let initial_fen = String::from_utf8(fen_buf)?;
-
-            let mut move_count_bytes = [0u8; 2];
-            data_file.read_exact(&mut move_count_bytes)?;
-            let move_count = u16::from_le_bytes(move_count_bytes);
-
-            let mut moves = Vec::with_capacity(move_count as usize);
-            for _ in 0..move_count {
-                let mut len_byte = [0u8; 1];
-                data_file.read_exact(&mut len_byte)?;
-                let len = len_byte[0] as usize;
-
-                let mut buf = vec![0u8; len];
-                data_file.read_exact(&mut buf)?;
-                moves.push(String::from_utf8(buf)?);
-            }
-
-            let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
-            idx_file.read_exact(&mut entry)?;
-            let game_hash = u64::from_le_bytes(entry[8..16].try_into().unwrap());
-
-            let stored_id = CbdbGameId(u32::from_le_bytes(id_bytes));
-
-            games.push(StoredGame {
-                id: stored_id,
-                game_hash,
-                initial_fen,
-                moves,
-            });
-        }
-
-        Ok(games)
+        Ok(StoredGamesIter {
+            data: BufReader::new(data_file),
+            idx: BufReader::new(idx_file),
+        })
     }
 
     fn read_game_at(
@@ -523,6 +493,79 @@ impl Storage {
         Ok(Some(StoredGameHeader {
             game_hash,
             initial_fen: String::from_utf8(fen_buf)?,
+        }))
+    }
+}
+
+/// Sequential reader over every game in a database, yielding one
+/// [`StoredGame`] at a time. Memory is proportional to a single game, never to
+/// the total number of games.
+pub struct StoredGamesIter {
+    data: BufReader<File>,
+    idx: BufReader<File>,
+}
+
+impl Iterator for StoredGamesIter {
+    type Item = Result<StoredGame>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let mut id_bytes = [0u8; 4];
+        match self.data.read_exact(&mut id_bytes) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return None,
+            Err(e) => return Some(Err(e.into())),
+        }
+
+        let mut fen_len_bytes = [0u8; 2];
+        if let Err(e) = self.data.read_exact(&mut fen_len_bytes) {
+            return Some(Err(e.into()));
+        }
+        let fen_len = u16::from_le_bytes(fen_len_bytes) as usize;
+
+        let mut fen_buf = vec![0u8; fen_len];
+        if let Err(e) = self.data.read_exact(&mut fen_buf) {
+            return Some(Err(e.into()));
+        }
+        let initial_fen = match String::from_utf8(fen_buf) {
+            Ok(fen) => fen,
+            Err(e) => return Some(Err(e.into())),
+        };
+
+        let mut move_count_bytes = [0u8; 2];
+        if let Err(e) = self.data.read_exact(&mut move_count_bytes) {
+            return Some(Err(e.into()));
+        }
+        let move_count = u16::from_le_bytes(move_count_bytes);
+
+        let mut moves = Vec::with_capacity(move_count as usize);
+        for _ in 0..move_count {
+            let mut len_byte = [0u8; 1];
+            if let Err(e) = self.data.read_exact(&mut len_byte) {
+                return Some(Err(e.into()));
+            }
+            let len = len_byte[0] as usize;
+
+            let mut buf = vec![0u8; len];
+            if let Err(e) = self.data.read_exact(&mut buf) {
+                return Some(Err(e.into()));
+            }
+            match String::from_utf8(buf) {
+                Ok(m) => moves.push(m),
+                Err(e) => return Some(Err(e.into())),
+            }
+        }
+
+        let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
+        if let Err(e) = self.idx.read_exact(&mut entry) {
+            return Some(Err(e.into()));
+        }
+        let game_hash = u64::from_le_bytes(entry[8..16].try_into().unwrap());
+
+        Some(Ok(StoredGame {
+            id: CbdbGameId(u32::from_le_bytes(id_bytes)),
+            game_hash,
+            initial_fen,
+            moves,
         }))
     }
 }

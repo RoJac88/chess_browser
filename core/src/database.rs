@@ -19,6 +19,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const PERSIST_BATCH_SIZE: usize = 10_000;
 const PROGRESS_INTERVAL: usize = 100;
 
+/// Upper bound on exact postings buffered before a streaming index rebuild
+/// flushes them into a fresh segment (16 bytes each).
+const EXACT_REBUILD_FLUSH_POSTINGS: usize = 4_000_000;
+/// Upper bound on mask postings buffered before a flush (8 bytes each). Mask
+/// volume dwarfs exact volume (~30 piece keys per position), so its segment
+/// count dominates; the post-rebuild compaction folds the segments back
+/// together with memory proportional to their number.
+const MASK_REBUILD_FLUSH_POSTINGS: usize = 8_000_000;
+
+/// Postings per header-fetch chunk when converting position matches: bounds
+/// the transient header map instead of loading headers for every match at
+/// once.
+const MATCH_CHUNK_SIZE: usize = 50_000;
+
 pub struct IndexInfo {
     pub name: String,
     pub size_bytes: u64,
@@ -806,8 +820,65 @@ impl Database {
         self.ensure_indexes_current()?;
         let board = BoardState::new(Some(fen))?;
         let hash = board.hash();
-        let postings = self.position_index.query(hash)?;
+        let postings = self.position_index.query_streaming(hash)?;
         self.postings_to_matches(postings)
+    }
+
+    /// Streams every match for `fen` through `on_match`, returning the
+    /// occurrence count. Memory is bounded by [`MATCH_CHUNK_SIZE`] headers
+    /// plus one streamed posting, never by the size of the result set.
+    pub fn for_each_position_match<F>(&mut self, fen: &str, mut on_match: F) -> Result<u64>
+    where
+        F: FnMut(PositionMatch) -> Result<()>,
+    {
+        self.ensure_indexes_current()?;
+        let board = BoardState::new(Some(fen))?;
+        let hash = board.hash();
+
+        let mut count = 0u64;
+        let mut chunk: Vec<crate::position_index::PositionPosting> =
+            Vec::with_capacity(MATCH_CHUNK_SIZE);
+        let mut matches = Vec::with_capacity(MATCH_CHUNK_SIZE);
+
+        for posting in self.position_index.query_streaming(hash)? {
+            chunk.push(posting?);
+            if chunk.len() == MATCH_CHUNK_SIZE {
+                self.append_chunk_matches(&chunk, &mut matches)?;
+                chunk.clear();
+                for m in matches.drain(..) {
+                    on_match(m)?;
+                    count += 1;
+                }
+            }
+        }
+        if !chunk.is_empty() {
+            self.append_chunk_matches(&chunk, &mut matches)?;
+            for m in matches.drain(..) {
+                on_match(m)?;
+                count += 1;
+            }
+        }
+
+        Ok(count)
+    }
+
+    /// Deduped game ids whose mainline contains the exact position `fen`,
+    /// streamed straight from the position index. No headers or full rows are
+    /// loaded: peak memory is roughly 4 bytes per position occurrence, which
+    /// keeps multi-million-game databases (e.g. every game containing the
+    /// initial position) far away from OOM.
+    pub fn search_position_ids(&mut self, fen: &str) -> Result<Vec<CbdbGameId>> {
+        self.ensure_indexes_current()?;
+        let board = BoardState::new(Some(fen))?;
+        let hash = board.hash();
+
+        let mut ids: Vec<u32> = Vec::new();
+        for posting in self.position_index.query_streaming(hash)? {
+            ids.push(posting?.game_id.0);
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        Ok(ids.into_iter().map(CbdbGameId).collect())
     }
 
     pub fn search_by_mask(&mut self, constraints: &[MaskConstraint]) -> Result<Vec<PositionMatch>> {
@@ -834,19 +905,42 @@ impl Database {
             candidates.retain(|posting| next.contains(posting));
         }
 
-        self.postings_to_matches(candidates.into_iter())
+        self.postings_to_matches(candidates.into_iter().map(Ok))
     }
 
+    /// Converts postings to matches, fetching game headers in bounded chunks
+    /// so the transient header map never grows with the full match count.
     fn postings_to_matches<I>(&self, postings: I) -> Result<Vec<PositionMatch>>
     where
-        I: IntoIterator<Item = crate::position_index::PositionPosting>,
+        I: IntoIterator<Item = Result<crate::position_index::PositionPosting>>,
     {
-        let postings: Vec<_> = postings.into_iter().collect();
+        let mut results = Vec::new();
+        let mut chunk: Vec<crate::position_index::PositionPosting> =
+            Vec::with_capacity(MATCH_CHUNK_SIZE);
+
+        for posting in postings {
+            chunk.push(posting?);
+            if chunk.len() == MATCH_CHUNK_SIZE {
+                self.append_chunk_matches(&chunk, &mut results)?;
+                chunk.clear();
+            }
+        }
+        if !chunk.is_empty() {
+            self.append_chunk_matches(&chunk, &mut results)?;
+        }
+
+        Ok(results)
+    }
+
+    fn append_chunk_matches(
+        &self,
+        chunk: &[crate::position_index::PositionPosting],
+        results: &mut Vec<PositionMatch>,
+    ) -> Result<()> {
         let games = self
             .storage
-            .read_game_headers(postings.iter().map(|posting| posting.game_id))?;
-        let mut results = Vec::new();
-        for posting in postings {
+            .read_game_headers(chunk.iter().map(|posting| posting.game_id))?;
+        for posting in chunk {
             if let Some(stored_game) = games.get(&posting.game_id) {
                 results.push(PositionMatch {
                     game_id: posting.game_id,
@@ -856,7 +950,7 @@ impl Database {
                 });
             }
         }
-        Ok(results)
+        Ok(())
     }
 
     pub fn get_game(&self, id: CbdbGameId) -> Result<Option<GameInfo>> {
@@ -1177,13 +1271,35 @@ impl Database {
     /// search after a mainline change (see [`Database::ensure_indexes_current`]):
     /// the indexes are append-only segments with no in-place deletion, so the
     /// whole index is rebuilt as a single fresh segment.
+    ///
+    /// Streams the games one at a time and flushes postings into segments at
+    /// fixed buffer caps, so peak memory is bounded by the buffers plus one
+    /// game regardless of database size. The indexes are reset up front: the
+    /// dirty marker is only cleared after this returns successfully, so a
+    /// failure or crash leaves the database flagged and the rebuild self-heals
+    /// on the next search.
     fn rebuild_indexes(&mut self) -> Result<()> {
-        let games = self.storage.read_all_games()?;
+        self.rebuild_indexes_impl(
+            EXACT_REBUILD_FLUSH_POSTINGS,
+            MASK_REBUILD_FLUSH_POSTINGS,
+            true,
+        )
+    }
+
+    fn rebuild_indexes_impl(
+        &mut self,
+        exact_flush_postings: usize,
+        mask_flush_postings: usize,
+        compact: bool,
+    ) -> Result<()> {
+        self.position_index.reset()?;
+        self.mask_index.reset()?;
 
         let mut exact_postings: Vec<ExactPosting> = Vec::new();
         let mut mask_postings: Vec<MaskPosting> = Vec::new();
 
-        for g in &games {
+        for game in self.storage.iter_all_games()? {
+            let g = game?;
             let mut board = BoardState::new(Some(&g.initial_fen))?;
             exact_postings.push(ExactPosting {
                 hash: board.hash(),
@@ -1213,16 +1329,33 @@ impl Database {
                     });
                 }
             }
+
+            if exact_postings.len() >= exact_flush_postings {
+                self.position_index
+                    .append_exact_segment(&mut exact_postings)?;
+                exact_postings.clear();
+            }
+            if mask_postings.len() >= mask_flush_postings {
+                self.mask_index.append_mask_segment(&mut mask_postings)?;
+                mask_postings.clear();
+            }
         }
 
-        self.position_index.reset()?;
-        self.mask_index.reset()?;
         if !exact_postings.is_empty() {
             self.position_index
                 .append_exact_segment(&mut exact_postings)?;
         }
         if !mask_postings.is_empty() {
             self.mask_index.append_mask_segment(&mut mask_postings)?;
+        }
+
+        // Fold the flushed segments back into one per index so queries pay a
+        // single binary search. Memory stays proportional to the segment
+        // count, not to the index size. Best-effort: on failure the flushed
+        // segments remain valid and queries just walk all of them.
+        if compact {
+            let _ = self.position_index.compact(None);
+            let _ = self.mask_index.compact(None);
         }
         Ok(())
     }
@@ -1568,24 +1701,28 @@ impl Database {
     }
 
     /// Deduped game ids matching a board filter intersected with an optional
-    /// metadata query. Memory is bounded by the number of position matches
-    /// (4 bytes per id plus dedupe bookkeeping), never by full game rows.
+    /// metadata query. Exact-position filters stream ids straight from the
+    /// index, so memory stays proportional to the number of matches (4 bytes
+    /// per id), never to headers or full game rows.
     pub fn position_candidate_ids(
         &mut self,
         board: &BoardFilter,
         metadata: &MetadataQuery,
     ) -> Result<Vec<CbdbGameId>> {
-        let matches = match board {
-            BoardFilter::Exact(fen) => self.search_by_position(fen)?,
-            BoardFilter::Mask(constraints) => self.search_by_mask(constraints)?,
-        };
-        let mut seen = HashSet::with_capacity(matches.len());
-        let mut ids = Vec::new();
-        for pm in matches {
-            if seen.insert(pm.game_id.0) {
-                ids.push(pm.game_id);
+        let ids = match board {
+            BoardFilter::Exact(fen) => self.search_position_ids(fen)?,
+            BoardFilter::Mask(constraints) => {
+                let matches = self.search_by_mask(constraints)?;
+                let mut seen = HashSet::with_capacity(matches.len());
+                let mut ids = Vec::new();
+                for pm in matches {
+                    if seen.insert(pm.game_id.0) {
+                        ids.push(pm.game_id);
+                    }
+                }
+                ids
             }
-        }
+        };
         if ids.is_empty() || !Self::has_metadata_filter(metadata) {
             return Ok(ids);
         }
@@ -3809,6 +3946,201 @@ mod tests {
         db.delete_game(CbdbGameId(0)).unwrap();
         assert!(db.game_pgn_text(CbdbGameId(0)).unwrap().is_none());
         assert!(db.game_pgn_text(CbdbGameId(99)).unwrap().is_none());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    fn sorted_match_keys(matches: &[PositionMatch]) -> Vec<(u32, u32)> {
+        let mut keys: Vec<(u32, u32)> = matches.iter().map(|m| (m.game_id.0, m.ply)).collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    #[test]
+    fn streaming_rebuild_with_tiny_flush_preserves_search_results() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let after_e4 = {
+            let mut board = BoardState::new(None).unwrap();
+            board.apply_uci("e2e4").unwrap();
+            board.fen()
+        };
+        let after_d4 = {
+            let mut board = BoardState::new(None).unwrap();
+            board.apply_uci("d2d4").unwrap();
+            board.fen()
+        };
+
+        let baseline_start = sorted_match_keys(&db.search_by_position(START_FEN).unwrap());
+        let baseline_e4 = sorted_match_keys(&db.search_by_position(&after_e4).unwrap());
+        let baseline_d4 = sorted_match_keys(&db.search_by_position(&after_d4).unwrap());
+
+        // Rebuild with tiny flush caps so every game lands in its own
+        // segment pair, exercising multi-segment queries end to end.
+        // Compaction is skipped to keep the segments inspectable.
+        db.mark_indexes_dirty().unwrap();
+        db.rebuild_indexes_impl(2, 8, false).unwrap();
+        assert!(db.position_index.segment_count() > 1);
+        assert!(db.mask_index.segment_count() > 1);
+
+        assert_eq!(
+            sorted_match_keys(&db.search_by_position(START_FEN).unwrap()),
+            baseline_start
+        );
+        assert_eq!(
+            sorted_match_keys(&db.search_by_position(&after_e4).unwrap()),
+            baseline_e4
+        );
+        assert_eq!(
+            sorted_match_keys(&db.search_by_position(&after_d4).unwrap()),
+            baseline_d4
+        );
+
+        // The lazy rebuild path compacts back down to one segment per index
+        // while producing the same results.
+        db.mark_indexes_dirty().unwrap();
+        assert_eq!(
+            sorted_match_keys(&db.search_by_position(&after_e4).unwrap()),
+            baseline_e4
+        );
+        assert!(!db_path.join("indexes.dirty").exists());
+        assert_eq!(db.position_index.segment_count(), 1);
+        assert_eq!(db.mask_index.segment_count(), 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn query_streaming_matches_query_across_segments() {
+        let dir = temp_db();
+
+        let mut exact = PositionIndex::open(&dir, "positions", IndexKind::Exact).unwrap();
+        let mut seg_a = vec![
+            ExactPosting {
+                hash: 10,
+                game_id: CbdbGameId(1),
+                ply: 0,
+            },
+            ExactPosting {
+                hash: 20,
+                game_id: CbdbGameId(2),
+                ply: 3,
+            },
+            ExactPosting {
+                hash: 10,
+                game_id: CbdbGameId(3),
+                ply: 7,
+            },
+        ];
+        exact.append_exact_segment(&mut seg_a).unwrap();
+        let mut seg_b = vec![
+            ExactPosting {
+                hash: 10,
+                game_id: CbdbGameId(4),
+                ply: 1,
+            },
+            ExactPosting {
+                hash: 30,
+                game_id: CbdbGameId(5),
+                ply: 9,
+            },
+        ];
+        exact.append_exact_segment(&mut seg_b).unwrap();
+
+        for key in [10u64, 20, 30, 999] {
+            let collected = exact.query(key).unwrap();
+            let streamed: Vec<_> = exact
+                .query_streaming(key)
+                .unwrap()
+                .collect::<Result<Vec<_>>>()
+                .unwrap();
+            assert_eq!(streamed, collected);
+        }
+        let mut ids: Vec<u32> = exact
+            .query_streaming(10)
+            .unwrap()
+            .map(|posting| posting.unwrap().game_id.0)
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, vec![1, 3, 4]);
+        drop(exact);
+
+        let mut mask = PositionIndex::open(&dir, "mask", IndexKind::Mask).unwrap();
+        let mut mask_seg = vec![
+            MaskPosting {
+                key: 5,
+                game_id: CbdbGameId(1),
+                ply: 0,
+            },
+            MaskPosting {
+                key: 5,
+                game_id: CbdbGameId(2),
+                ply: 2,
+            },
+            MaskPosting {
+                key: 6,
+                game_id: CbdbGameId(3),
+                ply: 4,
+            },
+        ];
+        mask.append_mask_segment(&mut mask_seg).unwrap();
+        for key in [5u64, 6, 77] {
+            let collected = mask.query(key).unwrap();
+            let streamed: Vec<_> = mask
+                .query_streaming(key)
+                .unwrap()
+                .collect::<Result<Vec<_>>>()
+                .unwrap();
+            assert_eq!(streamed, collected);
+        }
+        drop(mask);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_position_ids_dedupes_and_intersects_metadata() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        // The start position occurs once per game; ids come back deduped.
+        let start_ids = db.search_position_ids(START_FEN).unwrap();
+        assert_eq!(start_ids, vec![CbdbGameId(0), CbdbGameId(1)]);
+
+        // After 1.e4 only the first game contains the position.
+        let mut board = BoardState::new(None).unwrap();
+        board.apply_uci("e2e4").unwrap();
+        assert_eq!(
+            db.search_position_ids(&board.fen()).unwrap(),
+            vec![CbdbGameId(0)]
+        );
+
+        // Candidate ids intersect with an optional metadata filter.
+        let exact = BoardFilter::Exact(START_FEN.to_string());
+        let metadata = MetadataQuery {
+            white: Some("Carol".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            db.position_candidate_ids(&exact, &metadata).unwrap(),
+            vec![CbdbGameId(1)]
+        );
+        assert_eq!(
+            db.position_candidate_ids(&exact, &MetadataQuery::default())
+                .unwrap(),
+            vec![CbdbGameId(0), CbdbGameId(1)]
+        );
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);

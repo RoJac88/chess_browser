@@ -31,7 +31,7 @@ pub(crate) struct MaskPosting {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct PositionPosting {
+pub struct PositionPosting {
     pub game_id: CbdbGameId,
     pub ply: u32,
 }
@@ -531,20 +531,38 @@ impl PositionIndex {
 
     pub fn query(&self, key: u64) -> Result<Vec<PositionPosting>> {
         let mut results = Vec::new();
-
-        for &seg_id in &self.segments {
-            results.extend(self.query_segment(seg_id, key)?);
+        for posting in self.query_streaming(key)? {
+            results.push(posting?);
         }
-
         Ok(results)
     }
 
-    fn query_segment(&self, seg_id: SegmentId, key: u64) -> Result<Vec<PositionPosting>> {
+    /// Streams every posting stored for `key` without collecting them:
+    /// memory is bounded by the number of segments (one small run descriptor
+    /// each), never by the size of the posting list itself.
+    pub fn query_streaming(&self, key: u64) -> Result<PostingStream> {
+        let mut runs = Vec::new();
+
+        for &seg_id in &self.segments {
+            if let Some(run) = self.locate_key(seg_id, key)? {
+                runs.push(run);
+            }
+        }
+
+        Ok(PostingStream {
+            runs: runs.into_iter(),
+            current: None,
+        })
+    }
+
+    /// Binary-searches a segment's `.idx` for `key` and, if present, returns
+    /// a descriptor of the contiguous posting run in the segment's `.dat`.
+    fn locate_key(&self, seg_id: SegmentId, key: u64) -> Result<Option<PostingRun>> {
         let idx_path = self.segment_idx_path(seg_id);
         let dat_path = self.segment_dat_path(seg_id);
 
         if !idx_path.exists() || !dat_path.exists() {
-            return Ok(Vec::new());
+            return Ok(None);
         }
 
         let entry_size = match self.kind {
@@ -557,7 +575,7 @@ impl PositionIndex {
 
         let idx_len = idx_file.metadata()?.len();
         if idx_len == 0 {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         let entry_count = (idx_len as usize - format::HEADER_SIZE) / entry_size;
 
@@ -584,7 +602,7 @@ impl PositionIndex {
         }
 
         if lo >= entry_count {
-            return Ok(Vec::new());
+            return Ok(None);
         }
 
         let entry_offset = header_offset + (lo * entry_size) as u64;
@@ -596,7 +614,7 @@ impl PositionIndex {
             IndexKind::Mask => u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64,
         };
         if entry_key != key {
-            return Ok(Vec::new());
+            return Ok(None);
         }
 
         let (data_offset, count) = match self.kind {
@@ -610,24 +628,81 @@ impl PositionIndex {
             ),
         };
 
-        let mut dat_file = File::open(&dat_path)?;
-        Self::check_header(&mut dat_file, "segment data")?;
-        let mut dat = BufReader::new(dat_file);
-        let mut results = Vec::with_capacity(count as usize);
-        dat.seek(SeekFrom::Start(data_offset))?;
+        Ok(Some(PostingRun {
+            dat_path,
+            data_offset,
+            count,
+        }))
+    }
+}
 
-        let mut posting_buf = [0u8; DAT_POSTING_SIZE as usize];
-        for _ in 0..count {
-            dat.read_exact(&mut posting_buf)?;
-            let game_id = CbdbGameId(u32::from_le_bytes(posting_buf[0..4].try_into().unwrap()));
-            let ply = u16::from_le_bytes(posting_buf[4..6].try_into().unwrap());
-            results.push(PositionPosting {
-                game_id,
-                ply: ply as u32,
-            });
+/// One contiguous posting run for a key inside a segment's `.dat` file.
+struct PostingRun {
+    dat_path: PathBuf,
+    data_offset: u64,
+    count: u32,
+}
+
+struct RunReader {
+    dat: BufReader<File>,
+    remaining: u32,
+}
+
+/// Lazy iterator over the postings matching one key across all segments.
+/// Opens each segment's `.dat` only when its run is reached and reads
+/// postings sequentially, so peak memory does not grow with list size.
+pub struct PostingStream {
+    runs: std::vec::IntoIter<PostingRun>,
+    current: Option<RunReader>,
+}
+
+impl Iterator for PostingStream {
+    type Item = Result<PositionPosting>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if self.current.is_none() {
+                let run = self.runs.next()?;
+                let mut dat_file = match File::open(&run.dat_path) {
+                    Ok(file) => file,
+                    Err(e) => return Some(Err(e.into())),
+                };
+                if let Err(e) = PositionIndex::check_header(&mut dat_file, "segment data") {
+                    return Some(Err(e));
+                }
+                let mut dat = BufReader::new(dat_file);
+                if let Err(e) = dat.seek(SeekFrom::Start(run.data_offset)) {
+                    return Some(Err(e.into()));
+                }
+                self.current = Some(RunReader {
+                    dat,
+                    remaining: run.count,
+                });
+            }
+
+            let reader = self.current.as_mut().expect("run reader just assigned");
+            if reader.remaining == 0 {
+                self.current = None;
+                continue;
+            }
+
+            let mut posting_buf = [0u8; DAT_POSTING_SIZE as usize];
+            match reader.dat.read_exact(&mut posting_buf) {
+                Ok(()) => {
+                    reader.remaining -= 1;
+                    return Some(Ok(PositionPosting {
+                        game_id: CbdbGameId(u32::from_le_bytes(
+                            posting_buf[0..4].try_into().unwrap(),
+                        )),
+                        ply: u16::from_le_bytes(posting_buf[4..6].try_into().unwrap()) as u32,
+                    }));
+                }
+                Err(e) => {
+                    self.current = None;
+                    return Some(Err(e.into()));
+                }
+            }
         }
-
-        Ok(results)
     }
 }
 

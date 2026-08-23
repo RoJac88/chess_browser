@@ -1,5 +1,6 @@
 mod cli;
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -110,6 +111,20 @@ fn run_show(db_path: &Path, id: u32) -> Result<()> {
     Ok(())
 }
 
+fn format_match_line(m: &PositionMatch) -> String {
+    if m.ply == 0 {
+        format!("Game {}, ply 0 (initial)", m.game_id.0)
+    } else {
+        let move_num = (m.ply - 1) / 2 + 1;
+        let is_white = (m.ply - 1) % 2 == 0;
+        if is_white {
+            format!("Game {}, after {move_num}. (ply {})", m.game_id.0, m.ply)
+        } else {
+            format!("Game {}, after {move_num}... (ply {})", m.game_id.0, m.ply)
+        }
+    }
+}
+
 fn display_matches(matches: &[PositionMatch]) -> Result<()> {
     if matches.is_empty() {
         println!("Found 0 occurrences");
@@ -120,20 +135,7 @@ fn display_matches(matches: &[PositionMatch]) -> Result<()> {
     println!("Found {match_count} occurrences:");
 
     for m in matches {
-        if m.ply == 0 {
-            println!("  Game {}, ply 0 (initial)", m.game_id.0);
-        } else {
-            let move_num = (m.ply - 1) / 2 + 1;
-            let is_white = (m.ply - 1) % 2 == 0;
-            if is_white {
-                println!("  Game {}, after {move_num}. (ply {})", m.game_id.0, m.ply);
-            } else {
-                println!(
-                    "  Game {}, after {move_num}... (ply {})",
-                    m.game_id.0, m.ply
-                );
-            }
-        }
+        println!("  {}", format_match_line(m));
     }
 
     Ok(())
@@ -188,9 +190,21 @@ fn run_query_mask(db_path: &Path, constraints: Vec<String>) -> Result<()> {
 
 fn run_query_position(db_path: &Path, fen: String) -> Result<()> {
     let mut db = Database::open_existing(db_path.to_path_buf())?;
-    let matches = db.search_by_position(&fen)?;
     println!("Position: {fen}");
-    display_matches(&matches)
+
+    // Matches are printed as they stream from the index, so memory stays
+    // flat even when the position occurs in millions of games.
+    let stdout = std::io::stdout();
+    let mut out = std::io::BufWriter::new(stdout.lock());
+
+    let count = db.for_each_position_match(&fen, |m| {
+        writeln!(out, "  {}", format_match_line(&m))?;
+        Ok(())
+    })?;
+    out.flush()?;
+
+    println!("Found {count} occurrences");
+    Ok(())
 }
 
 fn main() -> ExitCode {

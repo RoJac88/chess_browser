@@ -736,9 +736,22 @@ impl MetadataDb {
         Ok(games)
     }
 
+    /// Lists games by id in `CANDIDATE_BATCH_SIZE` chunks so the SQL
+    /// statement stays within SQLite's bound-parameter limit no matter how
+    /// many ids are passed.
     pub fn list_by_ids(&self, ids: &[CbdbGameId]) -> Result<Vec<ListedGame>> {
+        let mut games = Vec::new();
+        for chunk in ids.chunks(CANDIDATE_BATCH_SIZE) {
+            self.append_list_by_ids(chunk, &mut games)?;
+        }
+        // Chunks are individually ordered; restore the global id order.
+        games.sort_unstable_by_key(|game| game.id);
+        Ok(games)
+    }
+
+    fn append_list_by_ids(&self, ids: &[CbdbGameId], games: &mut Vec<ListedGame>) -> Result<()> {
         if ids.is_empty() {
-            return Ok(Vec::new());
+            return Ok(());
         }
 
         let placeholders: Vec<String> = (0..ids.len()).map(|i| format!("?{}", i + 1)).collect();
@@ -757,11 +770,10 @@ impl MetadataDb {
             .collect();
         let rows = stmt.query_map(param_refs.as_slice(), |row| row_to_listed_game(row))?;
 
-        let mut games = Vec::new();
         for row in rows {
             games.push(row?);
         }
-        Ok(games)
+        Ok(())
     }
 
     pub fn len(&self) -> Result<u32> {
