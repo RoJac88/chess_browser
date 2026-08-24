@@ -215,9 +215,7 @@ export function MoveList(props: MoveListProps) {
 			</For>
 			<span
 				class="move-entry move-entry__result"
-				onClick={() =>
-					dispatch("move.jump-to-ply", { path: moveEntries().slice(-1)[0].ply })
-				}
+				onClick={() => dispatch("move.last")}
 			>
 				{store.gameData()!.tags.result}
 			</span>
