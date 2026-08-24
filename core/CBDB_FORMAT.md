@@ -16,7 +16,9 @@ name.cbdb/
 ├── games.idx
 ├── metadata.db
 ├── ingested_files             (optional)
-├── indexes.dirty              (temporary/lazy rebuild marker)
+├── indexes.dirty              (legacy dirty marker, still honored)
+├── positions.dirty            (optional per-index dirty marker)
+├── mask.dirty                 (optional per-index dirty marker)
 ├── indexes.lock               (advisory rebuild lock)
 ├── positions/
 │   ├── manifest
@@ -45,14 +47,18 @@ Binary files begin with an 8-byte little-endian header:
 | 4..6 | unsigned 16-bit format version |
 | 6..8 | reserved unsigned 16-bit field, currently zero |
 
-The current binary format version is `2` (`core/src/format.rs`). `games.dat`
+The current binary format version is `3` (`core/src/format.rs`). `games.dat`
 and every binary index segment use this header. Readers reject an unknown
 magic value and fail explicitly when the version is not the supported version.
 
 Metadata-only schema additions are handled by SQLite migrations in
 `metadata_db.rs`; they do not automatically require a binary format version
-change. Changes to binary record or index encoding should increment the format
-version and define an explicit migration or compatibility policy.
+change. Changes to binary record or index encoding increment the format
+version and define an explicit migration policy. Version `3` changed only the
+`mask` index encoding; `chess_browser migrate` upgrades a version-`2` database
+in place by deleting stale mask segments, rewriting headers, and marking the
+mask index dirty for its next lazy rebuild. Older versions are not migratable
+and must be re-imported from a PGN source.
 
 ## Game Storage
 
@@ -90,20 +96,36 @@ tags are not retained in the native metadata roster.
 There are two derived, append-only indexes:
 
 - `positions` maps a 64-bit position hash to `(game_id, ply)` postings.
-- `mask` maps a compact piece/color/square key to `(game_id, ply)` postings.
+- `mask` maps a compact piece/color/square key to a sorted, deduplicated set
+  of game ids.
 
 Each segment has a header, a sorted `.dat` posting stream, and a sorted `.idx`
 file. Index entries store a key, posting offset, and posting count. Queries
-binary-search each segment and merge the matching postings. Mask postings pack
-the key, game id, and ply into one `u64` while writing, which makes generation
-and sorting efficient.
+binary-search each segment and merge the matching postings.
+
+The exact index stores each posting as `game_id` plus `u16` ply. The mask
+index stores no ply at all: for each key, game ids are sorted ascending,
+deduplicated, and delta-varint encoded into one group. The mask therefore
+answers "which games ever reached this piece-square configuration" cheaply —
+a position repeated across many plies of a game contributes one id instead of
+one posting per occurrence. Because the stored ids are candidates rather than
+proofs, a same-position query replays each candidate game to verify that the
+exact position actually occurs; this verification is lazy and streams games in
+id order so it can stop at the first page of results.
 
 The indexes are derived rather than authoritative because mainline edits and
 deletions would otherwise require expensive in-place updates. Mainline edits
-mark the indexes dirty; the next position query rebuilds both indexes from all
-stored games. An advisory lock serializes concurrent rebuilds. A successful
-rebuild clears the marker, while a failed or interrupted rebuild leaves it in
-place so the next query retries.
+mark the affected indexes dirty; the next query against a dirty index rebuilds
+it from all stored games, or an explicit rebuild can be requested through
+`chess_browser reindex` (CLI) or the database properties dialog (GUI). An
+advisory lock serializes concurrent rebuilds. A successful rebuild clears the
+marker, while a failed or interrupted rebuild leaves it in place so the next
+attempt retries.
+
+Dirty state is tracked per index with `positions.dirty` and `mask.dirty`
+marker files. The legacy root-level `indexes.dirty` marker from older
+databases is still honored for both indexes and is cleared alongside the
+specific marker after a successful rebuild.
 
 ### Index Recovery
 
@@ -161,6 +183,7 @@ because its cost is proportional to the database size.
 
 Future versions could add per-file checksums and recovery metadata, independent
 component version numbers, stronger corruption diagnostics, compressed or
-memory-mappable posting data, incremental index garbage collection, a
-transaction journal spanning SQLite and binary files, and a compatibility
-migration path instead of rejecting older binary versions outright.
+memory-mappable posting data, incremental index garbage collection, and a
+transaction journal spanning SQLite and binary files. The version-`2`-to-`3`
+mask migration is the first step toward broader compatibility migrations;
+older versions are still rejected rather than migrated.
