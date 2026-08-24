@@ -5,7 +5,7 @@ use crate::{
     metadata_db::MetadataDb,
     pgn,
     position_index::{ExactPosting, IndexKind, MaskPosting, PositionIndex},
-    storage::Storage,
+    storage::{Storage, StoredGame, StoredGameRangeIter},
     types::*,
 };
 use fs2::FileExt;
@@ -14,7 +14,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 const PERSIST_BATCH_SIZE: usize = 10_000;
 const PROGRESS_INTERVAL: usize = 100;
@@ -27,6 +28,16 @@ const EXACT_REBUILD_FLUSH_POSTINGS: usize = 4_000_000;
 /// count dominates; the post-rebuild compaction folds the segments back
 /// together with memory proportional to their number.
 const MASK_REBUILD_FLUSH_POSTINGS: usize = 8_000_000;
+
+/// Minimum game count before an index rebuild fans out across worker
+/// threads; below this the single-threaded path avoids pool setup overhead.
+const PARALLEL_REBUILD_MIN_GAMES: u64 = 50_000;
+/// Cap on concurrent replay workers during index rebuilds.
+const REBUILD_MAX_WORKERS: usize = 8;
+/// Large databases deliberately retain their flushed segments: merging
+/// hundreds of multi-gigabyte segments immediately after replay can take
+/// longer than the rebuild itself, while streaming queries remain correct.
+const MAX_SEGMENTS_TO_COMPACT_AFTER_REBUILD: usize = 64;
 
 /// Postings per header-fetch chunk when converting position matches: bounds
 /// the transient header map instead of loading headers for every match at
@@ -85,6 +96,236 @@ fn position_postings_from_replayed(
     (exact, mask)
 }
 
+/// Replays one stored game, appending an exact posting per position and a
+/// mask posting per piece key, mirroring what live ingestion indexes.
+fn push_game_postings(
+    game: &StoredGame,
+    exact: &mut Vec<ExactPosting>,
+    mask: &mut Vec<MaskPosting>,
+    rebuild_exact: bool,
+    rebuild_mask: bool,
+) -> Result<()> {
+    let mut board = BoardState::new(Some(&game.initial_fen))?;
+    if rebuild_exact {
+        exact.push(ExactPosting {
+            hash: board.hash(),
+            game_id: game.id,
+            ply: 0,
+        });
+    }
+    if rebuild_mask {
+        for &key in &board.piece_keys() {
+            mask.push(MaskPosting {
+                key: key as u16,
+                game_id: game.id,
+                ply: 0,
+            });
+        }
+    }
+
+    for (ply_idx, uci) in game.moves.iter().enumerate() {
+        board.apply_uci(uci)?;
+        if rebuild_exact {
+            exact.push(ExactPosting {
+                hash: board.hash(),
+                game_id: game.id,
+                ply: (ply_idx + 1) as u32,
+            });
+        }
+        if rebuild_mask {
+            for &key in &board.piece_keys() {
+                mask.push(MaskPosting {
+                    key: key as u16,
+                    game_id: game.id,
+                    ply: (ply_idx + 1) as u16,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Messages flowing from rebuild workers to the coordinator thread.
+enum RebuildBatch {
+    Exact(Vec<ExactPosting>),
+    Mask(Vec<MaskPosting>),
+    WorkerDone,
+    WorkerFailed(String),
+}
+
+/// Worker body for parallel index rebuilds: replays a contiguous id range
+/// into local posting buffers and streams sorted batches to the coordinator.
+/// Exits quietly when the coordinator drops the channel (fatal error or
+/// cancellation elsewhere); failures are reported as [`RebuildBatch::
+/// WorkerFailed`].
+fn rebuild_worker(
+    games: StoredGameRangeIter,
+    exact_flush: usize,
+    mask_flush: usize,
+    rebuild_exact: bool,
+    rebuild_mask: bool,
+    cancel: Arc<AtomicBool>,
+    games_done: Arc<AtomicU64>,
+    tx: std::sync::mpsc::SyncSender<RebuildBatch>,
+) {
+    let exact_flush = exact_flush.max(1);
+    let mask_flush = mask_flush.max(1);
+    let mut exact: Vec<ExactPosting> = Vec::new();
+    let mut mask: Vec<MaskPosting> = Vec::new();
+
+    for game in games {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let game = match game {
+            Ok(game) => game,
+            Err(e) => {
+                let _ = tx.send(RebuildBatch::WorkerFailed(format!(
+                    "could not read game range: {e}"
+                )));
+                return;
+            }
+        };
+        if let Err(e) =
+            push_game_postings(&game, &mut exact, &mut mask, rebuild_exact, rebuild_mask)
+        {
+            let _ = tx.send(RebuildBatch::WorkerFailed(format!(
+                "could not index game {}: {e}",
+                game.id.0
+            )));
+            return;
+        }
+        games_done.fetch_add(1, Ordering::Relaxed);
+
+        if rebuild_exact && exact.len() >= exact_flush {
+            exact.sort_unstable_by_key(|p| p.hash);
+            if tx
+                .send(RebuildBatch::Exact(std::mem::take(&mut exact)))
+                .is_err()
+            {
+                return;
+            }
+        }
+        if rebuild_mask && mask.len() >= mask_flush {
+            if tx
+                .send(RebuildBatch::Mask(std::mem::take(&mut mask)))
+                .is_err()
+            {
+                return;
+            }
+        }
+    }
+
+    if !cancel.load(Ordering::Relaxed) {
+        // Flush remainders so nothing in range is lost; sorting here overlaps
+        // with other workers still replaying.
+        if rebuild_exact && !exact.is_empty() {
+            exact.sort_unstable_by_key(|p| p.hash);
+            if tx.send(RebuildBatch::Exact(exact)).is_err() {
+                return;
+            }
+        }
+        if rebuild_mask && !mask.is_empty() && tx.send(RebuildBatch::Mask(mask)).is_err() {
+            return;
+        }
+    }
+    let _ = tx.send(RebuildBatch::WorkerDone);
+}
+
+/// Time-throttled progress dispatcher shared by the sequential and parallel
+/// rebuild paths. Mid-stream events carry the best-known segment count; the
+/// coordinator emits a final event with exact totals.
+struct ProgressEmitter {
+    games_total: u64,
+    games_done: u64,
+    segments_flushed: u32,
+    last_emit: Option<std::time::Instant>,
+}
+
+impl ProgressEmitter {
+    const INTERVAL: std::time::Duration = std::time::Duration::from_millis(200);
+
+    fn new(games_total: u64) -> Self {
+        Self {
+            games_total,
+            games_done: 0,
+            segments_flushed: 0,
+            last_emit: None,
+        }
+    }
+
+    fn note_segments(&mut self, segments_flushed: u32) {
+        self.segments_flushed = segments_flushed;
+    }
+
+    /// Emits progress when at least [`Self::INTERVAL`] elapsed since the last
+    /// event. Observer errors abort the rebuild (treated like cancellation).
+    fn emit_at(&mut self, observer: &mut Option<RebuildObserver>) -> Result<()> {
+        let now = std::time::Instant::now();
+        let due = self
+            .last_emit
+            .map_or(true, |last| now.duration_since(last) >= Self::INTERVAL);
+        if !due {
+            return Ok(());
+        }
+        self.last_emit = Some(now);
+        if let Some(observer) = observer {
+            observer(RebuildProgress {
+                games_done: self.games_done,
+                games_total: self.games_total,
+                segments_flushed: self.segments_flushed,
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Sequential path: bumps the internal counter once per replayed game.
+    fn advance(&mut self, observer: &mut Option<RebuildObserver>) -> Result<()> {
+        self.games_done += 1;
+        self.emit_at(observer)
+    }
+
+    /// Parallel path: adopts the shared worker counter and throttles events.
+    fn sync(&mut self, games_done: u64, observer: &mut Option<RebuildObserver>) -> Result<()> {
+        self.games_done = games_done;
+        self.emit_at(observer)
+    }
+}
+
+fn cancelled(cancel: &Option<Arc<AtomicBool>>) -> bool {
+    cancel
+        .as_ref()
+        .is_some_and(|flag| flag.load(Ordering::Relaxed))
+}
+
+/// Sums regular file sizes directly under `path` (segment directories are
+/// flat); missing or unreadable directories count as empty.
+fn dir_size(path: &Path) -> u64 {
+    std::fs::read_dir(path)
+        .map(|entries| {
+            entries
+                .filter_map(std::result::Result::ok)
+                .map(|entry| entry.metadata().map(|m| m.len()).unwrap_or(0))
+                .sum()
+        })
+        .unwrap_or(0)
+}
+
+/// Pure disk-headroom decision so the threshold is unit-testable: requires
+/// the current index footprint plus ~15% slack to be available.
+fn check_disk_headroom(needed: u64, available: u64) -> std::result::Result<(), String> {
+    let required = needed.saturating_add(needed / 7);
+    if available >= required {
+        Ok(())
+    } else {
+        Err(format!(
+            "Not enough disk space to rebuild the position indexes: about {:.1} GB is required but only {:.1} GB is available",
+            required as f64 / 1e9,
+            available as f64 / 1e9
+        ))
+    }
+}
+
 pub struct Database {
     path: PathBuf,
     storage: Storage,
@@ -94,7 +335,21 @@ pub struct Database {
     ingested_files: HashMap<u64, Option<PathBuf>>,
     /// Lazily loaded once and kept current while importing multiple files.
     hash_to_ids: Option<HashMap<u64, Vec<CbdbGameId>>>,
+    /// Optional progress sink invoked during index rebuilds.
+    rebuild_observer: Option<RebuildObserver>,
+    /// Optional shared cancel flag checked between rebuild work units.
+    rebuild_cancel: Option<Arc<AtomicBool>>,
 }
+
+/// Progress reported while the position/mask indexes are being rebuilt.
+#[derive(Debug, Clone, Copy)]
+pub struct RebuildProgress {
+    pub games_done: u64,
+    pub games_total: u64,
+    pub segments_flushed: u32,
+}
+
+pub type RebuildObserver = Box<dyn FnMut(RebuildProgress) -> Result<()> + Send>;
 
 impl Database {
     /// Creates a database at `path`, including its directory structure.
@@ -119,6 +374,8 @@ impl Database {
             metadata_db,
             ingested_files,
             hash_to_ids: None,
+            rebuild_observer: None,
+            rebuild_cancel: None,
         })
     }
 
@@ -196,6 +453,8 @@ impl Database {
             metadata_db,
             ingested_files,
             hash_to_ids: None,
+            rebuild_observer: None,
+            rebuild_cancel: None,
         };
         if database.position_index.was_repaired() || database.mask_index.was_repaired() {
             database.mark_indexes_dirty()?;
@@ -817,7 +1076,7 @@ impl Database {
     }
 
     pub fn search_by_position(&mut self, fen: &str) -> Result<Vec<PositionMatch>> {
-        self.ensure_indexes_current()?;
+        self.ensure_indexes_current(IndexKind::Exact)?;
         let board = BoardState::new(Some(fen))?;
         let hash = board.hash();
         let postings = self.position_index.query_streaming(hash)?;
@@ -831,7 +1090,7 @@ impl Database {
     where
         F: FnMut(PositionMatch) -> Result<()>,
     {
-        self.ensure_indexes_current()?;
+        self.ensure_indexes_current(IndexKind::Exact)?;
         let board = BoardState::new(Some(fen))?;
         let hash = board.hash();
 
@@ -868,7 +1127,7 @@ impl Database {
     /// keeps multi-million-game databases (e.g. every game containing the
     /// initial position) far away from OOM.
     pub fn search_position_ids(&mut self, fen: &str) -> Result<Vec<CbdbGameId>> {
-        self.ensure_indexes_current()?;
+        self.ensure_indexes_current(IndexKind::Exact)?;
         let board = BoardState::new(Some(fen))?;
         let hash = board.hash();
 
@@ -886,7 +1145,7 @@ impl Database {
             return Ok(Vec::new());
         }
 
-        self.ensure_indexes_current()?;
+        self.ensure_indexes_current(IndexKind::Mask)?;
         let keys: Vec<u64> = constraints
             .iter()
             .map(|c| piece_square_key(c.piece, c.color, c.square))
@@ -1270,20 +1529,57 @@ impl Database {
     /// by replaying every stored game. Called lazily on the first board
     /// search after a mainline change (see [`Database::ensure_indexes_current`]):
     /// the indexes are append-only segments with no in-place deletion, so the
-    /// whole index is rebuilt as a single fresh segment.
+    /// whole index is rebuilt as fresh segments.
     ///
-    /// Streams the games one at a time and flushes postings into segments at
-    /// fixed buffer caps, so peak memory is bounded by the buffers plus one
-    /// game regardless of database size. The indexes are reset up front: the
-    /// dirty marker is only cleared after this returns successfully, so a
-    /// failure or crash leaves the database flagged and the rebuild self-heals
-    /// on the next search.
+    /// Games are replayed across worker threads above
+    /// [`PARALLEL_REBUILD_MIN_GAMES`] (capped at [`REBUILD_MAX_WORKERS`]);
+    /// each worker streams its id range through a random-access reader and
+    /// hands sorted posting batches to the coordinator over a bounded
+    /// channel, so peak memory stays bounded by the per-worker buffers
+    /// regardless of database size. A registered observer
+    /// ([`Database::set_rebuild_observer`]) receives throttled progress and
+    /// a shared flag ([`Database::set_rebuild_cancel`]) stops the rebuild
+    /// between work units.
+    ///
+    /// The indexes are reset up front and the dirty marker is only cleared
+    /// after this returns successfully, so a failure, cancellation or crash
+    /// leaves the database flagged and the rebuild self-heals on the next
+    /// search.
+    pub fn set_rebuild_observer(&mut self, observer: Option<RebuildObserver>) {
+        self.rebuild_observer = observer;
+    }
+
+    /// Installs a shared cancel flag consulted between rebuild work units.
+    /// Setting the flag aborts an in-flight rebuild with an error while the
+    /// dirty marker stays present, so the next board search retries.
+    pub fn set_rebuild_cancel(&mut self, cancel: Arc<AtomicBool>) {
+        self.rebuild_cancel = Some(cancel);
+    }
+
     fn rebuild_indexes(&mut self) -> Result<()> {
-        self.rebuild_indexes_impl(
+        self.rebuild_indexes_selected(true, true)
+    }
+
+    fn rebuild_index(&mut self, kind: IndexKind) -> Result<()> {
+        self.rebuild_indexes_selected(kind == IndexKind::Exact, kind == IndexKind::Mask)
+    }
+
+    fn rebuild_indexes_selected(&mut self, rebuild_exact: bool, rebuild_mask: bool) -> Result<()> {
+        // Estimate rewrite size from the indexes about to be replaced, before
+        // they are reset, so a full disk fails fast instead of mid-rebuild.
+        self.ensure_rebuild_disk_headroom()?;
+
+        let mut observer = self.rebuild_observer.take();
+        let result = self.rebuild_indexes_impl(
             EXACT_REBUILD_FLUSH_POSTINGS,
             MASK_REBUILD_FLUSH_POSTINGS,
             true,
-        )
+            rebuild_exact,
+            rebuild_mask,
+            &mut observer,
+        );
+        self.rebuild_observer = observer;
+        result
     }
 
     fn rebuild_indexes_impl(
@@ -1291,73 +1587,295 @@ impl Database {
         exact_flush_postings: usize,
         mask_flush_postings: usize,
         compact: bool,
+        rebuild_exact: bool,
+        rebuild_mask: bool,
+        observer: &mut Option<RebuildObserver>,
     ) -> Result<()> {
-        self.position_index.reset()?;
-        self.mask_index.reset()?;
-
-        let mut exact_postings: Vec<ExactPosting> = Vec::new();
-        let mut mask_postings: Vec<MaskPosting> = Vec::new();
-
-        for game in self.storage.iter_all_games()? {
-            let g = game?;
-            let mut board = BoardState::new(Some(&g.initial_fen))?;
-            exact_postings.push(ExactPosting {
-                hash: board.hash(),
-                game_id: g.id,
-                ply: 0,
-            });
-            for &key in &board.piece_keys() {
-                mask_postings.push(MaskPosting {
-                    key: key as u16,
-                    game_id: g.id,
-                    ply: 0,
-                });
-            }
-
-            for (ply_idx, uci) in g.moves.iter().enumerate() {
-                board.apply_uci(uci)?;
-                exact_postings.push(ExactPosting {
-                    hash: board.hash(),
-                    game_id: g.id,
-                    ply: (ply_idx + 1) as u32,
-                });
-                for &key in &board.piece_keys() {
-                    mask_postings.push(MaskPosting {
-                        key: key as u16,
-                        game_id: g.id,
-                        ply: (ply_idx + 1) as u16,
-                    });
-                }
-            }
-
-            if exact_postings.len() >= exact_flush_postings {
-                self.position_index
-                    .append_exact_segment(&mut exact_postings)?;
-                exact_postings.clear();
-            }
-            if mask_postings.len() >= mask_flush_postings {
-                self.mask_index.append_mask_segment(&mut mask_postings)?;
-                mask_postings.clear();
-            }
+        if rebuild_exact {
+            self.position_index.reset()?;
+        }
+        if rebuild_mask {
+            self.mask_index.reset()?;
         }
 
-        if !exact_postings.is_empty() {
-            self.position_index
-                .append_exact_segment(&mut exact_postings)?;
+        let games_total = self.storage.game_count()? as u64;
+        let cancel = self.rebuild_cancel.clone();
+        if let Some(observer) = observer {
+            observer(RebuildProgress {
+                games_done: 0,
+                games_total,
+                segments_flushed: 0,
+            })?;
         }
-        if !mask_postings.is_empty() {
-            self.mask_index.append_mask_segment(&mut mask_postings)?;
+
+        let mut progress = ProgressEmitter::new(games_total);
+        let mut segments_flushed: u32 = 0;
+
+        let outcome = if Self::rebuild_worker_count(games_total) > 1 {
+            self.rebuild_indexes_parallel(
+                games_total,
+                exact_flush_postings,
+                mask_flush_postings,
+                rebuild_exact,
+                rebuild_mask,
+                observer,
+                &mut progress,
+                &mut segments_flushed,
+            )
+        } else {
+            self.rebuild_indexes_sequential(
+                exact_flush_postings,
+                mask_flush_postings,
+                rebuild_exact,
+                rebuild_mask,
+                observer,
+                &mut progress,
+                &mut segments_flushed,
+            )
+        };
+        outcome?;
+
+        if cancelled(&cancel) {
+            return Err(crate::ChessBrowserError::Other(
+                "Index rebuild cancelled".into(),
+            ));
         }
 
         // Fold the flushed segments back into one per index so queries pay a
         // single binary search. Memory stays proportional to the segment
         // count, not to the index size. Best-effort: on failure the flushed
         // segments remain valid and queries just walk all of them.
-        if compact {
-            let _ = self.position_index.compact(None);
-            let _ = self.mask_index.compact(None);
+        if compact
+            && rebuild_exact
+            && self.position_index.segment_count() <= MAX_SEGMENTS_TO_COMPACT_AFTER_REBUILD
+        {
+            let _ = self.position_index.compact(cancel.as_deref());
+        }
+        if compact
+            && rebuild_mask
+            && self.mask_index.segment_count() <= MAX_SEGMENTS_TO_COMPACT_AFTER_REBUILD
+        {
+            let _ = self.mask_index.compact(cancel.as_deref());
+        }
+
+        if let Some(observer) = observer {
+            observer(RebuildProgress {
+                games_done: games_total,
+                games_total,
+                segments_flushed,
+            })?;
         }
         Ok(())
+    }
+
+    fn rebuild_worker_count(games_total: u64) -> usize {
+        if games_total < PARALLEL_REBUILD_MIN_GAMES {
+            return 1;
+        }
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .min(REBUILD_MAX_WORKERS)
+    }
+
+    /// Single-threaded fallback for small databases: replays games in order,
+    /// flushing postings at the buffer caps.
+    fn rebuild_indexes_sequential(
+        &mut self,
+        exact_flush_postings: usize,
+        mask_flush_postings: usize,
+        rebuild_exact: bool,
+        rebuild_mask: bool,
+        observer: &mut Option<RebuildObserver>,
+        progress: &mut ProgressEmitter,
+        segments_flushed: &mut u32,
+    ) -> Result<()> {
+        let cancel = self.rebuild_cancel.clone();
+        let mut exact_postings: Vec<ExactPosting> = Vec::new();
+        let mut mask_postings: Vec<MaskPosting> = Vec::new();
+
+        for game in self.storage.iter_all_games()? {
+            let g = game?;
+            push_game_postings(
+                &g,
+                &mut exact_postings,
+                &mut mask_postings,
+                rebuild_exact,
+                rebuild_mask,
+            )?;
+            progress.advance(observer)?;
+
+            if cancelled(&cancel) {
+                return Ok(());
+            }
+
+            if rebuild_exact && exact_postings.len() >= exact_flush_postings {
+                self.position_index
+                    .append_exact_segment(&mut exact_postings)?;
+                exact_postings.clear();
+                *segments_flushed += 1;
+                progress.note_segments(*segments_flushed);
+            }
+            if rebuild_mask && mask_postings.len() >= mask_flush_postings {
+                self.mask_index.append_mask_segment(&mut mask_postings)?;
+                mask_postings.clear();
+                *segments_flushed += 1;
+                progress.note_segments(*segments_flushed);
+            }
+        }
+
+        if rebuild_exact && !exact_postings.is_empty() {
+            self.position_index
+                .append_exact_segment(&mut exact_postings)?;
+            *segments_flushed += 1;
+        }
+        if rebuild_mask && !mask_postings.is_empty() {
+            self.mask_index.append_mask_segment(&mut mask_postings)?;
+            *segments_flushed += 1;
+        }
+        Ok(())
+    }
+
+    /// Fans the replay out across scoped worker threads. Each worker owns a
+    /// contiguous game-id range and a random-access reader, buffers postings
+    /// locally, and sends batches through a bounded channel; only the
+    /// coordinator touches the indexes, appending each batch as a segment.
+    fn rebuild_indexes_parallel(
+        &mut self,
+        games_total: u64,
+        exact_flush_postings: usize,
+        mask_flush_postings: usize,
+        rebuild_exact: bool,
+        rebuild_mask: bool,
+        observer: &mut Option<RebuildObserver>,
+        progress: &mut ProgressEmitter,
+        segments_flushed: &mut u32,
+    ) -> Result<()> {
+        let workers = Self::rebuild_worker_count(games_total);
+        let cancel = self.rebuild_cancel.clone().unwrap_or_default();
+        let games_done = Arc::new(AtomicU64::new(0));
+        let (tx, rx) = std::sync::mpsc::sync_channel::<RebuildBatch>(2);
+
+        let chunk = games_total.div_ceil(workers as u64);
+        let mut handles = Vec::with_capacity(workers);
+        for worker in 0..workers {
+            let start = worker as u64 * chunk;
+            let end = start.saturating_add(chunk).min(games_total);
+            if start >= end {
+                break;
+            }
+            let tx = tx.clone();
+            let cancel = Arc::clone(&cancel);
+            let games_done = Arc::clone(&games_done);
+            let games = self
+                .storage
+                .iter_game_range(CbdbGameId(start as u32), CbdbGameId(end as u32))?;
+            handles.push(
+                std::thread::Builder::new()
+                    .name(format!("cbdb-index-{worker}"))
+                    .spawn(move || {
+                        rebuild_worker(
+                            games,
+                            // Keep the global flush caps per worker. Dividing
+                            // them by the worker count creates far too many
+                            // segments and turns final compaction into the
+                            // bottleneck; these caps still bound total worker
+                            // buffers to roughly 1 GiB at eight workers.
+                            exact_flush_postings,
+                            mask_flush_postings,
+                            rebuild_exact,
+                            rebuild_mask,
+                            cancel,
+                            games_done,
+                            tx,
+                        )
+                    })?,
+            );
+        }
+        drop(tx);
+
+        let mut failures: Vec<String> = Vec::new();
+        let mut fatal: Option<crate::ChessBrowserError> = None;
+        let mut done_workers = 0usize;
+        while done_workers + failures.len() < handles.len() {
+            match rx.recv() {
+                Ok(RebuildBatch::Exact(mut postings)) => {
+                    if let Err(e) = self.position_index.append_exact_segment(&mut postings) {
+                        cancel.store(true, Ordering::Relaxed);
+                        fatal = Some(e);
+                    } else {
+                        *segments_flushed += 1;
+                        progress.note_segments(*segments_flushed);
+                        if let Err(e) = progress.sync(games_done.load(Ordering::Relaxed), observer)
+                        {
+                            // Observer failure is treated like cancellation:
+                            // stop workers, drain, and surface the error.
+                            cancel.store(true, Ordering::Relaxed);
+                            fatal = Some(e);
+                        }
+                    }
+                }
+                Ok(RebuildBatch::Mask(mut postings)) => {
+                    if let Err(e) = self.mask_index.append_mask_segment(&mut postings) {
+                        cancel.store(true, Ordering::Relaxed);
+                        fatal = Some(e);
+                    } else {
+                        *segments_flushed += 1;
+                        progress.note_segments(*segments_flushed);
+                        if let Err(e) = progress.sync(games_done.load(Ordering::Relaxed), observer)
+                        {
+                            cancel.store(true, Ordering::Relaxed);
+                            fatal = Some(e);
+                        }
+                    }
+                }
+                Ok(RebuildBatch::WorkerDone) => done_workers += 1,
+                Ok(RebuildBatch::WorkerFailed(message)) => {
+                    cancel.store(true, Ordering::Relaxed);
+                    failures.push(message);
+                }
+                Err(_) => break,
+            }
+        }
+
+        for handle in handles {
+            if let Err(e) = handle.join() {
+                failures.push(if let Some(s) = e.downcast_ref::<&str>() {
+                    (*s).to_string()
+                } else if let Some(s) = e.downcast_ref::<String>() {
+                    s.clone()
+                } else {
+                    "index rebuild worker panicked".to_string()
+                });
+            }
+        }
+
+        if cancelled(&self.rebuild_cancel) && fatal.is_none() {
+            return Err(crate::ChessBrowserError::Other(
+                "Index rebuild cancelled".into(),
+            ));
+        }
+        if let Some(e) = fatal {
+            return Err(e);
+        }
+        if let Some(message) = failures.first() {
+            return Err(crate::ChessBrowserError::Other(format!(
+                "Index rebuild failed: {message}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Fails fast when the disk cannot hold a fresh copy of both indexes.
+    /// The current on-disk sizes approximate the rewrite volume; compaction
+    /// afterwards can shrink but should not grow them meaningfully.
+    fn ensure_rebuild_disk_headroom(&self) -> Result<()> {
+        let needed = dir_size(&self.path.join("positions")) + dir_size(&self.path.join("mask"));
+        if needed == 0 {
+            return Ok(());
+        }
+        let available = fs2::available_space(&self.path)?;
+        check_disk_headroom(needed, available).map_err(crate::ChessBrowserError::Other)
     }
 
     /// Path of the marker that records the position/mask indexes as stale.
@@ -1368,6 +1886,21 @@ impl Database {
     /// was opened.
     fn dirty_marker_path(&self) -> PathBuf {
         self.path.join("indexes.dirty")
+    }
+
+    fn index_dirty_marker_path(&self, kind: IndexKind) -> PathBuf {
+        self.path.join(match kind {
+            IndexKind::Exact => "positions.dirty",
+            IndexKind::Mask => "mask.dirty",
+        })
+    }
+
+    fn mark_index_dirty(&self, kind: IndexKind) -> Result<()> {
+        let marker = self.index_dirty_marker_path(kind);
+        let tmp = marker.with_extension("dirty.tmp");
+        std::fs::write(&tmp, b"")?;
+        std::fs::rename(&tmp, &marker)?;
+        Ok(())
     }
 
     /// Flags the position/mask indexes as stale. Cheap (atomic tmp + rename);
@@ -1399,8 +1932,10 @@ impl Database {
     /// before every operation that queries them, so a stale index is never
     /// served: after a mainline edit the rebuild is paid here, lazily, instead
     /// of in [`Database::save_game`].
-    fn ensure_indexes_current(&mut self) -> Result<()> {
-        if !self.dirty_marker_path().exists() {
+    fn ensure_indexes_current(&mut self, kind: IndexKind) -> Result<()> {
+        let generic_marker = self.dirty_marker_path();
+        let specific_marker = self.index_dirty_marker_path(kind);
+        if !generic_marker.exists() && !specific_marker.exists() {
             return Ok(());
         }
 
@@ -1408,14 +1943,25 @@ impl Database {
 
         // Another command may have rebuilt (and cleared the marker) while we
         // waited for the lock.
-        if !self.dirty_marker_path().exists() {
+        let generic_dirty = generic_marker.exists();
+        if !generic_dirty && !specific_marker.exists() {
             return Ok(());
         }
 
-        self.rebuild_indexes()?;
-        // Only cleared after a fully successful rebuild, so a crash mid-rebuild
-        // leaves the database dirty and it self-heals on the next search.
-        std::fs::remove_file(self.dirty_marker_path())?;
+        self.rebuild_index(kind)?;
+        if generic_dirty {
+            // Preserve staleness of the other index before clearing the legacy
+            // combined marker. Exact searches can therefore avoid rebuilding
+            // the much larger mask index, and vice versa.
+            let other = match kind {
+                IndexKind::Exact => IndexKind::Mask,
+                IndexKind::Mask => IndexKind::Exact,
+            };
+            self.mark_index_dirty(other)?;
+            std::fs::remove_file(generic_marker)?;
+        } else {
+            std::fs::remove_file(specific_marker)?;
+        }
         Ok(())
     }
 
@@ -1874,6 +2420,7 @@ fn game_deleted_error(id: CbdbGameId) -> crate::ChessBrowserError {
 mod tests {
     use super::*;
     use crate::types::CbdbGameId;
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static TEST_COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -3985,7 +4532,8 @@ mod tests {
         // segment pair, exercising multi-segment queries end to end.
         // Compaction is skipped to keep the segments inspectable.
         db.mark_indexes_dirty().unwrap();
-        db.rebuild_indexes_impl(2, 8, false).unwrap();
+        db.rebuild_indexes_impl(2, 8, false, true, true, &mut None)
+            .unwrap();
         assert!(db.position_index.segment_count() > 1);
         assert!(db.mask_index.segment_count() > 1);
 
@@ -4003,14 +4551,32 @@ mod tests {
         );
 
         // The lazy rebuild path compacts back down to one segment per index
-        // while producing the same results.
+        // while producing the same results. An exact-position search only
+        // pays for the exact index: the much larger mask index stays stale
+        // behind its own marker until a mask query needs it.
         db.mark_indexes_dirty().unwrap();
         assert_eq!(
             sorted_match_keys(&db.search_by_position(&after_e4).unwrap()),
             baseline_e4
         );
         assert!(!db_path.join("indexes.dirty").exists());
+        assert!(db_path.join("mask.dirty").exists());
         assert_eq!(db.position_index.segment_count(), 1);
+        assert!(db.mask_index.segment_count() > 1);
+
+        // The mask search heals its own index down to a single segment.
+        let constraint = MaskConstraint {
+            piece: PieceType::King,
+            color: Color::White,
+            square: parse_square("e1").unwrap(),
+        };
+        let baseline_mask = sorted_match_keys(&db.search_by_mask(&[constraint]).unwrap());
+        db.mark_indexes_dirty().unwrap();
+        assert_eq!(
+            sorted_match_keys(&db.search_by_mask(&[constraint]).unwrap()),
+            baseline_mask
+        );
+        assert!(!db_path.join("mask.dirty").exists());
         assert_eq!(db.mask_index.segment_count(), 1);
 
         db.close().unwrap();
@@ -4144,6 +4710,60 @@ mod tests {
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn rebuild_cancel_keeps_indexes_dirty_for_retry() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let cancel = Arc::new(AtomicBool::new(true));
+        db.set_rebuild_cancel(Arc::clone(&cancel));
+        db.mark_indexes_dirty().unwrap();
+        assert!(db.search_by_position(START_FEN).is_err());
+        assert!(db_path.join("indexes.dirty").exists());
+
+        cancel.store(false, Ordering::Relaxed);
+        assert_eq!(db.search_by_position(START_FEN).unwrap().len(), 2);
+        assert!(!db_path.join("indexes.dirty").exists());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn rebuild_observer_reports_start_and_completion() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let observed = Arc::clone(&events);
+        db.set_rebuild_observer(Some(Box::new(move |progress| {
+            observed.lock().unwrap().push(progress);
+            Ok(())
+        })));
+        db.mark_indexes_dirty().unwrap();
+        db.rebuild_indexes().unwrap();
+
+        let events = events.lock().unwrap();
+        assert_eq!(events.first().unwrap().games_done, 0);
+        assert_eq!(events.last().unwrap().games_done, 2);
+        assert_eq!(events.last().unwrap().games_total, 2);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn disk_headroom_requires_rewrite_margin() {
+        assert!(check_disk_headroom(100, 115).is_ok());
+        assert!(check_disk_headroom(100, 113).is_err());
     }
 
     #[test]

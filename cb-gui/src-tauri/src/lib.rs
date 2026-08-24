@@ -1,7 +1,8 @@
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 
+use chess_browser_core::CbdbGameId;
 use tauri::{Emitter, Manager};
 
 use crate::engine::EngineTasks;
@@ -20,6 +21,16 @@ mod import;
 mod paste;
 mod pgn;
 
+/// Single-slot cache for expensive position-candidate scans, so paging a
+/// large filtered selection does not rescan index matches on every page.
+/// Invalidated when any mutating command bumps [`AppState::generation`] or
+/// when the filter fingerprint changes.
+pub struct CandidateCacheEntry {
+    pub key: String,
+    pub generation: u64,
+    pub candidates: Arc<Vec<CbdbGameId>>,
+}
+
 pub struct AppState {
     pub board_states: Mutex<HashMap<String, board_state::BoardStateEntry>>,
     pub pgn_clipboard: Mutex<Option<clipboard::PgnClipboardSlot>>,
@@ -27,6 +38,21 @@ pub struct AppState {
     pub import_cancel: Arc<AtomicBool>,
     /// Bounds how many game-page queries may hit SQLite concurrently.
     pub page_permits: Arc<tokio::sync::Semaphore>,
+    /// Active index-rebuild cancel flags keyed by database path.
+    pub rebuild_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// Bumped by every mutating command; used for candidate-cache invalidation.
+    pub generation: AtomicU64,
+    pub candidate_cache: Mutex<Option<CandidateCacheEntry>>,
+}
+
+impl AppState {
+    pub fn bump_generation(&self) {
+        self.generation
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let Ok(mut cache) = self.candidate_cache.lock() {
+            *cache = None;
+        }
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -55,6 +81,9 @@ pub fn run() {
             engine_tasks: Arc::new(Mutex::new(HashMap::new())),
             import_cancel: Arc::new(AtomicBool::new(false)),
             page_permits: Arc::new(tokio::sync::Semaphore::new(8)),
+            rebuild_cancels: Mutex::new(HashMap::new()),
+            generation: AtomicU64::new(0),
+            candidate_cache: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             filesystem::list_directory,
@@ -70,6 +99,7 @@ pub fn run() {
             games::query_games,
             games::query_game_ids,
             games::selection_stats,
+            games::cancel_index_rebuild,
             games::list_players,
             games::list_events,
             game_viewer::load_game,

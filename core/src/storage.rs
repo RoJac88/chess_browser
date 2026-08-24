@@ -411,6 +411,42 @@ impl Storage {
         Self::open_stored_games_iter(&self.data_path, &self.idx_path)
     }
 
+    /// Opens a sequential iterator over `[start, end)`. Both files are
+    /// positioned once at the range boundary, keeping parallel consumers
+    /// buffered instead of seeking for every game.
+    pub fn iter_game_range(
+        &self,
+        start: CbdbGameId,
+        end: CbdbGameId,
+    ) -> Result<StoredGameRangeIter> {
+        let count = self.game_count()?;
+        let start = start.0.min(count);
+        let end = end.0.min(count).max(start);
+
+        let mut idx_file = File::open(&self.idx_path)?;
+        let idx_offset = start as u64 * IDX_ENTRY_SIZE;
+        idx_file.seek(SeekFrom::Start(idx_offset))?;
+
+        let data_offset = if start < end {
+            let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
+            idx_file.read_exact(&mut entry)?;
+            u64::from_le_bytes(entry[0..8].try_into().unwrap())
+        } else {
+            format::HEADER_SIZE as u64
+        };
+        idx_file.seek(SeekFrom::Start(idx_offset))?;
+
+        let mut data_file = File::open(&self.data_path)?;
+        data_file.seek(SeekFrom::Start(data_offset))?;
+        Ok(StoredGameRangeIter {
+            inner: StoredGamesIter {
+                data: BufReader::new(data_file),
+                idx: BufReader::new(idx_file),
+            },
+            remaining: end - start,
+        })
+    }
+
     pub fn read_all_games(&self) -> Result<Vec<StoredGame>> {
         let mut games = Vec::new();
         for game in Self::open_stored_games_iter(&self.data_path, &self.idx_path)? {
@@ -438,40 +474,44 @@ impl Storage {
     ) -> Result<Option<StoredGame>> {
         let mut data_file = File::open(data_path)?;
         data_file.seek(SeekFrom::Start(offset))?;
+        Ok(Some(Self::parse_stored_game(&mut data_file, game_hash)?))
+    }
 
+    /// Parses one game record positioned at the current stream offset.
+    fn parse_stored_game<R: Read>(data: &mut R, game_hash: u64) -> Result<StoredGame> {
         let mut id_bytes = [0u8; 4];
-        data_file.read_exact(&mut id_bytes)?;
+        data.read_exact(&mut id_bytes)?;
         let stored_id = CbdbGameId(u32::from_le_bytes(id_bytes));
 
         let mut fen_len_bytes = [0u8; 2];
-        data_file.read_exact(&mut fen_len_bytes)?;
+        data.read_exact(&mut fen_len_bytes)?;
         let fen_len = u16::from_le_bytes(fen_len_bytes) as usize;
 
         let mut fen_buf = vec![0u8; fen_len];
-        data_file.read_exact(&mut fen_buf)?;
+        data.read_exact(&mut fen_buf)?;
         let initial_fen = String::from_utf8(fen_buf)?;
 
         let mut move_count_bytes = [0u8; 2];
-        data_file.read_exact(&mut move_count_bytes)?;
+        data.read_exact(&mut move_count_bytes)?;
         let move_count = u16::from_le_bytes(move_count_bytes);
 
         let mut moves = Vec::with_capacity(move_count as usize);
         for _ in 0..move_count {
             let mut len_byte = [0u8; 1];
-            data_file.read_exact(&mut len_byte)?;
+            data.read_exact(&mut len_byte)?;
             let len = len_byte[0] as usize;
 
             let mut buf = vec![0u8; len];
-            data_file.read_exact(&mut buf)?;
+            data.read_exact(&mut buf)?;
             moves.push(String::from_utf8(buf)?);
         }
 
-        Ok(Some(StoredGame {
+        Ok(StoredGame {
             id: stored_id,
             game_hash,
             initial_fen,
             moves,
-        }))
+        })
     }
 
     fn read_game_header_from(
@@ -503,6 +543,24 @@ impl Storage {
 pub struct StoredGamesIter {
     data: BufReader<File>,
     idx: BufReader<File>,
+}
+
+/// Bounded sequential view over a contiguous game-id range.
+pub struct StoredGameRangeIter {
+    inner: StoredGamesIter,
+    remaining: u32,
+}
+
+impl Iterator for StoredGameRangeIter {
+    type Item = Result<StoredGame>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.remaining == 0 {
+            return None;
+        }
+        self.remaining -= 1;
+        self.inner.next()
+    }
 }
 
 impl Iterator for StoredGamesIter {
@@ -748,6 +806,29 @@ mod tests {
                 (0x5678, vec![CbdbGameId(1)]),
             ])
         );
+
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn range_iterator_reads_only_its_contiguous_ids() {
+        let path = temp_path();
+        let mut storage = Storage::open(&path).unwrap();
+        appender_write(
+            &mut storage,
+            &[
+                (CbdbGameId(0), 0x1111),
+                (CbdbGameId(1), 0x2222),
+                (CbdbGameId(2), 0x3333),
+            ],
+        );
+
+        let ids: Vec<_> = storage
+            .iter_game_range(CbdbGameId(1), CbdbGameId(3))
+            .unwrap()
+            .map(|game| game.unwrap().id)
+            .collect();
+        assert_eq!(ids, vec![CbdbGameId(1), CbdbGameId(2)]);
 
         let _ = std::fs::remove_dir_all(&path);
     }

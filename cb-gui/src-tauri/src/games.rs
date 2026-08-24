@@ -1,34 +1,123 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use chess_browser_core::{CbdbGameId, Database};
+use tauri::{Emitter, Manager};
 
 use crate::dto::{
     filter_to_metadata_query, to_dto, FilterDto, GameIdsPageDto, GameRecordDto, GameSelectorDto,
     GamesPageDto, GamesQueryDto, SelectionStatsDto,
 };
 use crate::error::{cmd_error, CommandError};
+use crate::{AppState, CandidateCacheEntry};
+
+/// Installs a shared cancel flag plus a progress observer on `db`, registering
+/// the flag under the database path so [`cancel_index_rebuild`] can find it.
+/// Progress flows to the frontend as throttled `index-rebuild-progress`
+/// events while a lazy index rebuild replays the database.
+pub(crate) fn attach_rebuild_hooks(
+    db: &mut Database,
+    app: &tauri::AppHandle,
+    state: &AppState,
+    path: &str,
+) {
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Ok(mut registry) = state.rebuild_cancels.lock() {
+        registry.insert(path.to_string(), Arc::clone(&cancel));
+    }
+    db.set_rebuild_cancel(cancel);
+
+    let emitter = app.clone();
+    let event_path = path.to_string();
+    db.set_rebuild_observer(Some(Box::new(move |progress| {
+        emitter
+            .emit(
+                "index-rebuild-progress",
+                serde_json::json!({
+                    "path": event_path,
+                    "gamesDone": progress.games_done,
+                    "gamesTotal": progress.games_total,
+                }),
+            )
+            .map_err(|e| {
+                chess_browser_core::ChessBrowserError::Other(format!(
+                    "could not emit rebuild progress: {e}"
+                ))
+            })?;
+        Ok(())
+    })));
+}
+
+/// Removes the cancel registration and tells the frontend the rebuild phase
+/// for this database is over. Safe to call even when no rebuild happened.
+pub(crate) fn detach_rebuild_hooks(state: &AppState, app: &tauri::AppHandle, path: &str) {
+    if let Ok(mut registry) = state.rebuild_cancels.lock() {
+        registry.remove(path);
+    }
+    let _ = app.emit(
+        "index-rebuild-finished",
+        serde_json::json!({ "path": path }),
+    );
+}
+
+/// Builds the candidate-cache fingerprint for a filter: only board-filtered
+/// queries are expensive enough to cache. The key folds in the resolved board
+/// filter and metadata query so any filter change misses naturally.
+fn candidate_cache_key(path: &str, filter: &FilterDto) -> Option<String> {
+    let board = crate::dto::filter_to_board_filter(filter)?;
+    let metadata = filter_to_metadata_query(filter);
+    Some(format!("{path}\u{1f}{board:?}\u{1f}{metadata:?}"))
+}
 
 /// Resolves an all-matching selector into the candidate set used for paging:
 /// `None` when there is no board filter (plain metadata SQL), otherwise the
-/// deduped position-match ids intersected with the metadata filter.
+/// deduped position-match ids intersected with the metadata filter. Results
+/// are memoized per (database path, filter fingerprint, data generation), so
+/// paging a huge selection pays one scan instead of one scan per page.
 fn selector_candidates(
     db: &mut Database,
+    state: &AppState,
+    path: &str,
     filter: Option<&FilterDto>,
-) -> Result<Option<Vec<CbdbGameId>>, CommandError> {
-    match filter.and_then(crate::dto::filter_to_board_filter) {
-        None => Ok(None),
-        Some(board) => {
-            let metadata = filter.map(filter_to_metadata_query).unwrap_or_default();
-            let ids = db
-                .position_candidate_ids(&board, &metadata)
-                .map_err(cmd_error)?;
-            Ok(Some(ids))
+) -> Result<Option<Arc<Vec<CbdbGameId>>>, CommandError> {
+    let Some(filter) = filter else {
+        return Ok(None);
+    };
+    let Some(key) = candidate_cache_key(path, filter) else {
+        return Ok(None);
+    };
+
+    let generation = state.generation.load(Ordering::Relaxed);
+    if let Ok(cache) = state.candidate_cache.lock() {
+        if let Some(entry) = cache.as_ref() {
+            if entry.key == key && entry.generation == generation {
+                return Ok(Some(Arc::clone(&entry.candidates)));
+            }
         }
     }
+
+    let board = crate::dto::filter_to_board_filter(filter)
+        .expect("board filter present whenever the cache key resolves");
+    let metadata = filter_to_metadata_query(filter);
+    let ids = db
+        .position_candidate_ids(&board, &metadata)
+        .map_err(cmd_error)?;
+    let ids = Arc::new(ids);
+
+    if let Ok(mut cache) = state.candidate_cache.lock() {
+        *cache = Some(CandidateCacheEntry {
+            key,
+            generation,
+            candidates: Arc::clone(&ids),
+        });
+    }
+    Ok(Some(ids))
 }
 
 #[tauri::command]
 pub async fn query_games(
+    app: tauri::AppHandle,
     state: tauri::State<'_, crate::AppState>,
     path: String,
     query: GamesQueryDto,
@@ -40,42 +129,52 @@ pub async fn query_games(
         .acquire()
         .await
         .map_err(|e| CommandError::new("task_failed", format!("Semaphore closed: {e}")))?;
+    let hook_app = app.clone();
     let dto: GamesPageDto = tauri::async_runtime::spawn_blocking(move || {
-        let mut db = Database::open_existing(open_path).map_err(cmd_error)?;
-        let metadata = filter_to_metadata_query(&query.filter);
-        let candidates = selector_candidates(&mut db, Some(&query.filter))?;
-        let limit = query.limit.min(500);
-        let (total, games) = match candidates.as_deref() {
-            None => db
-                .list_games_page(
-                    &metadata,
-                    &query.sort_column,
-                    query.descending,
-                    query.offset,
-                    limit,
-                    query.include_total,
-                )
-                .map_err(cmd_error)?,
-            Some(candidates) => db
-                .list_games_page_candidates(
-                    &metadata,
-                    candidates,
-                    &query.sort_column,
-                    query.descending,
-                    query.offset,
-                    limit,
-                    query.include_total,
-                )
-                .map_err(cmd_error)?,
-        };
-        Ok(GamesPageDto {
-            total,
-            offset: query.offset,
-            games: games
-                .into_iter()
-                .map(to_dto)
-                .collect::<Vec<GameRecordDto>>(),
-        })
+        let state = hook_app.state::<AppState>();
+        let result = (|| -> Result<GamesPageDto, CommandError> {
+            let mut db = Database::open_existing(open_path).map_err(cmd_error)?;
+            attach_rebuild_hooks(&mut db, &hook_app, &state, &path);
+            let outcome = (|| {
+                let metadata = filter_to_metadata_query(&query.filter);
+                let candidates = selector_candidates(&mut db, &state, &path, Some(&query.filter))?;
+                let limit = query.limit.min(500);
+                let (total, games) = match candidates.as_ref().map(|v| v.as_slice()) {
+                    None => db
+                        .list_games_page(
+                            &metadata,
+                            &query.sort_column,
+                            query.descending,
+                            query.offset,
+                            limit,
+                            query.include_total,
+                        )
+                        .map_err(cmd_error)?,
+                    Some(candidates) => db
+                        .list_games_page_candidates(
+                            &metadata,
+                            candidates,
+                            &query.sort_column,
+                            query.descending,
+                            query.offset,
+                            limit,
+                            query.include_total,
+                        )
+                        .map_err(cmd_error)?,
+                };
+                Ok(GamesPageDto {
+                    total,
+                    offset: query.offset,
+                    games: games
+                        .into_iter()
+                        .map(to_dto)
+                        .collect::<Vec<GameRecordDto>>(),
+                })
+            })();
+            detach_rebuild_hooks(&state, &hook_app, &path);
+            outcome
+        })();
+        result
     })
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
@@ -91,6 +190,7 @@ pub async fn query_games(
 
 #[tauri::command]
 pub async fn query_game_ids(
+    app: tauri::AppHandle,
     state: tauri::State<'_, crate::AppState>,
     path: String,
     filter: Option<FilterDto>,
@@ -105,31 +205,41 @@ pub async fn query_game_ids(
         .acquire()
         .await
         .map_err(|e| CommandError::new("task_failed", format!("Semaphore closed: {e}")))?;
+    let hook_app = app.clone();
     let dto: GameIdsPageDto = tauri::async_runtime::spawn_blocking(move || {
-        let mut db = Database::open_existing(open_path).map_err(cmd_error)?;
-        let metadata = filter
-            .as_ref()
-            .map(filter_to_metadata_query)
-            .unwrap_or_default();
-        let sort_column = sort_column.unwrap_or_else(|| "date".to_string());
-        let descending = descending.unwrap_or(false);
-        let candidates = selector_candidates(&mut db, filter.as_ref())?;
-        let limit = limit.min(10_000);
-        let (total, ids) = db
-            .page_game_ids(
-                &metadata,
-                candidates.as_deref(),
-                &sort_column,
-                descending,
-                offset,
-                limit,
-            )
-            .map_err(cmd_error)?;
-        Ok(GameIdsPageDto {
-            total,
-            offset,
-            ids: ids.into_iter().map(|id| id.0).collect(),
-        })
+        let state = hook_app.state::<AppState>();
+        let result = (|| -> Result<GameIdsPageDto, CommandError> {
+            let mut db = Database::open_existing(open_path).map_err(cmd_error)?;
+            attach_rebuild_hooks(&mut db, &hook_app, &state, &path);
+            let outcome = (|| {
+                let metadata = filter
+                    .as_ref()
+                    .map(filter_to_metadata_query)
+                    .unwrap_or_default();
+                let sort_column = sort_column.unwrap_or_else(|| "date".to_string());
+                let descending = descending.unwrap_or(false);
+                let candidates = selector_candidates(&mut db, &state, &path, filter.as_ref())?;
+                let limit = limit.min(10_000);
+                let (total, ids) = db
+                    .page_game_ids(
+                        &metadata,
+                        candidates.as_ref().map(|v| v.as_slice()),
+                        &sort_column,
+                        descending,
+                        offset,
+                        limit,
+                    )
+                    .map_err(cmd_error)?;
+                Ok(GameIdsPageDto {
+                    total,
+                    offset,
+                    ids: ids.into_iter().map(|id| id.0).collect(),
+                })
+            })();
+            detach_rebuild_hooks(&state, &hook_app, &path);
+            outcome
+        })();
+        result
     })
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
@@ -143,17 +253,47 @@ pub async fn query_game_ids(
     Ok(tauri::ipc::Response::new(json))
 }
 
+/// Aborts an in-flight lazy index rebuild for the given database. The rebuild
+/// stops between work units; the database stays flagged dirty so the next
+/// board search retries from scratch.
+#[tauri::command]
+pub async fn cancel_index_rebuild(
+    state: tauri::State<'_, crate::AppState>,
+    path: String,
+) -> Result<bool, CommandError> {
+    let registry = state
+        .rebuild_cancels
+        .lock()
+        .map_err(|_| CommandError::new("task_failed", "Rebuild registry poisoned"))?;
+    if let Some(cancel) = registry.get(&path) {
+        cancel.store(true, Ordering::Relaxed);
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 /// Counts for a selection without materializing it: total size plus how many
 /// rows are deletable/restorable. All-matching selections are resolved with
 /// SQL COUNTs so multi-million-game selections stay cheap.
 #[tauri::command]
 pub async fn selection_stats(
+    app: tauri::AppHandle,
+    _state: tauri::State<'_, crate::AppState>,
     path: String,
     selector: GameSelectorDto,
 ) -> Result<SelectionStatsDto, CommandError> {
+    let hook_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut db = Database::open_existing(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
-        compute_selection_stats(&mut db, &selector)
+        let state = hook_app.state::<AppState>();
+        let result = (|| -> Result<SelectionStatsDto, CommandError> {
+            let mut db =
+                Database::open_existing(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+            attach_rebuild_hooks(&mut db, &hook_app, &state, &path);
+            let outcome = compute_selection_stats(&mut db, &selector);
+            detach_rebuild_hooks(&state, &hook_app, &path);
+            outcome
+        })();
+        result
     })
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?

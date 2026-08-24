@@ -8,6 +8,7 @@ import type {
 } from "../../commands";
 import {
 	appendGamesToScratchpad,
+	cancelIndexRebuild,
 	cancelImport,
 	copyGamesPgn,
 	deleteGames,
@@ -123,6 +124,10 @@ export function DatabasePane(props: DatabasePaneProps) {
 	} | null>(null);
 	const [stats, setStats] = createSignal<SelectionStats | null>(null);
 	const [filterLoading, setFilterLoading] = createSignal(false);
+	const [rebuildProgress, setRebuildProgress] = createSignal<{
+		done: number;
+		total: number;
+	} | null>(null);
 	const [activeFilter, setActiveFilter] = createSignal<GameFilter>({});
 	const [loadError, setLoadError] = createSignal<CommandError | null>(null);
 	const [loading, setLoading] = createSignal(true);
@@ -170,6 +175,18 @@ export function DatabasePane(props: DatabasePaneProps) {
 		y: number;
 	} | null>(null);
 	const [propertiesOpen, setPropertiesOpen] = createSignal(false);
+
+	useTauriEvent<{ path: string; gamesDone: number; gamesTotal: number }>(
+		"index-rebuild-progress",
+		(progress) => {
+			if (progress.path === props.database.path) {
+				setRebuildProgress({ done: progress.gamesDone, total: progress.gamesTotal });
+			}
+		},
+	);
+	useTauriEvent<{ path: string }>("index-rebuild-finished", (progress) => {
+		if (progress.path === props.database.path) setRebuildProgress(null);
+	});
 
 	const reportOpenError = (error: unknown) => {
 		const commandError = extractError(error);
@@ -1050,6 +1067,19 @@ export function DatabasePane(props: DatabasePaneProps) {
 
 	return (
 		<div class="database-pane">
+			<Show when={rebuildProgress()}>
+				{(progress) => (
+					<StatusMessage variant="warning" class="status-message--standalone">
+						Rebuilding position index: {progress().done.toLocaleString()} / {progress().total.toLocaleString()} games
+						<button
+							type="button"
+							onClick={() => cancelIndexRebuild(props.database.path).catch(() => {})}
+						>
+							Cancel
+						</button>
+					</StatusMessage>
+				)}
+			</Show>
 			<DatabaseTabs
 				value={activeTab()}
 				onChange={setActiveTab}

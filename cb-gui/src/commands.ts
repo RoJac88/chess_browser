@@ -341,6 +341,10 @@ export function selectionStats(
 	);
 }
 
+export function cancelIndexRebuild(path: string): Promise<boolean> {
+	return request<boolean>("cancel_index_rebuild", { path }, { silent: true });
+}
+
 export function queryGameIds(
 	path: string,
 	filter: GameFilter | null,

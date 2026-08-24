@@ -19,7 +19,9 @@ pub use annotation::{
     nag_symbol, normalize_nags,
 };
 pub use board::{BoardState, MoveResult};
-pub use database::{Database, DatabaseProperties, ImportedFileInfo, IndexInfo};
+pub use database::{
+    Database, DatabaseProperties, ImportedFileInfo, IndexInfo, RebuildObserver, RebuildProgress,
+};
 pub use error::{ChessBrowserError, Result};
 pub use game_view::{
     GameTagsDto, GameTreeNode, GameViewData, annotated_game_from_tree,

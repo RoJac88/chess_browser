@@ -132,6 +132,7 @@ pub async fn import_pgns(
     state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
 ) -> Result<Vec<IngestReportDto>, String> {
+    state.bump_generation();
     let import_path = db_path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         run_import(import_path, pgn_paths, None, |_| Ok(()))
@@ -153,6 +154,7 @@ pub async fn import_pgns_with_progress(
     state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
 ) -> Result<Vec<IngestReportDto>, String> {
+    state.bump_generation();
     state.import_cancel.store(false, Ordering::Relaxed);
     let cancel = state.import_cancel.clone();
     let import_path = db_path.clone();

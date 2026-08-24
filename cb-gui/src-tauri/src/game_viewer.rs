@@ -25,6 +25,7 @@ pub async fn save_game(
     req: crate::dto::SaveGameRequest,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<(), CommandError> {
+    state.bump_generation();
     let save_path = path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let mut db =

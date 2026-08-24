@@ -428,8 +428,10 @@ pub async fn copy_game_pgn(
 
 #[tauri::command]
 pub async fn apply_paste_game(
+    state: tauri::State<'_, crate::AppState>,
     req: crate::dto::PasteGameRequest,
 ) -> Result<PasteOutcomeDto, CommandError> {
+    state.bump_generation();
     tauri::async_runtime::spawn_blocking(move || {
         let buffer = chess_browser_core::AnnotatedGame {
             initial_comment: req.initial_comment,
@@ -614,6 +616,7 @@ pub async fn paste_from_clipboard(
     state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
 ) -> Result<PasteResolveDto, CommandError> {
+    state.bump_generation();
     let scratch_text = crate::clipboard::read_scratch(&state);
 
     let os_hashes = chess_browser_core::pgn_identity_hashes(&os_text).unwrap_or_default();
@@ -688,6 +691,7 @@ pub async fn paste_games_scratch(
     state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
 ) -> Result<IngestReportDto, CommandError> {
+    state.bump_generation();
     let pgn = crate::clipboard::read_scratch(&state)
         .ok_or_else(|| CommandError::new("clipboard_empty", "The app clipboard is empty"))?;
     let paste_path = path.clone();
@@ -707,6 +711,7 @@ pub async fn paste_games_both(
     state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
 ) -> Result<IngestReportDto, CommandError> {
+    state.bump_generation();
     let mut combined = os_text;
     if let Some(scratch) = crate::clipboard::read_scratch(&state) {
         if !scratch.trim().is_empty() {
@@ -736,6 +741,7 @@ pub async fn paste_games(
     state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
 ) -> Result<IngestReportDto, CommandError> {
+    state.bump_generation();
     if pgn.trim().is_empty() {
         return Err(CommandError::new("invalid_pgn", "Clipboard is empty"));
     }
@@ -756,6 +762,7 @@ pub async fn append_games_to_scratchpad(
     state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
 ) -> Result<usize, CommandError> {
+    state.bump_generation();
     let resolve_path = path.clone();
     let ids = tauri::async_runtime::spawn_blocking(move || {
         let mut db =
@@ -836,6 +843,7 @@ pub async fn import_game_transfer(
     state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
 ) -> Result<Vec<IngestReportDto>, CommandError> {
+    state.bump_generation();
     if sources.is_empty() {
         return Err(CommandError::new(
             "empty_transfer",
