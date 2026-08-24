@@ -12,7 +12,7 @@ pub async fn load_game(
 ) -> Result<chess_browser_core::GameViewData, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let db =
-            Database::open_existing(Path::new(&path).to_path_buf()).map_err(|e| e.to_string())?;
+            Database::open_reader(Path::new(&path).to_path_buf()).map_err(|e| e.to_string())?;
         chess_browser_core::load_game_view(&db, CbdbGameId(game_id)).map_err(|e| e.to_string())
     })
     .await
@@ -29,14 +29,20 @@ pub async fn save_game(
     let save_path = path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let mut db =
-            Database::open_existing(Path::new(&save_path).to_path_buf()).map_err(cmd_error)?;
+            Database::open_writer(Path::new(&save_path).to_path_buf()).map_err(cmd_error)?;
         let annotations = chess_browser_core::AnnotatedGame {
             initial_comment: req.initial_comment,
             initial_tags: req.initial_tags,
             moves: req.annotations,
         };
-        db.save_game(CbdbGameId(req.game_id), &req.tags.into_tags(), &annotations)
-            .map_err(cmd_error)
+        let custom_tags = req.tags.custom_tags.clone();
+        db.save_game(
+            CbdbGameId(req.game_id),
+            &req.tags.into_tags(),
+            custom_tags.as_slice(),
+            &annotations,
+        )
+        .map_err(cmd_error)
     })
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?

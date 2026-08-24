@@ -3,9 +3,246 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use crate::{Result, format, pgn::GameMove, types::CbdbGameId};
+use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
-pub(crate) const IDX_ENTRY_SIZE: u64 = 16;
+use crate::{
+    ChessBrowserError, Result,
+    format::{self, Header},
+    pgn::GameMove,
+    types::CbdbGameId,
+};
+
+/// `games.idx` entry: data offset + identity hash + CRC over both.
+pub(crate) const IDX_ENTRY_SIZE: u64 = 24;
+const IDX_ENTRY_FIXED: usize = 16; // offset + hash, covered by the entry CRC
+
+/// zstd level used for game records: biased toward read speed while still
+/// shrinking typical UCI/FEN payloads to a fraction of their raw size.
+const ZSTD_LEVEL: i32 = 3;
+/// Records below this size are stored raw; compression overhead would eat
+/// the gains on tiny payloads.
+const COMPRESS_THRESHOLD: usize = 256;
+
+/// Wire format of one game record.
+///
+/// ```text
+/// game_id u32 | flags u8 | fen_len u16 | move_count u16
+/// payload_len u32 | stored_len u32 | crc xxh3-64 u64 | payload[stored_len]
+/// ```
+///
+/// The payload keeps the v3-era body layout — FEN bytes followed by
+/// length-prefixed UCI moves — optionally zstd-compressed as one unit
+/// (`flags` bit 0). The CRC covers every preceding field plus the stored
+/// payload bytes, so silent bit rot surfaces as a typed corruption error at
+/// read time instead of garbage moves.
+mod record {
+    pub(super) const FLAG_ZSTD: u8 = 1;
+    /// id + flags + fen_len + move_count + payload_len + stored_len + crc
+    pub(super) const FIXED_PREFIX: usize = 4 + 1 + 2 + 2 + 4 + 4 + 8;
+}
+
+fn compress_payload(payload: &[u8]) -> Option<Vec<u8>> {
+    if payload.len() < COMPRESS_THRESHOLD {
+        return None;
+    }
+    let compressed = zstd::bulk::compress(payload, ZSTD_LEVEL).ok()?;
+    (compressed.len() < payload.len()).then_some(compressed)
+}
+
+/// Appends the wire bytes of one game record to `buf`, choosing compression
+/// when it actually shrinks the payload.
+fn encode_record(buf: &mut Vec<u8>, id: CbdbGameId, initial_fen: &str, moves: &[String]) {
+    buf.clear();
+    let mut payload = Vec::with_capacity(initial_fen.len() + moves.len() * 6);
+    payload.extend_from_slice(initial_fen.as_bytes());
+    for m in moves {
+        let bytes = m.as_bytes();
+        payload.push(bytes.len() as u8);
+        payload.extend_from_slice(bytes);
+    }
+
+    let compressed = compress_payload(&payload);
+    let flag = if compressed.is_some() {
+        record::FLAG_ZSTD
+    } else {
+        0
+    };
+    let body: &[u8] = compressed.as_deref().unwrap_or(&payload);
+
+    let prefix_start = buf.len();
+    buf.extend_from_slice(&id.0.to_le_bytes());
+    buf.push(flag);
+    buf.extend_from_slice(&(initial_fen.len() as u16).to_le_bytes());
+    buf.extend_from_slice(&(moves.len() as u16).to_le_bytes());
+    buf.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    buf.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    // CRC over the fixed fields (excluding the CRC slot itself) plus the
+    // stored payload, streamed exactly like decode_record re-hashes them.
+    let mut crc_state = Xxh3::new();
+    crc_state.update(&buf[prefix_start..]);
+    crc_state.update(body);
+    let crc = crc_state.digest();
+    buf.extend_from_slice(&crc.to_le_bytes());
+    buf.extend_from_slice(body);
+}
+
+/// Decodes one record from `reader`, validating its CRC and decompressing as
+/// needed. Returns `Ok(None)` on a clean end-of-stream (nothing left to
+/// read); a record whose payload is shorter than its header claims is
+/// corruption, not end-of-stream. `context` names the record in corruption
+/// errors (e.g. the game id or stream position that produced it).
+fn decode_record<R: Read>(
+    data: &mut R,
+    context: &str,
+) -> Result<Option<(CbdbGameId, String, Vec<String>)>> {
+    let mut prefix = [0u8; record::FIXED_PREFIX];
+    match data.read_exact(&mut prefix) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e.into()),
+    }
+
+    let id = CbdbGameId(u32::from_le_bytes(prefix[0..4].try_into().unwrap()));
+    let flag = prefix[4];
+    let fen_len = u16::from_le_bytes(prefix[5..7].try_into().unwrap()) as usize;
+    let move_count = u16::from_le_bytes(prefix[7..9].try_into().unwrap()) as usize;
+    let payload_len = u32::from_le_bytes(prefix[9..13].try_into().unwrap()) as usize;
+    let stored_len = u32::from_le_bytes(prefix[13..17].try_into().unwrap()) as usize;
+    let expected_crc = u64::from_le_bytes(prefix[17..25].try_into().unwrap());
+
+    if flag & !record::FLAG_ZSTD != 0 {
+        return Err(crate::ChessBrowserError::DatabaseCorrupt(format!(
+            "{context}: unknown record flags {flag:#04x}"
+        )));
+    }
+
+    let mut stored = vec![0u8; stored_len];
+    data.read_exact(&mut stored)?;
+
+    // CRC covers the fixed fields (minus the CRC slot) plus stored payload,
+    // exactly like encode_record computed it.
+    let mut crc_state = Xxh3::new();
+    crc_state.update(&prefix[..record::FIXED_PREFIX - 8]);
+    crc_state.update(&stored);
+    if crc_state.digest() != expected_crc {
+        return Err(crate::ChessBrowserError::DatabaseCorrupt(format!(
+            "{context}: record checksum mismatch (data is corrupted)"
+        )));
+    }
+
+    let payload = if flag & record::FLAG_ZSTD != 0 {
+        zstd::bulk::decompress(&stored, payload_len).map_err(|e| {
+            crate::ChessBrowserError::DatabaseCorrupt(format!(
+                "{context}: decompression failed: {e}"
+            ))
+        })?
+    } else {
+        if stored_len != payload_len {
+            return Err(crate::ChessBrowserError::DatabaseCorrupt(format!(
+                "{context}: uncompressed record has mismatched lengths"
+            )));
+        }
+        stored
+    };
+
+    if payload.len() < fen_len {
+        return Err(crate::ChessBrowserError::DatabaseCorrupt(format!(
+            "{context}: record payload shorter than its FEN"
+        )));
+    }
+
+    let initial_fen = String::from_utf8(payload[..fen_len].to_vec())?;
+    let mut cursor = &payload[fen_len..];
+    let mut moves = Vec::with_capacity(move_count);
+    for _ in 0..move_count {
+        if cursor.is_empty() {
+            return Err(crate::ChessBrowserError::DatabaseCorrupt(format!(
+                "{context}: truncated move table"
+            )));
+        }
+        let len = cursor[0] as usize;
+        cursor = &cursor[1..];
+        if cursor.len() < len {
+            return Err(crate::ChessBrowserError::DatabaseCorrupt(format!(
+                "{context}: truncated move bytes"
+            )));
+        }
+        moves.push(String::from_utf8(cursor[..len].to_vec())?);
+        cursor = &cursor[len..];
+    }
+
+    Ok(Some((id, initial_fen, moves)))
+}
+
+/// Builds a 24-byte `games.idx` entry with its CRC.
+fn encode_idx_entry(offset: u64, hash: u64) -> [u8; IDX_ENTRY_SIZE as usize] {
+    let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
+    entry[0..8].copy_from_slice(&offset.to_le_bytes());
+    entry[8..16].copy_from_slice(&hash.to_le_bytes());
+    let crc = xxh3_64(&entry[..IDX_ENTRY_FIXED]);
+    entry[16..24].copy_from_slice(&crc.to_le_bytes());
+    entry
+}
+
+/// Parses a `games.idx` entry, verifying its CRC. Returns `(offset, hash)`.
+fn decode_idx_entry(entry: &[u8], slot: usize) -> Result<(u64, u64)> {
+    let fixed = &entry[..IDX_ENTRY_FIXED];
+    let stored_crc = u64::from_le_bytes(entry[16..24].try_into().unwrap());
+    if xxh3_64(fixed) != stored_crc {
+        return Err(crate::ChessBrowserError::DatabaseCorrupt(format!(
+            "games.idx entry {slot} failed its checksum (data is corrupted)"
+        )));
+    }
+    let offset = u64::from_le_bytes(fixed[0..8].try_into().unwrap());
+    let hash = u64::from_le_bytes(fixed[8..16].try_into().unwrap());
+    Ok((offset, hash))
+}
+
+/// One decoded record's wire size, for migration passes that must rebuild
+/// offsets without re-encoding. The decoded fields are intentionally
+/// discarded by the caller; decoding validates the CRC along the way.
+pub(crate) struct MigrationRecord {
+    #[allow(dead_code)]
+    pub id: CbdbGameId,
+    #[allow(dead_code)]
+    pub fen: String,
+    #[allow(dead_code)]
+    pub moves: Vec<String>,
+    pub size: u64,
+}
+
+/// Decodes one record and reports its encoded byte size.
+pub(crate) fn read_record_for_migration<R: Read + Seek>(
+    r: &mut R,
+) -> Result<Option<MigrationRecord>> {
+    let start = r.stream_position()?;
+    let context = format!("game record at offset {start}");
+    match decode_record(r, &context)? {
+        None => Ok(None),
+        Some((id, fen, moves)) => {
+            let end = r.stream_position()?;
+            Ok(Some(MigrationRecord {
+                id,
+                fen,
+                moves,
+                size: end - start,
+            }))
+        }
+    }
+}
+
+/// Encodes one record into `w`, returning the bytes written.
+pub(crate) fn write_record_for_migration<W: Write>(
+    w: &mut W,
+    id: CbdbGameId,
+    fen: &str,
+    moves: &[String],
+) -> Result<u64> {
+    let mut buf = Vec::new();
+    encode_record(&mut buf, id, fen, moves);
+    w.write_all(&buf)?;
+    Ok(buf.len() as u64)
+}
 
 pub struct Storage {
     data_path: PathBuf,
@@ -34,14 +271,18 @@ impl Storage {
 
         if data_path.exists() {
             let mut f = File::open(&data_path)?;
-            Self::check_header(&mut f)?;
+            Self::check_data_header(&mut f)?;
         } else {
             let mut f = File::create(&data_path)?;
-            Self::write_header(&mut f)?;
+            Self::write_data_header(&mut f)?;
         }
 
-        if !idx_path.exists() {
-            File::create(&idx_path)?;
+        if idx_path.exists() {
+            let mut f = File::open(&idx_path)?;
+            Self::check_idx_header(&mut f)?;
+        } else {
+            let mut f = File::create(&idx_path)?;
+            Self::write_idx_header(&mut f)?;
         }
 
         Ok(Self {
@@ -55,8 +296,9 @@ impl Storage {
         let data_path = db_path.join("games.dat");
         let idx_path = db_path.join("games.idx");
         let mut data = File::open(&data_path)?;
-        Self::check_header(&mut data)?;
-        let _ = File::open(&idx_path)?;
+        Self::check_data_header(&mut data)?;
+        let mut idx = File::open(&idx_path)?;
+        Self::check_idx_header(&mut idx)?;
         Ok(Self {
             data_path,
             idx_path,
@@ -64,35 +306,64 @@ impl Storage {
         })
     }
 
-    fn check_header(f: &mut File) -> Result<()> {
-        let mut buf = [0u8; format::HEADER_SIZE];
-        f.read_exact(&mut buf)?;
-
-        let magic = &buf[0..4];
-        let version = u16::from_le_bytes(buf[4..6].try_into().unwrap());
-
-        if magic != &format::MAGIC {
-            return Err(crate::ChessBrowserError::InvalidFormat(
-                "games.dat is not a valid chess browser database".into(),
-            ));
+    fn check_data_header(f: &mut File) -> Result<()> {
+        match format::peek_header(f)? {
+            format::RawHeader::Current(header) => {
+                if header.component_id != format::component::STORAGE_DATA {
+                    return Err(crate::ChessBrowserError::InvalidFormat(
+                        "games.dat carries the wrong component id".into(),
+                    ));
+                }
+                header.ensure_current()
+            }
+            format::RawHeader::Legacy { version } => Err(Self::legacy_version_error(version)),
         }
-        if version != format::CURRENT_VERSION {
-            return Err(crate::ChessBrowserError::IncompatibleVersion {
-                found: version,
-                supported: format::CURRENT_VERSION,
-            });
-        }
+    }
 
+    fn check_idx_header(f: &mut File) -> Result<()> {
+        // Current databases always carry the component header; a header-less
+        // or empty index means a legacy database that must migrate first.
+        if f.metadata()?.len() == 0 {
+            return Err(Self::legacy_version_error(format::LEGACY_MAX_VERSION));
+        }
+        match format::peek_header(f)? {
+            format::RawHeader::Current(header) => {
+                if header.component_id != format::component::STORAGE_INDEX {
+                    return Err(crate::ChessBrowserError::InvalidFormat(
+                        "games.idx carries the wrong component id".into(),
+                    ));
+                }
+                header.ensure_current()
+            }
+            format::RawHeader::Legacy { .. } => {
+                Err(Self::legacy_version_error(format::LEGACY_MAX_VERSION))
+            }
+        }
+    }
+
+    /// Actionable error for databases written before the component-header
+    /// era: they must go through `migrate` first.
+    fn legacy_version_error(version: u16) -> crate::ChessBrowserError {
+        ChessBrowserError::IncompatibleVersion {
+            found: version,
+            supported: format::CURRENT_VERSION,
+        }
+    }
+    fn write_data_header(f: &mut File) -> Result<()> {
+        f.write_all(&Header::new(format::component::STORAGE_DATA).encode())?;
+        f.flush()?;
         Ok(())
     }
 
-    fn write_header(f: &mut File) -> Result<()> {
-        use std::io::Write;
-        f.write_all(&format::MAGIC)?;
-        f.write_all(&format::CURRENT_VERSION.to_le_bytes())?;
-        f.write_all(&format::RESERVED.to_le_bytes())?;
+    fn write_idx_header(f: &mut File) -> Result<()> {
+        f.write_all(&Header::new(format::component::STORAGE_INDEX).encode())?;
         f.flush()?;
         Ok(())
+    }
+
+    /// Number of index entries, accounting for the component header.
+    pub(crate) fn idx_entry_count(idx_len: u64) -> u64 {
+        idx_len.saturating_sub(format::HEADER_SIZE as u64) / IDX_ENTRY_SIZE
     }
 
     fn load_hashes(idx_path: &Path) -> Result<HashSet<u64>> {
@@ -101,14 +372,20 @@ impl Storage {
             return Ok(hashes);
         }
         let idx_file = File::open(idx_path)?;
-        let count = idx_file.metadata()?.len() / IDX_ENTRY_SIZE;
-        hashes.reserve(count as usize);
+        hashes.reserve(Self::idx_entry_count(idx_file.metadata()?.len()) as usize);
         let mut idx_file = BufReader::new(idx_file);
-        for _ in 0..count {
-            let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
-            idx_file.read_exact(&mut entry)?;
-            let hash = u64::from_le_bytes(entry[8..16].try_into().unwrap());
+        idx_file.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
+        let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
+        let mut slot = 0usize;
+        loop {
+            match idx_file.read_exact(&mut entry) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(e) => return Err(e.into()),
+            }
+            let (_, hash) = decode_idx_entry(&entry, slot)?;
             hashes.insert(hash);
+            slot += 1;
         }
         Ok(hashes)
     }
@@ -117,19 +394,20 @@ impl Storage {
     /// decoding the variable-size game data. This is used by import deduplication.
     pub fn read_hash_ids(&self) -> Result<HashMap<u64, Vec<CbdbGameId>>> {
         let idx_file = File::open(&self.idx_path)?;
-        let count = idx_file.metadata()?.len() / IDX_ENTRY_SIZE;
+        let count = Self::idx_entry_count(idx_file.metadata()?.len());
         let mut idx_file = BufReader::new(idx_file);
+        idx_file.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
         let mut hashes = HashMap::new();
         hashes.reserve(count as usize);
 
-        for id in 0..count {
+        for slot in 0..count as usize {
             let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
             idx_file.read_exact(&mut entry)?;
-            let hash = u64::from_le_bytes(entry[8..16].try_into().unwrap());
+            let (_, hash) = decode_idx_entry(&entry, slot)?;
             hashes
                 .entry(hash)
                 .or_insert_with(Vec::new)
-                .push(CbdbGameId(id as u32));
+                .push(CbdbGameId(slot as u32));
         }
 
         Ok(hashes)
@@ -138,7 +416,7 @@ impl Storage {
     pub fn game_count(&self) -> Result<u32> {
         let idx_file = File::open(&self.idx_path)?;
         let len = idx_file.metadata()?.len();
-        Ok((len / IDX_ENTRY_SIZE) as u32)
+        Ok(Self::idx_entry_count(len) as u32)
     }
 
     pub fn has_game(&mut self, game_hash: u64) -> Result<bool> {
@@ -183,11 +461,11 @@ impl Storage {
     /// Replaces a game's record in `games.dat` and `games.idx`, keeping every
     /// other game's id and byte layout intact.
     ///
-    /// Game records are variable-length (each move is length-prefixed), so the
-    /// edited record cannot generally be rewritten in place: the whole data
-    /// file and index file are rewritten through temp files and renamed over
-    /// the originals. The old game hash is removed from the dedup set and the
-    /// new one inserted.
+    /// Game records are variable-length, so the edited record cannot
+    /// generally be rewritten in place: the whole data file and index file
+    /// are rewritten through temp files (fsynced before the renames) and
+    /// renamed over the originals. The old game hash is removed from the
+    /// dedup set and the new one inserted.
     pub fn rewrite_game(
         &mut self,
         id: CbdbGameId,
@@ -209,31 +487,32 @@ impl Storage {
         let mut old_hash = None;
         {
             let mut data_file = File::create(&data_tmp)?;
-            Self::write_header(&mut data_file)?;
+            Self::write_data_header(&mut data_file)?;
             let mut idx_file = File::create(&idx_tmp)?;
+            Self::write_idx_header(&mut idx_file)?;
 
             let mut record = Vec::new();
             let mut offset: u64 = format::HEADER_SIZE as u64;
             for g in &games {
                 let (fen, moves_ref, hash) = if g.id == id {
+                    old_hash = Some(g.game_hash);
                     (initial_fen, moves, game_hash)
                 } else {
                     (g.initial_fen.as_str(), g.moves.as_slice(), g.game_hash)
                 };
-                if g.id == id {
-                    old_hash = Some(g.game_hash);
-                }
 
-                Self::serialize_record(&mut record, g.id, fen, moves_ref);
+                encode_record(&mut record, g.id, fen, moves_ref);
                 data_file.write_all(&record)?;
 
-                let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
-                entry[0..8].copy_from_slice(&offset.to_le_bytes());
-                entry[8..16].copy_from_slice(&hash.to_le_bytes());
+                let entry = encode_idx_entry(offset, hash);
                 idx_file.write_all(&entry)?;
 
                 offset += record.len() as u64;
             }
+            data_file.flush()?;
+            data_file.sync_data()?;
+            idx_file.flush()?;
+            idx_file.sync_data()?;
         }
 
         std::fs::rename(&data_tmp, &self.data_path)?;
@@ -262,14 +541,28 @@ impl Storage {
             )));
         }
 
-        let offset = id.0 as u64 * IDX_ENTRY_SIZE + 8;
+        let slot = id.0 as u64 * IDX_ENTRY_SIZE + format::HEADER_SIZE as u64;
         let mut idx_file = OpenOptions::new()
             .read(true)
             .write(true)
             .open(&self.idx_path)?;
-        idx_file.seek(SeekFrom::Start(offset))?;
-        idx_file.write_all(&new_hash.to_le_bytes())?;
+        idx_file.seek(SeekFrom::Start(slot))?;
+
+        let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
+        idx_file.read_exact(&mut entry)?;
+        let (data_offset, current_hash) = decode_idx_entry(&entry, id.0 as usize)?;
+        if current_hash != old_hash {
+            return Err(crate::ChessBrowserError::DatabaseCorrupt(format!(
+                "games.idx entry {} holds hash {current_hash:#x}, expected {old_hash:#x}",
+                id.0
+            )));
+        }
+
+        let entry = encode_idx_entry(data_offset, new_hash);
+        idx_file.seek(SeekFrom::Start(slot))?;
+        idx_file.write_all(&entry)?;
         idx_file.flush()?;
+        idx_file.sync_data()?;
 
         self.ensure_hashes()?;
         let hashes = self.known_hashes.as_mut().unwrap();
@@ -282,10 +575,11 @@ impl Storage {
     /// so ids stay contiguous (`0..N`).
     ///
     /// Because game records are variable-length, the whole `games.dat` /
-    /// `games.idx` pair is rewritten through temp files and renamed over the
-    /// originals (mirroring [`Storage::rewrite_game`]). Surviving games keep
-    /// their records but get new ids; the dedup hash set is reloaded from the
-    /// rewritten index, so the purged games' hashes are freed for re-import.
+    /// `games.idx` pair is rewritten through fsynced temp files renamed over
+    /// the originals (mirroring [`Storage::rewrite_game`]). Surviving games
+    /// keep their records but get new ids; the dedup hash set is reloaded
+    /// from the rewritten index, so the purged games' hashes are freed for
+    /// re-import.
     ///
     /// Returns the old id -> new id map for every surviving game.
     pub fn purge_games(
@@ -300,8 +594,9 @@ impl Storage {
         let mut remap = HashMap::new();
         {
             let mut data_file = File::create(&data_tmp)?;
-            Self::write_header(&mut data_file)?;
+            Self::write_data_header(&mut data_file)?;
             let mut idx_file = File::create(&idx_tmp)?;
+            Self::write_idx_header(&mut idx_file)?;
 
             let mut record = Vec::new();
             let mut offset: u64 = format::HEADER_SIZE as u64;
@@ -312,16 +607,18 @@ impl Storage {
                 let new_id = CbdbGameId(remap.len() as u32);
                 remap.insert(g.id, new_id);
 
-                Self::serialize_record(&mut record, new_id, &g.initial_fen, &g.moves);
+                encode_record(&mut record, new_id, &g.initial_fen, &g.moves);
                 data_file.write_all(&record)?;
 
-                let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
-                entry[0..8].copy_from_slice(&offset.to_le_bytes());
-                entry[8..16].copy_from_slice(&g.game_hash.to_le_bytes());
+                let entry = encode_idx_entry(offset, g.game_hash);
                 idx_file.write_all(&entry)?;
 
                 offset += record.len() as u64;
             }
+            data_file.flush()?;
+            data_file.sync_data()?;
+            idx_file.flush()?;
+            idx_file.sync_data()?;
         }
 
         std::fs::rename(&data_tmp, &self.data_path)?;
@@ -330,21 +627,6 @@ impl Storage {
         self.known_hashes = Some(Self::load_hashes(&self.idx_path)?);
 
         Ok(remap)
-    }
-
-    /// Appends the wire bytes of one game record to `buf`. Mirrors the layout
-    /// produced by [`StorageAppender::write_game`].
-    fn serialize_record(buf: &mut Vec<u8>, id: CbdbGameId, initial_fen: &str, moves: &[String]) {
-        buf.clear();
-        buf.extend_from_slice(&id.0.to_le_bytes());
-        buf.extend_from_slice(&(initial_fen.len() as u16).to_le_bytes());
-        buf.extend_from_slice(initial_fen.as_bytes());
-        buf.extend_from_slice(&(moves.len() as u16).to_le_bytes());
-        for m in moves {
-            let bytes = m.as_bytes();
-            buf.push(bytes.len() as u8);
-            buf.extend_from_slice(bytes);
-        }
     }
 
     fn ensure_hashes(&mut self) -> Result<()> {
@@ -360,15 +642,13 @@ impl Storage {
             return Ok(None);
         }
 
-        let offset = id.0 as u64 * IDX_ENTRY_SIZE;
+        let slot = id.0 as u64 * IDX_ENTRY_SIZE + format::HEADER_SIZE as u64;
         let mut idx_file = File::open(&self.idx_path)?;
-        idx_file.seek(SeekFrom::Start(offset))?;
+        idx_file.seek(SeekFrom::Start(slot))?;
 
         let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
         idx_file.read_exact(&mut entry)?;
-
-        let data_offset = u64::from_le_bytes(entry[0..8].try_into().unwrap());
-        let game_hash = u64::from_le_bytes(entry[8..16].try_into().unwrap());
+        let (data_offset, game_hash) = decode_idx_entry(&entry, id.0 as usize)?;
 
         Self::read_game_at(&self.data_path, data_offset, game_hash)
     }
@@ -388,12 +668,11 @@ impl Storage {
                 continue;
             }
 
-            let offset = id.0 as u64 * IDX_ENTRY_SIZE;
-            idx_file.seek(SeekFrom::Start(offset))?;
+            let slot = id.0 as u64 * IDX_ENTRY_SIZE + format::HEADER_SIZE as u64;
+            idx_file.seek(SeekFrom::Start(slot))?;
             let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
             idx_file.read_exact(&mut entry)?;
-            let data_offset = u64::from_le_bytes(entry[0..8].try_into().unwrap());
-            let game_hash = u64::from_le_bytes(entry[8..16].try_into().unwrap());
+            let (data_offset, game_hash) = decode_idx_entry(&entry, id.0 as usize)?;
 
             if let Some(header) =
                 Self::read_game_header_from(&mut data_file, data_offset, game_hash)?
@@ -424,13 +703,13 @@ impl Storage {
         let end = end.0.min(count).max(start);
 
         let mut idx_file = File::open(&self.idx_path)?;
-        let idx_offset = start as u64 * IDX_ENTRY_SIZE;
+        let idx_offset = start as u64 * IDX_ENTRY_SIZE + format::HEADER_SIZE as u64;
         idx_file.seek(SeekFrom::Start(idx_offset))?;
 
         let data_offset = if start < end {
             let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
             idx_file.read_exact(&mut entry)?;
-            u64::from_le_bytes(entry[0..8].try_into().unwrap())
+            decode_idx_entry(&entry, start as usize)?.0
         } else {
             format::HEADER_SIZE as u64
         };
@@ -442,6 +721,7 @@ impl Storage {
             inner: StoredGamesIter {
                 data: BufReader::new(data_file),
                 idx: BufReader::new(idx_file),
+                next_id: start,
             },
             remaining: end - start,
         })
@@ -457,13 +737,15 @@ impl Storage {
 
     fn open_stored_games_iter(data_path: &Path, idx_path: &Path) -> Result<StoredGamesIter> {
         let mut data_file = File::open(data_path)?;
-        let idx_file = File::open(idx_path)?;
+        let mut idx_file = File::open(idx_path)?;
 
         data_file.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
+        idx_file.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
 
         Ok(StoredGamesIter {
             data: BufReader::new(data_file),
             idx: BufReader::new(idx_file),
+            next_id: 0,
         })
     }
 
@@ -474,75 +756,52 @@ impl Storage {
     ) -> Result<Option<StoredGame>> {
         let mut data_file = File::open(data_path)?;
         data_file.seek(SeekFrom::Start(offset))?;
-        Ok(Some(Self::parse_stored_game(&mut data_file, game_hash)?))
-    }
-
-    /// Parses one game record positioned at the current stream offset.
-    fn parse_stored_game<R: Read>(data: &mut R, game_hash: u64) -> Result<StoredGame> {
-        let mut id_bytes = [0u8; 4];
-        data.read_exact(&mut id_bytes)?;
-        let stored_id = CbdbGameId(u32::from_le_bytes(id_bytes));
-
-        let mut fen_len_bytes = [0u8; 2];
-        data.read_exact(&mut fen_len_bytes)?;
-        let fen_len = u16::from_le_bytes(fen_len_bytes) as usize;
-
-        let mut fen_buf = vec![0u8; fen_len];
-        data.read_exact(&mut fen_buf)?;
-        let initial_fen = String::from_utf8(fen_buf)?;
-
-        let mut move_count_bytes = [0u8; 2];
-        data.read_exact(&mut move_count_bytes)?;
-        let move_count = u16::from_le_bytes(move_count_bytes);
-
-        let mut moves = Vec::with_capacity(move_count as usize);
-        for _ in 0..move_count {
-            let mut len_byte = [0u8; 1];
-            data.read_exact(&mut len_byte)?;
-            let len = len_byte[0] as usize;
-
-            let mut buf = vec![0u8; len];
-            data.read_exact(&mut buf)?;
-            moves.push(String::from_utf8(buf)?);
-        }
-
-        Ok(StoredGame {
-            id: stored_id,
+        let (id, initial_fen, moves) =
+            decode_record(&mut data_file, &format!("game record at offset {offset}"))?.ok_or_else(
+                || {
+                    crate::ChessBrowserError::DatabaseCorrupt(format!(
+                        "games.dat has no record at offset {offset}"
+                    ))
+                },
+            )?;
+        Ok(Some(StoredGame {
+            id,
             game_hash,
             initial_fen,
             moves,
-        })
+        }))
     }
 
+    /// Reads just the identity fields of one record. Compressed records are
+    /// fully decoded; header-only reads stay simple and correct.
     fn read_game_header_from(
         data_file: &mut File,
         offset: u64,
         game_hash: u64,
     ) -> Result<Option<StoredGameHeader>> {
         data_file.seek(SeekFrom::Start(offset))?;
-
-        let mut id_bytes = [0u8; 4];
-        data_file.read_exact(&mut id_bytes)?;
-
-        let mut fen_len_bytes = [0u8; 2];
-        data_file.read_exact(&mut fen_len_bytes)?;
-        let fen_len = u16::from_le_bytes(fen_len_bytes) as usize;
-        let mut fen_buf = vec![0u8; fen_len];
-        data_file.read_exact(&mut fen_buf)?;
-
+        let (_id, initial_fen, _moves) =
+            decode_record(data_file, &format!("game record at offset {offset}"))?.ok_or_else(
+                || {
+                    crate::ChessBrowserError::DatabaseCorrupt(format!(
+                        "games.dat has no record at offset {offset}"
+                    ))
+                },
+            )?;
         Ok(Some(StoredGameHeader {
             game_hash,
-            initial_fen: String::from_utf8(fen_buf)?,
+            initial_fen,
         }))
     }
 }
 
 /// Sequential reader over every game in a database, yielding one
-/// [`StoredGame`] at a time. Memory is proportional to a single game, never to
-/// the total number of games.
+/// [`StoredGame`] at a time. Memory is proportional to a single game, never
+/// to the total number of games.
 pub struct StoredGamesIter {
     data: BufReader<File>,
     idx: BufReader<File>,
+    next_id: u32,
 }
 
 /// Bounded sequential view over a contiguous game-id range.
@@ -567,60 +826,28 @@ impl Iterator for StoredGamesIter {
     type Item = Result<StoredGame>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let mut id_bytes = [0u8; 4];
-        match self.data.read_exact(&mut id_bytes) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return None,
-            Err(e) => return Some(Err(e.into())),
-        }
-
-        let mut fen_len_bytes = [0u8; 2];
-        if let Err(e) = self.data.read_exact(&mut fen_len_bytes) {
-            return Some(Err(e.into()));
-        }
-        let fen_len = u16::from_le_bytes(fen_len_bytes) as usize;
-
-        let mut fen_buf = vec![0u8; fen_len];
-        if let Err(e) = self.data.read_exact(&mut fen_buf) {
-            return Some(Err(e.into()));
-        }
-        let initial_fen = match String::from_utf8(fen_buf) {
-            Ok(fen) => fen,
-            Err(e) => return Some(Err(e.into())),
+        let id = self.next_id;
+        let (initial_fen, moves) = match decode_record(
+            &mut self.data,
+            &format!("game record {id} in sequential scan"),
+        ) {
+            Ok(Some((_, fen, moves))) => (fen, moves),
+            Ok(None) => return None,
+            Err(e) => return Some(Err(e)),
         };
-
-        let mut move_count_bytes = [0u8; 2];
-        if let Err(e) = self.data.read_exact(&mut move_count_bytes) {
-            return Some(Err(e.into()));
-        }
-        let move_count = u16::from_le_bytes(move_count_bytes);
-
-        let mut moves = Vec::with_capacity(move_count as usize);
-        for _ in 0..move_count {
-            let mut len_byte = [0u8; 1];
-            if let Err(e) = self.data.read_exact(&mut len_byte) {
-                return Some(Err(e.into()));
-            }
-            let len = len_byte[0] as usize;
-
-            let mut buf = vec![0u8; len];
-            if let Err(e) = self.data.read_exact(&mut buf) {
-                return Some(Err(e.into()));
-            }
-            match String::from_utf8(buf) {
-                Ok(m) => moves.push(m),
-                Err(e) => return Some(Err(e.into())),
-            }
-        }
 
         let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
         if let Err(e) = self.idx.read_exact(&mut entry) {
             return Some(Err(e.into()));
         }
-        let game_hash = u64::from_le_bytes(entry[8..16].try_into().unwrap());
+        let game_hash = match decode_idx_entry(&entry, id as usize) {
+            Ok((_, hash)) => hash,
+            Err(e) => return Some(Err(e)),
+        };
 
+        self.next_id += 1;
         Some(Ok(StoredGame {
-            id: CbdbGameId(u32::from_le_bytes(id_bytes)),
+            id: CbdbGameId(id),
             game_hash,
             initial_fen,
             moves,
@@ -635,6 +862,8 @@ impl Iterator for StoredGamesIter {
 /// the partially written data and index entries are truncated back to the
 /// lengths captured at [`Storage::begin_append`], and the hashes of any
 /// games written by this appender are removed from the dedup set.
+/// [`StorageAppender::finish`] syncs both files so a subsequent SQLite
+/// commit can never reference unflushed bytes.
 pub struct StorageAppender<'a> {
     storage: &'a mut Storage,
     data_file: BufWriter<File>,
@@ -650,10 +879,13 @@ pub struct StorageAppender<'a> {
 
 impl StorageAppender<'_> {
     /// Marks the append as successful so the drop guard keeps the data.
-    pub fn finish(&mut self) {
-        let _ = self.data_file.flush();
-        let _ = self.idx_file.flush();
+    pub fn finish(&mut self) -> Result<()> {
+        self.data_file.flush()?;
+        self.data_file.get_ref().sync_data()?;
+        self.idx_file.flush()?;
+        self.idx_file.get_ref().sync_data()?;
         self.committed = true;
+        Ok(())
     }
 
     pub fn write_game(
@@ -665,23 +897,14 @@ impl StorageAppender<'_> {
     ) -> Result<()> {
         let buffer = &mut self.buffer;
         buffer.clear();
-        buffer.extend_from_slice(&id.0.to_le_bytes());
-        buffer.extend_from_slice(&(initial_fen.len() as u16).to_le_bytes());
-        buffer.extend_from_slice(initial_fen.as_bytes());
-        buffer.extend_from_slice(&(moves.len() as u16).to_le_bytes());
-        for m in moves {
-            let bytes = m.uci.as_bytes();
-            buffer.push(bytes.len() as u8);
-            buffer.extend_from_slice(bytes);
-        }
+        let ucis: Vec<String> = moves.iter().map(|m| m.uci.clone()).collect();
+        encode_record(buffer, id, initial_fen, &ucis);
 
         let offset = self.current_data_offset;
         self.data_file.write_all(buffer)?;
         self.current_data_offset += buffer.len() as u64;
 
-        let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
-        entry[0..8].copy_from_slice(&offset.to_le_bytes());
-        entry[8..16].copy_from_slice(&game_hash.to_le_bytes());
+        let entry = encode_idx_entry(offset, game_hash);
         self.idx_file.write_all(&entry)?;
         self.current_idx_offset += IDX_ENTRY_SIZE;
 
@@ -730,6 +953,8 @@ mod tests {
         path
     }
 
+    const STD_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
     #[test]
     fn test_abandoned_append_rolls_back_files() {
         let path = temp_path();
@@ -738,20 +963,10 @@ mod tests {
         {
             let mut appender = storage.begin_append().unwrap();
             appender
-                .write_game(
-                    CbdbGameId(0),
-                    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-                    &[],
-                    0x1234,
-                )
+                .write_game(CbdbGameId(0), STD_FEN, &[], 0x1234)
                 .unwrap();
             appender
-                .write_game(
-                    CbdbGameId(1),
-                    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-                    &[],
-                    0x5678,
-                )
+                .write_game(CbdbGameId(1), STD_FEN, &[], 0x5678)
                 .unwrap();
         }
 
@@ -770,14 +985,9 @@ mod tests {
         {
             let mut appender = storage.begin_append().unwrap();
             appender
-                .write_game(
-                    CbdbGameId(0),
-                    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-                    &[],
-                    0x1234,
-                )
+                .write_game(CbdbGameId(0), STD_FEN, &[], 0x1234)
                 .unwrap();
-            appender.finish();
+            appender.finish().unwrap();
         }
 
         assert_eq!(storage.game_count().unwrap(), 1);
@@ -836,16 +1046,149 @@ mod tests {
     fn appender_write(storage: &mut Storage, games: &[(CbdbGameId, u64)]) {
         let mut appender = storage.begin_append().unwrap();
         for (id, hash) in games {
+            appender.write_game(*id, STD_FEN, &[], *hash).unwrap();
+        }
+        appender.finish().unwrap();
+    }
+
+    /// A long game forces the zstd path; round-tripping must reproduce the
+    /// exact move list.
+    #[test]
+    fn compressed_records_roundtrip() {
+        let path = temp_path();
+        let mut storage = Storage::open(&path).unwrap();
+
+        // Shared opening prefix repeated many times compresses well.
+        let moves: Vec<String> = (0..400)
+            .map(|i| {
+                if i % 2 == 0 {
+                    "e2e4".to_string()
+                } else {
+                    "e7e5".to_string()
+                }
+            })
+            .collect();
+        {
+            let mut appender = storage.begin_append().unwrap();
             appender
                 .write_game(
-                    *id,
-                    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-                    &[],
-                    *hash,
+                    CbdbGameId(0),
+                    STD_FEN,
+                    &[GameMove {
+                        uci: moves[0].clone(),
+                    }],
+                    0xAA,
                 )
                 .unwrap();
+            appender.finish().unwrap();
         }
-        appender.finish();
+
+        let game = storage.read_game(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(game.moves.len(), 1);
+
+        // Rewrite with the full long mainline through rewrite_game so both
+        // encode paths are exercised, then verify byte-level compression.
+        storage
+            .rewrite_game(CbdbGameId(0), STD_FEN, &moves, 0xBB)
+            .unwrap();
+        let game = storage.read_game(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(game.game_hash, 0xBB);
+        assert_eq!(game.moves, moves);
+
+        let data_len = std::fs::metadata(path.join("games.dat")).unwrap().len();
+        // 400 moves x ~5 raw bytes + fen would be >2KB uncompressed.
+        assert!(
+            data_len < 1600,
+            "expected compression to shrink the record, got {data_len} bytes"
+        );
+
+        let all = storage.read_all_games().unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].moves.len(), 400);
+
+        let headers = storage.read_game_headers([CbdbGameId(0)]).unwrap();
+        assert_eq!(headers[&CbdbGameId(0)].initial_fen, STD_FEN);
+
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    /// Flipping a payload byte must surface as a typed corruption error,
+    /// not silent garbage.
+    #[test]
+    fn corrupted_record_is_detected_on_read() {
+        let path = temp_path();
+        let mut storage = Storage::open(&path).unwrap();
+        let long_fen = format!("{STD_FEN}{}", "x".repeat(300));
+        appender_write(&mut storage, &[(CbdbGameId(0), 0x1111)]);
+        storage
+            .rewrite_game(CbdbGameId(0), &long_fen, &[], 0x2222)
+            .unwrap();
+
+        let data_path = path.join("games.dat");
+        let mut bytes = std::fs::read(&data_path).unwrap();
+        let mid = bytes.len() / 2;
+        bytes[mid] ^= 0xFF;
+        std::fs::write(&data_path, &bytes).unwrap();
+
+        // Drop cached hashes so read_game re-reads from disk.
+        let storage = Storage::open_existing(&path).unwrap();
+        let err = storage.read_game(CbdbGameId(0)).unwrap_err();
+        assert!(
+            matches!(err, crate::ChessBrowserError::DatabaseCorrupt(_)),
+            "unexpected error: {err}"
+        );
+
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    /// Flipping a byte inside a games.idx entry must be caught by the entry
+    /// checksum.
+    #[test]
+    fn corrupted_idx_entry_is_detected() {
+        let path = temp_path();
+        let mut storage = Storage::open(&path).unwrap();
+        appender_write(&mut storage, &[(CbdbGameId(0), 0x1111)]);
+
+        let idx_path = path.join("games.idx");
+        let mut bytes = std::fs::read(&idx_path).unwrap();
+        bytes[format::HEADER_SIZE + 3] ^= 0x01;
+        std::fs::write(&idx_path, &bytes).unwrap();
+
+        let storage = Storage::open_existing(&path).unwrap();
+        let err = storage.read_game(CbdbGameId(0)).unwrap_err();
+        assert!(
+            matches!(err, crate::ChessBrowserError::DatabaseCorrupt(_)),
+            "unexpected error: {err}"
+        );
+        assert!(err.to_string().contains("games.idx"));
+
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn legacy_games_dat_is_rejected_with_version_error() {
+        let path = temp_path();
+        // Hand-build a legacy v3 games.dat (8-byte flat header).
+        let mut legacy = Vec::new();
+        legacy.extend_from_slice(&format::MAGIC);
+        legacy.extend_from_slice(&3u16.to_le_bytes());
+        legacy.extend_from_slice(&0u16.to_le_bytes());
+        std::fs::write(path.join("games.dat"), &legacy).unwrap();
+        std::fs::write(path.join("games.idx"), &legacy).unwrap();
+
+        let err = match Storage::open_existing(&path) {
+            Err(e) => e,
+            Ok(_) => panic!("expected legacy open to fail"),
+        };
+        assert!(
+            matches!(
+                err,
+                crate::ChessBrowserError::IncompatibleVersion { found: 3, .. }
+            ),
+            "unexpected error: {err}"
+        );
+
+        let _ = std::fs::remove_dir_all(&path);
     }
 
     #[test]
@@ -924,5 +1267,36 @@ mod tests {
         assert_eq!(storage.game_count().unwrap(), 1);
 
         let _ = std::fs::remove_dir_all(&path);
+    }
+}
+
+#[cfg(test)]
+mod debug_tests {
+    use super::*;
+    #[test]
+    fn appender_bytes_debug() {
+        let dir = std::env::temp_dir().join(format!("cbdb_dbg_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut storage = Storage::open(&dir).unwrap();
+        {
+            let mut appender = storage.begin_append().unwrap();
+            appender
+                .write_game(
+                    CbdbGameId(0),
+                    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                    &[],
+                    0x1234,
+                )
+                .unwrap();
+            appender.finish().unwrap();
+        }
+        let bytes = std::fs::read(dir.join("games.dat")).unwrap();
+        println!("total len {}", bytes.len());
+        println!("prefix {:?}", &bytes[32..32 + 25]);
+        let mut cursor: &[u8] = &bytes[32..];
+        let r = decode_record(&mut cursor, "dbg");
+        println!("decode: {r:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

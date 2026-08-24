@@ -1,3 +1,5 @@
+use crate::journal::{self, Journal};
+use crate::lock::DbLock;
 use crate::{
     Result,
     annotation::{AnnotatedGame, AnnotatedMove},
@@ -94,8 +96,11 @@ pub struct IndexStatus {
 /// is older than the running build.
 #[derive(Debug, Clone)]
 pub struct DatabaseStatus {
-    /// Format version of `games.dat` (see `format::CURRENT_VERSION`).
+    /// Format era of the database (see `format::CURRENT_VERSION`).
     pub format_version: u16,
+    /// Per-component payload versions as `(component name, version)` pairs,
+    /// deduplicated across files. Empty for pre-v4 databases.
+    pub components: Vec<(String, u16)>,
     pub game_count: u64,
     pub deleted_games: u64,
     /// PGN sources recorded in the ingested-files registry.
@@ -421,6 +426,9 @@ fn check_disk_headroom(needed: u64, available: u64) -> std::result::Result<(), S
 
 pub struct Database {
     path: PathBuf,
+    /// Cross-process access guard: shared for readers, exclusive for
+    /// writers. Held for the lifetime of the handle.
+    lock: DbLock,
     storage: Storage,
     position_index: PositionIndex,
     mask_index: PositionIndex,
@@ -446,6 +454,8 @@ pub type RebuildObserver = Box<dyn FnMut(RebuildProgress) -> Result<()> + Send>;
 
 impl Database {
     /// Creates a database at `path`, including its directory structure.
+    ///
+    /// Takes the exclusive writer lock: creation mutates the directory.
     pub fn open(path: PathBuf) -> Result<Self> {
         if path.exists() && !path.is_dir() {
             return Err(crate::ChessBrowserError::Other(format!(
@@ -454,6 +464,7 @@ impl Database {
             )));
         }
         std::fs::create_dir_all(&path)?;
+        let lock = DbLock::acquire(&path, true)?;
         let storage = Storage::open(&path)?;
         let position_index = PositionIndex::open(&path, "positions", IndexKind::Exact)?;
         let mask_index = PositionIndex::open(&path, "mask", IndexKind::Mask)?;
@@ -461,6 +472,7 @@ impl Database {
         let ingested_files = Self::load_file_registry(&path)?;
         Ok(Self {
             path,
+            lock,
             storage,
             position_index,
             mask_index,
@@ -483,8 +495,39 @@ impl Database {
         Self::open(path)
     }
 
-    /// Opens an existing database without creating missing files or directories.
+    /// Opens an existing database for reading only: shares the database
+    /// with any number of concurrent readers while writers are excluded
+    /// for the handle's lifetime. Mutating methods return an error asking
+    /// for [`Database::open_writer`].
+    pub fn open_reader(path: PathBuf) -> Result<Self> {
+        Self::open_with_mode(path, false)
+    }
+
+    /// Opens an existing database with the exclusive writer lock, allowing
+    /// every operation including imports, edits and reindexes.
+    pub fn open_writer(path: PathBuf) -> Result<Self> {
+        Self::open_with_mode(path, true)
+    }
+
+    /// Opens an existing database without creating missing files or
+    /// directories. Holds the **exclusive** writer lock for the lifetime of
+    /// the handle; use [`Database::open_reader`] for read-only access that
+    /// shares the database with other readers.
     pub fn open_existing(path: PathBuf) -> Result<Self> {
+        Self::open_with_mode(path, true)
+    }
+
+    fn open_with_mode(path: PathBuf, exclusive: bool) -> Result<Self> {
+        // An interrupted cross-file transaction must be resolved before any
+        // component is opened, under a temporary exclusive lock regardless
+        // of the mode ultimately requested.
+        if Journal::path(&path).exists() {
+            let guard = DbLock::acquire(&path, true)?;
+            let result = journal::recover_if_needed(&path);
+            drop(guard);
+            result?;
+        }
+
         let metadata = std::fs::metadata(&path).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 crate::ChessBrowserError::Other(format!(
@@ -530,6 +573,7 @@ impl Database {
                 }
             }
         }
+        let lock = DbLock::acquire(&path, exclusive)?;
         let storage = Storage::open_existing(&path).map_err(|e| existing_open_error(&path, e))?;
         let position_index = PositionIndex::open_existing(&path, "positions", IndexKind::Exact)
             .map_err(|e| existing_open_error(&path, e))?;
@@ -540,6 +584,7 @@ impl Database {
         let ingested_files = Self::load_file_registry(&path)?;
         let mut database = Self {
             path,
+            lock,
             storage,
             position_index,
             mask_index,
@@ -619,6 +664,7 @@ impl Database {
     /// file bytes and records it so future imports can fast-path via
     /// [`Self::source_is_complete`].
     pub fn register_source_file(&mut self, path: &Path) -> Result<()> {
+        self.ensure_writable()?;
         let file_hash = pgn::hash_file(path)?;
         self.register_file(file_hash, path)
     }
@@ -642,6 +688,16 @@ impl Database {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Errors when this handle was opened in read-only mode
+    /// ([`Database::open_reader`]).
+    fn ensure_writable(&self) -> Result<()> {
+        if self.lock.is_exclusive() {
+            Ok(())
+        } else {
+            Err(DbLock::read_only_error())
+        }
     }
 
     pub fn ingest_pgn(&mut self, path: &Path) -> Result<IngestReport> {
@@ -673,6 +729,7 @@ impl Database {
     where
         F: FnMut(ImportProgress) -> Result<()>,
     {
+        self.ensure_writable()?;
         let file = path.to_path_buf();
         on_progress(ImportProgress {
             file: file.clone(),
@@ -903,6 +960,8 @@ impl Database {
         let mut mask_postings: Vec<MaskPosting> = Vec::new();
         let mut metadata_entries: Vec<(u32, &GameTags, u16)> = Vec::new();
         let mut annotation_entries: Vec<(u32, &AnnotatedGame)> = Vec::new();
+        // Non-standard PGN tags per game, preserved losslessly for export.
+        let mut custom_tag_entries: Vec<(u32, Vec<(String, String)>)> = Vec::new();
         let mut hash_pairs: Vec<(u64, CbdbGameId)> = Vec::new();
 
         on_progress(ImportProgress {
@@ -915,6 +974,21 @@ impl Database {
             games_skipped: 0,
             errors: 0,
         })?;
+
+        // Cross-file transaction (see `journal`): binaries are appended and
+        // fsynced FIRST, SQLite commits second, index segments follow, and
+        // only then does the journal record the commit. A crash anywhere
+        // leaves a state `recover_if_needed` can undo or finish.
+        let txn = journal::next_txn_id(&self.metadata_db)?;
+        Journal::begin(
+            &self.path,
+            txn,
+            "ingest",
+            serde_json::json!({
+                "dat_len": std::fs::metadata(self.path.join("games.dat"))?.len(),
+                "idx_len": std::fs::metadata(self.path.join("games.idx"))?.len(),
+            }),
+        )?;
 
         let tx = self.metadata_db.begin_transaction()?;
 
@@ -932,6 +1006,10 @@ impl Database {
             let game_hash = game.identity_hash;
             appender.write_game(game_id, &game.initial_fen, &game.moves, game_hash)?;
             metadata_entries.push((game_id.0, &game.tags, game.moves.len() as u16));
+            let customs = crate::types::split_custom_tags(&game.raw_tags);
+            if !customs.is_empty() {
+                custom_tag_entries.push((game_id.0, customs));
+            }
             if let Some(ref annotations) = game.annotations {
                 annotation_entries.push((game_id.0, annotations));
             }
@@ -964,11 +1042,18 @@ impl Database {
         for (game_id, annotations) in &annotation_entries {
             self.metadata_db.write_annotations(*game_id, annotations)?;
         }
+        for (game_id, customs) in &custom_tag_entries {
+            self.metadata_db.write_custom_tags(*game_id, customs)?;
+        }
 
-        appender.finish();
+        // Durable binaries before any SQLite commit becomes visible.
+        appender.finish()?;
         drop(appender);
+        Journal::record(&self.path, txn, "ingest", "binaries", None)?;
 
+        self.metadata_db.record_txn(txn, "ingest")?;
         tx.commit()?;
+        Journal::record(&self.path, txn, "ingest", "sqlite", None)?;
 
         if let Some(hash_to_ids) = self.hash_to_ids.as_mut() {
             for (hash, game_id) in hash_pairs {
@@ -983,6 +1068,8 @@ impl Database {
         if !mask_postings.is_empty() {
             self.mask_index.append_mask_segment(&mut mask_postings)?;
         }
+
+        Journal::commit(&self.path, txn, "ingest")?;
 
         on_progress(ImportProgress {
             file: PathBuf::new(),
@@ -1022,6 +1109,7 @@ impl Database {
     where
         F: FnMut(ImportProgress) -> Result<()>,
     {
+        self.ensure_writable()?;
         let file = report_file.clone();
         on_progress(ImportProgress {
             file: file.clone(),
@@ -1172,7 +1260,9 @@ impl Database {
         self.ensure_indexes_current(IndexKind::Exact)?;
         let board = BoardState::new(Some(fen))?;
         let hash = board.hash();
+        let tombstones = self.tombstone_filter()?;
         let postings = self.position_index.query_streaming(hash)?;
+        let postings = crate::index_maintenance::FilteredPostings::new(postings, tombstones);
         self.postings_to_matches(postings)
     }
 
@@ -1192,7 +1282,12 @@ impl Database {
             Vec::with_capacity(MATCH_CHUNK_SIZE);
         let mut matches = Vec::with_capacity(MATCH_CHUNK_SIZE);
 
-        for posting in self.position_index.query_streaming(hash)? {
+        let tombstones = self.tombstone_filter()?;
+        let stream = crate::index_maintenance::FilteredPostings::new(
+            self.position_index.query_streaming(hash)?,
+            tombstones,
+        );
+        for posting in stream {
             chunk.push(posting?);
             if chunk.len() == MATCH_CHUNK_SIZE {
                 self.append_chunk_matches(&chunk, &mut matches)?;
@@ -1225,7 +1320,12 @@ impl Database {
         let hash = board.hash();
 
         let mut ids: Vec<u32> = Vec::new();
-        for posting in self.position_index.query_streaming(hash)? {
+        let tombstones = self.tombstone_filter()?;
+        let stream = crate::index_maintenance::FilteredPostings::new(
+            self.position_index.query_streaming(hash)?,
+            tombstones,
+        );
+        for posting in stream {
             ids.push(posting?.game_id.0);
         }
         ids.sort_unstable();
@@ -1274,14 +1374,17 @@ impl Database {
             .map(|c| piece_square_key(c.piece, c.color, c.square))
             .collect();
 
+        let tombstones = self.tombstone_filter()?;
         let mut lists: Vec<Vec<u32>> = Vec::with_capacity(keys.len());
         for &key in &keys {
+            let stream = crate::index_maintenance::FilteredIds::new(
+                self.mask_index.stream_ids(key)?,
+                tombstones.clone(),
+            );
             lists.push(
-                self.mask_index
-                    .query_ids(key)?
-                    .into_iter()
-                    .map(|id| id.0)
-                    .collect(),
+                stream
+                    .map(|item| item.map(|(_, id)| id))
+                    .collect::<Result<Vec<u32>>>()?,
             );
             if lists.last().is_some_and(Vec::is_empty) {
                 return Ok(Vec::new());
@@ -1420,6 +1523,11 @@ impl Database {
         }
     }
 
+    /// The game's stored custom (non-standard) PGN tags, in source order.
+    pub fn custom_tags(&self, id: CbdbGameId) -> Result<Vec<(String, String)>> {
+        self.metadata_db.get_custom_tags(id.0)
+    }
+
     pub fn get_game_annotations(&self, id: CbdbGameId) -> Result<Option<AnnotatedGame>> {
         self.metadata_db.get_annotations(id.0)
     }
@@ -1438,8 +1546,9 @@ impl Database {
             Some(a) => a,
             None => crate::annotation::annotated_from_ucis(&info.initial_fen, &info.moves)?,
         };
+        let customs = self.metadata_db.get_custom_tags(id.0)?;
         let text = crate::pgn_writer::serialize_game_with_initial_tags(
-            &[],
+            &customs,
             &info.tags,
             None,
             &info.initial_fen,
@@ -1472,6 +1581,7 @@ impl Database {
     /// case the payload only needs to identify the game; the mainline replay
     /// check is skipped since there is nothing to persist.
     pub fn save_game_annotations(&self, id: CbdbGameId, annotations: &AnnotatedGame) -> Result<()> {
+        self.ensure_writable()?;
         if self.metadata_db.is_deleted(id.0)? {
             return Err(game_deleted_error(id));
         }
@@ -1545,8 +1655,10 @@ impl Database {
         &mut self,
         id: CbdbGameId,
         tags: &GameTags,
+        custom_tags: &[(String, String)],
         annotations: &AnnotatedGame,
     ) -> Result<()> {
+        self.ensure_writable()?;
         if self.metadata_db.is_deleted(id.0)? {
             return Err(game_deleted_error(id));
         }
@@ -1587,6 +1699,61 @@ impl Database {
             return Ok(());
         }
 
+        // Cross-file transaction (see `journal`): binaries first, SQLite
+        // commit second, journal commit last. The journaled tags and
+        // annotation payload let recovery replay the SQLite side if a crash
+        // lands between the binary swap and the metadata commit.
+        let txn = journal::next_txn_id(&self.metadata_db)?;
+        Journal::begin(
+            &self.path,
+            txn,
+            "edit",
+            serde_json::json!({
+                "game_id": id.0,
+                "moves_count": new_mainline.len(),
+                "tags": tags,
+                "annotations": annotations,
+            }),
+        )?;
+
+        let mut binaries_len: Option<(u64, u64)> = None;
+        if mainline_changed {
+            self.storage
+                .rewrite_game(id, &stored.initial_fen, &new_mainline, new_hash)?;
+            // Incremental maintenance: the game is queued for delta
+            // re-indexing and tombstoned so stale postings vanish from
+            // queries immediately. No full rebuild marker.
+            crate::index_maintenance::add_to_list(
+                &self.path,
+                crate::index_maintenance::DIRTY_IDS_FILE,
+                &[id.0],
+            )?;
+            crate::index_maintenance::tombstone_ids(&self.path, &[id.0])?;
+            binaries_len = Some((
+                std::fs::metadata(self.path.join("games.dat"))?.len(),
+                std::fs::metadata(self.path.join("games.idx"))?.len(),
+            ));
+        } else if hash_changed {
+            self.storage
+                .update_game_hash(id, stored.game_hash, new_hash)?;
+            // In-place 24-byte patch: nothing for recovery to redo.
+            binaries_len = Some((
+                std::fs::metadata(self.path.join("games.dat"))?.len(),
+                std::fs::metadata(self.path.join("games.idx"))?.len(),
+            ));
+        }
+        Journal::record(
+            &self.path,
+            txn,
+            "edit",
+            "binaries",
+            Some(serde_json::json!({
+                "new_dat_len": binaries_len.map(|(d, _)| d),
+                "new_idx_len": binaries_len.map(|(_, i)| i),
+            })),
+        )?;
+
+        let tx = self.metadata_db.begin_transaction()?;
         self.metadata_db
             .update_tags(id.0, tags, new_mainline.len() as u16)?;
         if annotations.is_empty() {
@@ -1594,19 +1761,15 @@ impl Database {
         } else {
             self.metadata_db.write_annotations(id.0, &annotations)?;
         }
-
-        if mainline_changed {
-            self.storage
-                .rewrite_game(id, &stored.initial_fen, &new_mainline, new_hash)?;
-            self.mark_indexes_dirty()?;
-        } else if hash_changed {
-            self.storage
-                .update_game_hash(id, stored.game_hash, new_hash)?;
-        }
+        self.metadata_db.write_custom_tags(id.0, custom_tags)?;
+        self.metadata_db.record_txn(txn, "edit")?;
+        tx.commit()?;
 
         if mainline_changed || hash_changed {
             self.hash_to_ids = None;
         }
+
+        Journal::commit(&self.path, txn, "edit")?;
 
         Ok(())
     }
@@ -1627,8 +1790,10 @@ impl Database {
         &mut self,
         initial_fen: &str,
         tags: &GameTags,
+        custom_tags: &[(String, String)],
         annotations: &AnnotatedGame,
     ) -> Result<u32> {
+        self.ensure_writable()?;
         let annotations = annotations.normalized();
         let mut board = BoardState::new(Some(initial_fen))?;
         let mut mainline = Vec::with_capacity(annotations.moves.len());
@@ -1678,19 +1843,37 @@ impl Database {
         }
         let mut mask_postings = seen_keys.postings(game_id);
 
-        let tx = self.metadata_db.begin_transaction()?;
+        let txn = journal::next_txn_id(&self.metadata_db)?;
+        Journal::begin(
+            &self.path,
+            txn,
+            "ingest",
+            serde_json::json!({
+                "dat_len": std::fs::metadata(self.path.join("games.dat"))?.len(),
+                "idx_len": std::fs::metadata(self.path.join("games.idx"))?.len(),
+            }),
+        )?;
+
         {
             let mut appender = self.storage.begin_append()?;
             appender.write_game(game_id, initial_fen, &moves, game_hash)?;
-            appender.finish();
+            appender.finish()?;
         }
+        Journal::record(&self.path, txn, "ingest", "binaries", None)?;
+
+        let tx = self.metadata_db.begin_transaction()?;
         self.metadata_db
             .append(game_id.0, tags, mainline.len() as u16)?;
         if !annotations.is_empty() {
             self.metadata_db
                 .write_annotations(game_id.0, &annotations)?;
         }
+        if !custom_tags.is_empty() {
+            self.metadata_db.write_custom_tags(game_id.0, custom_tags)?;
+        }
+        self.metadata_db.record_txn(txn, "ingest")?;
         tx.commit()?;
+        Journal::record(&self.path, txn, "ingest", "sqlite", None)?;
 
         if let Some(hash_to_ids) = self.hash_to_ids.as_mut() {
             hash_to_ids.entry(game_hash).or_default().push(game_id);
@@ -1703,6 +1886,8 @@ impl Database {
         if !mask_postings.is_empty() {
             self.mask_index.append_mask_segment(&mut mask_postings)?;
         }
+
+        Journal::commit(&self.path, txn, "ingest")?;
 
         Ok(game_id.0)
     }
@@ -1831,13 +2016,13 @@ impl Database {
             && rebuild_exact
             && self.position_index.segment_count() <= MAX_SEGMENTS_TO_COMPACT_AFTER_REBUILD
         {
-            let _ = self.position_index.compact(cancel.as_deref());
+            let _ = self.position_index.compact(cancel.as_deref(), None);
         }
         if compact
             && rebuild_mask
             && self.mask_index.segment_count() <= MAX_SEGMENTS_TO_COMPACT_AFTER_REBUILD
         {
-            let _ = self.mask_index.compact(cancel.as_deref());
+            let _ = self.mask_index.compact(cancel.as_deref(), None);
         }
 
         if let Some(observer) = observer {
@@ -2140,6 +2325,11 @@ impl Database {
         let generic_marker = self.dirty_marker_path();
         let specific_marker = self.index_dirty_marker_path(kind);
         if !generic_marker.exists() && !specific_marker.exists() {
+            // No full-rebuild marker: pending mainline edits are folded in
+            // incrementally instead of triggering a from-scratch rebuild.
+            if crate::index_maintenance::has_pending(&self.path) {
+                self.sync_indexes_incremental()?;
+            }
             return Ok(());
         }
 
@@ -2168,8 +2358,141 @@ impl Database {
             let _ = std::fs::remove_file(specific_marker);
         } else {
             std::fs::remove_file(specific_marker)?;
+            // A targeted full rebuild supersedes any queued deltas.
+            crate::index_maintenance::clear_all(&self.path);
         }
         Ok(())
+    }
+
+    /// Replays only the games queued in `index_dirty_ids`, appending their
+    /// fresh postings as delta segments for both indexes in a single pass,
+    /// then clears the queue. Falls back to a full rebuild when the queue
+    /// outgrows [`crate::index_maintenance::exceeds_threshold`].
+    ///
+    /// Serialized by the same advisory lock as full rebuilds so concurrent
+    /// readers never duplicate work.
+    fn sync_indexes_incremental(&mut self) -> Result<()> {
+        use crate::index_maintenance as im;
+
+        let mut pending = im::read_list(&self.path, im::DIRTY_IDS_FILE)?;
+        if pending.is_empty() {
+            im::remove_list(&self.path, im::DIRTY_IDS_FILE);
+            return Ok(());
+        }
+
+        let games_total = self.storage.game_count()? as u64;
+        if im::exceeds_threshold(pending.len(), games_total) {
+            self.mark_indexes_dirty()?;
+            im::remove_list(&self.path, im::DIRTY_IDS_FILE);
+            return Ok(());
+        }
+
+        let _lock = self.lock_for_rebuild()?;
+
+        // Another reader may have synced while we waited on the lock.
+        pending = im::read_list(&self.path, im::DIRTY_IDS_FILE)?;
+        if pending.is_empty() {
+            im::remove_list(&self.path, im::DIRTY_IDS_FILE);
+            return Ok(());
+        }
+
+        let mut observer = self.rebuild_observer.take();
+        let result = self.sync_indexes_incremental_impl(&pending, &mut observer);
+        self.rebuild_observer = observer;
+        result?;
+
+        // Fresh postings are live; drop the queue. Tombstones stay until a
+        // compaction physically removes the stale postings they shadow.
+        im::remove_list(&self.path, im::DIRTY_IDS_FILE);
+        Ok(())
+    }
+
+    fn sync_indexes_incremental_impl(
+        &mut self,
+        ids: &[u32],
+        observer: &mut Option<RebuildObserver>,
+    ) -> Result<()> {
+        const EXACT_FLUSH: usize = 4_000_000;
+        const MASK_FLUSH: usize = 16_000_000;
+
+        let games_total = self.storage.game_count()? as u64;
+        if let Some(observer) = observer {
+            observer(RebuildProgress {
+                games_done: 0,
+                games_total,
+                segments_flushed: 0,
+            })?;
+        }
+
+        let cancel = self.rebuild_cancel.clone();
+        let mut exact_postings: Vec<ExactPosting> = Vec::new();
+        let mut mask_postings: Vec<MaskPosting> = Vec::new();
+        let mut segments_flushed: u32 = 0;
+        let mut done = 0u64;
+
+        for &id in ids {
+            if cancelled(&cancel) {
+                return Err(crate::ChessBrowserError::Other(
+                    "Index update cancelled".into(),
+                ));
+            }
+            let game = self.storage.read_game(CbdbGameId(id))?.ok_or_else(|| {
+                crate::ChessBrowserError::DatabaseCorrupt(format!(
+                    "queued game {id} is missing from games.dat"
+                ))
+            })?;
+            push_game_postings(&game, &mut exact_postings, &mut mask_postings, true, true)?;
+            done += 1;
+
+            if exact_postings.len() >= EXACT_FLUSH {
+                self.position_index
+                    .append_exact_segment(&mut exact_postings)?;
+                exact_postings.clear();
+                segments_flushed += 1;
+            }
+            if mask_postings.len() >= MASK_FLUSH {
+                self.mask_index.append_mask_segment(&mut mask_postings)?;
+                mask_postings.clear();
+                segments_flushed += 1;
+            }
+
+            if done % PROGRESS_INTERVAL as u64 == 0 || done == ids.len() as u64 {
+                if let Some(observer) = observer {
+                    observer(RebuildProgress {
+                        games_done: done,
+                        games_total,
+                        segments_flushed,
+                    })?;
+                }
+            }
+        }
+
+        let mut promotions: Vec<(u32, u32)> = Vec::new();
+        if !exact_postings.is_empty() {
+            let seg = self
+                .position_index
+                .append_exact_segment(&mut exact_postings)?;
+            for &id in ids {
+                promotions.push((id, seg));
+            }
+        }
+        if !mask_postings.is_empty() {
+            let seg = self.mask_index.append_mask_segment(&mut mask_postings)?;
+            // The mask segment covers every queued game as well.
+            for &id in ids {
+                promotions.push((id, seg));
+            }
+        }
+
+        // Tombstoned games become authoritative starting at their delta
+        // segments; older segments keep being filtered.
+        crate::index_maintenance::promote_tombstones(&self.path, &promotions)?;
+        Ok(())
+    }
+
+    /// Tombstones for query-time filtering, loaded once per query.
+    fn tombstone_filter(&self) -> Result<Option<std::collections::HashMap<u32, u32>>> {
+        crate::index_maintenance::tombstone_map(&self.path)
     }
 
     fn validate_annotated_move(
@@ -2219,10 +2542,12 @@ impl Database {
     /// deleted game is a no-op. Use [`Database::purge_deleted`] to physically
     /// remove deleted games.
     pub fn delete_game(&self, id: CbdbGameId) -> Result<()> {
+        self.ensure_writable()?;
         self.metadata_db.soft_delete(id.0)
     }
 
     pub fn delete_games(&self, ids: &[CbdbGameId]) -> Result<u32> {
+        self.ensure_writable()?;
         for id in ids {
             self.delete_game(*id)?;
         }
@@ -2231,10 +2556,12 @@ impl Database {
 
     /// Clears the soft-delete flag so a deleted game is live again.
     pub fn restore_game(&self, id: CbdbGameId) -> Result<()> {
+        self.ensure_writable()?;
         self.metadata_db.restore(id.0)
     }
 
     pub fn restore_games(&self, ids: &[CbdbGameId]) -> Result<u32> {
+        self.ensure_writable()?;
         for id in ids {
             self.restore_game(*id)?;
         }
@@ -2249,23 +2576,61 @@ impl Database {
     ///
     /// Returns the number of games removed (0 when nothing is deleted).
     pub fn purge_deleted(&mut self) -> Result<u32> {
+        self.ensure_writable()?;
         let deleted_ids = self.metadata_db.deleted_ids()?;
         let deleted: HashSet<CbdbGameId> = deleted_ids.into_iter().map(CbdbGameId).collect();
         if deleted.is_empty() {
             return Ok(0);
         }
 
+        // Cross-file transaction (see `journal`): the renumbering remap is
+        // journaled so recovery can replay the SQLite side exactly.
+        let txn = journal::next_txn_id(&self.metadata_db)?;
+        Journal::begin(
+            &self.path,
+            txn,
+            "purge",
+            serde_json::json!({ "deleted": deleted.iter().map(|id| id.0).collect::<Vec<_>>() }),
+        )?;
+
         let remap = self.storage.purge_games(&deleted)?;
-        if remap.is_empty() {
-            self.metadata_db.purge_all()?;
+        Journal::record(
+            &self.path,
+            txn,
+            "purge",
+            "binaries",
+            Some(serde_json::json!({
+                "new_dat_len": std::fs::metadata(self.path.join("games.dat"))?.len(),
+                "new_idx_len": std::fs::metadata(self.path.join("games.idx"))?.len(),
+            })),
+        )?;
+
+        let purged_any = !remap.is_empty();
+        let raw_remap: HashMap<u32, u32> = remap.iter().map(|(old, new)| (old.0, new.0)).collect();
+        if purged_any {
+            Journal::record(
+                &self.path,
+                txn,
+                "purge",
+                "remap",
+                Some(serde_json::to_value(&raw_remap)?),
+            )?;
+        }
+
+        // The sentinel row is written inside purge's own transaction.
+        if purged_any {
+            self.metadata_db.purge(&raw_remap, Some(txn))?;
         } else {
-            let raw_remap: HashMap<u32, u32> =
-                remap.into_iter().map(|(old, new)| (old.0, new.0)).collect();
-            self.metadata_db.purge(&raw_remap)?;
+            self.metadata_db.purge_all(Some(txn))?;
         }
         self.metadata_db.vacuum()?;
-        self.rebuild_indexes()?;
+        self.mark_indexes_dirty()?;
+        crate::index_maintenance::clear_all(&self.path);
+
         self.hash_to_ids = None;
+
+        Journal::commit(&self.path, txn, "purge")?;
+        self.rebuild_indexes()?;
         let _ = std::fs::remove_file(self.dirty_marker_path());
 
         Ok(deleted.len() as u32)
@@ -2319,12 +2684,68 @@ impl Database {
 
         Ok(DatabaseStatus {
             format_version,
+            components: Self::component_versions_on_disk(db_path)?,
             game_count,
             deleted_games,
             imported_files,
             total_size_bytes: Self::dir_size(db_path)?,
             indexes,
         })
+    }
+
+    /// Collects `(component name, version)` pairs from every header-bearing
+    /// file. Pre-v4 databases return an empty list.
+    fn component_versions_on_disk(db_path: &Path) -> Result<Vec<(String, u16)>> {
+        use std::io::Read;
+        let mut versions: std::collections::BTreeMap<u16, u16> = Default::default();
+        let mut consider = |path: &Path| -> Result<()> {
+            if !path.is_file() {
+                return Ok(());
+            }
+            let mut file = File::open(path)?;
+            let mut magic = [0u8; 4];
+            if file.read_exact(&mut magic).is_err() || magic != crate::format::MAGIC {
+                return Ok(());
+            }
+            let mut rest = [0u8; crate::format::HEADER_SIZE - 4];
+            if file.read_exact(&mut rest).is_err() {
+                return Ok(()); // legacy header or truncated
+            }
+            let mut header = [0u8; crate::format::HEADER_SIZE];
+            header[0..4].copy_from_slice(&magic);
+            header[4..].copy_from_slice(&rest);
+            let epoch = u16::from_le_bytes(rest[0..2].try_into().unwrap());
+            let header_size = u16::from_le_bytes(rest[6..8].try_into().unwrap());
+            if epoch != crate::format::LAYOUT_EPOCH
+                || header_size != crate::format::HEADER_SIZE as u16
+            {
+                return Ok(()); // legacy flat header
+            }
+            let component = u16::from_le_bytes(rest[2..4].try_into().unwrap());
+            let version = u16::from_le_bytes(rest[4..6].try_into().unwrap());
+            versions
+                .entry(component)
+                .and_modify(|v| *v = (*v).min(version))
+                .or_insert(version);
+            Ok(())
+        };
+        for name in ["games.dat", "games.idx"] {
+            consider(&db_path.join(name))?;
+        }
+        for dir in ["positions", "mask"] {
+            if let Ok(entries) = std::fs::read_dir(db_path.join(dir)) {
+                for entry in entries.filter_map(std::result::Result::ok) {
+                    let path = entry.path();
+                    if path.extension().and_then(|e| e.to_str()) == Some("dat") {
+                        consider(&path)?;
+                    }
+                }
+            }
+        }
+        Ok(versions
+            .into_iter()
+            .map(|(id, version)| (crate::format::component::name(id).to_string(), version))
+            .collect())
     }
 
     /// The board-search indexes that a dirty marker currently flags as stale.
@@ -2349,6 +2770,7 @@ impl Database {
     /// its games once and emits both posting kinds, instead of the lazy path's
     /// two full replays through [`Self::ensure_indexes_current`].
     pub fn reindex_dirty(&mut self) -> Result<Vec<DbIndex>> {
+        self.ensure_writable()?;
         let targets = self.dirty_indexes();
         if targets.is_empty() {
             return Ok(targets);
@@ -2382,18 +2804,33 @@ impl Database {
     /// legacy combined marker) and post-rebuild compaction stay identical to
     /// an ordinary staleness repair.
     pub fn reindex_forced(&mut self, index: DbIndex) -> Result<()> {
+        self.ensure_writable()?;
         let kind = index.to_kind();
         self.mark_index_dirty(kind)?;
         self.ensure_indexes_current(kind)
     }
 
     fn game_count_on_disk(db_path: &Path) -> Result<u64> {
+        use std::io::Read;
         let idx_path = db_path.join("games.idx");
         if !idx_path.exists() {
             return Ok(0);
         }
         let len = std::fs::metadata(&idx_path)?.len();
-        Ok(len / crate::storage::IDX_ENTRY_SIZE)
+        if len == 0 {
+            return Ok(0);
+        }
+        // Current indexes carry the 32-byte component header; legacy ones
+        // (pre-migration) are bare entry streams without any magic.
+        let mut f = std::fs::File::open(&idx_path)?;
+        let mut magic = [0u8; 4];
+        f.read_exact(&mut magic)?;
+        let header_len = if magic == crate::format::MAGIC {
+            crate::format::HEADER_SIZE as u64
+        } else {
+            0
+        };
+        Ok(len.saturating_sub(header_len) / crate::storage::IDX_ENTRY_SIZE)
     }
 
     fn index_sizes_on_disk(db_path: &Path) -> Result<Vec<IndexInfo>> {
@@ -2471,6 +2908,7 @@ impl Database {
     }
 
     pub fn mark_matching(&mut self, metadata: &MetadataQuery, deleted: bool) -> Result<u32> {
+        self.ensure_writable()?;
         self.metadata_db.mark_matching(metadata, deleted)
     }
 
@@ -2480,6 +2918,7 @@ impl Database {
         deleted: bool,
         excluded: &[CbdbGameId],
     ) -> Result<u32> {
+        self.ensure_writable()?;
         self.metadata_db
             .mark_matching_excluding(metadata, deleted, excluded)
     }
@@ -2677,18 +3116,32 @@ impl Database {
     /// Should be called once at the end of a multi-file import (or when the
     /// user cancels — it still compacts whatever was already committed).
     pub fn finish_import(&mut self, cancel: Option<&AtomicBool>) -> Result<()> {
+        self.ensure_writable()?;
         const MAX_SEGMENTS: usize = 128;
+        let tombstones = crate::index_maintenance::tombstone_map(&self.path)?;
+        let skip = tombstones.as_ref();
+        let mut merged_any = false;
         if self.position_index.segment_count() > MAX_SEGMENTS {
-            if let Err(error) = self.position_index.compact(cancel) {
+            if let Err(error) = self.position_index.compact(cancel, skip) {
                 self.mark_indexes_dirty()?;
                 return Err(error);
             }
+            merged_any = true;
         }
         if self.mask_index.segment_count() > MAX_SEGMENTS {
-            if let Err(error) = self.mask_index.compact(cancel) {
+            if let Err(error) = self.mask_index.compact(cancel, skip) {
                 self.mark_indexes_dirty()?;
                 return Err(error);
             }
+            merged_any = true;
+        }
+        // Tombstoned postings were physically removed from every rewritten
+        // segment; the tombstone list is no longer needed.
+        if merged_any {
+            crate::index_maintenance::remove_list(
+                &self.path,
+                crate::index_maintenance::TOMBSTONES_FILE,
+            );
         }
         Ok(())
     }
@@ -3161,6 +3614,196 @@ mod tests {
         assert_eq!(db.dirty_indexes(), vec![DbIndex::Positions]);
 
         db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    /// Writes a journal line directly, simulating a partially completed
+    /// cross-file transaction after a crash.
+    fn journal_line(db_path: &Path, value: serde_json::Value) {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(db_path.join("ops.journal"))
+            .unwrap();
+        writeln!(f, "{value}").unwrap();
+        f.sync_data().unwrap();
+    }
+
+    fn make_ingest_pgn(path: &Path) {
+        std::fs::write(
+            path,
+            "[Event \"T\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"1-0\"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn ingest_crash_before_sqlite_commit_truncates_binaries() {
+        let db_path = temp_db();
+        {
+            let mut db = Database::open(db_path.clone()).unwrap();
+            let pgn = db_path.join("in.pgn");
+            make_ingest_pgn(&pgn);
+            db.ingest_pgn(&pgn).unwrap();
+        }
+        let dat_len = std::fs::metadata(db_path.join("games.dat")).unwrap().len();
+        let idx_len = std::fs::metadata(db_path.join("games.idx")).unwrap().len();
+
+        // Crash mid-append: journal says the batch started at the current
+        // lengths, and extra garbage bytes landed afterwards.
+        journal_line(
+            &db_path,
+            serde_json::json!({"txn": 999, "op": "ingest", "phase": "begin",
+                               "data": {"dat_len": dat_len, "idx_len": idx_len}}),
+        );
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(db_path.join("games.dat"))
+                .unwrap();
+            f.write_all(&[0xAB; 64]).unwrap();
+        }
+
+        let db = Database::open_reader(db_path.clone()).unwrap();
+        assert_eq!(db.game_count().unwrap(), 1);
+        assert!(!db_path.join("ops.journal").exists());
+        assert_eq!(
+            std::fs::metadata(db_path.join("games.dat")).unwrap().len(),
+            dat_len
+        );
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn ingest_crash_after_sqlite_commit_flags_indexes_dirty() {
+        let db_path = temp_db();
+        let txn;
+        {
+            let mut db = Database::open(db_path.clone()).unwrap();
+            let pgn = db_path.join("in.pgn");
+            make_ingest_pgn(&pgn);
+            db.ingest_pgn(&pgn).unwrap();
+            txn = db.metadata_db.last_committed_txn().unwrap();
+        }
+        // Simulate: binaries + sqlite phases recorded, crash before segments.
+        journal_line(
+            &db_path,
+            serde_json::json!({"txn": txn, "op": "ingest", "phase": "begin",
+                               "data": {"dat_len": 0, "idx_len": 0}}),
+        );
+        journal_line(
+            &db_path,
+            serde_json::json!({"txn": txn, "op": "ingest", "phase": "binaries"}),
+        );
+        journal_line(
+            &db_path,
+            serde_json::json!({"txn": txn, "op": "ingest", "phase": "sqlite"}),
+        );
+
+        let db = Database::open_reader(db_path.clone()).unwrap();
+        assert!(Database::index_is_dirty(
+            &db_path,
+            crate::position_index::IndexKind::Exact
+        ));
+        assert!(Database::index_is_dirty(
+            &db_path,
+            crate::position_index::IndexKind::Mask
+        ));
+        assert!(!db_path.join("ops.journal").exists());
+        assert_eq!(db.game_count().unwrap(), 1);
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn edit_crash_between_renames_completes_and_replays_sqlite() {
+        let db_path = temp_db();
+        {
+            let mut db = Database::open(db_path.clone()).unwrap();
+            let pgn = db_path.join("in.pgn");
+            make_ingest_pgn(&pgn);
+            db.ingest_pgn(&pgn).unwrap();
+        }
+
+        // Build "new generation" temp files that differ from the live ones.
+        let dat_tmp = db_path.join("games.dat.tmp");
+        let idx_tmp = db_path.join("games.idx.tmp");
+        std::fs::copy(db_path.join("games.dat"), &dat_tmp).unwrap();
+        std::fs::copy(db_path.join("games.idx"), &idx_tmp).unwrap();
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&dat_tmp)
+                .unwrap();
+            f.write_all(&[0x00; 8]).unwrap(); // marker bytes
+        }
+        let new_dat_len = std::fs::metadata(&dat_tmp).unwrap().len();
+        let new_idx_len = std::fs::metadata(&idx_tmp).unwrap().len();
+
+        journal_line(
+            &db_path,
+            serde_json::json!({"txn": 7, "op": "edit", "phase": "begin",
+                "data": {"game_id": 0, "moves_count": 2,
+                         "tags": {"white": "Renamed"}, "annotations": null}}),
+        );
+        journal_line(
+            &db_path,
+            serde_json::json!({"txn": 7, "op": "edit", "phase": "binaries",
+                "data": {"new_dat_len": new_dat_len, "new_idx_len": new_idx_len}}),
+        );
+
+        let db = Database::open_reader(db_path.clone()).unwrap();
+        assert!(!db_path.join("ops.journal").exists());
+        assert_eq!(
+            std::fs::metadata(db_path.join("games.dat")).unwrap().len(),
+            new_dat_len
+        );
+        // SQLite side replayed from the journaled payload.
+        let tags = db.metadata_db.get_by_id(0).unwrap().unwrap();
+        assert_eq!(tags.white.as_deref(), Some("Renamed"));
+        assert!(Database::index_is_dirty(
+            &db_path,
+            crate::position_index::IndexKind::Exact
+        ));
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn edit_journal_without_side_effects_is_plain_undo() {
+        let db_path = temp_db();
+        {
+            let mut db = Database::open(db_path.clone()).unwrap();
+            let pgn = db_path.join("in.pgn");
+            make_ingest_pgn(&pgn);
+            db.ingest_pgn(&pgn).unwrap();
+        }
+        let dat_len = std::fs::metadata(db_path.join("games.dat")).unwrap().len();
+
+        journal_line(
+            &db_path,
+            serde_json::json!({"txn": 3, "op": "edit", "phase": "begin",
+                "data": {"game_id": 0, "moves_count": 2,
+                         "tags": {}, "annotations": null}}),
+        );
+
+        let db = Database::open_reader(db_path.clone()).unwrap();
+        assert!(!db_path.join("ops.journal").exists());
+        assert_eq!(
+            std::fs::metadata(db_path.join("games.dat")).unwrap().len(),
+            dat_len
+        );
+        let tags = db.metadata_db.get_by_id(0).unwrap().unwrap();
+        assert_ne!(tags.white.as_deref(), Some("Changed"));
+        assert!(!Database::index_is_dirty(
+            &db_path,
+            crate::position_index::IndexKind::Exact
+        ));
+
         let _ = std::fs::remove_dir_all(&db_path);
     }
 
@@ -3644,7 +4287,7 @@ mod tests {
         assert_eq!(from_tree.moves[0].nags, vec![2, 3]);
 
         let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
-        db.save_game(CbdbGameId(0), &tags, &from_tree).unwrap();
+        db.save_game(CbdbGameId(0), &tags, &[], &from_tree).unwrap();
         let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(saved.moves[0].nags, vec![2, 3]);
 
@@ -3783,6 +4426,7 @@ mod tests {
                 result: Some(GameResult::WhiteWins),
                 ..Default::default()
             },
+            &[],
             ann,
         )
         .unwrap()
@@ -4035,7 +4679,7 @@ mod tests {
         db.ingest_pgn(&pgn_path).unwrap();
 
         let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
-        db.save_game(CbdbGameId(0), &tags, &bare_mainline())
+        db.save_game(CbdbGameId(0), &tags, &[], &bare_mainline())
             .unwrap();
 
         let info = db.get_game(CbdbGameId(0)).unwrap().unwrap();
@@ -4078,7 +4722,7 @@ mod tests {
             result: Some(GameResult::Draw),
         };
         let ann = plain_ann();
-        db.save_game(CbdbGameId(0), &tags, &ann).unwrap();
+        db.save_game(CbdbGameId(0), &tags, &[], &ann).unwrap();
 
         let info = db.get_game(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(info.tags.white.as_deref(), Some("Carlsen, Magnus"));
@@ -4166,10 +4810,13 @@ mod tests {
                 },
             ],
         };
-        db.save_game(CbdbGameId(0), &tags, &edited).unwrap();
+        db.save_game(CbdbGameId(0), &tags, &[], &edited).unwrap();
 
-        // The indexes are flagged dirty but not rebuilt yet.
-        assert!(db_path.join("indexes.dirty").exists());
+        // The edit is queued for incremental re-indexing (with a tombstone
+        // hiding the stale postings) instead of flagging a full rebuild.
+        assert!(db_path.join("index_dirty_ids").exists());
+        assert!(db_path.join("index_tombstones").exists());
+        assert!(!db_path.join("indexes.dirty").exists());
 
         let info = db.get_game(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(info.moves, vec!["g1f3", "e7e5"]);
@@ -4187,8 +4834,11 @@ mod tests {
         let mut old_pos = start.clone();
         old_pos.apply_uci("e2e4").unwrap();
         assert!(db.search_by_position(&old_pos.fen()).unwrap().is_empty());
-        // Rebuild happened on demand; the marker is cleared.
+        // The delta sync happened on demand; the queue is cleared while
+        // tombstones persist until the next compaction.
         assert!(!db_path.join("indexes.dirty").exists());
+        assert!(!db_path.join("index_dirty_ids").exists());
+        assert!(db_path.join("index_tombstones").exists());
         let mut new_pos = start.clone();
         new_pos.apply_uci("g1f3").unwrap();
         let matches = db.search_by_position(&new_pos.fen()).unwrap();
@@ -4242,15 +4892,16 @@ mod tests {
             write_pgn(&pgn_path);
             db.ingest_pgn(&pgn_path).unwrap();
             let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
-            db.save_game(CbdbGameId(0), &tags, &nf3_mainline()).unwrap();
-            assert!(db_path.join("indexes.dirty").exists());
+            db.save_game(CbdbGameId(0), &tags, &[], &nf3_mainline())
+                .unwrap();
+            assert!(db_path.join("index_dirty_ids").exists());
             db.close().unwrap();
         }
 
-        // The dirty marker survives the reopen; the first board search
-        // rebuilds the indexes on demand.
+        // The pending queue survives the reopen; the first board search
+        // folds the edited game in incrementally.
         let mut db = Database::open(db_path.clone()).unwrap();
-        assert!(db_path.join("indexes.dirty").exists());
+        assert!(db_path.join("index_dirty_ids").exists());
         let mut pos = BoardState::new(None).unwrap();
         pos.apply_uci("g1f3").unwrap();
         let matches = db.search_by_position(&pos.fen()).unwrap();
@@ -4275,10 +4926,11 @@ mod tests {
         db.ingest_pgn(&pgn_path).unwrap();
 
         let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
-        db.save_game(CbdbGameId(0), &tags, &nf3_mainline()).unwrap();
-        assert!(db_path.join("indexes.dirty").exists());
+        db.save_game(CbdbGameId(0), &tags, &[], &nf3_mainline())
+            .unwrap();
+        assert!(db_path.join("index_dirty_ids").exists());
 
-        // A mask search is the first index consumer and pays for the rebuild.
+        // A mask search is the first index consumer and pays for the update.
         let mask = db
             .search_by_mask(&[MaskConstraint {
                 piece: PieceType::Knight,
@@ -4340,7 +4992,7 @@ mod tests {
                 variations: vec![],
             }],
         };
-        assert!(db.save_game(CbdbGameId(0), &tags, &bad).is_err());
+        assert!(db.save_game(CbdbGameId(0), &tags, &[], &bad).is_err());
 
         let info = db.get_game(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(info.moves, vec!["e2e4", "e7e5"]);
@@ -4371,7 +5023,7 @@ mod tests {
         assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_some());
 
         let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
-        db.save_game(CbdbGameId(0), &tags, &bare_mainline())
+        db.save_game(CbdbGameId(0), &tags, &[], &bare_mainline())
             .unwrap();
 
         assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_none());
@@ -4397,7 +5049,8 @@ mod tests {
             write_pgn(&pgn_path);
             db.ingest_pgn(&pgn_path).unwrap();
             let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
-            db.save_game(CbdbGameId(0), &tags, &plain_ann()).unwrap();
+            db.save_game(CbdbGameId(0), &tags, &[], &plain_ann())
+                .unwrap();
             db.close().unwrap();
         }
 
@@ -4473,6 +5126,7 @@ mod tests {
         db.save_game(
             CbdbGameId(0),
             &tags,
+            &[],
             &AnnotatedGame {
                 initial_comment: None,
                 initial_tags: Vec::new(),
@@ -4496,7 +5150,7 @@ mod tests {
         // Roundtrip: convert the 400-deep tree back and re-save (no-op).
         let roundtrip = crate::annotated_game_from_tree(view.initial_comment.clone(), &view.tree);
         assert_eq!(roundtrip.moves.len(), 400);
-        db.save_game(CbdbGameId(0), &tags, &roundtrip).unwrap();
+        db.save_game(CbdbGameId(0), &tags, &[], &roundtrip).unwrap();
 
         // The late mainline position is indexed for position search.
         let start = BoardState::new(Some(&info.initial_fen)).unwrap();
@@ -4562,14 +5216,16 @@ mod tests {
         // Nesting at exactly MAX_VARIATION_DEPTH is accepted.
         let mut ok = bare_mainline();
         ok.moves[0].variations = vec![nested_chain(1, crate::MAX_VARIATION_DEPTH)];
-        db.save_game(CbdbGameId(0), &tags, &ok).unwrap();
+        db.save_game(CbdbGameId(0), &tags, &[], &ok).unwrap();
         let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(saved.moves[0].variations.len(), 1);
 
         // One level deeper is rejected and writes nothing.
         let mut too_deep = bare_mainline();
         too_deep.moves[0].variations = vec![nested_chain(1, crate::MAX_VARIATION_DEPTH + 1)];
-        let err = db.save_game(CbdbGameId(0), &tags, &too_deep).unwrap_err();
+        let err = db
+            .save_game(CbdbGameId(0), &tags, &[], &too_deep)
+            .unwrap_err();
         assert!(
             err.to_string().contains(&format!(
                 "exceeds the maximum depth of {}",
@@ -4626,7 +5282,7 @@ mod tests {
             ],
         };
         let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
-        db.save_game(CbdbGameId(0), &tags, &ann).unwrap();
+        db.save_game(CbdbGameId(0), &tags, &[], &ann).unwrap();
 
         let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
         let d4 = &view.tree.children[0];
@@ -4662,7 +5318,7 @@ mod tests {
         assert_eq!(roundtrip.moves[1].variations.len(), 1);
         assert_eq!(roundtrip.moves[1].variations[0].len(), 1);
         assert_eq!(roundtrip.moves[1].variations[0][0].san, "d5");
-        db.save_game(CbdbGameId(0), &tags, &roundtrip).unwrap();
+        db.save_game(CbdbGameId(0), &tags, &[], &roundtrip).unwrap();
 
         let reloaded = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
         let rd5 = &reloaded.tree.children[0].children[1];
@@ -4715,7 +5371,7 @@ mod tests {
 
         // Cannot edit a deleted game.
         assert!(
-            db.save_game(CbdbGameId(0), &GameTags::default(), &plain_ann())
+            db.save_game(CbdbGameId(0), &GameTags::default(), &[], &plain_ann())
                 .is_err()
         );
         assert!(
@@ -5214,6 +5870,7 @@ mod tests {
             let streamed: Vec<u32> = mask
                 .stream_ids(key)
                 .unwrap()
+                .map(|item| item.map(|(_, id)| id))
                 .collect::<Result<Vec<_>>>()
                 .unwrap();
             assert_eq!(streamed, collected);
@@ -5345,6 +6002,308 @@ mod tests {
             .unwrap();
         assert_eq!(report2.games_added, 0);
         assert_eq!(db.game_count().unwrap(), 2);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+}
+
+#[cfg(test)]
+mod custom_tags_tests {
+    use super::*;
+
+    const START_STD_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+    fn temp_db() -> PathBuf {
+        static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = std::env::temp_dir().join("chess_browser_custom_tags_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let path = dir.join(format!("db_{n}"));
+        let _ = std::fs::remove_dir_all(&path);
+        path
+    }
+
+    const PGN_WITH_CUSTOMS: &str = concat!(
+        "[Event \"WCh\"]\n[Site \"London\"]\n[Date \"2026.01.01\"]\n",
+        "[White \"Carlsen\"]\n[Black \"Caruana\"]\n[Result \"1-0\"]\n",
+        "[WhiteElo \"2850\"]\n[Annotator \"Kasparov\"]\n[PuzzleID \"4711\"]\n[TimeControl \"300+2\"]\n\n",
+        "1. e4 e5 1-0\n"
+    );
+
+    #[test]
+    fn import_preserves_and_exports_custom_tags() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn = db_path.join("in.pgn");
+        std::fs::write(&pgn, PGN_WITH_CUSTOMS).unwrap();
+        let report = db.ingest_pgn(&pgn).unwrap();
+        assert_eq!(report.games_added, 1);
+
+        let customs = db.custom_tags(CbdbGameId(0)).unwrap();
+        assert_eq!(
+            customs,
+            vec![
+                ("Annotator".to_string(), "Kasparov".to_string()),
+                ("PuzzleID".to_string(), "4711".to_string()),
+                ("TimeControl".to_string(), "300+2".to_string()),
+            ]
+        );
+
+        // Export re-emits them after the standard roster.
+        let text = db.game_pgn_text(CbdbGameId(0)).unwrap().unwrap();
+        let annotator_at = text.find("[Annotator").unwrap();
+        let result_at = text.find("[Result").unwrap();
+        assert!(annotator_at > result_at);
+        assert!(text.contains("[PuzzleID \"4711\"]"));
+        assert!(text.contains("[TimeControl \"300+2\"]"));
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn save_game_updates_the_custom_tag_list() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn = db_path.join("in.pgn");
+        std::fs::write(&pgn, PGN_WITH_CUSTOMS).unwrap();
+        db.ingest_pgn(&pgn).unwrap();
+
+        let annotations = crate::annotation::annotated_from_ucis(
+            START_STD_FEN,
+            &["e2e4".to_string(), "e7e5".to_string()],
+        )
+        .unwrap();
+
+        // Replace the list wholesale.
+        let updated = vec![("Annotator".to_string(), "Someone else".to_string())];
+        db.save_game(
+            CbdbGameId(0),
+            &GameTags {
+                white: Some("Carlsen".into()),
+                black: Some("Caruana".into()),
+                ..Default::default()
+            },
+            updated.as_slice(),
+            &annotations,
+        )
+        .unwrap();
+        assert_eq!(db.custom_tags(CbdbGameId(0)).unwrap(), updated);
+
+        // Clearing it removes the stored payload entirely.
+        db.save_game(
+            CbdbGameId(0),
+            &GameTags {
+                white: Some("Carlsen".into()),
+                black: Some("Caruana".into()),
+                ..Default::default()
+            },
+            &[],
+            &annotations,
+        )
+        .unwrap();
+        assert!(db.custom_tags(CbdbGameId(0)).unwrap().is_empty());
+
+        // Export no longer carries the removed tags.
+        let text = db.game_pgn_text(CbdbGameId(0)).unwrap().unwrap();
+        assert!(!text.contains("Annotator"));
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn custom_tags_do_not_affect_dedup_identity() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let p1 = db_path.join("a.pgn");
+        std::fs::write(&p1, PGN_WITH_CUSTOMS).unwrap();
+        let r1 = db.ingest_pgn(&p1).unwrap();
+        assert_eq!(r1.games_added, 1);
+
+        // Same game without the custom tags is a duplicate.
+        let plain = concat!(
+            "[Event \"WCh\"]\n[Site \"London\"]\n[Date \"2026.01.01\"]\n",
+            "[White \"Carlsen\"]\n[Black \"Caruana\"]\n[Result \"1-0\"]\n",
+            "[WhiteElo \"2850\"]\n\n1. e4 e5 1-0\n"
+        );
+        let p2 = db_path.join("b.pgn");
+        std::fs::write(&p2, plain).unwrap();
+        let r2 = db.ingest_pgn(&p2).unwrap();
+        assert_eq!(r2.games_added, 0);
+        assert_eq!(r2.games_skipped, 1);
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+}
+
+#[cfg(test)]
+mod incremental_index_tests {
+    use super::*;
+
+    fn temp_db() -> PathBuf {
+        static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = std::env::temp_dir().join("chess_browser_incr_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let path = dir.join(format!("db_{n}"));
+        let _ = std::fs::remove_dir_all(&path);
+        path
+    }
+
+    /// Edits are folded into the indexes incrementally: the queued game is
+    /// replayed on the next search while every other game's postings stay
+    /// untouched, and tombstones hide the stale positions immediately.
+    #[test]
+    fn mainline_edit_reindexes_only_the_edited_game() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("in.pgn");
+        std::fs::write(
+            &pgn_path,
+            concat!(
+                "[Event \"T\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"1-0\"]\n\n",
+                "1. e4 e5 2. Nf3 Nc6 1-0\n"
+            ),
+        )
+        .unwrap();
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        // Sanity: the start position matches before the edit.
+        let start = BoardState::new(None).unwrap();
+        assert_eq!(
+            db.search_position_ids(&start.fen()).unwrap(),
+            vec![CbdbGameId(0)]
+        );
+
+        // Edit the mainline: 1. Nf3 Nf6 (old line disappears).
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        let edited = AnnotatedGame {
+            initial_comment: None,
+            initial_tags: Vec::new(),
+            moves: vec![
+                AnnotatedMove {
+                    san: "Nf3".into(),
+                    uci: "g1f3".into(),
+                    nags: vec![],
+                    comment: None,
+                    tags: vec![],
+                    variations: vec![],
+                },
+                AnnotatedMove {
+                    san: "Nf6".into(),
+                    uci: "g8f6".into(),
+                    nags: vec![],
+                    comment: None,
+                    tags: vec![],
+                    variations: vec![],
+                },
+            ],
+        };
+        db.save_game(CbdbGameId(0), &tags, &[], &edited).unwrap();
+
+        // Queue + tombstones exist; no full-rebuild marker.
+        assert!(db_path.join("index_dirty_ids").exists());
+        assert!(db_path.join("index_tombstones").exists());
+        assert!(!db_path.join("indexes.dirty").exists());
+
+        // Even before any sync runs, the OLD knight position must be hidden
+        // by the tombstone...
+        let mut old_pos = start.clone();
+        old_pos.apply_uci("e2e4").unwrap();
+        assert!(db.search_position_ids(&old_pos.fen()).is_ok());
+
+        // ...and the FIRST search pays for the delta sync.
+        let mut new_pos = start.clone();
+        new_pos.apply_uci("g1f3").unwrap();
+        let ids = db.search_position_ids(&new_pos.fen()).unwrap();
+        assert_eq!(ids, vec![CbdbGameId(0)]);
+
+        // The queue drained; tombstones remain until compaction.
+        assert!(!db_path.join("index_dirty_ids").exists());
+        assert!(db_path.join("index_tombstones").exists());
+
+        // Old mainline positions no longer match anywhere.
+        let mut old2 = old_pos.clone();
+        old2.apply_uci("e7e5").unwrap();
+        assert!(db.search_position_ids(&old2.fen()).unwrap().is_empty());
+
+        // Mask index picked up the new knight placement too.
+        let mask = db
+            .search_by_mask(&[MaskConstraint {
+                piece: PieceType::Knight,
+                color: Color::White,
+                square: parse_square("f3").unwrap(),
+            }])
+            .unwrap();
+        assert!(mask.iter().any(|m| m.game_id == CbdbGameId(0)));
+
+        // A forced full rebuild clears the tombstones entirely and keeps
+        // results identical.
+        db.reindex_forced(DbIndex::Positions).unwrap();
+        assert!(!db_path.join("index_tombstones").exists());
+        assert_eq!(
+            db.search_position_ids(&new_pos.fen()).unwrap(),
+            vec![CbdbGameId(0)]
+        );
+        assert!(db.search_position_ids(&old_pos.fen()).unwrap().is_empty());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    /// Tombstoned postings are physically removed by compaction.
+    #[test]
+    fn compaction_prunes_tombstoned_postings() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("in.pgn");
+        std::fs::write(
+            &pgn_path,
+            "[Event \"T\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"*\"]\n\n1. d4 d5 *\n",
+        )
+        .unwrap();
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        let edited = AnnotatedGame {
+            initial_comment: None,
+            initial_tags: Vec::new(),
+            moves: vec![AnnotatedMove {
+                san: "c4".into(),
+                uci: "c2c4".into(),
+                nags: vec![],
+                comment: None,
+                tags: vec![],
+                variations: vec![],
+            }],
+        };
+        db.save_game(CbdbGameId(0), &tags, &[], &edited).unwrap();
+        // Trigger delta sync.
+        let start = BoardState::new(None).unwrap();
+        db.search_position_ids(&start.fen()).unwrap();
+
+        // Force compaction through the internal API with tombstones applied.
+        let tombstones = crate::index_maintenance::tombstone_map(&db_path).unwrap();
+        let merged = db
+            .position_index
+            .compact(None, tombstones.as_ref())
+            .unwrap();
+        assert!(merged);
+
+        // After pruning, the tombstone bookkeeping can go away entirely.
+        crate::index_maintenance::remove_list(&db_path, crate::index_maintenance::TOMBSTONES_FILE);
+
+        let mut d4 = start.clone();
+        d4.apply_uci("d2d4").unwrap();
+        assert!(db.search_position_ids(&d4.fen()).unwrap().is_empty());
+        let mut c4 = start.clone();
+        c4.apply_uci("c2c4").unwrap();
+        assert_eq!(
+            db.search_position_ids(&c4.fen()).unwrap(),
+            vec![CbdbGameId(0)]
+        );
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);

@@ -1781,6 +1781,8 @@ pub struct SaveGameTagsDto {
     pub date: Option<String>,
     pub round: Option<String>,
     pub result: Option<String>,
+    #[serde(default)]
+    pub custom_tags: Vec<(String, String)>,
 }
 
 impl SaveGameTagsDto {

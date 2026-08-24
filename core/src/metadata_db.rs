@@ -7,6 +7,11 @@ use crate::Result;
 use crate::annotation::AnnotatedGame;
 use crate::types::*;
 
+/// Current metadata schema version (`PRAGMA user_version`). v1 adds the
+/// `custom_tags` column for lossless round-tripping of non-standard PGN
+/// tags. Independent of the binary format's component versions.
+pub(crate) const METADATA_SCHEMA_VERSION: i64 = 1;
+
 /// SQLite's default bound parameter limit is 999.
 /// We insert candidates in chunks below that limit to stay safe.
 const CANDIDATE_BATCH_SIZE: usize = 900;
@@ -206,6 +211,7 @@ impl MetadataDb {
         let path = db_path.join("metadata.db");
         let conn = Connection::open(&path)?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout = 5000;")?;
+        Self::ensure_ops_table(&conn)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS metadata (
                 game_id    INTEGER PRIMARY KEY,
@@ -243,6 +249,7 @@ impl MetadataDb {
         let path = db_path.join("metadata.db");
         let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout = 5000;")?;
+        Self::ensure_ops_table(&conn)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS metadata (
                 game_id INTEGER PRIMARY KEY, white TEXT, black TEXT, white_elo INTEGER,
@@ -274,7 +281,85 @@ impl MetadataDb {
                 "ALTER TABLE metadata ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0",
             )?;
         }
+
+        // v1: opaque JSON column for non-standard PGN tags.
+        let has_custom_tags: bool = conn
+            .prepare("PRAGMA table_info(metadata)")?
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .iter()
+            .any(|name| name == "custom_tags");
+        if !has_custom_tags {
+            conn.execute_batch("ALTER TABLE metadata ADD COLUMN custom_tags TEXT;")?;
+        }
+
+        conn.execute_batch(&format!("PRAGMA user_version = {METADATA_SCHEMA_VERSION};"))?;
         Ok(())
+    }
+
+    /// Stores the opaque custom tag list (JSON array of [name, value]
+    /// pairs), replacing any previous value. An empty list clears the row
+    /// slot to NULL.
+    pub(crate) fn write_custom_tags(&self, game_id: u32, tags: &[(String, String)]) -> Result<()> {
+        let value = if tags.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(tags)?)
+        };
+        self.conn.execute(
+            "UPDATE metadata SET custom_tags = ?1 WHERE game_id = ?2",
+            params![value, game_id],
+        )?;
+        Ok(())
+    }
+
+    /// The stored custom tag list, in original file order.
+    pub(crate) fn get_custom_tags(&self, game_id: u32) -> Result<Vec<(String, String)>> {
+        let text: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT custom_tags FROM metadata WHERE game_id = ?1",
+                params![game_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match text.flatten() {
+            None => Ok(Vec::new()),
+            Some(json) => Ok(serde_json::from_str(&json)?),
+        }
+    }
+
+    /// Sentinel table for the cross-file intent journal: a row written
+    /// inside an operation's own SQLite transaction proves that transaction
+    /// committed, even if the journal file itself is ambiguous.
+    fn ensure_ops_table(conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS ops_journal (
+                txn INTEGER PRIMARY KEY,
+                op   TEXT NOT NULL
+            );",
+        )?;
+        Ok(())
+    }
+
+    /// Records that transaction `txn` (operation `op`) is committing. Must
+    /// be called inside the same transaction it vouches for.
+    pub(crate) fn record_txn(&self, txn: u64, op: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO ops_journal (txn, op) VALUES (?1, ?2)",
+            params![txn as i64, op],
+        )?;
+        Ok(())
+    }
+
+    /// Highest transaction id known to have committed.
+    pub(crate) fn last_committed_txn(&self) -> Result<u64> {
+        self.conn
+            .query_row("SELECT COALESCE(MAX(txn), 0) FROM ops_journal", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map(|v| v.max(0) as u64)
+            .map_err(Into::into)
     }
 
     pub fn begin_transaction(&self) -> Result<MetadataTx<'_>> {
@@ -584,7 +669,13 @@ impl MetadataDb {
     /// are updated, and every surviving game is marked live again. Renumbering
     /// uses a two-phase negative-id staging pass so the integer primary key
     /// never collides mid-update.
-    pub fn purge(&mut self, remap: &HashMap<u32, u32>) -> Result<()> {
+    /// `sentinel_txn`, when given, records the journal sentinel inside this
+    /// same transaction so a crash cannot separate the two.
+    pub(crate) fn purge(
+        &mut self,
+        remap: &HashMap<u32, u32>,
+        sentinel_txn: Option<u64>,
+    ) -> Result<()> {
         if remap.is_empty() {
             return Ok(());
         }
@@ -641,6 +732,12 @@ impl MetadataDb {
             drop(stmt);
 
             tx.execute_batch("UPDATE metadata SET deleted = 0")?;
+            if let Some(t) = sentinel_txn {
+                tx.execute(
+                    "INSERT OR REPLACE INTO ops_journal (txn, op) VALUES (?1, 'purge')",
+                    params![t as i64],
+                )?;
+            }
             tx.commit()?;
             Ok(())
         })();
@@ -651,10 +748,16 @@ impl MetadataDb {
         result
     }
 
-    pub fn purge_all(&mut self) -> Result<()> {
+    pub(crate) fn purge_all(&mut self, sentinel_txn: Option<u64>) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM annotations", [])?;
         tx.execute("DELETE FROM metadata", [])?;
+        if let Some(t) = sentinel_txn {
+            tx.execute(
+                "INSERT OR REPLACE INTO ops_journal (txn, op) VALUES (?1, 'purge')",
+                params![t as i64],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -1936,7 +2039,7 @@ mod tests {
 
         db.soft_delete(1).unwrap();
         let remap = HashMap::from([(0u32, 0u32), (2u32, 1u32)]);
-        db.purge(&remap).unwrap();
+        db.purge(&remap, None).unwrap();
 
         assert_eq!(db.len().unwrap(), 2);
         assert!(db.get_by_id(2).unwrap().is_none());
@@ -1948,7 +2051,7 @@ mod tests {
         assert!(db.deleted_ids().unwrap().is_empty());
 
         // Empty remap is a no-op when there are no survivors to renumber.
-        db.purge(&HashMap::new()).unwrap();
+        db.purge(&HashMap::new(), None).unwrap();
         assert_eq!(db.len().unwrap(), 2);
     }
 

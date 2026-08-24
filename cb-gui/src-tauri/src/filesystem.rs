@@ -224,7 +224,7 @@ pub fn get_default_directory() -> Result<String, String> {
 pub async fn open_database(path: String) -> Result<(), crate::error::CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let db_path = Path::new(&path).to_path_buf();
-        Database::open_existing(db_path)
+        Database::open_reader(db_path)
             .map(|_| ())
             .map_err(cmd_error)
     })
@@ -479,7 +479,7 @@ pub fn resolve_favorites(paths: Vec<String>) -> Vec<FavoriteEntry> {
             ),
             Ok(metadata) if is_pgn && metadata.is_file() => (FavoriteStatus::Available, None),
             Ok(metadata) if !is_pgn && metadata.is_dir() => {
-                match Database::open_existing(path.to_path_buf()) {
+                match Database::open_reader(path.to_path_buf()) {
                     Ok(_) => (FavoriteStatus::Available, None),
                     Err(error) => favorite_status(error.to_string()),
                 }

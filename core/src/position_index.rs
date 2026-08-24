@@ -4,6 +4,8 @@ use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use xxhash_rust::xxh3::{Xxh3, xxh3_64};
+
 use crate::{Result, format, types::CbdbGameId};
 
 type SegmentId = u32;
@@ -14,9 +16,240 @@ pub(crate) enum IndexKind {
     Mask,
 }
 
+impl IndexKind {
+    /// Component id stored in this index's segment headers.
+    pub(crate) fn component(self) -> u16 {
+        match self {
+            IndexKind::Exact => format::component::EXACT_INDEX,
+            IndexKind::Mask => format::component::MASK_INDEX,
+        }
+    }
+}
+
 const DAT_POSTING_SIZE: u64 = 6; // game_id u32 + ply u16
 const EXACT_IDX_ENTRY_SIZE: usize = 16; // hash u64 + offset u32 + count u32
 const MASK_IDX_ENTRY_SIZE: usize = 10; // key u16 + offset u32 + count u32
+
+/// Writer wrapper that computes the xxh3-64 of everything written, so an
+/// immutable segment file's payload checksum comes free during the write.
+struct HashingWriter<W: Write> {
+    inner: W,
+    hasher: Xxh3,
+}
+
+impl<W: Write> HashingWriter<W> {
+    fn new(inner: W) -> Self {
+        Self {
+            inner,
+            hasher: Xxh3::new(),
+        }
+    }
+
+    fn checksum(&self) -> u64 {
+        self.hasher.digest()
+    }
+}
+
+impl<W: Write> Write for HashingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.hasher.update(&buf[..n]);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Read/Seek over a segment file, backed by an mmap when possible and by a
+/// buffered file handle otherwise. Query paths touch many small ranges, so
+/// avoiding per-lookup syscalls is a significant win at scale.
+enum DataBackend {
+    Mmap(MmapCursor),
+    Buffered(BufReader<File>),
+}
+
+struct MmapCursor {
+    map: std::sync::Arc<memmap2::Mmap>,
+    pos: u64,
+}
+
+impl Read for MmapCursor {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let end = (self.pos as usize + buf.len()).min(self.map.len());
+        if self.pos as usize >= end {
+            return Ok(0);
+        }
+        let n = end - self.pos as usize;
+        buf[..n].copy_from_slice(&self.map[self.pos as usize..end]);
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for MmapCursor {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        let new = match pos {
+            SeekFrom::Start(p) => p as i64,
+            SeekFrom::Current(d) => self.pos as i64 + d,
+            SeekFrom::End(d) => self.map.len() as i64 + d,
+        };
+        self.pos = new.max(0) as u64;
+        Ok(self.pos)
+    }
+}
+
+impl Read for DataBackend {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            DataBackend::Mmap(c) => c.read(buf),
+            DataBackend::Buffered(r) => r.read(buf),
+        }
+    }
+}
+
+impl Seek for DataBackend {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        match self {
+            DataBackend::Mmap(c) => c.seek(pos),
+            DataBackend::Buffered(r) => r.seek(pos),
+        }
+    }
+}
+
+/// Validates a `.dat` header and returns its read backend positioned at 0.
+fn open_run_backend(path: &Path, kind: IndexKind) -> Result<DataBackend> {
+    let mut file = File::open(path)?;
+    PositionIndex::check_header(&mut file, "segment data", kind)?;
+    drop(file);
+    Ok(open_backend(path))
+}
+
+fn open_backend(path: &Path) -> DataBackend {
+    match File::open(path).and_then(|file| {
+        let len = file.metadata()?.len();
+        // Tiny files gain nothing from mapping overhead.
+        if len < 64 * 1024 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "too small to map",
+            ));
+        }
+        let mmap = unsafe { memmap2::Mmap::map(&file) }?;
+        Ok(std::sync::Arc::new(mmap))
+    }) {
+        Ok(map) => DataBackend::Mmap(MmapCursor { map, pos: 0 }),
+        Err(_) => DataBackend::Buffered(BufReader::new(
+            File::open(path).unwrap_or_else(|e| panic!("file vanished: {e}")),
+        )),
+    }
+}
+
+/// Per-segment key filters (`seg_NNNNN.flt`): exact segments carry a bloom
+/// filter over their position hashes; mask segments carry a 768-bit presence
+/// bitmap over piece-square keys (no false positives — there are only 768
+/// distinct keys).
+mod segment_filter {
+    use super::*;
+
+    pub(crate) const EXACT_BLOOM_K: u32 = 4;
+
+    pub(crate) fn path_for(dir: &Path, seg_id: SegmentId) -> PathBuf {
+        dir.join(format!("seg_{seg_id:05}.flt"))
+    }
+
+    /// Builds a bloom filter over `keys` (~12 bits/key, ≈0.5% FPR at k=4).
+    pub(crate) fn build_exact(keys: &[u64]) -> Vec<u8> {
+        let n = keys.len().max(1);
+        let m_bits = ((n * 12).next_power_of_two() as u64).max(1024);
+        let m_bytes = (m_bits / 8) as usize;
+        let mut bits = vec![0u8; m_bytes];
+        for &key in keys {
+            let le = key.to_le_bytes();
+            let h1 = xxh3_64(&le) as u64;
+            let h2 = xxhash_rust::xxh3::xxh3_64_with_seed(&le, 0x9E37_79B9_7F4A_7C15);
+            for i in 0..EXACT_BLOOM_K as u64 {
+                let idx = (h1.wrapping_add(i.wrapping_mul(h2))) % m_bits as u64;
+                bits[(idx / 8) as usize] |= 1 << (idx % 8);
+            }
+        }
+        let mut out = Vec::with_capacity(m_bytes + 12);
+        out.extend_from_slice(b"BF1");
+        out.extend_from_slice(&(m_bits as u32).to_le_bytes());
+        out.extend_from_slice(&EXACT_BLOOM_K.to_le_bytes());
+        out.extend_from_slice(&bits);
+        out
+    }
+
+    pub(crate) fn build_mask_bitmap(keys: &[u64]) -> Vec<u8> {
+        let mut bitmap = [0u8; 96];
+        for &key in keys {
+            if key < 768 {
+                bitmap[(key / 8) as usize] |= 1 << (key % 8);
+            }
+        }
+        let mut out = Vec::with_capacity(97);
+        out.extend_from_slice(b"MB1");
+        out.extend_from_slice(&bitmap);
+        out
+    }
+
+    /// Returns false when the filter proves the key cannot be present.
+    /// Missing/unreadable filters are permissive.
+    pub(crate) fn allows(dir: &Path, seg_id: SegmentId, kind: IndexKind, key: u64) -> bool {
+        let path = path_for(dir, seg_id);
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(_) => return true,
+        };
+        match kind {
+            IndexKind::Exact => {
+                if bytes.len() < 11 || &bytes[0..3] != b"BF1" {
+                    return true;
+                }
+                let m_bits = u32::from_le_bytes(bytes[3..7].try_into().unwrap()) as u64;
+                let k = bytes[7] as u64;
+                let le = key.to_le_bytes();
+                let h1 = xxh3_64(&le) as u64;
+                let h2 = xxhash_rust::xxh3::xxh3_64_with_seed(&le, 0x9E37_79B9_7F4A_7C15);
+                for i in 0..k {
+                    let idx = (h1.wrapping_add(i.wrapping_mul(h2))) % m_bits;
+                    if bytes[11 + (idx / 8) as usize] & (1 << (idx % 8)) == 0 {
+                        return false;
+                    }
+                }
+                true
+            }
+            IndexKind::Mask => {
+                if bytes.len() < 97 || &bytes[0..3] != b"MB1" || key >= 768 {
+                    return true;
+                }
+                bytes[3 + (key / 8) as usize] & (1 << (key % 8)) != 0
+            }
+        }
+    }
+
+    pub(crate) fn write(dir: &Path, seg_id: SegmentId, bytes: &[u8]) -> Result<()> {
+        let tmp = path_for(dir, seg_id).with_extension("flt.tmp");
+        std::fs::write(&tmp, bytes)?;
+        std::fs::rename(&tmp, path_for(dir, seg_id))?;
+        Ok(())
+    }
+}
+
+/// Flushes a hashed segment writer and patches its header with the payload
+/// checksum, turning the SEALED flag into a valid claim.
+fn seal_dat_segment(dat: BufWriter<HashingWriter<File>>, checksum: u64) -> Result<()> {
+    let hashing = dat
+        .into_inner()
+        .map_err(|e| crate::ChessBrowserError::Io(e.into_error()))?;
+    let mut file = hashing.inner;
+    file.seek(SeekFrom::Start(16))?;
+    file.write_all(&checksum.to_le_bytes())?;
+    file.sync_data()?;
+    Ok(())
+}
 
 pub(crate) struct ExactPosting {
     pub hash: u64,
@@ -34,7 +267,7 @@ pub(crate) struct MaskPosting {
     pub game_id: CbdbGameId,
 }
 
-fn write_varint(w: &mut impl Write, mut value: u32) -> Result<usize> {
+pub(crate) fn write_varint<W: Write + ?Sized>(w: &mut W, mut value: u32) -> Result<usize> {
     let mut written = 0;
     loop {
         let byte = (value as u8) & 0x7f;
@@ -48,7 +281,7 @@ fn write_varint(w: &mut impl Write, mut value: u32) -> Result<usize> {
     }
 }
 
-fn read_varint(r: &mut impl Read) -> Result<u32> {
+pub(crate) fn read_varint<R: Read + ?Sized>(r: &mut R) -> Result<u32> {
     let mut value = 0u32;
     let mut shift = 0;
     loop {
@@ -71,6 +304,10 @@ fn read_varint(r: &mut impl Read) -> Result<u32> {
 pub struct PositionPosting {
     pub game_id: CbdbGameId,
     pub ply: u32,
+    /// Segment the posting was read from. Incremental maintenance uses
+    /// this to apply per-generation tombstones; consumers should not
+    /// depend on it.
+    pub(crate) segment: SegmentId,
 }
 
 pub struct PositionIndex {
@@ -93,10 +330,16 @@ struct SegmentCursor {
     key_size: usize,
     remaining_entries: usize,
     current: Option<SegmentEntry>,
+    segment: SegmentId,
 }
 
 impl SegmentCursor {
-    fn open(idx_path: &Path, dat_path: &Path, kind: IndexKind) -> Result<Option<Self>> {
+    fn open(
+        idx_path: &Path,
+        dat_path: &Path,
+        kind: IndexKind,
+        segment: SegmentId,
+    ) -> Result<Option<Self>> {
         let entry_size = match kind {
             IndexKind::Exact => EXACT_IDX_ENTRY_SIZE,
             IndexKind::Mask => MASK_IDX_ENTRY_SIZE,
@@ -116,7 +359,7 @@ impl SegmentCursor {
                 crate::ChessBrowserError::Io(error)
             }
         })?;
-        PositionIndex::check_header(&mut idx_file, "compact idx")?;
+        PositionIndex::check_header(&mut idx_file, "compact idx", kind)?;
         let idx_len = idx_file.metadata()?.len();
         let entry_count = (idx_len as usize - format::HEADER_SIZE) / entry_size;
         if entry_count == 0 {
@@ -139,8 +382,9 @@ impl SegmentCursor {
             key_size,
             remaining_entries: entry_count,
             current: None,
+            segment,
         };
-        PositionIndex::check_header(cursor.dat.get_mut(), "compact dat")?;
+        PositionIndex::check_header(cursor.dat.get_mut(), "compact dat", kind)?;
         cursor.advance()?;
         Ok(Some(cursor))
     }
@@ -180,6 +424,33 @@ impl SegmentCursor {
             remaining -= chunk as u64;
         }
         Ok(count as u64 * DAT_POSTING_SIZE)
+    }
+
+    /// Like [`Self::copy_exact_group_to`] but drops postings shadowed by a
+    /// tombstone generation: a posting survives unless its game id has an
+    /// entry whose `valid_from` segment is newer than this cursor's own
+    /// segment.
+    fn copy_exact_group_filtered(
+        &mut self,
+        out: &mut impl Write,
+        skip: &std::collections::HashMap<u32, u32>,
+    ) -> Result<u64> {
+        let count = self.current.expect("cursor has a current group").count;
+        let mut buf = [0u8; DAT_POSTING_SIZE as usize];
+        let mut written = 0u64;
+        for _ in 0..count {
+            self.dat.read_exact(&mut buf)?;
+            let game_id = u32::from_le_bytes(buf[0..4].try_into().unwrap());
+            if skip
+                .get(&game_id)
+                .is_some_and(|&valid_from| self.segment < valid_from)
+            {
+                continue;
+            }
+            out.write_all(&buf)?;
+            written += DAT_POSTING_SIZE;
+        }
+        Ok(written)
     }
 
     /// Decodes the current mask group's game ids into `out`. Ids are
@@ -299,34 +570,30 @@ impl PositionIndex {
         Ok(())
     }
 
-    fn check_header(f: &mut File, file_type: &str) -> Result<()> {
-        let mut buf = [0u8; format::HEADER_SIZE];
-        f.read_exact(&mut buf)?;
-
-        let magic = &buf[0..4];
-        let version = u16::from_le_bytes(buf[4..6].try_into().unwrap());
-
-        if magic != &format::MAGIC {
-            return Err(crate::ChessBrowserError::InvalidFormat(format!(
-                "segment {} is not a valid chess browser segment",
-                file_type
-            )));
+    fn check_header(f: &mut File, file_type: &str, kind: IndexKind) -> Result<()> {
+        match format::peek_header(f)? {
+            format::RawHeader::Current(header) => {
+                if header.component_id != kind.component() {
+                    return Err(crate::ChessBrowserError::InvalidFormat(format!(
+                        "segment {file_type} carries the wrong component id"
+                    )));
+                }
+                // Payload checksums are validated by `verify --deep`, not on
+                // every open: queries binary-search these files constantly
+                // and a full hash per lookup would dominate query cost.
+                header.ensure_current()
+            }
+            format::RawHeader::Legacy { version } => {
+                Err(crate::ChessBrowserError::IncompatibleVersion {
+                    found: version,
+                    supported: format::CURRENT_VERSION,
+                })
+            }
         }
-        if version != format::CURRENT_VERSION {
-            return Err(crate::ChessBrowserError::IncompatibleVersion {
-                found: version,
-                supported: format::CURRENT_VERSION,
-            });
-        }
-
-        Ok(())
     }
 
-    fn write_header(f: &mut File) -> Result<()> {
-        use std::io::Write;
-        f.write_all(&format::MAGIC)?;
-        f.write_all(&format::CURRENT_VERSION.to_le_bytes())?;
-        f.write_all(&format::RESERVED.to_le_bytes())?;
+    fn write_header(f: &mut impl Write, kind: IndexKind) -> Result<()> {
+        f.write_all(&format::Header::new(kind.component()).encode())?;
         f.flush()?;
         Ok(())
     }
@@ -396,33 +663,35 @@ impl PositionIndex {
     }
 
     /// Writes one segment: a `.dat` file produced by `build` plus an `.idx`
-    /// file containing the returned index entries.
+    /// file containing the returned index entries. Both payloads are hashed
+    /// as they are written and their headers sealed with the checksum.
     fn write_segment(
         &mut self,
         seg_id: SegmentId,
-        build: impl FnOnce(&mut BufWriter<File>) -> Result<Vec<u8>>,
+        build: impl FnOnce(&mut dyn Write) -> Result<Vec<u8>>,
     ) -> Result<()> {
         let idx_path = self.segment_idx_path(seg_id);
         let dat_path = self.segment_dat_path(seg_id);
 
-        let mut dat_file = File::create(&dat_path)?;
-        Self::write_header(&mut dat_file)?;
-        let mut dat = BufWriter::new(dat_file);
+        let mut dat = BufWriter::new(HashingWriter::new(File::create(&dat_path)?));
+        Self::write_header(dat.get_mut(), self.kind)?;
         let idx_entries = build(&mut dat)?;
-        dat.flush()?;
+        let dat_checksum = dat.get_ref().checksum();
+        seal_dat_segment(dat, dat_checksum)?;
 
+        let idx_checksum = xxh3_64(&idx_entries);
         let mut idx_file = File::create(&idx_path)?;
-        Self::write_header(&mut idx_file)?;
-        let mut idx = BufWriter::new(idx_file);
-        idx.write_all(&idx_entries)?;
-        idx.flush()?;
+        let header = format::Header::new(self.kind.component()).sealed(idx_checksum);
+        idx_file.write_all(&header.encode())?;
+        idx_file.write_all(&idx_entries)?;
+        idx_file.sync_data()?;
 
         self.finish_segment(seg_id)
     }
 
     /// Appends a segment for the exact-position index.
     /// Postings are sorted in place by position hash.
-    pub fn append_exact_segment(&mut self, postings: &mut [ExactPosting]) -> Result<()> {
+    pub fn append_exact_segment(&mut self, postings: &mut [ExactPosting]) -> Result<SegmentId> {
         postings.sort_unstable_by_key(|p| p.hash);
 
         let seg_id = self.next_segment_id();
@@ -448,13 +717,15 @@ impl PositionIndex {
             }
 
             Ok(idx_entries)
-        })
+        })?;
+        self.write_filter_from_idx(seg_id, &self.segment_idx_path(seg_id))?;
+        Ok(seg_id)
     }
 
     /// Appends a segment for the deduplicated piece-square mask index.
     /// Postings are sorted by (key, game_id) and duplicate ids are dropped;
     /// each key group is stored as ascending delta-varint game ids.
-    pub fn append_mask_segment(&mut self, postings: &mut [MaskPosting]) -> Result<()> {
+    pub fn append_mask_segment(&mut self, postings: &mut [MaskPosting]) -> Result<SegmentId> {
         postings.sort_unstable_by_key(|p| (p.key, p.game_id));
 
         // Compact duplicates in place: the same (key, game_id) can be pushed
@@ -495,7 +766,50 @@ impl PositionIndex {
             }
 
             Ok(idx_entries)
-        })
+        })?;
+        self.write_filter_from_idx(seg_id, &self.segment_idx_path(seg_id))?;
+        Ok(seg_id)
+    }
+
+    /// Writes `seg_{id}.flt` by replaying the keys of a freshly written
+    /// `.idx` file. Filters are optional: queries treat a missing file as an
+    /// unconditional pass.
+    fn write_filter_from_idx(&self, seg_id: SegmentId, idx_path: &Path) -> Result<()> {
+        let mut file = File::open(idx_path)?;
+        match format::peek_header(&mut file)? {
+            format::RawHeader::Current(_) => {}
+            _ => return Ok(()),
+        }
+        let len = file.metadata()?.len();
+        let payload_len = len.saturating_sub(format::HEADER_SIZE as u64);
+        let (stride, key_width) = match self.kind {
+            IndexKind::Exact => (EXACT_IDX_ENTRY_SIZE, 8usize),
+            IndexKind::Mask => (MASK_IDX_ENTRY_SIZE, 2usize),
+        };
+        if payload_len % stride as u64 != 0 {
+            return Ok(());
+        }
+        let count = (payload_len / stride as u64) as usize;
+        let mut reader = BufReader::new(file);
+        reader.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
+        let mut keys = Vec::with_capacity(count);
+        let mut buf = vec![0u8; stride];
+        for _ in 0..count {
+            if reader.read_exact(&mut buf).is_err() {
+                break;
+            }
+            let key = if key_width == 8 {
+                u64::from_le_bytes(buf[0..8].try_into().unwrap())
+            } else {
+                u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64
+            };
+            keys.push(key);
+        }
+        let bytes = match self.kind {
+            IndexKind::Exact => segment_filter::build_exact(&keys),
+            IndexKind::Mask => segment_filter::build_mask_bitmap(&keys),
+        };
+        segment_filter::write(&self.dir, seg_id, &bytes)
     }
 
     fn push_idx_entry(buf: &mut Vec<u8>, key: u64, offset: u64, count: u32, key_size: usize) {
@@ -509,10 +823,19 @@ impl PositionIndex {
     }
 
     /// Merges all segments into a single segment, reducing file-handle overhead
-    /// for queries.  This is a no-op when there are 0 or 1 segments.
-    pub fn compact(&mut self, cancel: Option<&AtomicBool>) -> Result<()> {
+    /// for queries. This is a no-op when there are 0 or 1 segments; the
+    /// return value reports whether a merge ran (`false` = no-op).
+    ///
+    /// `skip_game_ids`, when provided, excludes every posting belonging to
+    /// those games from the merged output — this is how tombstoned postings
+    /// from incrementally-maintained games are physically removed.
+    pub fn compact(
+        &mut self,
+        cancel: Option<&AtomicBool>,
+        skip_game_ids: Option<&std::collections::HashMap<u32, u32>>,
+    ) -> Result<bool> {
         if self.segments.len() <= 1 {
-            return Ok(());
+            return Ok(false);
         }
 
         // Segments are sorted by key, so merge their cursors directly from disk.
@@ -521,12 +844,15 @@ impl PositionIndex {
         let seg_id = self.next_segment_id();
         let idx_path = self.segment_idx_path(seg_id);
         let dat_path = self.segment_dat_path(seg_id);
-        let result = self.merge_segments_to(seg_id, &idx_path, &dat_path, cancel);
+        let result = self.merge_segments_to(seg_id, &idx_path, &dat_path, cancel, skip_game_ids);
         if let Err(error) = result {
             let _ = fs::remove_file(&idx_path);
             let _ = fs::remove_file(&dat_path);
             return Err(error);
         }
+
+        // Refresh the merged segment's key filter before publishing it.
+        let _ = self.write_filter_from_idx(seg_id, &self.segment_idx_path(seg_id));
 
         // Publish the new manifest before deleting old segments. If interrupted
         // after this point, old files are harmless orphans; if interrupted
@@ -541,7 +867,7 @@ impl PositionIndex {
             let _ = fs::remove_file(self.segment_dat_path(old_id));
         }
 
-        Ok(())
+        Ok(true)
     }
 
     fn merge_segments_to(
@@ -550,6 +876,7 @@ impl PositionIndex {
         idx_path: &Path,
         dat_path: &Path,
         cancel: Option<&AtomicBool>,
+        skip_game_ids: Option<&std::collections::HashMap<u32, u32>>,
     ) -> Result<()> {
         let mut cursors = Vec::with_capacity(self.segments.len());
         for &segment_id in &self.segments {
@@ -557,23 +884,35 @@ impl PositionIndex {
                 &self.segment_idx_path(segment_id),
                 &self.segment_dat_path(segment_id),
                 self.kind,
+                segment_id,
             )? {
                 cursors.push(cursor);
             }
         }
 
-        let mut dat = BufWriter::new(File::create(dat_path)?);
-        Self::write_header(dat.get_mut())?;
-        let mut idx = BufWriter::new(File::create(idx_path)?);
-        Self::write_header(idx.get_mut())?;
-
-        match self.kind {
-            IndexKind::Exact => Self::merge_exact_cursors(cursors, &mut dat, &mut idx, cancel)?,
-            IndexKind::Mask => Self::merge_mask_cursors(cursors, &mut dat, &mut idx, cancel)?,
+        let mut dat = BufWriter::new(HashingWriter::new(File::create(dat_path)?));
+        Self::write_header(dat.get_mut(), self.kind)?;
+        let mut idx_entries: Vec<u8> = Vec::new();
+        {
+            let mut idx = &mut idx_entries;
+            match self.kind {
+                IndexKind::Exact => {
+                    Self::merge_exact_cursors(cursors, &mut dat, &mut idx, cancel, skip_game_ids)?
+                }
+                IndexKind::Mask => {
+                    Self::merge_mask_cursors(cursors, &mut dat, &mut idx, cancel, skip_game_ids)?
+                }
+            }
         }
 
-        dat.flush()?;
-        idx.flush()?;
+        let dat_checksum = dat.get_ref().checksum();
+        seal_dat_segment(dat, dat_checksum)?;
+
+        let mut idx_file = File::create(idx_path)?;
+        let header = format::Header::new(self.kind.component()).sealed(xxh3_64(&idx_entries));
+        idx_file.write_all(&header.encode())?;
+        idx_file.write_all(&idx_entries)?;
+        idx_file.sync_data()?;
         Ok(())
     }
 
@@ -581,9 +920,10 @@ impl PositionIndex {
     /// key's group is already ascending, so groups are copied verbatim.
     fn merge_exact_cursors(
         mut cursors: Vec<SegmentCursor>,
-        dat: &mut BufWriter<File>,
-        idx: &mut BufWriter<File>,
+        dat: &mut BufWriter<HashingWriter<File>>,
+        idx: &mut dyn Write,
         cancel: Option<&AtomicBool>,
+        skip_game_ids: Option<&std::collections::HashMap<u32, u32>>,
     ) -> Result<()> {
         let mut postings_written = 0usize;
         let mut output_offset = format::HEADER_SIZE as u64;
@@ -602,8 +942,12 @@ impl PositionIndex {
                 {
                     return Err(crate::ChessBrowserError::Other("Import cancelled".into()));
                 }
-                output_offset += cursor.copy_exact_group_to(dat)?;
-                group_count += cursor.current.unwrap().count;
+                let written = match skip_game_ids {
+                    None => cursor.copy_exact_group_to(dat)?,
+                    Some(skip) => cursor.copy_exact_group_filtered(dat, skip)?,
+                };
+                output_offset += written;
+                group_count += (written / DAT_POSTING_SIZE) as u32;
                 postings_written += cursor.current.unwrap().count as usize;
                 cursor.advance()?;
             }
@@ -622,9 +966,10 @@ impl PositionIndex {
     /// by the largest single key group, not by the total index size.
     fn merge_mask_cursors(
         mut cursors: Vec<SegmentCursor>,
-        dat: &mut BufWriter<File>,
-        idx: &mut BufWriter<File>,
+        dat: &mut BufWriter<HashingWriter<File>>,
+        idx: &mut dyn Write,
         cancel: Option<&AtomicBool>,
+        skip_game_ids: Option<&std::collections::HashMap<u32, u32>>,
     ) -> Result<()> {
         let mut ids: Vec<u32> = Vec::new();
         let mut postings_written = 0usize;
@@ -644,6 +989,12 @@ impl PositionIndex {
                 }
                 postings_written += cursor.current.unwrap().count as usize;
                 cursor.read_mask_group_into(&mut ids)?;
+                // Generational tombstones: drop this segment's ids that a
+                // newer delta segment already supersedes.
+                if let Some(skip) = skip_game_ids {
+                    let segment = cursor.segment;
+                    ids.retain(|id| skip.get(id).is_none_or(|&valid_from| segment >= valid_from));
+                }
                 cursor.advance()?;
             }
             ids.sort_unstable();
@@ -703,7 +1054,7 @@ impl PositionIndex {
         debug_assert_eq!(self.kind, IndexKind::Mask);
         let mut ids = Vec::new();
         for id in self.stream_ids(key)? {
-            ids.push(CbdbGameId(id?));
+            ids.push(CbdbGameId(id?.1));
         }
         Ok(ids)
     }
@@ -737,13 +1088,19 @@ impl PositionIndex {
             return Ok(None);
         }
 
+        // Cheap negative lookups: a bloom/bitmap filter can prove absence
+        // without touching the index at all.
+        if !segment_filter::allows(&self.dir, seg_id, self.kind, key) {
+            return Ok(None);
+        }
+
         let entry_size = match self.kind {
             IndexKind::Exact => EXACT_IDX_ENTRY_SIZE,
             IndexKind::Mask => MASK_IDX_ENTRY_SIZE,
         };
 
         let mut idx_file = File::open(&idx_path)?;
-        Self::check_header(&mut idx_file, "segment index")?;
+        Self::check_header(&mut idx_file, "segment index", self.kind)?;
 
         let idx_len = idx_file.metadata()?.len();
         if idx_len == 0 {
@@ -804,6 +1161,8 @@ impl PositionIndex {
             dat_path,
             data_offset,
             count,
+            kind: self.kind,
+            segment: seg_id,
         }))
     }
 }
@@ -813,11 +1172,14 @@ struct PostingRun {
     dat_path: PathBuf,
     data_offset: u64,
     count: u32,
+    kind: IndexKind,
+    segment: SegmentId,
 }
 
 struct RunReader {
     dat: BufReader<File>,
     remaining: u32,
+    segment: SegmentId,
 }
 
 /// Lazy iterator over the postings matching one key across all segments.
@@ -839,7 +1201,8 @@ impl Iterator for PostingStream {
                     Ok(file) => file,
                     Err(e) => return Some(Err(e.into())),
                 };
-                if let Err(e) = PositionIndex::check_header(&mut dat_file, "segment data") {
+                if let Err(e) = PositionIndex::check_header(&mut dat_file, "segment data", run.kind)
+                {
                     return Some(Err(e));
                 }
                 let mut dat = BufReader::new(dat_file);
@@ -849,6 +1212,7 @@ impl Iterator for PostingStream {
                 self.current = Some(RunReader {
                     dat,
                     remaining: run.count,
+                    segment: run.segment,
                 });
             }
 
@@ -867,6 +1231,7 @@ impl Iterator for PostingStream {
                             posting_buf[0..4].try_into().unwrap(),
                         )),
                         ply: u16::from_le_bytes(posting_buf[4..6].try_into().unwrap()) as u32,
+                        segment: reader.segment,
                     }));
                 }
                 Err(e) => {
@@ -887,34 +1252,43 @@ pub struct IdStream {
 }
 
 struct IdRunReader {
-    dat: BufReader<File>,
+    dat: DataBackend,
     remaining: u32,
     prev: Option<u32>,
+    segment: SegmentId,
 }
 
 impl Iterator for IdStream {
-    type Item = Result<u32>;
+    /// `(segment_id, game_id)` pairs; the segment supports per-generation
+    /// tombstone filtering upstream.
+    type Item = Result<(SegmentId, u32)>;
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
             if self.current.is_none() {
                 let run = self.runs.next()?;
-                let mut dat_file = match File::open(&run.dat_path) {
-                    Ok(file) => file,
-                    Err(e) => return Some(Err(e.into())),
-                };
-                if let Err(e) = PositionIndex::check_header(&mut dat_file, "segment data") {
-                    return Some(Err(e));
+                match open_run_backend(&run.dat_path, run.kind) {
+                    Ok(dat) => {
+                        self.current = Some(IdRunReader {
+                            dat,
+                            remaining: run.count,
+                            prev: None,
+                            segment: run.segment,
+                        })
+                    }
+                    Err(e) => return Some(Err(e)),
                 }
-                let mut dat = BufReader::new(dat_file);
-                if let Err(e) = dat.seek(SeekFrom::Start(run.data_offset)) {
+                if let DataBackend::Mmap(cursor) = &mut self.current.as_mut().unwrap().dat {
+                    cursor.pos = run.data_offset;
+                } else if let Err(e) = self
+                    .current
+                    .as_mut()
+                    .unwrap()
+                    .dat
+                    .seek(SeekFrom::Start(run.data_offset))
+                {
                     return Some(Err(e.into()));
                 }
-                self.current = Some(IdRunReader {
-                    dat,
-                    remaining: run.count,
-                    prev: None,
-                });
             }
 
             let reader = self.current.as_mut().expect("run reader just assigned");
@@ -928,7 +1302,7 @@ impl Iterator for IdStream {
                     reader.remaining -= 1;
                     let id = reader.prev.map_or(delta, |p| p.wrapping_add(delta));
                     reader.prev = Some(id);
-                    return Some(Ok(id));
+                    return Some(Ok((reader.segment, id)));
                 }
                 Err(e) => {
                     self.current = None;
@@ -977,15 +1351,16 @@ mod tests {
             index.append_exact_segment(&mut postings).unwrap();
         }
 
-        let collect = |index: &PositionIndex, key: u64| -> Vec<PositionPosting> {
+        let collect = |index: &PositionIndex, key: u64| -> Vec<(u32, u32)> {
             index
                 .query_streaming(key)
                 .unwrap()
+                .map(|item| item.map(|posting| (posting.game_id.0, posting.ply)))
                 .collect::<Result<Vec<_>>>()
                 .unwrap()
         };
         let before = collect(&index, 10);
-        index.compact(None).unwrap();
+        index.compact(None, None).unwrap();
 
         assert_eq!(index.segment_count(), 1);
         assert_eq!(collect(&index, 10), before);
@@ -1022,7 +1397,7 @@ mod tests {
             index.query_ids(7).unwrap(),
             vec![CbdbGameId(0), CbdbGameId(1), CbdbGameId(2)]
         );
-        index.compact(None).unwrap();
+        index.compact(None, None).unwrap();
 
         assert_eq!(index.segment_count(), 1);
         assert_eq!(
@@ -1090,7 +1465,7 @@ mod tests {
         index.append_mask_segment(&mut second).unwrap();
 
         assert_eq!(index.segment_count(), 2);
-        index.compact(None).unwrap();
+        index.compact(None, None).unwrap();
         assert_eq!(index.segment_count(), 1);
         assert_eq!(
             index.query_ids(42).unwrap(),
@@ -1176,5 +1551,62 @@ mod tests {
         assert!(!orphan_idx.exists());
         assert!(!orphan_dat.exists());
         let _ = fs::remove_dir_all(path);
+    }
+}
+
+#[cfg(test)]
+mod segment_filter_tests {
+    use super::{IndexKind, segment_filter};
+
+    #[test]
+    fn exact_bloom_admits_inserted_and_rejects_absent() {
+        let dir = std::env::temp_dir().join(format!("cbdb_flt_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let keys: Vec<u64> = (0..1_000u64)
+            .map(|i| i.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+            .collect();
+        let bytes = segment_filter::build_exact(&keys);
+        segment_filter::write(&dir, 0, &bytes).unwrap();
+
+        for &key in &keys {
+            assert!(segment_filter::allows(&dir, 0, IndexKind::Exact, key));
+        }
+        let mut false_positives = 0;
+        for i in 1_000u64..3_000u64 {
+            let key = i.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            if segment_filter::allows(&dir, 0, IndexKind::Exact, key) {
+                false_positives += 1;
+            }
+        }
+        assert!(false_positives < 60, "FPR too high: {false_positives}/2000");
+
+        // Missing filter file is permissive.
+        assert!(segment_filter::allows(&dir, 99, IndexKind::Exact, keys[0]));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mask_bitmap_has_zero_false_positives() {
+        let dir = std::env::temp_dir().join(format!("cbdb_mbf_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let bytes = segment_filter::build_mask_bitmap(&[5, 300, 767]);
+        segment_filter::write(&dir, 0, &bytes).unwrap();
+        for key in 0..768u64 {
+            let expected = key == 5 || key == 300 || key == 767;
+            assert_eq!(
+                segment_filter::allows(&dir, 0, IndexKind::Mask, key),
+                expected,
+                "key {key}"
+            );
+        }
+        // Out-of-range keys are permissive (never valid anyway).
+        assert!(segment_filter::allows(&dir, 0, IndexKind::Mask, 800));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

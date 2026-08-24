@@ -102,7 +102,7 @@ impl Color {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GameResult {
     WhiteWins,
     BlackWins,
@@ -134,7 +134,9 @@ impl GameResult {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct GameDate {
     pub year: Option<u16>,
     pub month: Option<u8>,
@@ -266,17 +268,39 @@ pub enum BoardFilter {
     Mask(Vec<MaskConstraint>),
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GameTags {
+    #[serde(default)]
     pub white: Option<String>,
+    #[serde(default)]
     pub black: Option<String>,
+    #[serde(default)]
     pub white_elo: Option<u16>,
+    #[serde(default)]
     pub black_elo: Option<u16>,
+    #[serde(default)]
     pub event: Option<String>,
+    #[serde(default)]
     pub site: Option<String>,
+    #[serde(default)]
     pub date: Option<GameDate>,
+    #[serde(default)]
     pub round: Option<String>,
+    #[serde(default)]
     pub result: Option<GameResult>,
+}
+
+/// Splits a raw PGN tag list into the non-standard ("custom") subset that
+/// is not represented anywhere else in the database. Order is preserved so
+/// exports can round-trip tags exactly as the source file listed them.
+pub fn split_custom_tags(raw_tags: &[(String, String)]) -> Vec<(String, String)> {
+    let standard: std::collections::HashSet<&str> =
+        crate::pgn_writer::STANDARD_TAGS.iter().copied().collect();
+    raw_tags
+        .iter()
+        .filter(|(name, _)| name != "FEN" && !standard.contains(name.as_str()))
+        .cloned()
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

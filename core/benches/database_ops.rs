@@ -165,7 +165,7 @@ fn bench_cbdb_edit_game(c: &mut Criterion) {
             // Use a different id each time so we don't no-op on "no change detected".
             // The benchmark measures the cost of the save path including change detection.
             let mut db = Database::open(_dir.path().to_path_buf()).unwrap();
-            db.save_game(id, &tags, &annotations).unwrap();
+            db.save_game(id, &tags, &[], &annotations).unwrap();
             db.close().unwrap();
         });
     });
@@ -206,7 +206,8 @@ fn bench_cbdb_create_game(c: &mut Criterion) {
         b.iter_with_setup(
             || Database::open(db_path.clone()).unwrap(),
             |mut db| {
-                db.create_game(STANDARD_FEN, &tags, &annotations).unwrap();
+                db.create_game(STANDARD_FEN, &tags, &[], &annotations)
+                    .unwrap();
                 db.close().unwrap();
             },
         );

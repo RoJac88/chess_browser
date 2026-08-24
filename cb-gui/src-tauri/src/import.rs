@@ -14,7 +14,7 @@ pub fn run_import(
 ) -> Result<Vec<IngestReportDto>, String> {
     let path = Path::new(&db_path).to_path_buf();
     let mut db =
-        Database::open_existing(path).map_err(|e| format!("Failed to open database: {}", e))?;
+        Database::open_writer(path).map_err(|e| format!("Failed to open database: {}", e))?;
     let total = pgn_paths.len();
     let operation_total = total as u64;
     let mut reports = Vec::new();

@@ -5,7 +5,7 @@ use crate::annotation::{AnnotatedMove, CommentTag};
 use crate::board::BoardState;
 use crate::types::{Color, GameResult, GameTags};
 
-const STANDARD_TAGS: [&str; 9] = [
+pub(crate) const STANDARD_TAGS: [&str; 9] = [
     "Event", "Site", "Date", "Round", "White", "Black", "Result", "WhiteElo", "BlackElo",
 ];
 

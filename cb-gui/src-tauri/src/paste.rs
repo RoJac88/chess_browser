@@ -92,7 +92,7 @@ fn extract_game_texts(path: &str, format: &str, ids: &[u32]) -> Result<Vec<Strin
         let db = PgnDatabase::open_existing(Path::new(path)).map_err(cmd_error)?;
         Ok(db.raw_games_text(ids))
     } else {
-        let db = Database::open_existing(Path::new(path).to_path_buf()).map_err(cmd_error)?;
+        let db = Database::open_reader(Path::new(path).to_path_buf()).map_err(cmd_error)?;
         let game_ids = ids.iter().copied().map(CbdbGameId).collect::<Vec<_>>();
         Ok(db
             .game_pgn_texts(&game_ids)
@@ -131,7 +131,7 @@ where
         }
         Ok(count)
     } else {
-        let db = Database::open_existing(Path::new(path).to_path_buf()).map_err(cmd_error)?;
+        let db = Database::open_reader(Path::new(path).to_path_buf()).map_err(cmd_error)?;
         let mut count = 0usize;
         for chunk in ids.chunks(EXPORT_BATCH_SIZE) {
             let game_ids = chunk.iter().copied().map(CbdbGameId).collect::<Vec<_>>();
@@ -181,7 +181,7 @@ fn resolve_transfer_ids(
     }
     match source.source_kind.as_str() {
         "chess_browser" => {
-            let mut db = Database::open_existing(Path::new(&source.source_path).to_path_buf())
+            let mut db = Database::open_reader(Path::new(&source.source_path).to_path_buf())
                 .map_err(cmd_error)?;
             if let Some(selector) = &source.selector {
                 let ids = selector.resolve_ids(&mut db).map_err(cmd_error)?;
@@ -235,7 +235,7 @@ fn resolve_transfer_ids_cached(
     }
     match source.source_kind.as_str() {
         "chess_browser" => {
-            let mut db = Database::open_existing(Path::new(&source.source_path).to_path_buf())
+            let mut db = Database::open_reader(Path::new(&source.source_path).to_path_buf())
                 .map_err(cmd_error)?;
             if let Some(selector) = &source.selector {
                 let ids = selector.resolve_ids(&mut db).map_err(cmd_error)?;
@@ -352,7 +352,7 @@ where
             error: None,
         })
     } else {
-        let mut db = Database::open_existing(Path::new(path).to_path_buf()).map_err(cmd_error)?;
+        let mut db = Database::open_writer(Path::new(path).to_path_buf()).map_err(cmd_error)?;
         let report = db
             .ingest_pgn_text_with_progress(pgn, PathBuf::from("Clipboard"), |progress| {
                 on_progress(progress).map_err(|_| {
@@ -479,7 +479,7 @@ pub async fn copy_games_pgn(
     let resolve_path = path.clone();
     let ids = tauri::async_runtime::spawn_blocking(move || {
         let mut db =
-            Database::open_existing(Path::new(&resolve_path).to_path_buf()).map_err(cmd_error)?;
+            Database::open_reader(Path::new(&resolve_path).to_path_buf()).map_err(cmd_error)?;
         selector
             .resolve_ids(&mut db)
             .map(|list| list.into_iter().map(|id| id.0).collect::<Vec<u32>>())
@@ -766,7 +766,7 @@ pub async fn append_games_to_scratchpad(
     let resolve_path = path.clone();
     let ids = tauri::async_runtime::spawn_blocking(move || {
         let mut db =
-            Database::open_existing(Path::new(&resolve_path).to_path_buf()).map_err(cmd_error)?;
+            Database::open_reader(Path::new(&resolve_path).to_path_buf()).map_err(cmd_error)?;
         selector
             .resolve_ids(&mut db)
             .map(|list| list.into_iter().map(|id| id.0).collect::<Vec<u32>>())
@@ -1014,7 +1014,7 @@ pub async fn import_game_transfer(
     let app_clone = app.clone();
     let reports = tauri::async_runtime::spawn_blocking(move || {
         let mut db =
-            Database::open_existing(Path::new(&destination).to_path_buf()).map_err(cmd_error)?;
+            Database::open_writer(Path::new(&destination).to_path_buf()).map_err(cmd_error)?;
         let mut reports = Vec::new();
         for (index, source) in sources.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {

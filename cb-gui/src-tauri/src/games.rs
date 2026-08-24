@@ -133,7 +133,7 @@ pub async fn query_games(
     let dto: GamesPageDto = tauri::async_runtime::spawn_blocking(move || {
         let state = hook_app.state::<AppState>();
         let result = (|| -> Result<GamesPageDto, CommandError> {
-            let mut db = Database::open_existing(open_path).map_err(cmd_error)?;
+            let mut db = Database::open_reader(open_path).map_err(cmd_error)?;
             attach_rebuild_hooks(&mut db, &hook_app, &state, &path);
             let outcome = (|| {
                 let metadata = filter_to_metadata_query(&query.filter);
@@ -209,7 +209,7 @@ pub async fn query_game_ids(
     let dto: GameIdsPageDto = tauri::async_runtime::spawn_blocking(move || {
         let state = hook_app.state::<AppState>();
         let result = (|| -> Result<GameIdsPageDto, CommandError> {
-            let mut db = Database::open_existing(open_path).map_err(cmd_error)?;
+            let mut db = Database::open_reader(open_path).map_err(cmd_error)?;
             attach_rebuild_hooks(&mut db, &hook_app, &state, &path);
             let outcome = (|| {
                 let metadata = filter
@@ -287,7 +287,7 @@ pub async fn reindex_database(
         let state = hook_app.state::<AppState>();
         let result = (|| -> Result<Vec<String>, CommandError> {
             let mut db =
-                Database::open_existing(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+                Database::open_writer(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
             attach_rebuild_hooks(&mut db, &hook_app, &state, &path);
             let outcome = db
                 .reindex_dirty()
@@ -326,7 +326,7 @@ pub async fn selection_stats(
         let state = hook_app.state::<AppState>();
         let result = (|| -> Result<SelectionStatsDto, CommandError> {
             let mut db =
-                Database::open_existing(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+                Database::open_reader(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
             attach_rebuild_hooks(&mut db, &hook_app, &state, &path);
             let outcome = compute_selection_stats(&mut db, &selector);
             detach_rebuild_hooks(&state, &hook_app, &path);
@@ -472,7 +472,7 @@ pub async fn list_players(
     path: String,
 ) -> Result<Vec<chess_browser_core::PlayerEntry>, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
-        let db = Database::open_existing(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+        let db = Database::open_reader(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
         db.list_players().map_err(cmd_error)
     })
     .await
@@ -484,7 +484,7 @@ pub async fn list_events(
     path: String,
 ) -> Result<Vec<chess_browser_core::EventEntry>, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
-        let db = Database::open_existing(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+        let db = Database::open_reader(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
         db.list_events().map_err(cmd_error)
     })
     .await

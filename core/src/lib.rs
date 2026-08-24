@@ -6,9 +6,13 @@ pub mod migration;
 pub mod paste;
 pub mod pgn_db;
 pub mod types;
+pub mod verify;
 
 pub(crate) mod board;
 pub(crate) mod format;
+pub(crate) mod index_maintenance;
+pub(crate) mod journal;
+pub(crate) mod lock;
 pub(crate) mod metadata_db;
 pub(crate) mod pgn;
 pub(crate) mod pgn_writer;
@@ -47,3 +51,4 @@ pub use types::{
     PieceType, PlayerEntry, PlayerFilter, PositionMatch, RangeFilter, Square, parse_square,
     piece_square_key, square_name,
 };
+pub use verify::{FileReport, VerificationReport, verify as verify_database};

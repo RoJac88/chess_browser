@@ -31,7 +31,7 @@ fn run_import(db_path: &Path, pgn_file: PathBuf) -> Result<()> {
     }
 
     let mut db = if db_path.exists() {
-        Database::open_existing(db_path.to_path_buf())?
+        Database::open_writer(db_path.to_path_buf())?
     } else {
         Database::create(db_path.to_path_buf())?
     };
@@ -63,7 +63,7 @@ fn run_import(db_path: &Path, pgn_file: PathBuf) -> Result<()> {
 }
 
 fn run_list(db_path: &Path) -> Result<()> {
-    let db = Database::open_existing(db_path.to_path_buf())?;
+    let db = Database::open_reader(db_path.to_path_buf())?;
     let count = db.game_count()?;
 
     println!("Database: {}", db_path.display());
@@ -82,7 +82,7 @@ fn run_list(db_path: &Path) -> Result<()> {
 }
 
 fn run_show(db_path: &Path, id: u32) -> Result<()> {
-    let db = Database::open_existing(db_path.to_path_buf())?;
+    let db = Database::open_reader(db_path.to_path_buf())?;
 
     let game = match db.get_game(CbdbGameId(id))? {
         Some(g) => g,
@@ -178,7 +178,7 @@ fn parse_constraint(s: &str) -> Result<MaskConstraint> {
 }
 
 fn run_query_mask(db_path: &Path, constraints: Vec<String>) -> Result<()> {
-    let mut db = Database::open_existing(db_path.to_path_buf())?;
+    let mut db = Database::open_reader(db_path.to_path_buf())?;
     let parsed: Vec<MaskConstraint> = constraints
         .iter()
         .map(|s| parse_constraint(s))
@@ -189,7 +189,7 @@ fn run_query_mask(db_path: &Path, constraints: Vec<String>) -> Result<()> {
 }
 
 fn run_query_position(db_path: &Path, fen: String) -> Result<()> {
-    let mut db = Database::open_existing(db_path.to_path_buf())?;
+    let mut db = Database::open_reader(db_path.to_path_buf())?;
     println!("Position: {fen}");
 
     // Matches are printed as they stream from the index, so memory stays
@@ -244,20 +244,22 @@ fn finish_rebuild_progress() {
     eprintln!();
 }
 
-fn run_migrate(db_path: &Path, dry_run: bool) -> Result<()> {
+fn run_migrate(db_path: &Path, dry_run_flag: bool) -> Result<()> {
     use chess_browser_core::{MigrationOutcome, migrate_database, migrate_dry_run};
 
     println!("Database: {}", db_path.display());
 
-    if dry_run {
+    if dry_run_flag {
         let plan = migrate_dry_run(db_path)?;
         println!("Dry run (format v{}):", plan.from_version);
         println!("  Files scanned:          {}", plan.files_scanned);
-        println!("  Headers to rewrite:     {}", plan.headers_to_rewrite);
+        println!("  Files to rewrite:       {}", plan.files_to_rewrite);
+        println!("  Game records re-framed: {}", plan.game_records);
+        let delta = plan.estimated_bytes_delta;
         println!(
-            "  Mask segments removed:  {} ({})",
-            plan.mask_segments_removed,
-            format_bytes(plan.mask_bytes_freed)
+            "  Estimated size change:  {}{}",
+            if delta < 0 { "-" } else { "+" },
+            format_bytes(delta.unsigned_abs())
         );
         return Ok(());
     }
@@ -273,17 +275,16 @@ fn run_migrate(db_path: &Path, dry_run: bool) -> Result<()> {
                 chess_browser_core::CURRENT_VERSION,
             );
             println!("  Files scanned:          {}", report.files_scanned);
-            println!("  Headers rewritten:      {}", report.headers_rewritten);
             println!(
-                "  Mask segments removed:  {} ({})",
-                report.mask_segments_removed,
-                format_bytes(report.mask_bytes_freed)
+                "  Game records re-framed: {}",
+                report.game_records_rewritten
             );
+            println!("  Segment files reheaded: {}", report.files_rewritten);
             println!(
-                "The mask index is stale. Run `chess_browser reindex {db} mask` to rebuild \
-                 it now, or it will be rebuilt lazily on the first board search.",
-                db = db_path.display()
+                "  Bytes written:          {}",
+                format_bytes(report.bytes_written)
             );
+            println!("Index contents are unchanged; no rebuild is needed.");
         }
     }
     Ok(())
@@ -309,6 +310,12 @@ fn run_status(db_path: &Path) -> Result<()> {
     } else {
         println!("Games: {}", status.game_count);
     }
+    if !status.components.is_empty() {
+        println!("Components:");
+        for (name, version) in &status.components {
+            println!("  {name}: v{version}");
+        }
+    }
     println!("Imported files: {}", status.imported_files.len());
     println!("Disk usage: {}", format_bytes(status.total_size_bytes));
     println!("Indexes:");
@@ -328,8 +335,47 @@ fn run_status(db_path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn run_verify(db_path: &Path, deep: bool) -> Result<()> {
+    use chess_browser_core::verify_database;
+
+    let report = verify_database(db_path, deep)?;
+    println!("Database: {}", db_path.display());
+    for file in &report.files {
+        if file.ok {
+            println!("  OK      {}", file.path);
+        } else {
+            println!(
+                "  BROKEN  {}: {}",
+                file.path,
+                file.problem.as_deref().unwrap_or("?")
+            );
+        }
+    }
+    if deep {
+        println!(
+            "Checked {} game record(s) and {} index entr{}.",
+            report.records_checked,
+            report.idx_entries_checked,
+            if report.idx_entries_checked == 1 {
+                "y"
+            } else {
+                "ies"
+            }
+        );
+    }
+    if report.is_clean() {
+        println!("All checks passed.");
+        Ok(())
+    } else {
+        Err(chess_browser_core::ChessBrowserError::Other(format!(
+            "{} file(s) failed verification",
+            report.failures().len()
+        )))
+    }
+}
+
 fn run_reindex(db_path: &Path, index: Option<IndexArg>, force: bool) -> Result<()> {
-    let mut db = Database::open_existing(db_path.to_path_buf())?;
+    let mut db = Database::open_writer(db_path.to_path_buf())?;
 
     let Some(index) = index else {
         let targets = db.dirty_indexes();
@@ -383,6 +429,7 @@ fn main() -> ExitCode {
         } => run_query_mask(&db_path, constraints),
         Command::Migrate { db_path, dry_run } => run_migrate(&db_path, dry_run),
         Command::Status { db_path } => run_status(&db_path),
+        Command::Verify { db_path, deep } => run_verify(&db_path, deep),
         Command::Reindex {
             db_path,
             index,

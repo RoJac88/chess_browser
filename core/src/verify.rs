@@ -1,0 +1,358 @@
+//! Integrity verification of a database directory.
+//!
+//! Two levels:
+//!
+//! * **structural** (default): every header-bearing file is opened, its v4
+//!   header validated, sealed payload checksums are verified for index
+//!   segments, and the games pair's cross-file invariants (entry count,
+//!   monotonic offsets, offsets within `games.dat` bounds) are checked.
+//! * **deep** (`--deep`): additionally decodes every game record, verifying
+//!   each record CRC and decompressing every compressed payload. Cost is a
+//!   full sequential read of `games.dat`.
+//!
+//! Verification never mutates the database and takes only the shared lock,
+//! so it runs while other processes browse.
+
+use std::fs::File;
+use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::path::Path;
+
+use xxhash_rust::xxh3::{Xxh3, xxh3_64};
+
+use crate::{
+    ChessBrowserError, Result, format, position_index::IndexKind, position_index::PositionIndex,
+};
+
+/// Outcome of checking one file.
+#[derive(Debug, Clone)]
+pub struct FileReport {
+    /// Path relative to the database directory.
+    pub path: String,
+    pub ok: bool,
+    /// Human-readable failure reason when `ok` is false.
+    pub problem: Option<String>,
+}
+
+impl FileReport {
+    fn ok(path: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            ok: true,
+            problem: None,
+        }
+    }
+
+    fn bad(path: impl Into<String>, problem: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            ok: false,
+            problem: Some(problem.into()),
+        }
+    }
+}
+
+/// Full verification report.
+#[derive(Debug, Clone)]
+pub struct VerificationReport {
+    pub files: Vec<FileReport>,
+    /// Game records decoded during a deep pass (0 otherwise).
+    pub records_checked: u64,
+    /// Index entries inspected structurally.
+    pub idx_entries_checked: u64,
+}
+
+impl VerificationReport {
+    pub fn is_clean(&self) -> bool {
+        self.files.iter().all(|f| f.ok)
+    }
+
+    /// Files that failed, as `(path, problem)` pairs.
+    pub fn failures(&self) -> Vec<(&str, &str)> {
+        self.files
+            .iter()
+            .filter(|f| !f.ok)
+            .map(|f| (f.path.as_str(), f.problem.as_deref().unwrap_or("?")))
+            .collect()
+    }
+}
+
+/// Verifies the database at `db_path`.
+///
+/// Missing required components (`games.dat`, `games.idx`, `metadata.db`)
+/// produce an error rather than a report; everything else is reported per
+/// file so partial corruption stays visible.
+pub fn verify(db_path: &Path, deep: bool) -> Result<VerificationReport> {
+    if !db_path.is_dir() {
+        return Err(ChessBrowserError::Other(format!(
+            "Database does not exist: {}",
+            db_path.display()
+        )));
+    }
+
+    let mut files = Vec::new();
+    let mut records_checked = 0u64;
+    let mut idx_entries_checked = 0u64;
+
+    // ---- games pair ------------------------------------------------------
+    let dat_path = db_path.join("games.dat");
+
+    let mut dat_file = File::open(&dat_path)?;
+    files.push(match format::peek_header(&mut dat_file)? {
+        format::RawHeader::Current(header)
+            if header.component_id == format::component::STORAGE_DATA =>
+        {
+            header.ensure_current()?;
+            FileReport::ok("games.dat")
+        }
+        format::RawHeader::Current(_) => FileReport::bad("games.dat", "unexpected component id"),
+        format::RawHeader::Legacy { version } => FileReport::bad(
+            "games.dat",
+            format!("legacy format v{version}; run `migrate` first"),
+        ),
+    });
+
+    // Deep mode decodes every record (CRC + decompression); structural mode
+    // only checks index-entry checksums, ordering and bounds.
+    match verify_games_index(db_path, &mut idx_entries_checked) {
+        Ok(()) => files.push(FileReport::ok("games.idx")),
+        Err(e) => files.push(FileReport::bad("games.idx", e.to_string())),
+    }
+
+    if deep {
+        match verify_game_records(&dat_path) {
+            Ok(count) => records_checked += count,
+            Err(e) => files.push(FileReport::bad("games.dat", e.to_string())),
+        }
+    }
+
+    // ---- segment directories --------------------------------------------
+    for (dir, kind, label) in [
+        ("positions", IndexKind::Exact, "positions"),
+        ("mask", IndexKind::Mask, "mask"),
+    ] {
+        let subdir = db_path.join(dir);
+        if !subdir.is_dir() {
+            continue;
+        }
+        let index = match PositionIndex::open_existing(db_path, dir, kind) {
+            Ok(index) => index,
+            Err(e) => {
+                files.push(FileReport::bad(dir, e.to_string()));
+                continue;
+            }
+        };
+        drop(index);
+
+        for entry in std::fs::read_dir(&subdir)?.filter_map(std::result::Result::ok) {
+            let path = entry.path();
+            let ext = path.extension().and_then(|e| e.to_str());
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if !name.starts_with("seg_") || !matches!(ext, Some("dat") | Some("idx")) {
+                continue;
+            }
+            let rel = format!("{label}/{name}");
+            files.push(match check_segment(&path, kind) {
+                Ok(()) => FileReport::ok(rel),
+                Err(e) => FileReport::bad(rel, e.to_string()),
+            });
+        }
+    }
+
+    Ok(VerificationReport {
+        files,
+        records_checked,
+        idx_entries_checked,
+    })
+}
+
+/// Structural validation of `games.idx`: entry CRCs, monotonic offsets,
+/// size invariants.
+fn verify_games_index(db_path: &Path, idx_entries_checked: &mut u64) -> Result<()> {
+    use crate::storage::IDX_ENTRY_SIZE;
+
+    let idx_path = db_path.join("games.idx");
+    let mut idx_file = File::open(&idx_path)?;
+    let idx_header_len = match format::peek_header(&mut idx_file)? {
+        format::RawHeader::Current(header) => {
+            if header.component_id != format::component::STORAGE_INDEX {
+                return Err(ChessBrowserError::InvalidFormat(
+                    "unexpected component id".into(),
+                ));
+            }
+            header.ensure_current()?;
+            format::HEADER_SIZE as u64
+        }
+        format::RawHeader::Legacy { version } => {
+            return Err(ChessBrowserError::Other(format!(
+                "legacy bare-entry index (format v{version}); run `migrate` first"
+            )));
+        }
+    };
+
+    let idx_len = std::fs::metadata(&idx_path)?.len();
+    let payload = idx_len - idx_header_len;
+    if payload % IDX_ENTRY_SIZE != 0 {
+        return Err(ChessBrowserError::DatabaseCorrupt(format!(
+            "index payload size {payload} is not a multiple of {IDX_ENTRY_SIZE}"
+        )));
+    }
+    *idx_entries_checked += payload / IDX_ENTRY_SIZE;
+
+    let mut reader = BufReader::new(File::open(&idx_path)?);
+    reader.seek(SeekFrom::Start(idx_header_len))?;
+
+    let mut prev_offset = format::HEADER_SIZE as u64;
+    let mut slot = 0u64;
+    let mut entry = vec![0u8; IDX_ENTRY_SIZE as usize];
+    loop {
+        match reader.read_exact(&mut entry) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(e) => return Err(e.into()),
+        }
+
+        let stored_crc = u64::from_le_bytes(entry[16..24].try_into().unwrap());
+        if xxh3_64(&entry[..16]) != stored_crc {
+            return Err(ChessBrowserError::DatabaseCorrupt(format!(
+                "entry {slot} failed its checksum"
+            )));
+        }
+        let offset = u64::from_le_bytes(entry[0..8].try_into().unwrap());
+        if offset < prev_offset {
+            return Err(ChessBrowserError::DatabaseCorrupt(format!(
+                "entry {slot} offset {offset} breaks monotonic order"
+            )));
+        }
+        prev_offset = offset;
+        slot += 1;
+    }
+
+    if slot > 0 {
+        let dat_len = std::fs::metadata(db_path.join("games.dat"))?.len();
+        if prev_offset >= dat_len {
+            return Err(ChessBrowserError::DatabaseCorrupt(format!(
+                "last index offset {prev_offset} points past end of games.dat ({dat_len})"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Deep pass over `games.dat`: every record is decoded, which verifies its
+/// CRC and decompresses compressed payloads. Returns the record count.
+fn verify_game_records(dat_path: &Path) -> Result<u64> {
+    let mut src = BufReader::new(File::open(dat_path)?);
+    src.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
+    let mut count = 0u64;
+    while crate::storage::read_record_for_migration(&mut src)?.is_some() {
+        count += 1;
+    }
+    Ok(count)
+}
+
+/// Validates one segment file: current header, and for sealed payloads a
+/// full-stream checksum comparison.
+fn check_segment(path: &Path, kind: IndexKind) -> Result<()> {
+    let mut file = File::open(path)?;
+    let expected_component = kind.component();
+    match format::peek_header(&mut file)? {
+        format::RawHeader::Current(header) => {
+            if header.component_id != expected_component {
+                return Err(ChessBrowserError::InvalidFormat(format!(
+                    "{} carries component id {}",
+                    path.display(),
+                    header.component_id
+                )));
+            }
+            header.ensure_current()?;
+            if header.is_sealed() {
+                let mut hasher = Xxh3::new();
+                let mut buf = [0u8; 64 * 1024];
+                loop {
+                    let n = file.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    hasher.update(&buf[..n]);
+                }
+                if hasher.digest() != header.payload_checksum {
+                    return Err(ChessBrowserError::DatabaseCorrupt(format!(
+                        "{} failed its sealed payload checksum",
+                        path.display()
+                    )));
+                }
+            }
+            Ok(())
+        }
+        format::RawHeader::Legacy { version } => Err(ChessBrowserError::Other(format!(
+            "{} uses legacy format v{}; run `migrate` first",
+            path.display(),
+            version
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::path::PathBuf;
+
+    fn build_db() -> PathBuf {
+        static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = std::env::temp_dir().join("chess_browser_verify_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let db_path = dir.join(format!("db_{n}"));
+        let _ = std::fs::remove_dir_all(&db_path);
+
+        let mut db = crate::Database::open(db_path.clone()).unwrap();
+        let pgn = db_path.join("in.pgn");
+        std::fs::write(
+            &pgn,
+            "[Event \"T\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"1-0\"]\n\n1. e4 e5 1-0\n",
+        )
+        .unwrap();
+        db.ingest_pgn(&pgn).unwrap();
+        db.close().unwrap();
+        db_path
+    }
+
+    #[test]
+    fn clean_database_verifies_at_both_levels() {
+        let db_path = build_db();
+        let report = verify(&db_path, false).unwrap();
+        assert!(report.is_clean(), "{:?}", report.failures());
+        assert_eq!(report.idx_entries_checked, 1);
+
+        let deep = verify(&db_path, true).unwrap();
+        assert!(deep.is_clean(), "{:?}", deep.failures());
+        assert_eq!(deep.records_checked, 1);
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn deep_verify_catches_flipped_record_byte() {
+        let db_path = build_db();
+        let dat = db_path.join("games.dat");
+        let mut bytes = std::fs::read(&dat).unwrap();
+        let mid = format::HEADER_SIZE + (bytes.len() - format::HEADER_SIZE) / 2;
+        // Skip the record header fields so the payload itself flips.
+        bytes[mid] ^= 0xFF;
+        {
+            let mut f = std::fs::OpenOptions::new().write(true).open(&dat).unwrap();
+            f.seek(SeekFrom::Start(mid as u64)).unwrap();
+            f.write_all(&bytes[mid..=mid]).unwrap();
+        }
+
+        // Structural level may pass; the deep level must fail.
+        let deep = verify(&db_path, true).unwrap();
+        assert!(!deep.is_clean());
+        let failures = deep.failures();
+        assert_eq!(failures[0].0, "games.dat");
+        assert!(failures[0].1.contains("checksum"), "{}", failures[0].1);
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+}

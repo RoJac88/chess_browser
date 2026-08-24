@@ -44,10 +44,25 @@ pub struct GameTagsDto {
     pub date: String,
     pub round: String,
     pub result: String,
+    /// Non-standard PGN tags, in source-file order. Empty for games that
+    /// carry none; the GUI may display them but must round-trip them
+    /// unchanged on save.
+    #[serde(default)]
+    pub custom_tags: Vec<(String, String)>,
 }
 
 impl GameTagsDto {
     pub fn from_tags(tags: &GameTags) -> Self {
+        Self::from_parts(tags, Vec::new())
+    }
+
+    pub fn from_parts(tags: &GameTags, custom_tags: Vec<(String, String)>) -> Self {
+        let mut dto = Self::from_tags_inner(tags);
+        dto.custom_tags = custom_tags;
+        dto
+    }
+
+    fn from_tags_inner(tags: &GameTags) -> Self {
         Self {
             white: tags.white.clone().unwrap_or_default(),
             black: tags.black.clone().unwrap_or_default(),
@@ -64,6 +79,7 @@ impl GameTagsDto {
                 .result
                 .map(|r| r.as_pgn_str().to_string())
                 .unwrap_or_else(|| "*".to_string()),
+            custom_tags: Vec::new(),
         }
     }
 }
@@ -74,15 +90,18 @@ pub fn load_game_view(db: &crate::Database, id: CbdbGameId) -> Result<GameViewDa
         .ok_or_else(|| crate::ChessBrowserError::Other(format!("Game {} not found", id.0)))?;
 
     let annotations = db.get_game_annotations(id)?;
+    let custom_tags = db.custom_tags(id)?;
 
-    build_game_view(
+    let mut view = build_game_view(
         id.0,
         game_info.initial_fen.clone(),
         &game_info.moves,
         annotations.as_ref(),
         &game_info.tags,
         None,
-    )
+    )?;
+    view.tags.custom_tags = custom_tags;
+    Ok(view)
 }
 
 /// Renders a game view (tree, tags, initial comment) from a game's stored
@@ -113,7 +132,7 @@ pub fn build_game_view(
         initial_comment,
         initial_tags,
         tree,
-        tags: GameTagsDto::from_tags(tags),
+        tags: GameTagsDto::from_parts(tags, Vec::new()),
         clock_tag: parsed_clock_tag
             .map(str::to_owned)
             .unwrap_or_else(|| clock_tag_convention(annotations)),

@@ -68,6 +68,14 @@ pub enum Command {
         /// Path to the database directory
         db_path: PathBuf,
     },
+    /// Check database integrity: headers, checksums and cross-file structure
+    Verify {
+        /// Path to the database directory
+        db_path: PathBuf,
+        /// Decode every game record, verifying each record checksum
+        #[arg(long)]
+        deep: bool,
+    },
     /// Rebuild board-search indexes (stale ones by default)
     Reindex {
         /// Path to the database directory

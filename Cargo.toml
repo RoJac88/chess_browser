@@ -9,4 +9,6 @@ shakmaty = "0.30"
 thiserror = "2"
 trash = "5"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
+zstd = "0.13"
+memmap2 = "0.9"
 regex = "1"
