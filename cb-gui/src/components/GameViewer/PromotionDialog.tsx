@@ -26,29 +26,40 @@ export function PromotionDialog(props: PromotionDialogProps) {
 	const dispatch = useDispatch();
 	const squareLabel = `${props.destSquare[0].toUpperCase()}${props.destSquare[1]}`;
 	return (
-		<Modal onClose={() => dispatch("move.cancel-promotion")} class="promotion-dialog" ariaLabel="Promote pawn">
+		<Modal
+			onClose={() => dispatch("move.cancel-promotion")}
+			class="promotion-dialog"
+			ariaLabel="Promote pawn"
+		>
 			<div class="dialog__body">
-				<h2 class="dialog__title">
-					Promote pawn on {squareLabel} to...
-				</h2>
+				<h2 class="dialog__title">Promote pawn on {squareLabel} to...</h2>
 				<div class="promotion-dialog__grid cg-wrap">
 					<For each={PIECE_ROLES}>
 						{(piece) => (
 							<button
 								type="button"
 								class="promotion-dialog__piece"
-								onClick={() => dispatch("move.promote-pawn", { role: piece.role })}
+								onClick={() =>
+									dispatch("move.promote-pawn", { role: piece.role })
+								}
 								aria-label={piece.label}
 								title={piece.label}
 							>
-								<Dynamic component="piece" class={`${piece.role} ${props.color}`} />
+								<Dynamic
+									component="piece"
+									class={`${piece.role} ${props.color}`}
+								/>
 							</button>
 						)}
 					</For>
 				</div>
 			</div>
 			<div class="dialog__footer">
-				<button type="button" class="button button--cancel" onClick={() => dispatch("move.cancel-promotion")}>
+				<button
+					type="button"
+					class="button button--cancel"
+					onClick={() => dispatch("move.cancel-promotion")}
+				>
 					Cancel
 				</button>
 			</div>

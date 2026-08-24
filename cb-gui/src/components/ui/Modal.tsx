@@ -16,7 +16,8 @@ export function Modal(props: ModalProps) {
 		<Root
 			open
 			onOpenChange={(open) => {
-				if (!open && !props.busy && props.closeOnEscape !== false) props.onClose();
+				if (!open && !props.busy && props.closeOnEscape !== false)
+					props.onClose();
 			}}
 		>
 			<Portal>

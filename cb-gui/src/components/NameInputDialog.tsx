@@ -62,7 +62,11 @@ export function NameInputDialog(props: NameInputDialogProps) {
 				</Show>
 			</div>
 			<DialogFooter>
-				<Button variant="cancel" onClick={() => dispatch("dialog.cancel")} disabled={creating()}>
+				<Button
+					variant="cancel"
+					onClick={() => dispatch("dialog.cancel")}
+					disabled={creating()}
+				>
 					Cancel
 				</Button>
 				<Button

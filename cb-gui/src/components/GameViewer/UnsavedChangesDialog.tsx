@@ -11,9 +11,21 @@ interface UnsavedChangesDialogProps {
 
 export function UnsavedChangesDialog(props: UnsavedChangesDialogProps) {
 	const dispatch = useDispatch();
-	useAction({ id: "dialog.confirm", when: () => !props.busy, run: props.onSaveAndQuit });
-	useAction({ id: "dialog.cancel", when: () => !props.busy, run: props.onCancel });
-	useAction({ id: "dialog.discard", when: () => !props.busy, run: props.onDiscard });
+	useAction({
+		id: "dialog.confirm",
+		when: () => !props.busy,
+		run: props.onSaveAndQuit,
+	});
+	useAction({
+		id: "dialog.cancel",
+		when: () => !props.busy,
+		run: props.onCancel,
+	});
+	useAction({
+		id: "dialog.discard",
+		when: () => !props.busy,
+		run: props.onDiscard,
+	});
 
 	return (
 		<ConfirmDialog

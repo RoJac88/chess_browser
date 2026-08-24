@@ -1,5 +1,9 @@
 import { createSignal, For, onMount, Show } from "solid-js";
-import { useAction, useDispatch, type VariationSelectionContext } from "../../actions";
+import {
+	useAction,
+	useDispatch,
+	type VariationSelectionContext,
+} from "../../actions";
 import type { GameTreeNode } from "../../types";
 import { Modal } from "../ui/Modal";
 import "./VariationSelector.css";
@@ -25,8 +29,15 @@ export function VariationSelector(props: VariationSelectorProps) {
 		run: (ctx) => setSelectedIndex((ctx as VariationSelectionContext).index),
 	});
 
-	useAction({ id: "variation.previous", run: () => setSelectedIndex((prev) => Math.max(0, prev - 1)) });
-	useAction({ id: "variation.next", run: () => setSelectedIndex((prev) => Math.min(options().length - 1, prev + 1)) });
+	useAction({
+		id: "variation.previous",
+		run: () => setSelectedIndex((prev) => Math.max(0, prev - 1)),
+	});
+	useAction({
+		id: "variation.next",
+		run: () =>
+			setSelectedIndex((prev) => Math.min(options().length - 1, prev + 1)),
+	});
 	useAction({ id: "variation.confirm", run: confirm });
 	useAction({ id: "variation.cancel", run: props.onCancel });
 

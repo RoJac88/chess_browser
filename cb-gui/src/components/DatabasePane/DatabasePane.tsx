@@ -1,5 +1,12 @@
 import { emit } from "@tauri-apps/api/event";
-import { batch, createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
+import {
+	batch,
+	createEffect,
+	createMemo,
+	createSignal,
+	onCleanup,
+	Show,
+} from "solid-js";
 import { useAction, useDispatch } from "../../actions";
 import type {
 	CommandError,
@@ -8,15 +15,13 @@ import type {
 } from "../../commands";
 import {
 	appendGamesToScratchpad,
-	cancelIndexRebuild,
 	cancelImport,
+	cancelIndexRebuild,
 	copyGamesPgn,
 	deleteGames,
 	extractError,
-	queryGames,
 	type GameSelector,
 	type GameTransferReport,
-	type SelectionStats,
 	importGameTransfer,
 	inspectGameTransfer,
 	listEvents,
@@ -25,10 +30,16 @@ import {
 	pasteFromClipboard,
 	pgnDeleteGames,
 	pgnListGames,
+	queryGames,
 	readClipboardText,
 	restoreGames,
+	type SelectionStats,
 	selectionStats,
 } from "../../commands";
+import {
+	DATABASES_CHANGED_EVENT,
+	type DatabasesChangedPayload,
+} from "../../fsEvents";
 import {
 	type GameTransferDestination,
 	type GameTransferPayload,
@@ -43,10 +54,6 @@ import {
 } from "../../lib/composables";
 import { acceptImportProgress } from "../../lib/importProgress";
 import { showError, showSuccess } from "../../notify";
-import {
-	DATABASES_CHANGED_EVENT,
-	type DatabasesChangedPayload,
-} from "../../fsEvents";
 import type {
 	EntityEntry,
 	GameFilter,
@@ -55,7 +62,6 @@ import type {
 	PgnParseError,
 } from "../../types";
 import { DEFAULT_COLUMNS } from "../../types";
-import { getWindowKind } from "../../windowKind";
 import {
 	applyColumnDefaults,
 	hashString,
@@ -67,6 +73,7 @@ import {
 	sortGames,
 } from "../../utils";
 import { openGameWindow } from "../../webview";
+import { getWindowKind } from "../../windowKind";
 import { GameTransferDialog } from "../GameTransferDialog";
 import { ClipboardPlusIcon, InfoIcon, NewGameIcon, PasteIcon } from "../icons";
 import { PropertiesDialog } from "../PropertiesDialog";
@@ -180,7 +187,10 @@ export function DatabasePane(props: DatabasePaneProps) {
 		"index-rebuild-progress",
 		(progress) => {
 			if (progress.path === props.database.path) {
-				setRebuildProgress({ done: progress.gamesDone, total: progress.gamesTotal });
+				setRebuildProgress({
+					done: progress.gamesDone,
+					total: progress.gamesTotal,
+				});
 			}
 		},
 	);
@@ -202,29 +212,24 @@ export function DatabasePane(props: DatabasePaneProps) {
 	// window's explorer) breaks every further query against the old path.
 	// Standalone database windows surface this through the error banner; in
 	// the main window App owns the lifecycle and closes/follows instead.
-	useTauriEvent<DatabasesChangedPayload>(
-		DATABASES_CHANGED_EVENT,
-		(payload) => {
-			if (getWindowKind() === "main") return;
-			if (payload.deletedPaths.includes(props.database.path)) {
-				setLoadError({
-					code: "database_not_found",
-					message: "This database was deleted.",
-				});
-				return;
-			}
-			if (
-				payload.renamedPaths.some(
-					(entry) => entry.from === props.database.path,
-				)
-			) {
-				setLoadError({
-					code: "database_moved",
-					message: "This database was moved or renamed.",
-				});
-			}
-		},
-	);
+	useTauriEvent<DatabasesChangedPayload>(DATABASES_CHANGED_EVENT, (payload) => {
+		if (getWindowKind() === "main") return;
+		if (payload.deletedPaths.includes(props.database.path)) {
+			setLoadError({
+				code: "database_not_found",
+				message: "This database was deleted.",
+			});
+			return;
+		}
+		if (
+			payload.renamedPaths.some((entry) => entry.from === props.database.path)
+		) {
+			setLoadError({
+				code: "database_moved",
+				message: "This database was moved or renamed.",
+			});
+		}
+	});
 
 	const isPgn = () => props.database.kind === "pgn";
 
@@ -299,7 +304,9 @@ export function DatabasePane(props: DatabasePaneProps) {
 	const refreshGames = async () => {
 		const gen = loadGeneration;
 		try {
-			const result = isPgn() ? await pgnListGames(props.database.path) : undefined;
+			const result = isPgn()
+				? await pgnListGames(props.database.path)
+				: undefined;
 			if (gen !== loadGeneration) return;
 			if (isPgn() && result && "errors" in result) {
 				batch(() => {
@@ -447,7 +454,11 @@ export function DatabasePane(props: DatabasePaneProps) {
 
 			const gens = { load: loadGeneration, query: queryGeneration };
 			const existing = inflight.get(page);
-			if (existing && existing.gens.load === gens.load && existing.gens.query === gens.query) {
+			if (
+				existing &&
+				existing.gens.load === gens.load &&
+				existing.gens.query === gens.query
+			) {
 				return existing.promise;
 			}
 
@@ -512,12 +523,15 @@ export function DatabasePane(props: DatabasePaneProps) {
 	})();
 
 	createEffect(() => {
-		activeFilter(); sortState();
+		activeFilter();
+		sortState();
 		if (isPgn()) return;
 		const queryGen = ++queryGeneration;
 		setAllMatching(null);
 		clearSelection();
-		pageCache.clear(); setCacheVersion((v) => v + 1); setFilterLoading(true);
+		pageCache.clear();
+		setCacheVersion((v) => v + 1);
+		setFilterLoading(true);
 		pageLoader.markWanted(0);
 		void pageLoader
 			.fetchPage(0)
@@ -1070,10 +1084,13 @@ export function DatabasePane(props: DatabasePaneProps) {
 			<Show when={rebuildProgress()}>
 				{(progress) => (
 					<StatusMessage variant="warning" class="status-message--standalone">
-						Rebuilding position index: {progress().done.toLocaleString()} / {progress().total.toLocaleString()} games
+						Rebuilding position index: {progress().done.toLocaleString()} /{" "}
+						{progress().total.toLocaleString()} games
 						<button
 							type="button"
-							onClick={() => cancelIndexRebuild(props.database.path).catch(() => {})}
+							onClick={() =>
+								cancelIndexRebuild(props.database.path).catch(() => {})
+							}
 						>
 							Cancel
 						</button>
@@ -1182,7 +1199,10 @@ export function DatabasePane(props: DatabasePaneProps) {
 										});
 										handleSelectionChange(new Set(), null);
 									} else {
-										handleSelectionChange(new Set(allGames().map((g) => g.id)), null);
+										handleSelectionChange(
+											new Set(allGames().map((g) => g.id)),
+											null,
+										);
 									}
 								}}
 								onColumnResize={handleColumnResize}

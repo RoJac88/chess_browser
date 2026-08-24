@@ -105,12 +105,6 @@
 	font-size: var(--font-size-base);
 }
 
-.game-viewer__result {
-	color: var(--color-text-secondary);
-	font-weight: var(--font-weight-semibold);
-	font-size: var(--font-size-base);
-}
-
 .game-viewer__initial-comment {
 	padding: var(--spacing-sm) 14px;
 	font-style: italic;

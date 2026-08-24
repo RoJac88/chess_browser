@@ -150,7 +150,8 @@ export function Chessboard(props: ChessboardProps) {
 			movable: {
 				free: false,
 				color: props.turnColor,
-				dests: (props.showDests ?? true) ? toDests(props.legalMoves) : undefined,
+				dests:
+					(props.showDests ?? true) ? toDests(props.legalMoves) : undefined,
 				showDests: props.showDests ?? true,
 				events: {
 					after: afterCallback,
@@ -165,7 +166,7 @@ export function Chessboard(props: ChessboardProps) {
 				// Keep the drawing layer mounted; visibility is controlled by its shapes.
 				visible: true,
 				shapes: props.drawingShapes,
-					onChange: (shapes) => props.onDrawingChange(shapes),
+				onChange: (shapes) => props.onDrawingChange(shapes),
 			},
 		});
 		// Chessground's asynchronous setup can race the first reactive effect.
@@ -237,11 +238,11 @@ export function Chessboard(props: ChessboardProps) {
 						: undefined,
 					coordinates: showCoordinates,
 					animation: { duration: animDuration },
-				highlight: {
-					lastMove: highlightLastMove,
-					check: highlightCheck,
-				},
-				movable: {
+					highlight: {
+						lastMove: highlightLastMove,
+						check: highlightCheck,
+					},
+					movable: {
 						free: false,
 						color: turnColor,
 						dests: showDests ? toDests(legalMoves) : undefined,
@@ -256,9 +257,7 @@ export function Chessboard(props: ChessboardProps) {
 					},
 				};
 				const isPromotion =
-					moveUci &&
-					moveUci.length === 5 &&
-					"qrbn".includes(moveUci[4]);
+					moveUci && moveUci.length === 5 && "qrbn".includes(moveUci[4]);
 				if (isPromotion) {
 					const intermediate = intermediatePromotionFen(fen, moveUci);
 					api.set({ ...cgState, fen: intermediate });

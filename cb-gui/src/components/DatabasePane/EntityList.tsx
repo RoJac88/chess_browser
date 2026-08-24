@@ -1,8 +1,13 @@
 import { createEffect, createMemo, createSignal, Show } from "solid-js";
+import { useAction, useDispatch } from "../../actions";
 import type { EntityEntry, SortState } from "../../types";
 import { toolbarIconSize } from "../../uiPreferences";
-import { useAction, useDispatch } from "../../actions";
-import { loadColumnOrder, loadColumnWidths, saveColumnOrder, saveColumnWidths } from "../../utils";
+import {
+	loadColumnOrder,
+	loadColumnWidths,
+	saveColumnOrder,
+	saveColumnWidths,
+} from "../../utils";
 import { CloseIcon, SearchIcon } from "../icons";
 import { IconButton } from "../ui/IconButton";
 import { StatusBar } from "../ui/StatusBar";
@@ -172,7 +177,12 @@ export function EntityList(props: EntityListProps) {
 	const submitSearch = () => {
 		requestAnimationFrame(() => searchInputRef?.focus());
 	};
-	useAction({ id: "entity-search.submit", when: (e) => e.target === searchInputRef, run: submitSearch, preventDefault: false });
+	useAction({
+		id: "entity-search.submit",
+		when: (e) => e.target === searchInputRef,
+		run: submitSearch,
+		preventDefault: false,
+	});
 
 	return (
 		<div class="entity-list">

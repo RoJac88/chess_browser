@@ -6,5 +6,9 @@ interface DialogFooterProps {
 }
 
 export function DialogFooter(props: DialogFooterProps) {
-	return <div class={`dialog__footer ${props.class ?? ""}`.trim()}>{props.children}</div>;
+	return (
+		<div class={`dialog__footer ${props.class ?? ""}`.trim()}>
+			{props.children}
+		</div>
+	);
 }

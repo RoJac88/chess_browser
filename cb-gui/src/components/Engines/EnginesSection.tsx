@@ -7,8 +7,8 @@ import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { EmptyState } from "../ui/EmptyState";
 import { Field } from "../ui/Field";
 import { NumberInput } from "../ui/NumberInput";
-import { SelectField } from "../ui/SelectField";
 import { Section } from "../ui/Section";
+import { SelectField } from "../ui/SelectField";
 import { EngineDialog } from "./EngineDialog";
 import type { Engine } from "./types";
 import "./EnginesSection.css";
@@ -34,7 +34,9 @@ export function EnginesSection(props: EnginesSectionProps) {
 	const [selectedId, setSelectedId] = createSignal<number | null>(null);
 	const [dialog, setDialog] = createSignal<DialogState | null>(null);
 	const [deleteTarget, setDeleteTarget] = createSignal<Engine | null>(null);
-	const [maxDepthPreview, setMaxDepthPreview] = createSignal<string | null>(null);
+	const [maxDepthPreview, setMaxDepthPreview] = createSignal<string | null>(
+		null,
+	);
 	const [draggingId, setDraggingId] = createSignal<number | null>(null);
 	const [dragOverId, setDragOverId] = createSignal<number | null>(null);
 
@@ -215,45 +217,40 @@ export function EnginesSection(props: EnginesSectionProps) {
 			</div>
 
 			<Section title="Common" description="Settings shared by all engines.">
-
 				<Field label="Max depth">
-						<NumberInput
-							defaultValue={String(
-								props.maxDepth ?? 0,
-							)}
-							value={maxDepthPreview() ?? String(
-								props.maxDepth ?? 0,
-							)}
-							min={1}
-							onInput={(value) => {
-								setMaxDepthPreview(value);
-							}}
-							onBlur={(value) => {
-								setMaxDepthPreview(null);
-								const parsed = Number.parseInt(value, 10);
-								props.onMaxDepthChange(
-									Number.isNaN(parsed) || parsed < 1 ? 0 : parsed,
-								);
-							}}
-							ariaLabel="Max depth"
-						/>
+					<NumberInput
+						defaultValue={String(props.maxDepth ?? 0)}
+						value={maxDepthPreview() ?? String(props.maxDepth ?? 0)}
+						min={1}
+						onInput={(value) => {
+							setMaxDepthPreview(value);
+						}}
+						onBlur={(value) => {
+							setMaxDepthPreview(null);
+							const parsed = Number.parseInt(value, 10);
+							props.onMaxDepthChange(
+								Number.isNaN(parsed) || parsed < 1 ? 0 : parsed,
+							);
+						}}
+						ariaLabel="Max depth"
+					/>
 				</Field>
 
 				<Field label="Write eval policy">
-						<SelectField
-							options={[...WRITE_EVAL_POLICIES]}
-							optionValue={(policy) => policy.value}
-							optionLabel={(policy) => policy.label}
-							value={
-								WRITE_EVAL_POLICIES.find(
-									(policy) => policy.value === props.writeEvalPolicy,
-								) ?? WRITE_EVAL_POLICIES[2]
-							}
-							onChange={(policy) =>
-								props.onWriteEvalPolicyChange(policy?.value ?? null)
-							}
-							ariaLabel="Write eval policy"
-						/>
+					<SelectField
+						options={[...WRITE_EVAL_POLICIES]}
+						optionValue={(policy) => policy.value}
+						optionLabel={(policy) => policy.label}
+						value={
+							WRITE_EVAL_POLICIES.find(
+								(policy) => policy.value === props.writeEvalPolicy,
+							) ?? WRITE_EVAL_POLICIES[2]
+						}
+						onChange={(policy) =>
+							props.onWriteEvalPolicyChange(policy?.value ?? null)
+						}
+						ariaLabel="Write eval policy"
+					/>
 					<p class="engines-section__tip">
 						Controls whether the engine evaluation is written to the move
 						comments once the analysis reaches the max depth.

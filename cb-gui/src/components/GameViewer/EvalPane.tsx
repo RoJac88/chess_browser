@@ -1,6 +1,13 @@
 import { Switch } from "@kobalte/core/switch";
-import { createEffect, createMemo, For, onCleanup, Show, untrack } from "solid-js";
-import { useAction, type ActionId } from "../../actions";
+import {
+	createEffect,
+	createMemo,
+	For,
+	onCleanup,
+	Show,
+	untrack,
+} from "solid-js";
+import { type ActionId, useAction } from "../../actions";
 import { useEngineAnalysis } from "../../lib/engine";
 import { parseEvalTag } from "../../lib/evaluation";
 import { useGameStore } from "../../stores/gameStore";
@@ -119,7 +126,11 @@ export function EvalPane(props: EvalPaneProps) {
 	onCleanup(() => configStore.setEngineRequestedEnabled(false));
 
 	const pctEval = createMemo(() =>
-		evalAtPath(gameStore.gameData()!.tree, gameStore.currentPath(), gameStore.gameData()!.initial_tags),
+		evalAtPath(
+			gameStore.gameData()!.tree,
+			gameStore.currentPath(),
+			gameStore.gameData()!.initial_tags,
+		),
 	);
 	const info = createMemo(() => engine.info() as EngineInfo | null);
 
@@ -159,7 +170,9 @@ export function EvalPane(props: EvalPaneProps) {
 						class="eval-pane__switch"
 						checked={engine.enabled()}
 						disabled={!configStore.selectedEngine() || stopped()}
-						onChange={(next) => props.dispatch("engine.toggle", { enabled: next })}
+						onChange={(next) =>
+							props.dispatch("engine.toggle", { enabled: next })
+						}
 					>
 						<Switch.Input class="eval-pane__switch-input" />
 						<Switch.Control class="eval-pane__switch-control">
@@ -198,7 +211,7 @@ export function EvalPane(props: EvalPaneProps) {
 					<IconButton
 						title="Engine settings"
 						aria-label="Engine settings"
-							onClick={() => props.dispatch("engine.open-settings")}
+						onClick={() => props.dispatch("engine.open-settings")}
 					>
 						<GearIcon size={14} />
 					</IconButton>

@@ -7,12 +7,7 @@ import { Modal } from "./Modal";
 import { ProgressBar } from "./ProgressBar";
 
 interface ImportFlowDialogProps {
-	state:
-		| "calculating"
-		| "confirm"
-		| "importing"
-		| "cancelling"
-		| "result";
+	state: "calculating" | "confirm" | "importing" | "cancelling" | "result";
 	confirmTitle: JSX.Element;
 	confirmContent: JSX.Element;
 	confirmLabel: string;
@@ -74,8 +69,7 @@ export function ImportFlowDialog(props: ImportFlowDialogProps) {
 								onComplete={props.onConfirm}
 							/>
 							<p class="dialog__text dialog__auto-confirm-text">
-								Auto-confirming in{" "}
-								{Math.ceil(props.autoConfirmMs! / 1000)}s
+								Auto-confirming in {Math.ceil(props.autoConfirmMs! / 1000)}s
 							</p>
 						</div>
 					</Show>
@@ -93,13 +87,8 @@ export function ImportFlowDialog(props: ImportFlowDialogProps) {
 				<div class="dialog__body">
 					<h2 class="dialog__title">{props.importingTitle}</h2>
 					<div class="dialog__progress-layout">
-						<div class="dialog__progress-message">
-							{props.importingContent}
-						</div>
-						<ProgressBar
-							value={props.progress ?? 0}
-							label="Import progress"
-						/>
+						<div class="dialog__progress-message">{props.importingContent}</div>
+						<ProgressBar value={props.progress ?? 0} label="Import progress" />
 						<div class="spinner" />
 					</div>
 				</div>
@@ -115,9 +104,7 @@ export function ImportFlowDialog(props: ImportFlowDialogProps) {
 				<div class="dialog__body">
 					<h2 class="dialog__title">Cancelling import...</h2>
 					<div class="dialog__progress-layout">
-						<p class="dialog__text">
-							Waiting for the import to stop...
-						</p>
+						<p class="dialog__text">Waiting for the import to stop...</p>
 						<div class="spinner" />
 					</div>
 				</div>

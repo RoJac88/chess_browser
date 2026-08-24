@@ -1,5 +1,6 @@
 import { List as ToastList, Region as ToastRegion } from "@kobalte/core/toast";
 import { createEffect, createSignal, onMount, Show } from "solid-js";
+import { useAction, useDispatch } from "./actions";
 import { getConfigDiagnostics } from "./commands";
 import { ClipboardPane } from "./components/ClipboardPane/ClipboardPane";
 import { DatabaseHeader } from "./components/DatabasePane/DatabaseHeader";
@@ -8,21 +9,29 @@ import { FileExplorer } from "./components/FileExplorer";
 import { GameViewer } from "./components/GameViewer/GameViewer";
 import { ChessIcon, NewGameIcon } from "./components/icons";
 import { Button } from "./components/ui/Button";
-import type { ClipboardPaneKind, DbKind, OpenDatabase } from "./types";
+import { GlobalConfirmDialog } from "./components/ui/GlobalConfirmDialog";
+import { KeybindingsDialog } from "./components/ui/KeybindingsDialog";
 import {
 	DATABASES_CHANGED_EVENT,
 	type DatabasesChangedPayload,
 	displayNameFromPath,
 } from "./fsEvents";
 import { useTauriEvent } from "./lib/composables";
-import { applyUiPreferences } from "./uiPreferences";
 import { showError, showSuccess } from "./notify";
-import { hashString, loadSidebarWidth, loadSidebarWidthPercent, saveSidebarWidthPercent } from "./utils";
+import {
+	ConfigProvider,
+	createConfigStore,
+	useConfig,
+} from "./stores/configStore";
+import type { ClipboardPaneKind, DbKind, OpenDatabase } from "./types";
+import { applyUiPreferences } from "./uiPreferences";
+import {
+	hashString,
+	loadSidebarWidth,
+	loadSidebarWidthPercent,
+	saveSidebarWidthPercent,
+} from "./utils";
 import { closeCurrentWindow, openGameWindow } from "./webview";
-import { ConfigProvider, createConfigStore, useConfig } from "./stores/configStore";
-import { useAction, useDispatch } from "./actions";
-import { GlobalConfirmDialog } from "./components/ui/GlobalConfirmDialog";
-import { KeybindingsDialog } from "./components/ui/KeybindingsDialog";
 import "./App.css";
 import "./toasts.css";
 
@@ -126,9 +135,15 @@ function AppContent() {
 		if (loadStatus && !configStatusShown) {
 			configStatusShown = true;
 			if (loadStatus.kind === "created") {
-				showSuccess("Configuration created", `New config file generated at ${loadStatus.path}`);
+				showSuccess(
+					"Configuration created",
+					`New config file generated at ${loadStatus.path}`,
+				);
 			} else if (loadStatus.kind === "invalid" || loadStatus.kind === "error") {
-				showError("Configuration error", loadStatus.message ?? `Could not load ${loadStatus.path}`);
+				showError(
+					"Configuration error",
+					loadStatus.message ?? `Could not load ${loadStatus.path}`,
+				);
 			}
 		}
 		if (config && !uiPreferencesApplied) {
@@ -137,7 +152,9 @@ function AppContent() {
 				await applyUiPreferences(config);
 				try {
 					const diagnostics = await getConfigDiagnostics();
-					for (const diagnostic of diagnostics.filter((item) => item.category !== "parse")) {
+					for (const diagnostic of diagnostics.filter(
+						(item) => item.category !== "parse",
+					)) {
 						showError("Configuration fallback", diagnostic.message);
 					}
 				} catch {
@@ -225,7 +242,9 @@ function AppContent() {
 		null,
 	);
 	const [clipboardOpen, setClipboardOpen] = createSignal(false);
-	const [sidebarPercent, setSidebarPercent] = createSignal(DEFAULT_SIDEBAR_WIDTH);
+	const [sidebarPercent, setSidebarPercent] = createSignal(
+		DEFAULT_SIDEBAR_WIDTH,
+	);
 	const [isResizing, setIsResizing] = createSignal(false);
 
 	onMount(() => {
@@ -262,27 +281,24 @@ function AppContent() {
 	// React to databases being deleted, renamed, or moved from the file
 	// explorer (possibly in another window): close the right pane for deleted
 	// databases and follow renames so browsing keeps working.
-	useTauriEvent<DatabasesChangedPayload>(
-		DATABASES_CHANGED_EVENT,
-		(payload) => {
-			const active = openDatabase();
-			if (!active) return;
-			if (payload.deletedPaths.includes(active.path)) {
-				setOpenDatabase(null);
-				return;
-			}
-			const rename = payload.renamedPaths.find(
-				(entry) => entry.from === active.path,
-			);
-			if (rename) {
-				setOpenDatabase({
-					...active,
-					path: rename.to,
-					name: displayNameFromPath(rename.to),
-				});
-			}
-		},
-	);
+	useTauriEvent<DatabasesChangedPayload>(DATABASES_CHANGED_EVENT, (payload) => {
+		const active = openDatabase();
+		if (!active) return;
+		if (payload.deletedPaths.includes(active.path)) {
+			setOpenDatabase(null);
+			return;
+		}
+		const rename = payload.renamedPaths.find(
+			(entry) => entry.from === active.path,
+		);
+		if (rename) {
+			setOpenDatabase({
+				...active,
+				path: rename.to,
+				name: displayNameFromPath(rename.to),
+			});
+		}
+	});
 
 	const handleNewGame = () => {
 		const db = openDatabase();
@@ -330,8 +346,14 @@ function AppContent() {
 	};
 
 	return (
-		<div class="app-layout" classList={{ "app-layout--resizing": isResizing() }}>
-			<div class="app-layout__sidebar" style={{ width: sidebarPercent() + "%" }}>
+		<div
+			class="app-layout"
+			classList={{ "app-layout--resizing": isResizing() }}
+		>
+			<div
+				class="app-layout__sidebar"
+				style={{ width: sidebarPercent() + "%" }}
+			>
 				<FileExplorer
 					onDatabaseOpen={handleDatabaseOpen}
 					activeDbPath={openDatabase()?.path ?? null}

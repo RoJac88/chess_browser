@@ -2,9 +2,9 @@ import { createMemo, createSignal, Show } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
 import { getConfig, saveConfig } from "../../commands";
 import { showError } from "../../notify";
+import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
 import type { EngineConfig } from "../../types";
 import { WRITE_EVAL_POLICIES } from "../../types";
-import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
 import { EngineDialog } from "../Engines/EngineDialog";
 import type { Engine } from "../Engines/types";
 import { GearIcon } from "../icons";
@@ -15,8 +15,8 @@ import { DialogHeader } from "../ui/DialogHeader";
 import { Field } from "../ui/Field";
 import { Modal } from "../ui/Modal";
 import { NumberInput } from "../ui/NumberInput";
-import { SelectField } from "../ui/SelectField";
 import { Section } from "../ui/Section";
+import { SelectField } from "../ui/SelectField";
 import "./EngineSettingsModal.css";
 
 const DEFAULT_LINES = 1;
@@ -57,7 +57,9 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 	const [selectedDraftIndex, setSelectedDraftIndex] = createSignal(
 		configStore.selectedEngineIndex(),
 	);
-	const [maxDepthText, setMaxDepthText] = createSignal(String(configStore.maxDepth()));
+	const [maxDepthText, setMaxDepthText] = createSignal(
+		String(configStore.maxDepth()),
+	);
 	const [stopAtMaxDepthDraft, setStopAtMaxDepthDraft] = createSignal(
 		configStore.stopAtMaxDepth(),
 	);
@@ -114,7 +116,10 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 			<DialogHeader title="Engine settings" close={props.onClose} />
 
 			<div class="dialog__body">
-				<Section title="Engine" description="Choose which engine this window loads.">
+				<Section
+					title="Engine"
+					description="Choose which engine this window loads."
+				>
 					<Field
 						label="Loaded engine"
 						action={
@@ -131,21 +136,21 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 							</Button>
 						}
 					>
-							<SelectField
-								options={engineOptions()}
-								optionValue={(option) => option.index}
-								optionLabel={(option) => option.engine.name}
-								placeholder="Select an engine"
-								value={
-									engineOptions().find(
-										(option) => option.index === selectedDraftIndex(),
-									) ?? null
-								}
-								onChange={(option) => {
-									if (option != null) setSelectedDraftIndex(option.index);
-								}}
-								ariaLabel="Loaded engine"
-							/>
+						<SelectField
+							options={engineOptions()}
+							optionValue={(option) => option.index}
+							optionLabel={(option) => option.engine.name}
+							placeholder="Select an engine"
+							value={
+								engineOptions().find(
+									(option) => option.index === selectedDraftIndex(),
+								) ?? null
+							}
+							onChange={(option) => {
+								if (option != null) setSelectedDraftIndex(option.index);
+							}}
+							ariaLabel="Loaded engine"
+						/>
 					</Field>
 					<p class="engine-settings-modal__tip">
 						Engine configuration is shared with the settings page and saved
@@ -153,15 +158,17 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 					</p>
 				</Section>
 
-				<Section title="Analysis" description="Analysis behavior for this window only.">
-
+				<Section
+					title="Analysis"
+					description="Analysis behavior for this window only."
+				>
 					<Field label="Max depth">
-							<NumberInput
-								defaultValue={maxDepthText()}
-								min={1}
-								onInput={setMaxDepthText}
-								ariaLabel="Max depth"
-							/>
+						<NumberInput
+							defaultValue={maxDepthText()}
+							min={1}
+							onInput={setMaxDepthText}
+							ariaLabel="Max depth"
+						/>
 					</Field>
 
 					<Field label="Stop at max depth">
@@ -173,13 +180,13 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 					</Field>
 
 					<Field label="Lines">
-							<NumberInput
-								defaultValue={linesText()}
-								min={1}
-								max={MAX_LINES}
-								onInput={setLinesText}
-								ariaLabel="Number of lines"
-							/>
+						<NumberInput
+							defaultValue={linesText()}
+							min={1}
+							max={MAX_LINES}
+							onInput={setLinesText}
+							ariaLabel="Number of lines"
+						/>
 					</Field>
 					<p class="engine-settings-modal__tip">
 						Number of lines to show. Overrides the MultiPV value of the loaded
@@ -192,26 +199,26 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 					description="How evaluations are written to the move comments."
 				>
 					<Field label="Write eval policy">
-							<SelectField
-								options={[...WRITE_EVAL_POLICIES]}
-								optionValue={(policy) => policy.value}
-								optionLabel={(policy) => policy.label}
-								value={
-									WRITE_EVAL_POLICIES.find(
-										(policy) => policy.value === writeEvalPolicyDraft(),
-									) ?? WRITE_EVAL_POLICIES[2]
-								}
-								onChange={(policy) =>
-									setWriteEvalPolicyDraft(policy?.value ?? null)
-								}
-								ariaLabel="Write eval policy"
-							/>
+						<SelectField
+							options={[...WRITE_EVAL_POLICIES]}
+							optionValue={(policy) => policy.value}
+							optionLabel={(policy) => policy.label}
+							value={
+								WRITE_EVAL_POLICIES.find(
+									(policy) => policy.value === writeEvalPolicyDraft(),
+								) ?? WRITE_EVAL_POLICIES[2]
+							}
+							onChange={(policy) =>
+								setWriteEvalPolicyDraft(policy?.value ?? null)
+							}
+							ariaLabel="Write eval policy"
+						/>
 					</Field>
 				</Section>
 			</div>
 
 			<DialogFooter>
-					<Button variant="cancel" onClick={() => dispatch("dialog.cancel")}>
+				<Button variant="cancel" onClick={() => dispatch("dialog.cancel")}>
 					Cancel
 				</Button>
 				<Button variant="primary" onClick={handleSave}>

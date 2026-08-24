@@ -12,7 +12,6 @@ import type {
 	Config,
 	ConfigDiagnostic,
 	ConfigLoadResult,
-	StyleCatalog,
 	CopyGameRequest,
 	EngineConfig,
 	EngineHandshake,
@@ -31,9 +30,20 @@ import type {
 	PasteMode,
 	PasteOutcome,
 	PgnListResult,
+	StyleCatalog,
 } from "./types";
 
-export type { BoardBehaviorConfig, ColumnConfig, Config, ConfigDiagnostic, ConfigLoadResult, EngineConfig, GameViewerConfig, StyleCatalog, ThemeMode } from "./types";
+export type {
+	BoardBehaviorConfig,
+	ColumnConfig,
+	Config,
+	ConfigDiagnostic,
+	ConfigLoadResult,
+	EngineConfig,
+	GameViewerConfig,
+	StyleCatalog,
+	ThemeMode,
+} from "./types";
 
 export interface CommandError {
 	code: string;
@@ -84,7 +94,9 @@ export function getDefaultDirectory(): Promise<string> {
 	return request<string>("get_default_directory", {});
 }
 
-export function saveKeybindings(keybindings: Record<string, string[]>): Promise<void> {
+export function saveKeybindings(
+	keybindings: Record<string, string[]>,
+): Promise<void> {
 	return request<void>("save_keybindings", { keybindings }, { silent: true });
 }
 
@@ -200,10 +212,14 @@ export function queryGames(
 	descending: boolean,
 	includeTotal = true,
 ): Promise<GamesPage> {
-	return request<GamesPage>("query_games", {
-		path,
-		query: { filter, offset, limit, sortColumn, descending, includeTotal },
-	}, { silent: true });
+	return request<GamesPage>(
+		"query_games",
+		{
+			path,
+			query: { filter, offset, limit, sortColumn, descending, includeTotal },
+		},
+		{ silent: true },
+	);
 }
 
 export function listPlayers(path: string): Promise<EntityEntry[]> {
@@ -353,14 +369,18 @@ export function queryGameIds(
 	offset: number,
 	limit: number,
 ): Promise<GameIdsPage> {
-	return request<GameIdsPage>("query_game_ids", {
-		path,
-		filter,
-		sortColumn,
-		descending,
-		offset,
-		limit,
-	}, { silent: true });
+	return request<GameIdsPage>(
+		"query_game_ids",
+		{
+			path,
+			filter,
+			sortColumn,
+			descending,
+			offset,
+			limit,
+		},
+		{ silent: true },
+	);
 }
 
 export function purgeDeletedGames(dbPath: string): Promise<number> {

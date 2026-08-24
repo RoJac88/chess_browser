@@ -28,12 +28,24 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
 	const registerActions = () => props.registerActions !== false;
 
 	if (registerActions()) {
-		useAction({ id: "dialog.confirm", when: () => !props.busy, run: props.onConfirm });
-		useAction({ id: "dialog.cancel", when: () => !props.busy, run: props.onCancel });
+		useAction({
+			id: "dialog.confirm",
+			when: () => !props.busy,
+			run: props.onConfirm,
+		});
+		useAction({
+			id: "dialog.cancel",
+			when: () => !props.busy,
+			run: props.onCancel,
+		});
 	}
 
 	return (
-		<Modal onClose={() => dispatch("dialog.cancel")} busy={props.busy} closeOnEscape={false}>
+		<Modal
+			onClose={() => dispatch("dialog.cancel")}
+			busy={props.busy}
+			closeOnEscape={false}
+		>
 			<Show when={props.busy}>
 				<div class="dialog__body">
 					<h2 class="dialog__title">{props.busyTitle ?? props.title}</h2>
@@ -61,7 +73,10 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
 						Cancel
 					</Button>
 					<Show when={props.secondaryLabel && props.onSecondary}>
-						<Button variant="primary" onClick={() => dispatch("dialog.discard")}>
+						<Button
+							variant="primary"
+							onClick={() => dispatch("dialog.discard")}
+						>
 							{props.secondaryLabel}
 						</Button>
 					</Show>

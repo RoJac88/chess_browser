@@ -1,7 +1,7 @@
 import { createMemo, Show } from "solid-js";
-import type { GameTreeNode } from "../../types";
 import { useGameStore } from "../../stores/gameStore";
 import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
+import type { GameTreeNode } from "../../types";
 import "./Clocks.css";
 
 interface ClocksProps {
@@ -79,13 +79,17 @@ export function hasClockAnnotations(tree: GameTreeNode): boolean {
 export function Clocks(props: ClocksProps) {
 	const gameStore = useGameStore();
 	const configStore = useGameViewerConfig();
-	const clocks = createMemo(() => clocksAtPath(gameStore.gameData()!.tree, gameStore.currentPath()));
+	const clocks = createMemo(() =>
+		clocksAtPath(gameStore.gameData()!.tree, gameStore.currentPath()),
+	);
 
 	return (
 		<Show when={hasClockAnnotationsInTree(gameStore.gameData()!.tree)}>
 			<div
 				class="game-viewer__clocks"
-				classList={{ "game-viewer__clocks--hidden": configStore.clocksHidden() }}
+				classList={{
+					"game-viewer__clocks--hidden": configStore.clocksHidden(),
+				}}
 				onContextMenu={props.onContextMenu}
 				aria-label="Player clocks"
 			>

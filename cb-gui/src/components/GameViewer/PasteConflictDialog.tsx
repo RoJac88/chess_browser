@@ -1,5 +1,5 @@
-import { ChoiceDialog } from "../ui/ChoiceDialog";
 import { useAction, useDispatch } from "../../actions";
+import { ChoiceDialog } from "../ui/ChoiceDialog";
 import "./PasteConflictDialog.css";
 
 interface PasteConflictDialogProps {

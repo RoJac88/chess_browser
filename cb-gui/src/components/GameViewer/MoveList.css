@@ -150,3 +150,7 @@
 .move-entry__nags--current .move-entry__nag {
 	color: var(--color-bg-primary);
 }
+
+.move-entry__result {
+	font-weight: var(--font-weight-bold);
+}

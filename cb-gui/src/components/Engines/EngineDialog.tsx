@@ -10,8 +10,8 @@ import { IconButton } from "../ui/IconButton";
 import { LabeledTextField } from "../ui/LabeledTextField";
 import { Modal } from "../ui/Modal";
 import { NumberInput } from "../ui/NumberInput";
-import { SelectField } from "../ui/SelectField";
 import { Section } from "../ui/Section";
+import { SelectField } from "../ui/SelectField";
 import { StatusMessage } from "../ui/StatusMessage";
 import { DEFAULT_ENGINE_SETTINGS, type Engine } from "./types";
 import "./EngineDialog.css";
@@ -331,7 +331,9 @@ export function EngineDialog(props: EngineDialogProps) {
 								value={threads() == null ? "" : String(threads())}
 								min={1}
 								disabled={commonOptionUnavailable("Threads")}
-								onInput={(value) => setThreads(value === "" ? null : Number(value))}
+								onInput={(value) =>
+									setThreads(value === "" ? null : Number(value))
+								}
 								ariaLabel="Threads"
 							/>
 						</FormField>
@@ -341,7 +343,9 @@ export function EngineDialog(props: EngineDialogProps) {
 								value={hash() == null ? "" : String(hash())}
 								min={1}
 								disabled={commonOptionUnavailable("Hash")}
-								onInput={(value) => setHash(value === "" ? null : Number(value))}
+								onInput={(value) =>
+									setHash(value === "" ? null : Number(value))
+								}
 								ariaLabel="Hash in megabytes"
 							/>
 						</FormField>
@@ -351,13 +355,17 @@ export function EngineDialog(props: EngineDialogProps) {
 								value={multiPv() == null ? "" : String(multiPv())}
 								min={1}
 								disabled={commonOptionUnavailable("MultiPV")}
-								onInput={(value) => setMultiPv(value === "" ? null : Number(value))}
+								onInput={(value) =>
+									setMultiPv(value === "" ? null : Number(value))
+								}
 								ariaLabel="MultiPV lines"
 							/>
 						</FormField>
 						<FormField label="Move overhead (ms)">
 							<NumberInput
-								defaultValue={moveOverhead() == null ? "" : String(moveOverhead())}
+								defaultValue={
+									moveOverhead() == null ? "" : String(moveOverhead())
+								}
 								value={moveOverhead() == null ? "" : String(moveOverhead())}
 								min={0}
 								disabled={commonOptionUnavailable("Move Overhead")}
@@ -418,11 +426,11 @@ export function EngineDialog(props: EngineDialogProps) {
 							<Show
 								when={handshake() === "success" && advancedOptions().length > 0}
 								fallback={
-										<p class="engine-dialog__advanced-empty">
-											{handshake() === "success"
-												? "This engine does not provide any additional options."
-												: "Run a successful handshake to load the engine options."}
-										</p>
+									<p class="engine-dialog__advanced-empty">
+										{handshake() === "success"
+											? "This engine does not provide any additional options."
+											: "Run a successful handshake to load the engine options."}
+									</p>
 								}
 							>
 								<div class="engine-dialog__advanced-list">

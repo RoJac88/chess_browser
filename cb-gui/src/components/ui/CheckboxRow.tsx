@@ -38,7 +38,9 @@ export function CheckboxRow(props: CheckboxRowProps) {
 				aria-label={local.ariaLabel}
 			/>
 			<Checkbox.Control class="checkbox-row__control">
-				<Checkbox.Indicator class="checkbox-row__indicator">✓</Checkbox.Indicator>
+				<Checkbox.Indicator class="checkbox-row__indicator">
+					✓
+				</Checkbox.Indicator>
 			</Checkbox.Control>
 			<Show when={local.label}>
 				<Checkbox.Label class="checkbox-row__label">

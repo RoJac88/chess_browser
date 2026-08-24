@@ -5,8 +5,16 @@ import { ConfirmDialog } from "./ConfirmDialog";
 export function GlobalConfirmDialog() {
 	const { pendingConfirm, confirm, cancel } = useConfirmDialog();
 
-	useAction({ id: "dialog.confirm", when: () => !!pendingConfirm(), run: confirm });
-	useAction({ id: "dialog.cancel", when: () => !!pendingConfirm(), run: cancel });
+	useAction({
+		id: "dialog.confirm",
+		when: () => !!pendingConfirm(),
+		run: confirm,
+	});
+	useAction({
+		id: "dialog.cancel",
+		when: () => !!pendingConfirm(),
+		run: cancel,
+	});
 
 	return (
 		<Show when={pendingConfirm()}>

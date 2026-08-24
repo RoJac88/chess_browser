@@ -50,7 +50,11 @@ export function ClearAnnotationsDialog(props: ClearAnnotationsDialogProps) {
 					onChange={setVariations}
 					label="Variations (keep main line only)"
 				/>
-				<CheckboxRow checked={comments()} onChange={setComments} label="Comments" />
+				<CheckboxRow
+					checked={comments()}
+					onChange={setComments}
+					label="Comments"
+				/>
 			</div>
 		</ConfirmDialog>
 	);

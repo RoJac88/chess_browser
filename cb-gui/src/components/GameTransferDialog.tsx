@@ -1,11 +1,11 @@
 import { createEffect, createSignal, onCleanup } from "solid-js";
 import { useAction, useDispatch } from "../actions";
 import type { GameTransferReport, ImportProgressDto } from "../commands";
-import { pluralize } from "../utils";
 import type {
 	GameTransferDestination,
 	GameTransferPayload,
 } from "../gameTransfer";
+import { pluralize } from "../utils";
 import { ImportResult } from "./ImportResult";
 import { ImportFlowDialog } from "./ui/ImportFlowDialog";
 
@@ -60,11 +60,7 @@ export function GameTransferDialog(props: GameTransferDialogProps) {
 		) {
 			copyDialogShownAt = performance.now();
 		}
-		if (
-			state === "result" &&
-			confirmedAt !== null &&
-			completedAt === null
-		) {
+		if (state === "result" && confirmedAt !== null && completedAt === null) {
 			completedAt = performance.now();
 			const preparationMs =
 				copyDialogShownAt === null || preparingStartedAt === null
@@ -111,8 +107,8 @@ export function GameTransferDialog(props: GameTransferDialogProps) {
 						: "Finalizing import...";
 		return (
 			<p class="dialog__text">
-				{message} <strong>{progress.file}</strong>
-				({progress.completedWork} of {progress.totalWork})
+				{message} <strong>{progress.file}</strong>({progress.completedWork} of{" "}
+				{progress.totalWork})
 			</p>
 		);
 	};

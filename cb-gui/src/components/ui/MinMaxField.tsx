@@ -31,4 +31,5 @@ export function MinMaxField(props: MinMaxFieldProps) {
 		</div>
 	);
 }
+
 import { NumberInput } from "./NumberInput";

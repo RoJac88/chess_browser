@@ -1,5 +1,5 @@
-import { onCleanup, onMount } from "solid-js";
 import type { JSX } from "solid-js";
+import { onCleanup, onMount } from "solid-js";
 import { useAction } from "../../actions";
 
 interface ContextMenuProps {
@@ -25,7 +25,11 @@ export function ContextMenu(props: ContextMenuProps) {
 		});
 	});
 
-	useAction({ id: "context-menu.dismiss", run: props.onClose, preventDefault: false });
+	useAction({
+		id: "context-menu.dismiss",
+		run: props.onClose,
+		preventDefault: false,
+	});
 
 	return (
 		<div

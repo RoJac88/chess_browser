@@ -7,7 +7,8 @@ export function parentPath(path: string): string {
 	const slash = normalized.lastIndexOf("/");
 	if (slash < 0) return "/";
 	if (slash === 0) return "/";
-	if (slash === 2 && /^[A-Za-z]:/.test(normalized)) return normalized.slice(0, 3);
+	if (slash === 2 && /^[A-Za-z]:/.test(normalized))
+		return normalized.slice(0, 3);
 	if (normalized.startsWith("//") && slash === normalized.indexOf("/", 2)) {
 		return normalized;
 	}

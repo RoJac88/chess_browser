@@ -1,6 +1,6 @@
 import type { ActionId } from "../../actions";
-import { toolbarIconSize } from "../../uiPreferences";
 import { useGameStore } from "../../stores/gameStore";
+import { toolbarIconSize } from "../../uiPreferences";
 import {
 	CopyIcon,
 	EditIcon,
@@ -55,13 +55,22 @@ export function GameToolbar(props: GameToolbarProps) {
 			>
 				<RedoIcon size={toolbarIconSize(20)} />
 			</IconButton>
-			<IconButton title="Copy game (Ctrl+C)" onClick={() => props.dispatch("game.copy")}>
+			<IconButton
+				title="Copy game (Ctrl+C)"
+				onClick={() => props.dispatch("game.copy")}
+			>
 				<CopyIcon size={toolbarIconSize(20)} />
 			</IconButton>
-			<IconButton title="Paste game (Ctrl+V)" onClick={() => props.dispatch("game.paste")}>
+			<IconButton
+				title="Paste game (Ctrl+V)"
+				onClick={() => props.dispatch("game.paste")}
+			>
 				<PasteIcon size={toolbarIconSize(20)} />
 			</IconButton>
-			<IconButton title="Clear annotations" onClick={() => props.dispatch("game.clear-annotations")}>
+			<IconButton
+				title="Clear annotations"
+				onClick={() => props.dispatch("game.clear-annotations")}
+			>
 				<EraserIcon size={toolbarIconSize(20)} />
 			</IconButton>
 		</Toolbar>

@@ -1,8 +1,10 @@
+import { Slider } from "@kobalte/core/slider";
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "../actions";
 import type { Config, EngineConfig, GameViewerConfig } from "../commands";
 import { getStyleCatalog } from "../commands";
 import { showError } from "../notify";
+import { useConfig } from "../stores/configStore";
 import {
 	applyThemeConfig,
 	formatThemeName,
@@ -11,20 +13,18 @@ import {
 } from "../themes";
 import { isIconSize, setToolbarIconSize } from "../uiPreferences";
 import { capitalize } from "../utils";
-import { useConfig } from "../stores/configStore";
-import { EnginesSection } from "./Engines/EnginesSection";
 import { BoardStylesSection } from "./BoardStylesSection";
+import { EnginesSection } from "./Engines/EnginesSection";
 import { ChessIcon, EngineIcon, PaletteIcon, WrenchIcon } from "./icons";
 import { CheckboxRow } from "./ui/CheckboxRow";
 import { DialogHeader } from "./ui/DialogHeader";
 import { Field } from "./ui/Field";
 import { Modal } from "./ui/Modal";
 import { NumberInput } from "./ui/NumberInput";
-import { Slider } from "@kobalte/core/slider";
 import "./ui/Slider.css";
-import { SelectField } from "./ui/SelectField";
-import { Section } from "./ui/Section";
 import { Button } from "./ui/Button";
+import { Section } from "./ui/Section";
+import { SelectField } from "./ui/SelectField";
 import "./SettingsModal.css";
 
 interface SettingsModalProps {
@@ -124,7 +124,10 @@ export function SettingsModal(props: SettingsModalProps) {
 		});
 	};
 
-	const handleFontSizeChange = async (fontSize: number | null, persist = true) => {
+	const handleFontSizeChange = async (
+		fontSize: number | null,
+		persist = true,
+	) => {
 		const prev = configStore.config();
 		if (!prev || fontSize == null) return;
 
@@ -140,7 +143,10 @@ export function SettingsModal(props: SettingsModalProps) {
 
 		const saved = await configStore.save({ fontSize });
 		if (!saved) {
-			showError("Failed to save font size", "Configuration could not be persisted");
+			showError(
+				"Failed to save font size",
+				"Configuration could not be persisted",
+			);
 			if (originalFontSize() != null) {
 				document.documentElement.style.setProperty(
 					"--font-size-base",
@@ -160,7 +166,10 @@ export function SettingsModal(props: SettingsModalProps) {
 
 		const saved = await configStore.save({ iconSize });
 		if (!saved) {
-			showError("Failed to save icon size", "Configuration could not be persisted");
+			showError(
+				"Failed to save icon size",
+				"Configuration could not be persisted",
+			);
 			const originalSize = originalIconSize();
 			if (isIconSize(originalSize)) setToolbarIconSize(originalSize);
 		}
@@ -181,7 +190,10 @@ export function SettingsModal(props: SettingsModalProps) {
 	const handleEnginesChange = async (engines: EngineConfig[]) => {
 		const saved = await configStore.save({ engines });
 		if (!saved) {
-			showError("Failed to save engines", "Configuration could not be persisted");
+			showError(
+				"Failed to save engines",
+				"Configuration could not be persisted",
+			);
 		}
 	};
 
@@ -208,12 +220,18 @@ export function SettingsModal(props: SettingsModalProps) {
 		);
 	};
 
-	const handleGameViewerChange = async (patch: Partial<GameViewerConfig>, persist = true) => {
+	const handleGameViewerChange = async (
+		patch: Partial<GameViewerConfig>,
+		persist = true,
+	) => {
 		if (!persist) {
 			const prev = configStore.config();
 			if (!prev) return;
 			const current = prev.gameViewer;
-			configStore.update(() => ({ ...prev, gameViewer: { ...current, ...patch } }));
+			configStore.update(() => ({
+				...prev,
+				gameViewer: { ...current, ...patch },
+			}));
 			return;
 		}
 
@@ -252,8 +270,12 @@ export function SettingsModal(props: SettingsModalProps) {
 		const m = configStore.config()?.themeMode;
 		return isThemeMode(m) ? m : "system";
 	});
-	const currentLightTheme = createMemo(() => configStore.config()?.lightTheme ?? "default");
-	const currentDarkTheme = createMemo(() => configStore.config()?.darkTheme ?? "default");
+	const currentLightTheme = createMemo(
+		() => configStore.config()?.lightTheme ?? "default",
+	);
+	const currentDarkTheme = createMemo(
+		() => configStore.config()?.darkTheme ?? "default",
+	);
 	const canResetTheme = createMemo(() => {
 		const t = originalTheme();
 		const c = configStore.config();
@@ -264,9 +286,7 @@ export function SettingsModal(props: SettingsModalProps) {
 			t.darkTheme !== (c.darkTheme ?? null)
 		);
 	});
-	const currentFontSize = createMemo(
-		() => configStore.config()?.fontSize ?? 0,
-	);
+	const currentFontSize = createMemo(() => configStore.config()?.fontSize ?? 0);
 	const currentIconSize = createMemo(() => {
 		const s = configStore.config()?.iconSize;
 		return isIconSize(s) ? s : "medium";
@@ -274,7 +294,7 @@ export function SettingsModal(props: SettingsModalProps) {
 
 	return (
 		<Modal
-				onClose={() => dispatch("dialog.cancel")}
+			onClose={() => dispatch("dialog.cancel")}
 			wide
 			class="settings-modal"
 			ariaLabel="Settings"
@@ -284,7 +304,7 @@ export function SettingsModal(props: SettingsModalProps) {
 					<div class="spinner" />
 				</div>
 			</Show>
-		<Show when={!loading()}>
+			<Show when={!loading()}>
 				<DialogHeader title="Settings" close={props.onClose} />
 
 				<div class="settings-modal__body">
@@ -349,7 +369,9 @@ export function SettingsModal(props: SettingsModalProps) {
 								engines={configStore.config()?.engines ?? []}
 								onEnginesChange={handleEnginesChange}
 								maxDepth={configStore.config()?.maxDepth ?? 0}
-								writeEvalPolicy={configStore.config()?.writeEvalPolicy ?? "never"}
+								writeEvalPolicy={
+									configStore.config()?.writeEvalPolicy ?? "never"
+								}
 								onMaxDepthChange={handleMaxDepthChange}
 								onWriteEvalPolicyChange={handleWriteEvalPolicyChange}
 							/>
@@ -388,7 +410,9 @@ function AppearanceTab(props: {
 	canResetIconSize: boolean;
 }) {
 	const themeModeOptions = ["light", "dark", "system"];
-	const fontSizeOptions = [0.75, 0.8, 0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15, 1.2];
+	const fontSizeOptions = [
+		0.75, 0.8, 0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15, 1.2,
+	];
 	const iconSizeOptions = ["small", "medium", "large"];
 
 	return (
@@ -397,69 +421,78 @@ function AppearanceTab(props: {
 				title="Theme"
 				description="Choose whether to follow the system color scheme and which themes to use in light and dark mode. Changes apply immediately."
 			>
-
 				<Field
 					label="Theme Mode"
-					action={props.canResetTheme && (
-						<Button class="field__action-button" onClick={props.onResetTheme}>
-							Reset
-						</Button>
-					)}
+					action={
+						props.canResetTheme && (
+							<Button class="field__action-button" onClick={props.onResetTheme}>
+								Reset
+							</Button>
+						)
+					}
 				>
-						<SelectField
-							options={themeModeOptions}
-							optionValue={(opt: string) => opt}
-							optionLabel={(opt: string) => capitalize(opt)}
-							placeholder="Select theme mode"
-							value={props.currentThemeMode}
-							onChange={props.onThemeModeChange}
-							ariaLabel="Select theme mode"
-						/>
+					<SelectField
+						options={themeModeOptions}
+						optionValue={(opt: string) => opt}
+						optionLabel={(opt: string) => capitalize(opt)}
+						placeholder="Select theme mode"
+						value={props.currentThemeMode}
+						onChange={props.onThemeModeChange}
+						ariaLabel="Select theme mode"
+					/>
 				</Field>
 
 				<Field label="Light Theme">
-						<SelectField
-							options={props.lightThemeOptions}
-							optionValue={(opt: string) => opt}
-							optionLabel={(opt: string) => formatThemeName(opt)}
-							placeholder="Select light theme"
-							value={props.currentLightTheme}
-							onChange={props.onLightThemeChange}
-							ariaLabel="Select light theme"
-						/>
+					<SelectField
+						options={props.lightThemeOptions}
+						optionValue={(opt: string) => opt}
+						optionLabel={(opt: string) => formatThemeName(opt)}
+						placeholder="Select light theme"
+						value={props.currentLightTheme}
+						onChange={props.onLightThemeChange}
+						ariaLabel="Select light theme"
+					/>
 				</Field>
 
 				<Field label="Dark Theme">
-						<SelectField
-							options={props.darkThemeOptions}
-							optionValue={(opt: string) => opt}
-							optionLabel={(opt: string) => formatThemeName(opt)}
-							placeholder="Select dark theme"
-							value={props.currentDarkTheme}
-							onChange={props.onDarkThemeChange}
-							ariaLabel="Select dark theme"
-						/>
+					<SelectField
+						options={props.darkThemeOptions}
+						optionValue={(opt: string) => opt}
+						optionLabel={(opt: string) => formatThemeName(opt)}
+						placeholder="Select dark theme"
+						value={props.currentDarkTheme}
+						onChange={props.onDarkThemeChange}
+						ariaLabel="Select dark theme"
+					/>
 				</Field>
 			</Section>
 
-			<Section title="Font Size" description="Base font size for the application.">
+			<Section
+				title="Font Size"
+				description="Base font size for the application."
+			>
 				<Field
 					label="Font Size"
-					action={props.canResetFontSize && (
-						<Button class="field__action-button" onClick={props.onResetFontSize}>
-							Reset
-						</Button>
-					)}
+					action={
+						props.canResetFontSize && (
+							<Button
+								class="field__action-button"
+								onClick={props.onResetFontSize}
+							>
+								Reset
+							</Button>
+						)
+					}
 				>
-						<SelectField
-							options={fontSizeOptions}
-							optionValue={(opt: number) => opt}
-							optionLabel={(opt: number) => `${Math.round(opt * 100)}%`}
-							placeholder="Select font size"
-							value={props.currentFontSize}
-							onChange={props.onFontSizeChange}
-							ariaLabel="Select font size"
-						/>
+					<SelectField
+						options={fontSizeOptions}
+						optionValue={(opt: number) => opt}
+						optionLabel={(opt: number) => `${Math.round(opt * 100)}%`}
+						placeholder="Select font size"
+						value={props.currentFontSize}
+						onChange={props.onFontSizeChange}
+						ariaLabel="Select font size"
+					/>
 				</Field>
 			</Section>
 
@@ -469,21 +502,26 @@ function AppearanceTab(props: {
 			>
 				<Field
 					label="Icon Size"
-					action={props.canResetIconSize && (
-						<Button class="field__action-button" onClick={props.onResetIconSize}>
-							Reset
-						</Button>
-					)}
+					action={
+						props.canResetIconSize && (
+							<Button
+								class="field__action-button"
+								onClick={props.onResetIconSize}
+							>
+								Reset
+							</Button>
+						)
+					}
 				>
-						<SelectField
-							options={iconSizeOptions}
-							optionValue={(opt: string) => opt}
-							optionLabel={(opt: string) => capitalize(opt)}
-							placeholder="Select icon size"
-							value={props.currentIconSize}
-							onChange={props.onIconSizeChange}
-							ariaLabel="Select icon size"
-						/>
+					<SelectField
+						options={iconSizeOptions}
+						optionValue={(opt: string) => opt}
+						optionLabel={(opt: string) => capitalize(opt)}
+						placeholder="Select icon size"
+						value={props.currentIconSize}
+						onChange={props.onIconSizeChange}
+						ariaLabel="Select icon size"
+					/>
 				</Field>
 			</Section>
 		</div>
@@ -561,7 +599,10 @@ function GameViewerTab(props: {
 				</Field>
 			</Section>
 
-			<Section title="Panels" description="Control when side panels are displayed.">
+			<Section
+				title="Panels"
+				description="Control when side panels are displayed."
+			>
 				<Field label="Clock pane">
 					<SelectField
 						options={paneOptions}
@@ -632,7 +673,9 @@ function GameViewerTab(props: {
 							maxValue={1000}
 							step={10}
 							value={[props.config.autoplayIntervalMs]}
-							onChange={(v) => props.onChange({ autoplayIntervalMs: v[0] }, false)}
+							onChange={(v) =>
+								props.onChange({ autoplayIntervalMs: v[0] }, false)
+							}
 							onChangeEnd={(v) => props.onChange({ autoplayIntervalMs: v[0] })}
 							getValueLabel={(params) => `${params.values[0]}ms`}
 						>

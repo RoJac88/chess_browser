@@ -2,11 +2,11 @@ import { createSignal, For, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "../actions";
 import { extractError, getFileProperties } from "../commands";
 import type { FileProperties } from "../types";
+import { FileEntryIcon } from "./FileEntryIcon";
 import { Button } from "./ui/Button";
 import { DialogFooter } from "./ui/DialogFooter";
 import { Modal } from "./ui/Modal";
 import { StatusMessage } from "./ui/StatusMessage";
-import { FileEntryIcon } from "./FileEntryIcon";
 import "./PropertiesDialog.css";
 
 interface PropertiesDialogProps {
@@ -116,62 +116,66 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 								</div>
 							</div>
 
-						<Show when={p().entryType === "database"}>
-							<div class="properties-dialog__collections">
-								<section class="properties-dialog__collection">
-									<div class="properties-dialog__collection-header">
-										<div>
-											<h3>Imported files</h3>
-											<p>PGN sources used to build this database</p>
+							<Show when={p().entryType === "database"}>
+								<div class="properties-dialog__collections">
+									<section class="properties-dialog__collection">
+										<div class="properties-dialog__collection-header">
+											<div>
+												<h3>Imported files</h3>
+												<p>PGN sources used to build this database</p>
+											</div>
+											<FileEntryIcon type="pgn_file" />
 										</div>
-										<FileEntryIcon type="pgn_file" />
-									</div>
-									<div class="properties-dialog__table">
-										<For each={p().importedFiles}>
-											{(f) => (
-												<div class="properties-dialog__table-row">
-													<span class="properties-dialog__table-name" title={f.path}>
-														<FileEntryIcon type="pgn_file" />
-														<span>{f.name}</span>
-													</span>
-													<span class="properties-dialog__table-size">
-														{f.exists && f.sizeBytes !== null
-															? formatBytes(f.sizeBytes)
-															: "missing"}
-													</span>
-												</div>
-											)}
-										</For>
-									</div>
-									<div class="properties-dialog__collection-footer">
-										{p().importedFiles.length.toLocaleString()} {p().importedFiles.length === 1 ? "file" : "files"}
-									</div>
-								</section>
+										<div class="properties-dialog__table">
+											<For each={p().importedFiles}>
+												{(f) => (
+													<div class="properties-dialog__table-row">
+														<span
+															class="properties-dialog__table-name"
+															title={f.path}
+														>
+															<FileEntryIcon type="pgn_file" />
+															<span>{f.name}</span>
+														</span>
+														<span class="properties-dialog__table-size">
+															{f.exists && f.sizeBytes !== null
+																? formatBytes(f.sizeBytes)
+																: "missing"}
+														</span>
+													</div>
+												)}
+											</For>
+										</div>
+										<div class="properties-dialog__collection-footer">
+											{p().importedFiles.length.toLocaleString()}{" "}
+											{p().importedFiles.length === 1 ? "file" : "files"}
+										</div>
+									</section>
 
-								<section class="properties-dialog__collection">
-									<div class="properties-dialog__collection-header">
-										<div>
-											<h3>Indexes</h3>
-											<p>On-disk structures used for search</p>
+									<section class="properties-dialog__collection">
+										<div class="properties-dialog__collection-header">
+											<div>
+												<h3>Indexes</h3>
+												<p>On-disk structures used for search</p>
+											</div>
+											<FileEntryIcon type="database" />
 										</div>
-										<FileEntryIcon type="database" />
-									</div>
-									<div class="properties-dialog__table">
-										<For each={p().indexes}>
-											{(i) => (
-												<div class="properties-dialog__table-row">
-													<span class="properties-dialog__table-name">
-														<span>{i.name}</span>
-													</span>
-													<span class="properties-dialog__table-size">
-														{formatBytes(i.sizeBytes)}
-													</span>
-												</div>
-											)}
-										</For>
-									</div>
-								</section>
-							</div>
+										<div class="properties-dialog__table">
+											<For each={p().indexes}>
+												{(i) => (
+													<div class="properties-dialog__table-row">
+														<span class="properties-dialog__table-name">
+															<span>{i.name}</span>
+														</span>
+														<span class="properties-dialog__table-size">
+															{formatBytes(i.sizeBytes)}
+														</span>
+													</div>
+												)}
+											</For>
+										</div>
+									</section>
+								</div>
 							</Show>
 						</>
 					)}

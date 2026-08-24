@@ -35,9 +35,9 @@ export function NagToggleGroup(props: NagToggleGroupProps) {
 							<Tooltip.Content class="nag-group__tooltip">
 								{props.conflictHint}
 							</Tooltip.Content>
-							</Tooltip.Portal>
-						</Tooltip>
-					</Show>
+						</Tooltip.Portal>
+					</Tooltip>
+				</Show>
 			</div>
 			<Show when={props.conflict}>
 				<div class="nag-group__conflict-hint">{props.conflictHint}</div>
@@ -58,8 +58,7 @@ export function NagToggleGroup(props: NagToggleGroupProps) {
 									class="nag-group__option"
 									classList={{
 										"nag-group__option--pressed": pressed(),
-										"nag-group__option--conflict":
-											pressed() && props.conflict,
+										"nag-group__option--conflict": pressed() && props.conflict,
 									}}
 									pressed={pressed()}
 									aria-label={option.label}

@@ -20,7 +20,10 @@ function show(kind: ToastKind, title: string, message?: string) {
 					</ToastDescription>
 				) : null}
 			</div>
-			<ToastCloseButton class="icon-button icon-button--sm" aria-label="Dismiss">
+			<ToastCloseButton
+				class="icon-button icon-button--sm"
+				aria-label="Dismiss"
+			>
 				<CloseIcon size={12} />
 			</ToastCloseButton>
 		</ToastRoot>

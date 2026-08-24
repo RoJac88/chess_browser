@@ -100,9 +100,7 @@ export function DataTable<T, K extends string | number>(
 		if (!compressedScroll()) return index;
 		return Math.min(
 			count() - 1,
-			Math.round(
-				(index * (count() - 1)) / Math.max(1, physicalCount() - 1),
-			),
+			Math.round((index * (count() - 1)) / Math.max(1, physicalCount() - 1)),
 		);
 	};
 
@@ -211,14 +209,22 @@ export function DataTable<T, K extends string | number>(
 
 	createEffect(() => {
 		const idx = props.lastClickedIndex;
-		if (idx != null && idx >= 0 && idx < (props.rowCount ?? props.rows.length)) {
+		if (
+			idx != null &&
+			idx >= 0 &&
+			idx < (props.rowCount ?? props.rows.length)
+		) {
 			virtualizer.scrollToIndex(toPhysicalIndex(idx), { align: "auto" });
 		}
 	});
 
 	createEffect(() => {
 		const idx = lastExtendIndex();
-		if (idx != null && idx >= 0 && idx < (props.rowCount ?? props.rows.length)) {
+		if (
+			idx != null &&
+			idx >= 0 &&
+			idx < (props.rowCount ?? props.rows.length)
+		) {
 			virtualizer.scrollToIndex(toPhysicalIndex(idx), { align: "auto" });
 		}
 	});
@@ -334,8 +340,7 @@ export function DataTable<T, K extends string | number>(
 		const first = props.selectedKeys.values().next().value;
 		if (first !== undefined) props.onActivate(first);
 	};
-	const selectAll = () =>
-		props.onSelectAll?.();
+	const selectAll = () => props.onSelectAll?.();
 	const selectBoundary = (index: number, extend: boolean) => {
 		if (count() === 0) return;
 		if (!extend || props.lastClickedIndex == null) {
@@ -623,9 +628,15 @@ export function DataTable<T, K extends string | number>(
 									return (
 										<div
 											class="data-table__row data-table__row--placeholder"
-											style={`position: absolute; top: ${row.item.start}px; width: 100%;`}>
+											style={`position: absolute; top: ${row.item.start}px; width: 100%;`}
+										>
 											<For each={props.columns}>
-												{(col) => <div class="data-table__cell" style={columnStyle(col)} />}
+												{(col) => (
+													<div
+														class="data-table__cell"
+														style={columnStyle(col)}
+													/>
+												)}
 											</For>
 										</div>
 									);

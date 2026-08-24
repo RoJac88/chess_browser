@@ -6,8 +6,10 @@ import {
 	onMount,
 	Show,
 } from "solid-js";
+import { useAction, useDispatch } from "../../actions";
 import type { CommandError, ImportProgressDto } from "../../commands";
 import {
+	cancelImport,
 	clearScratchpad,
 	clipboardDeleteGames,
 	clipboardList,
@@ -17,7 +19,6 @@ import {
 	importGameTransfer,
 	inspectGameTransfer,
 	readClipboardText,
-	cancelImport,
 } from "../../commands";
 import {
 	useColumnDefaults,
@@ -28,7 +29,6 @@ import {
 } from "../../lib/composables";
 import { acceptImportProgress } from "../../lib/importProgress";
 import { showError, showSuccess } from "../../notify";
-import { useDispatch, useAction } from "../../actions";
 import type {
 	ClipboardDb,
 	ClipboardPaneKind,
@@ -47,7 +47,6 @@ import {
 	sortGames,
 } from "../../utils";
 import { openGameWindow } from "../../webview";
-import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { GamesTable } from "../DatabasePane/GamesTable";
 import {
 	DeleteIcon,
@@ -56,13 +55,14 @@ import {
 	NewGameIcon,
 	OpenGameIcon,
 } from "../icons";
-import { StatusBar } from "../ui/StatusBar";
 import { Button } from "../ui/Button";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { IconButton } from "../ui/IconButton";
 import { LoadingState } from "../ui/LoadingState";
-import { Toolbar, ToolbarSpacer } from "../ui/Toolbar";
+import { StatusBar } from "../ui/StatusBar";
 import { StatusMessage } from "../ui/StatusMessage";
 import { TabsBar } from "../ui/TabsBar";
+import { Toolbar, ToolbarSpacer } from "../ui/Toolbar";
 import "./ClipboardPane.css";
 import {
 	type GameTransferDestination,
@@ -281,7 +281,12 @@ export function ClipboardPane() {
 	const confirmGameTransfer = async () => {
 		const transfer = gameTransfer();
 		if (!transfer) return;
-		setGameTransfer({ ...transfer, state: "importing", error: null, progress: null });
+		setGameTransfer({
+			...transfer,
+			state: "importing",
+			error: null,
+			progress: null,
+		});
 		try {
 			const reports = await importGameTransfer(
 				transfer.transfer.sources.map((source) => ({
@@ -301,7 +306,7 @@ export function ClipboardPane() {
 							? {
 									...current,
 									progress: acceptImportProgress(current.progress, progress),
-							  }
+								}
 							: current,
 					),
 			);
@@ -453,9 +458,10 @@ export function ClipboardPane() {
 				return "The clipboard is empty. Copy PGN text anywhere, or create a new game.";
 			case "no_games":
 				return "The clipboard contains text but no PGN games were found.";
-			case "parse_error":
+			case "parse_error": {
 				const count = parseErrors().length;
 				return `${count} ${pluralize(count, "game")} could not be parsed and ${count !== 1 ? "are" : "is"} not shown.`;
+			}
 			default:
 				return null;
 		}
@@ -474,14 +480,14 @@ export function ClipboardPane() {
 			<Toolbar class="clipboard-pane__toolbar">
 				<IconButton
 					disabled={selectedCount() === 0}
-						onClick={() => dispatch("table.activate")}
+					onClick={() => dispatch("table.activate")}
 					title="Open selected game"
 					aria-label="Open selected game"
 				>
 					<OpenGameIcon size={toolbarIconSize(20)} />
 				</IconButton>
 				<IconButton
-						onClick={() => dispatch("game.new-game")}
+					onClick={() => dispatch("game.new-game")}
 					title="New game"
 					aria-label="New game"
 				>
@@ -592,8 +598,8 @@ export function ClipboardPane() {
 								<>
 									Delete <strong>{deleteTarget()!.length}</strong> game
 									{deleteTarget()!.length !== 1 ? "s" : ""} from{" "}
-									<strong>{CLIPBOARD_PANE_LABELS[activePane()]}</strong>?
-									This permanently removes them and cannot be undone.
+									<strong>{CLIPBOARD_PANE_LABELS[activePane()]}</strong>? This
+									permanently removes them and cannot be undone.
 								</>
 							}
 							confirmLabel="Delete"
@@ -606,23 +612,23 @@ export function ClipboardPane() {
 									<strong>{CLIPBOARD_PANE_LABELS[activePane()]}</strong>...
 								</>
 							}
-						danger
-						onConfirm={handleConfirmDelete}
-						onCancel={() => setDeleteTarget(null)}
-					/>
-				</Show>
-				<Show when={clearTarget()}>
-					<ConfirmDialog
-						title="Clear app scratch"
-						message="This will permanently remove all games from the app scratch. This cannot be undone."
-						confirmLabel="Clear"
-						busy={clearing()}
-						busyTitle="Clearing..."
-						busyMessage="Emptying the app scratch..."
-						danger
-						onConfirm={handleConfirmClear}
-						onCancel={() => setClearTarget(false)}
-					/>
+							danger
+							onConfirm={handleConfirmDelete}
+							onCancel={() => setDeleteTarget(null)}
+						/>
+					</Show>
+					<Show when={clearTarget()}>
+						<ConfirmDialog
+							title="Clear app scratch"
+							message="This will permanently remove all games from the app scratch. This cannot be undone."
+							confirmLabel="Clear"
+							busy={clearing()}
+							busyTitle="Clearing..."
+							busyMessage="Emptying the app scratch..."
+							danger
+							onConfirm={handleConfirmClear}
+							onCancel={() => setClearTarget(false)}
+						/>
 					</Show>
 				</div>
 				<StatusBar

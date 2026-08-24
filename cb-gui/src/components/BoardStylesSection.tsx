@@ -1,16 +1,16 @@
+import { Slider } from "@kobalte/core/slider";
 import { createMemo, createSignal, Show } from "solid-js";
-import type { BoardBehaviorConfig, Config, StyleCatalog } from "../types";
 import { applyBoardStyles } from "../boardStyles";
 import { extractError, saveConfig } from "../commands";
 import { showError } from "../notify";
+import type { BoardBehaviorConfig, Config, StyleCatalog } from "../types";
 import { capitalize } from "../utils";
+import { SettingsBoardPreview } from "./SettingsBoardPreview";
 import { CheckboxRow } from "./ui/CheckboxRow";
 import { Field } from "./ui/Field";
 import { NumberInput } from "./ui/NumberInput";
 import { Section } from "./ui/Section";
 import { SelectField } from "./ui/SelectField";
-import { SettingsBoardPreview } from "./SettingsBoardPreview";
-import { Slider } from "@kobalte/core/slider";
 import "./BoardStylesSection.css";
 
 interface BoardStylesSectionProps {
@@ -37,7 +37,9 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 		]),
 	);
 
-	const applyChange = async (patch: Partial<Pick<Config, "pieceSet" | "boardStyle">>) => {
+	const applyChange = async (
+		patch: Partial<Pick<Config, "pieceSet" | "boardStyle">>,
+	) => {
 		const previous = props.config;
 		if (!previous || busy()) return;
 
@@ -89,7 +91,10 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 		}
 	};
 
-	const handleAnimationDurationChange = async (value: number, persist = true) => {
+	const handleAnimationDurationChange = async (
+		value: number,
+		persist = true,
+	) => {
 		const previous = props.config;
 		if (!previous) return;
 
@@ -117,7 +122,10 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 			>
 				<div class="board-styles-section__layout">
 					<div class="board-styles-section__preview-wrap">
-						<SettingsBoardPreview refreshKey={refreshKey()} boardBehavior={props.config?.boardBehavior ?? undefined} />
+						<SettingsBoardPreview
+							refreshKey={refreshKey()}
+							boardBehavior={props.config?.boardBehavior ?? undefined}
+						/>
 					</div>
 
 					<div class="board-styles-section__controls">
@@ -127,7 +135,9 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 								optionValue={(option) => option}
 								optionLabel={(option) => capitalize(option)}
 								value={props.config?.boardStyle ?? ""}
-								onChange={(value) => value && void applyChange({ boardStyle: value })}
+								onChange={(value) =>
+									value && void applyChange({ boardStyle: value })
+								}
 								ariaLabel="Board style"
 								disabled={busy()}
 							/>
@@ -139,7 +149,9 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 								optionValue={(option) => option}
 								optionLabel={(option) => capitalize(option)}
 								value={props.config?.pieceSet ?? ""}
-								onChange={(value) => value && void applyChange({ pieceSet: value })}
+								onChange={(value) =>
+									value && void applyChange({ pieceSet: value })
+								}
 								ariaLabel="Piece set"
 								disabled={busy()}
 							/>

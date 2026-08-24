@@ -30,7 +30,12 @@ export function LabeledTextField(props: LabeledTextFieldProps) {
 		"class",
 		"classList",
 	]);
-	useAction({ id: "name-dialog.submit", when: (e) => e.target === input && !!local.onEnter, run: () => local.onEnter?.(), preventDefault: false });
+	useAction({
+		id: "name-dialog.submit",
+		when: (e) => e.target === input && !!local.onEnter,
+		run: () => local.onEnter?.(),
+		preventDefault: false,
+	});
 
 	return (
 		<TextField

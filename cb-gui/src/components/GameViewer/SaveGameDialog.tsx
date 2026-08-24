@@ -92,7 +92,12 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
 	useAction({ id: "dialog.cancel", run: props.onCancel });
 
 	return (
-		<Modal onClose={() => dispatch("dialog.cancel")} busy={saving()} wide ariaLabel="Save game">
+		<Modal
+			onClose={() => dispatch("dialog.cancel")}
+			busy={saving()}
+			wide
+			ariaLabel="Save game"
+		>
 			<DialogHeader title="Save game" stacked>
 				<div class="dialog-header__info">
 					<span class="dialog-header__info-item" title={props.dbPath}>
@@ -107,11 +112,7 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
 			</DialogHeader>
 			<div class="dialog__body">
 				<div class="form-row">
-					<LabeledTextField
-						label="White"
-						value={white()}
-						onChange={setWhite}
-					/>
+					<LabeledTextField label="White" value={white()} onChange={setWhite} />
 					<FormField label="Elo" class="form-field--fixed">
 						<NumberInput
 							defaultValue={whiteElo()}
@@ -124,11 +125,7 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
 					</FormField>
 				</div>
 				<div class="form-row">
-					<LabeledTextField
-						label="Black"
-						value={black()}
-						onChange={setBlack}
-					/>
+					<LabeledTextField label="Black" value={black()} onChange={setBlack} />
 					<FormField label="Elo" class="form-field--fixed">
 						<NumberInput
 							defaultValue={blackElo()}
@@ -141,16 +138,8 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
 					</FormField>
 				</div>
 				<div class="form-row">
-					<LabeledTextField
-						label="Event"
-						value={event()}
-						onChange={setEvent}
-					/>
-					<LabeledTextField
-						label="Site"
-						value={site()}
-						onChange={setSite}
-					/>
+					<LabeledTextField label="Event" value={event()} onChange={setEvent} />
+					<LabeledTextField label="Site" value={site()} onChange={setSite} />
 				</div>
 				<div class="form-row">
 					<LabeledTextField
@@ -214,10 +203,18 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
 				</Show>
 			</div>
 			<DialogFooter>
-				<Button variant="cancel" onClick={() => dispatch("dialog.cancel")} disabled={saving()}>
+				<Button
+					variant="cancel"
+					onClick={() => dispatch("dialog.cancel")}
+					disabled={saving()}
+				>
 					Cancel
 				</Button>
-				<Button variant="primary" onClick={() => dispatch("game.save-confirm")} disabled={saving()}>
+				<Button
+					variant="primary"
+					onClick={() => dispatch("game.save-confirm")}
+					disabled={saving()}
+				>
 					{saving() ? "Saving..." : "Save"}
 				</Button>
 			</DialogFooter>

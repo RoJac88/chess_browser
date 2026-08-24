@@ -133,7 +133,10 @@ export const actionRegistry = {
 	},
 	"engine.open-pane": { id: "engine.open-pane", label: "Open engine pane" },
 	"engine.close-pane": { id: "engine.close-pane", label: "Close engine pane" },
-	"engine.toggle-pane": { id: "engine.toggle-pane", label: "Toggle engine pane" },
+	"engine.toggle-pane": {
+		id: "engine.toggle-pane",
+		label: "Toggle engine pane",
+	},
 	"engine.toggle-pause": {
 		id: "engine.toggle-pause",
 		label: "Pause or resume engine analysis",

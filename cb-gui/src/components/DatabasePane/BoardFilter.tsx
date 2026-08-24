@@ -7,8 +7,8 @@ import {
 	onCleanup,
 	onMount,
 } from "solid-js";
-import { listBoardStates } from "../../commands";
 import { useAction } from "../../actions";
+import { listBoardStates } from "../../commands";
 import { useTauriEvent } from "../../lib/composables";
 import { CloseIcon } from "../icons";
 import { Button } from "../ui/Button";
@@ -279,7 +279,6 @@ export function BoardFilter(props: BoardFilterProps) {
 			passive: false,
 		});
 
-
 		refreshBoardWindows();
 
 		if (props.initialBoard) {
@@ -298,7 +297,11 @@ export function BoardFilter(props: BoardFilterProps) {
 		});
 	});
 
-	useAction({ id: "board-filter.clear-palette", run: () => setSelectedPalette(null), preventDefault: false });
+	useAction({
+		id: "board-filter.clear-palette",
+		run: () => setSelectedPalette(null),
+		preventDefault: false,
+	});
 
 	createEffect(() => {
 		if (props.activeTab === "board") {

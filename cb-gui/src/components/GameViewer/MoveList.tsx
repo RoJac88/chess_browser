@@ -1,7 +1,7 @@
 import { createMemo, For, Show } from "solid-js";
 import { useDispatch } from "../../actions";
-import type { GameTreeNode, MoveEntry } from "../../types";
 import { useGameStore } from "../../stores/gameStore";
+import type { GameTreeNode, MoveEntry } from "../../types";
 import { DrawingIcon } from "../icons";
 import { nagQuality, primaryNagQuality } from "./nagQuality";
 import { nagSymbolStr } from "./nagSymbols";
@@ -143,7 +143,9 @@ export function MoveList(props: MoveListProps) {
 										entry.is_variation,
 								}}
 								data-ply={entry.ply}
-								onClick={() => dispatch("move.jump-to-ply", { path: entry.path })}
+								onClick={() =>
+									dispatch("move.jump-to-ply", { path: entry.path })
+								}
 								onDblClick={() => props.onDoubleClick(entry)}
 								onContextMenu={(e) => props.onContextMenu(e, entry)}
 							>
@@ -211,6 +213,14 @@ export function MoveList(props: MoveListProps) {
 					);
 				}}
 			</For>
+			<span
+				class="move-entry move-entry__result"
+				onClick={() =>
+					dispatch("move.jump-to-ply", { path: moveEntries().slice(-1)[0].ply })
+				}
+			>
+				{store.gameData()!.tags.result}
+			</span>
 		</div>
 	);
 }

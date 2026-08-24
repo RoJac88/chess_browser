@@ -1,5 +1,5 @@
-import { ChoiceDialog } from "../ui/ChoiceDialog";
 import { useDispatch } from "../../actions";
+import { ChoiceDialog } from "../ui/ChoiceDialog";
 
 interface InsertMoveDialogProps {
 	uci: string;

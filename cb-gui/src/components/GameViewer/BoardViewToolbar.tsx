@@ -21,8 +21,16 @@ export function BoardViewToolbar(props: BoardViewToolbarProps) {
 		<div class="board-view-toolbar" aria-label="Board view controls">
 			<IconButton
 				size="sm"
-				title={props.showDrawingShapes ? "Hide board drawings" : "Show board drawings"}
-				aria-label={props.showDrawingShapes ? "Hide board drawings" : "Show board drawings"}
+				title={
+					props.showDrawingShapes
+						? "Hide board drawings"
+						: "Show board drawings"
+				}
+				aria-label={
+					props.showDrawingShapes
+						? "Hide board drawings"
+						: "Show board drawings"
+				}
 				onClick={() => props.dispatch("board.toggle-drawings")}
 			>
 				{props.showDrawingShapes ? (
@@ -41,8 +49,16 @@ export function BoardViewToolbar(props: BoardViewToolbarProps) {
 			</IconButton>
 			<IconButton
 				size="sm"
-				title={props.showNavButtons ? "Hide navigation buttons" : "Show navigation buttons"}
-				aria-label={props.showNavButtons ? "Hide navigation buttons" : "Show navigation buttons"}
+				title={
+					props.showNavButtons
+						? "Hide navigation buttons"
+						: "Show navigation buttons"
+				}
+				aria-label={
+					props.showNavButtons
+						? "Hide navigation buttons"
+						: "Show navigation buttons"
+				}
 				onClick={() => props.dispatch("board.toggle-nav")}
 			>
 				{props.showNavButtons ? (

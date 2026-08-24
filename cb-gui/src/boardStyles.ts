@@ -1,6 +1,6 @@
 import { resolveConfigAsset } from "./commands";
-import type { BoardStyleConfig, Config, PieceSetConfig } from "./types";
 import { showError } from "./notify";
+import type { BoardStyleConfig, Config, PieceSetConfig } from "./types";
 
 const STYLE_ELEMENT_ID = "chess-browser-custom-board-styles";
 const BUILTIN_PIECE_SETS = new Set([
@@ -183,7 +183,9 @@ function customBoardCss(
 		);
 	}
 	for (const [square, value] of Object.entries(squares)) {
-		rules.push(`cg-board square.${square} { background-image: ${cssImage(value)}; }`);
+		rules.push(
+			`cg-board square.${square} { background-image: ${cssImage(value)}; }`,
+		);
 	}
 	return rules.join("\n");
 }
@@ -201,17 +203,30 @@ async function resolvePieceSet(
 			sources[key] = source;
 		} catch (error) {
 			const reason = error instanceof Error ? error.message : String(error);
-			return { sources: null, error: `piece asset '${key}' could not be loaded: ${reason}` };
+			return {
+				sources: null,
+				error: `piece asset '${key}' could not be loaded: ${reason}`,
+			};
 		}
 	}
 	return { sources, error: null };
 }
 
-async function validateBoard(
-	board: BoardStyleConfig,
-): Promise<{ background: string | null; squares: Record<string, string> | null; error: string | null }> {
-	if (!board.background && (!validColor(board.light) || !validColor(board.dark))) {
-		return { background: null, squares: null, error: "board must define a valid background or valid light and dark colors" };
+async function validateBoard(board: BoardStyleConfig): Promise<{
+	background: string | null;
+	squares: Record<string, string> | null;
+	error: string | null;
+}> {
+	if (
+		!board.background &&
+		(!validColor(board.light) || !validColor(board.dark))
+	) {
+		return {
+			background: null,
+			squares: null,
+			error:
+				"board must define a valid background or valid light and dark colors",
+		};
 	}
 	let background: string | null = null;
 	if (board.background) {
@@ -220,13 +235,21 @@ async function validateBoard(
 			await loadImage(background);
 		} catch (error) {
 			const reason = error instanceof Error ? error.message : String(error);
-			return { background: null, squares: null, error: `board background could not be loaded: ${reason}` };
+			return {
+				background: null,
+				squares: null,
+				error: `board background could not be loaded: ${reason}`,
+			};
 		}
 	}
 	const squares: Record<string, string> = {};
 	for (const [square, value] of Object.entries(board.squares)) {
 		if (!/^[a-h][1-8]$/.test(square)) {
-			return { background: null, squares: null, error: `invalid square '${square}'` };
+			return {
+				background: null,
+				squares: null,
+				error: `invalid square '${square}'`,
+			};
 		}
 		try {
 			const source = await resolveAsset(value);
@@ -234,7 +257,11 @@ async function validateBoard(
 			squares[square] = source;
 		} catch (error) {
 			const reason = error instanceof Error ? error.message : String(error);
-			return { background: null, squares: null, error: `board asset '${square}' could not be loaded: ${reason}` };
+			return {
+				background: null,
+				squares: null,
+				error: `board asset '${square}' could not be loaded: ${reason}`,
+			};
 		}
 	}
 	return { background, squares, error: null };
@@ -249,10 +276,13 @@ function setCustomCss(css: string): void {
 	document.head.appendChild(element);
 }
 
-export async function applyBoardStyles(config: Config): Promise<StyleApplyResult> {
+export async function applyBoardStyles(
+	config: Config,
+): Promise<StyleApplyResult> {
 	const pieceName = config.pieceSet;
 	const boardName = config.boardStyle;
-	const pieceSet = config.pieceSets?.[pieceName] ?? BUNDLED_PIECE_SETS[pieceName];
+	const pieceSet =
+		config.pieceSets?.[pieceName] ?? BUNDLED_PIECE_SETS[pieceName];
 	const board = config.boards?.[boardName] ?? BUNDLED_BOARD_STYLES[boardName];
 	const errors: string[] = [];
 	let css = "";
@@ -265,12 +295,14 @@ export async function applyBoardStyles(config: Config): Promise<StyleApplyResult
 
 	if (pieceSet && !pieceSet.builtin) {
 		const result = await resolvePieceSet(pieceSet);
-		if (result.error) errors.push(`Piece set '${pieceName}': ${result.error}; using cburnett.`);
+		if (result.error)
+			errors.push(`Piece set '${pieceName}': ${result.error}; using cburnett.`);
 		else css += customPieceCss(result.sources!);
 	}
 	if (board && !board.builtin) {
 		const result = await validateBoard(board);
-		if (result.error) errors.push(`Board style '${boardName}': ${result.error}; using brown.`);
+		if (result.error)
+			errors.push(`Board style '${boardName}': ${result.error}; using brown.`);
 		else css += customBoardCss(board, result.background, result.squares!);
 	}
 
@@ -280,12 +312,16 @@ export async function applyBoardStyles(config: Config): Promise<StyleApplyResult
 	}
 	return {
 		applied: errors.length === 0,
-		pieceSet: pieceSet && !errors.some((error) => error.startsWith(`Piece set '${pieceName}'`))
-			? pieceName
-			: "cburnett",
-		boardStyle: board && !errors.some((error) => error.startsWith(`Board style '${boardName}'`))
-			? boardName
-			: "brown",
+		pieceSet:
+			pieceSet &&
+			!errors.some((error) => error.startsWith(`Piece set '${pieceName}'`))
+				? pieceName
+				: "cburnett",
+		boardStyle:
+			board &&
+			!errors.some((error) => error.startsWith(`Board style '${boardName}'`))
+				? boardName
+				: "brown",
 		diagnostics: errors,
 	};
 }

@@ -51,8 +51,9 @@ export function ImportDialog(props: ImportDialogProps) {
 		return (
 			<p class="dialog__text">
 				File <strong>{progress.fileIndex + 1}</strong> of{" "}
-				<strong>{progress.totalFiles}</strong>: {message} <strong>{progress.file}</strong>
-				 ({progress.completedWork} of {progress.totalWork})
+				<strong>{progress.totalFiles}</strong>: {message}{" "}
+				<strong>{progress.file}</strong>({progress.completedWork} of{" "}
+				{progress.totalWork})
 			</p>
 		);
 	};
@@ -80,8 +81,7 @@ export function ImportDialog(props: ImportDialogProps) {
 					</Show>
 					<Show
 						when={
-							!props.progress?.error &&
-							(props.progress?.errorCount ?? 0) > 0
+							!props.progress?.error && (props.progress?.errorCount ?? 0) > 0
 						}
 					>
 						<StatusMessage variant="danger" class="status-message--inline">

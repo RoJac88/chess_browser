@@ -19,7 +19,9 @@ export function ProgressBar(props: ProgressBarProps) {
 		>
 			<Show
 				when={props.value != null}
-				fallback={<div class="progress-bar__fill progress-bar__fill--indeterminate" />}
+				fallback={
+					<div class="progress-bar__fill progress-bar__fill--indeterminate" />
+				}
 			>
 				<div
 					class="progress-bar__fill progress-bar__fill--determinate"

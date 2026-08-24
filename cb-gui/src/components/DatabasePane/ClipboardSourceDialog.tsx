@@ -20,46 +20,46 @@ export function ClipboardSourceDialog(props: ClipboardSourceDialogProps) {
 	return (
 		<ChoiceDialog
 			wide
-				title="Choose a paste source"
-				description="The system clipboard and the app clipboard each hold different games. Which would you like to paste?"
-				ariaLabel="Choose a paste source"
-				onClose={props.onClose}
-				options={[
-					{
-						label: (
-							<>
-								<span class="choice-dialog__option-title">{systemLabel()}</span>
-								<span class="choice-dialog__option-detail">
-									Contents copied to the OS clipboard (e.g. in another window)
-								</span>
-							</>
-						),
-						onSelect: () => props.onSelect("system"),
-					},
-					{
-						label: (
-							<>
-								<span class="choice-dialog__option-title">{appLabel()}</span>
-								<span class="choice-dialog__option-detail">
-									Games copied in this app that the OS clipboard could not hold
-								</span>
-							</>
-						),
-						onSelect: () => props.onSelect("app"),
-					},
-					{
-						variant: "primary",
-						label: (
-							<>
-								<span class="choice-dialog__option-title">{bothLabel()}</span>
-								<span class="choice-dialog__option-detail">
-									Paste both, merging the games in one go
-								</span>
-							</>
-						),
-						onSelect: () => props.onSelect("both"),
-					},
-				]}
+			title="Choose a paste source"
+			description="The system clipboard and the app clipboard each hold different games. Which would you like to paste?"
+			ariaLabel="Choose a paste source"
+			onClose={props.onClose}
+			options={[
+				{
+					label: (
+						<>
+							<span class="choice-dialog__option-title">{systemLabel()}</span>
+							<span class="choice-dialog__option-detail">
+								Contents copied to the OS clipboard (e.g. in another window)
+							</span>
+						</>
+					),
+					onSelect: () => props.onSelect("system"),
+				},
+				{
+					label: (
+						<>
+							<span class="choice-dialog__option-title">{appLabel()}</span>
+							<span class="choice-dialog__option-detail">
+								Games copied in this app that the OS clipboard could not hold
+							</span>
+						</>
+					),
+					onSelect: () => props.onSelect("app"),
+				},
+				{
+					variant: "primary",
+					label: (
+						<>
+							<span class="choice-dialog__option-title">{bothLabel()}</span>
+							<span class="choice-dialog__option-detail">
+								Paste both, merging the games in one go
+							</span>
+						</>
+					),
+					onSelect: () => props.onSelect("both"),
+				},
+			]}
 		/>
 	);
 }

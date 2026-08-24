@@ -1,8 +1,8 @@
 import {
+	type Accessor,
 	createContext,
 	createMemo,
 	createSignal,
-	type Accessor,
 	type JSX,
 	type Setter,
 	useContext,
@@ -45,7 +45,9 @@ export interface GameStoreValue {
 	currentIsCheck: Accessor<boolean>;
 	currentLegalMoves: Accessor<Record<string, string[]>>;
 	currentDrawingTags: Accessor<CommentTag[]>;
-	currentDrawingShapes: Accessor<import("@lichess-org/chessground/draw").DrawShape[]>;
+	currentDrawingShapes: Accessor<
+		import("@lichess-org/chessground/draw").DrawShape[]
+	>;
 	currentLastMove: Accessor<[string, string] | null>;
 	canGoBack: Accessor<boolean>;
 	canGoForward: Accessor<boolean>;
@@ -72,14 +74,23 @@ export interface GameStoreValue {
 	getNodeAt: (tree: GameTreeNode, path: number[]) => GameTreeNode;
 	insertMoveAsMainline: (uci: string, result: MoveResultDto) => void;
 	insertMoveAsVariation: (uci: string, result: MoveResultDto) => void;
-	handleDrawingChange: (shapes: import("@lichess-org/chessground/draw").DrawShape[]) => void;
+	handleDrawingChange: (
+		shapes: import("@lichess-org/chessground/draw").DrawShape[],
+	) => void;
 	deleteVariation: (path: number[]) => void;
 	promoteVariation: (path: number[]) => void;
 	deleteFromHere: (path: number[]) => void;
 	removeComment: (path: number[]) => void;
 	removeDrawings: (path: number[]) => void;
-	saveEdit: (path: number[], result: { comment: string | null; tags: CommentTag[]; nags: number[] }) => void;
-	handleClearAnnotations: (selections: { nags: boolean; variations: boolean; comments: boolean }) => void;
+	saveEdit: (
+		path: number[],
+		result: { comment: string | null; tags: CommentTag[]; nags: number[] },
+	) => void;
+	handleClearAnnotations: (selections: {
+		nags: boolean;
+		variations: boolean;
+		comments: boolean;
+	}) => void;
 }
 
 function editableGameSnapshot(data: GameViewData): string {
@@ -131,7 +142,8 @@ const GameStoreContext = createContext<GameStoreValue>();
 
 export function useGameStore(): GameStoreValue {
 	const ctx = useContext(GameStoreContext);
-	if (!ctx) throw new Error("useGameStore must be used within a GameStoreProvider");
+	if (!ctx)
+		throw new Error("useGameStore must be used within a GameStoreProvider");
 	return ctx;
 }
 
@@ -190,7 +202,9 @@ export function createGameStore(): GameStoreValue {
 	const isDirty = createMemo(() => {
 		const data = gameData();
 		const saved = savedSnapshot();
-		return data !== null && saved !== null && editableGameSnapshot(data) !== saved;
+		return (
+			data !== null && saved !== null && editableGameSnapshot(data) !== saved
+		);
 	});
 	const canUndo = createMemo(() => undoStack().length > 0);
 	const canRedo = createMemo(() => redoStack().length > 0);
@@ -319,7 +333,9 @@ export function createGameStore(): GameStoreValue {
 		setCurrentPath([...path, varIndex]);
 	}
 
-	function handleDrawingChange(shapes: import("@lichess-org/chessground/draw").DrawShape[]) {
+	function handleDrawingChange(
+		shapes: import("@lichess-org/chessground/draw").DrawShape[],
+	) {
 		const data = gameData();
 		if (!data) return;
 		const path = currentPath();
@@ -414,7 +430,10 @@ export function createGameStore(): GameStoreValue {
 		});
 	}
 
-	function saveEdit(path: number[], result: { comment: string | null; tags: CommentTag[]; nags: number[] }) {
+	function saveEdit(
+		path: number[],
+		result: { comment: string | null; tags: CommentTag[]; nags: number[] },
+	) {
 		pushHistory();
 		setGameData((prev) => {
 			if (!prev) return prev;
@@ -433,7 +452,8 @@ export function createGameStore(): GameStoreValue {
 		variations: boolean;
 		comments: boolean;
 	}) {
-		if (!selections.nags && !selections.variations && !selections.comments) return;
+		if (!selections.nags && !selections.variations && !selections.comments)
+			return;
 		pushHistory();
 		setGameData((prev) => {
 			if (!prev) return prev;
@@ -444,13 +464,20 @@ export function createGameStore(): GameStoreValue {
 	}
 
 	return {
-		gameData, setGameData,
-		savedSnapshot, setSavedSnapshot,
-		currentPath, setCurrentPath,
-		loading, setLoading,
-		error, setError,
-		createdId, setCreatedId,
-		maxHistory, setMaxHistory,
+		gameData,
+		setGameData,
+		savedSnapshot,
+		setSavedSnapshot,
+		currentPath,
+		setCurrentPath,
+		loading,
+		setLoading,
+		error,
+		setError,
+		createdId,
+		setCreatedId,
+		maxHistory,
+		setMaxHistory,
 		currentNode,
 		currentFen,
 		currentTurnColor,
@@ -504,6 +531,13 @@ function hasClockAnnotations(tree: GameTreeNode): boolean {
 	return false;
 }
 
-export function GameStoreProvider(props: { store: GameStoreValue; children: JSX.Element }) {
-	return <GameStoreContext.Provider value={props.store}>{props.children}</GameStoreContext.Provider>;
+export function GameStoreProvider(props: {
+	store: GameStoreValue;
+	children: JSX.Element;
+}) {
+	return (
+		<GameStoreContext.Provider value={props.store}>
+			{props.children}
+		</GameStoreContext.Provider>
+	);
 }
