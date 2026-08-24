@@ -11,6 +11,7 @@ import {
 	FaSolidBackward,
 	FaSolidBackwardStep,
 	FaSolidChessKnight,
+	FaSolidChevronDown,
 	FaSolidCircleExclamation,
 	FaSolidCircleInfo,
 	FaSolidClipboard,
@@ -28,6 +29,7 @@ import {
 	FaSolidForward,
 	FaSolidForwardStep,
 	FaSolidGear,
+	FaSolidListCheck,
 	FaSolidLock,
 	FaSolidMagnifyingGlass,
 	FaSolidMicrochip,
@@ -75,6 +77,14 @@ export function DeleteIcon(props: IconProps) {
 
 export function SearchIcon(props: IconProps) {
 	return <FaSolidMagnifyingGlass {...props} />;
+}
+
+export function ChevronDownIcon(props: IconProps) {
+	return <FaSolidChevronDown {...props} />;
+}
+
+export function TasksIcon(props: IconProps) {
+	return <FaSolidListCheck {...props} />;
 }
 
 export function CloseIcon(props: IconProps) {

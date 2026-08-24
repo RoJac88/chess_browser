@@ -127,9 +127,24 @@ fn check_newer_build(db_path: &Path) -> Result<()> {
 /// detects and completes (or cleans up) without data loss. See the individual
 /// stage functions for the recovery rules.
 pub fn migrate(db_path: &Path) -> Result<MigrationOutcome> {
+    migrate_with_observer(db_path, None, None)
+}
+
+/// Like [`migrate`] but supports cooperative cancellation between work units
+/// and reports [`crate::OperationProgress`] updates for both stages.
+pub fn migrate_with_observer(
+    db_path: &Path,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    mut progress: Option<&mut dyn FnMut(crate::OperationProgress)>,
+) -> Result<MigrationOutcome> {
+    use std::sync::atomic::Ordering;
+
     require_db_components(db_path)?;
     check_newer_build(db_path)?;
     let _lock = lock_db(db_path)?;
+
+    let cancelled =
+        || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
 
     let plan = scan(db_path)?;
     if plan.files_to_rewrite == 0 {
@@ -147,18 +162,48 @@ pub fn migrate(db_path: &Path) -> Result<MigrationOutcome> {
     };
 
     // Stage 1: games.dat + games.idx (order matters; see migrate_games_pair).
-    let (records, bytes) = migrate_games_pair(db_path)?;
+    if cancelled() {
+        return Err(ChessBrowserError::Other("Migration cancelled".into()));
+    }
+    if let Some(progress) = progress.as_deref_mut() {
+        progress(
+            crate::OperationProgress::new("records", "Rewriting game records")
+                .with_counts(0, Some(plan.game_records)),
+        );
+    }
+    let records_total = legacy_or_current_game_count(db_path)?;
+    let outcome =
+        migrate_games_pair(db_path, cancel, records_total, &mut progress);
+    let (records, bytes) = outcome?;
     report.game_records_rewritten += records;
     report.bytes_written += bytes;
 
     // Stage 2: rehead every legacy segment file. Independent of stage 1 and
     // individually atomic, so interruption anywhere is healed by rerunning.
+    if cancelled() {
+        return Err(ChessBrowserError::Other("Migration cancelled".into()));
+    }
+    let mut segment_paths: Vec<PathBuf> = Vec::new();
     for dir in [exact_dir(db_path), mask_dir(db_path)] {
-        for path in segment_files(&dir)? {
-            if rehead_segment(&path)? {
-                report.files_rewritten += 1;
-                report.bytes_written += fs::metadata(&path)?.len();
-            }
+        segment_paths.extend(segment_files(&dir)?);
+    }
+    let segment_total = segment_paths.len() as u64;
+    for (seen, path) in segment_paths.iter().enumerate() {
+        if cancelled() {
+            return Err(ChessBrowserError::Other("Migration cancelled".into()));
+        }
+        if let Some(progress) = progress.as_deref_mut() {
+            progress(
+                crate::OperationProgress::new(
+                    "segments",
+                    "Reheading index segments",
+                )
+                .with_counts(seen as u64, Some(segment_total)),
+            );
+        }
+        if rehead_segment(path)? {
+            report.files_rewritten += 1;
+            report.bytes_written += fs::metadata(path)?.len();
         }
     }
 
@@ -420,7 +465,12 @@ fn legacy_or_current_game_count(db_path: &Path) -> Result<u64> {
 /// 2. both legacy                  → full rewrite through temps + renames
 /// 3. dat current, idx legacy      → rebuild idx from dat + legacy hashes
 /// 4. dat legacy, idx current      → impossible by construction; error loudly
-fn migrate_games_pair(db_path: &Path) -> Result<(u64, u64)> {
+fn migrate_games_pair(
+    db_path: &Path,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    records_total: u64,
+    progress: &mut Option<&mut dyn FnMut(crate::OperationProgress)>,
+) -> Result<(u64, u64)> {
     let dat_state = classify(&games_dat(db_path), Some(format::component::STORAGE_DATA))?;
     let idx_state = idx_file_state(db_path)?;
 
@@ -440,12 +490,19 @@ fn migrate_games_pair(db_path: &Path) -> Result<(u64, u64)> {
         )),
         // Both legacy (or dat legacy + idx current, which cannot occur but
         // must not fall through): full rewrite rebuilds both sides.
-        _ => rewrite_games_pair_from_legacy(db_path),
+        _ => rewrite_games_pair_from_legacy(db_path, cancel, records_total, progress),
     }
 }
 
 /// Full rewrite path: streams legacy records into fresh v4 files.
-fn rewrite_games_pair_from_legacy(db_path: &Path) -> Result<(u64, u64)> {
+fn rewrite_games_pair_from_legacy(
+    db_path: &Path,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    records_total: u64,
+    progress: &mut Option<&mut dyn FnMut(crate::OperationProgress)>,
+) -> Result<(u64, u64)> {
+    use std::sync::atomic::Ordering;
+
     let data_tmp = db_path.join("games.mig.dat.tmp");
     let idx_tmp = db_path.join("games.mig.idx.tmp");
     let _ = fs::remove_file(&data_tmp);
@@ -473,6 +530,23 @@ fn rewrite_games_pair_from_legacy(db_path: &Path) -> Result<(u64, u64)> {
                 &record.moves,
             )?;
             records += 1;
+            if records.is_multiple_of(1024) {
+                if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                    return Err(ChessBrowserError::Other("Migration cancelled".into()));
+                }
+                if let Some(progress) = progress.as_deref_mut() {
+                    progress(
+                        crate::OperationProgress::new("records", "Rewriting game records")
+                            .with_counts(records, Some(records_total)),
+                    );
+                }
+            }
+        }
+        if let Some(progress) = progress.as_deref_mut() {
+            progress(
+                crate::OperationProgress::new("records", "Rewriting game records")
+                    .with_counts(records.max(records_total), Some(records_total)),
+            );
         }
         dst.flush()?;
         dst.get_ref().sync_all()?;
@@ -960,7 +1034,8 @@ mod tests {
         // index was renamed into place: current dat + legacy idx.
         let data_tmp = fx.path.join("games.mig.dat.tmp");
         let _ = fs::copy(fx.path.join("games.dat"), &data_tmp).unwrap();
-        rewrite_games_pair_from_legacy(&fx.path).unwrap();
+        let mut no_progress = None;
+        rewrite_games_pair_from_legacy(&fx.path, None, 0, &mut no_progress).unwrap();
 
         // Rerunning the full migration must detect and heal the state.
         let outcome = migrate(&fx.path).unwrap();

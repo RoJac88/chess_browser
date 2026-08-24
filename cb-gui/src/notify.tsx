@@ -9,9 +9,26 @@ import { CloseIcon } from "./components/icons";
 
 type ToastKind = "error" | "info" | "success";
 
-function show(kind: ToastKind, title: string, message?: string) {
+interface ToastOptions {
+	/** Invoked when the toast body is clicked (e.g. open the Tasks tab). */
+	onClick?: () => void;
+}
+
+function show(
+	kind: ToastKind,
+	title: string,
+	message?: string,
+	options?: ToastOptions,
+) {
 	toaster.show((tprops) => (
-		<ToastRoot toastId={tprops.toastId} class={`toast toast--${kind}`}>
+		<ToastRoot
+			toastId={tprops.toastId}
+			class={`toast toast--${kind}`}
+			classList={{
+				"toast--clickable": options?.onClick != null,
+			}}
+			onClick={options?.onClick}
+		>
 			<div class="toast__body">
 				<ToastTitle class="toast__title">{title}</ToastTitle>
 				{message ? (
@@ -30,14 +47,26 @@ function show(kind: ToastKind, title: string, message?: string) {
 	));
 }
 
-export function showError(title: string, message?: string) {
-	show("error", title, message);
+export function showError(
+	title: string,
+	message?: string,
+	options?: ToastOptions,
+) {
+	show("error", title, message, options);
 }
 
-export function showInfo(title: string, message?: string) {
-	show("info", title, message);
+export function showInfo(
+	title: string,
+	message?: string,
+	options?: ToastOptions,
+) {
+	show("info", title, message, options);
 }
 
-export function showSuccess(title: string, message?: string) {
-	show("success", title, message);
+export function showSuccess(
+	title: string,
+	message?: string,
+	options?: ToastOptions,
+) {
+	show("success", title, message, options);
 }

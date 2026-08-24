@@ -1,31 +1,35 @@
 import { Separator } from "@kobalte/core/separator";
 import { createEffect, createSignal, For, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "../actions";
-import type { ImportProgressDto, IngestReport } from "../commands";
 import {
-	cancelImport,
 	createDatabase,
 	createFolder,
+	createGameTransferTask,
+	createImportTask,
+	createMaintenanceTask,
 	createPgnDatabase,
 	deleteEntries,
 	extractError,
-	type GameTransferReport,
 	getDefaultDirectory,
-	importGameTransfer,
-	importPgnsWithProgress,
 	inspectGameTransfer,
 	listDirectory,
 	moveEntries,
-	purgeDeletedGames,
 	renameEntry,
 	resolveFavorites,
 	trashEntries,
 } from "../commands";
 import { emitDatabasesChanged } from "../fsEvents";
-import { readFileMovePaths, setFileMove } from "../gameTransfer";
+import {
+	type GameTransferPayload,
+	readFileMovePaths,
+	readGameTransfer,
+	setFileMove,
+	setGameTransfer as setTransferPayload,
+} from "../gameTransfer";
 import { useTauriEvent } from "../lib/composables";
 import { showError, showSuccess } from "../notify";
 import { useConfig } from "../stores/configStore";
+import { openTasksTab, useTasks } from "../stores/tasksStore";
 import type {
 	ExplorerSortBy,
 	ExplorerSortConfig,
@@ -45,7 +49,6 @@ import {
 import { AddressBar } from "./AddressBar";
 import { EntryList } from "./EntryList";
 import { FavoritesList } from "./FavoritesList";
-import { ImportDialog } from "./ImportDialog";
 import {
 	ArrowDownIcon,
 	ArrowUpIcon,
@@ -73,14 +76,6 @@ import { IconButton } from "./ui/IconButton";
 import { StatusMessage } from "./ui/StatusMessage";
 import { Toolbar } from "./ui/Toolbar";
 import "./FileExplorer.css";
-import {
-	type GameTransferDestination,
-	type GameTransferPayload,
-	readGameTransfer,
-	setGameTransfer as setTransferPayload,
-} from "../gameTransfer";
-import { acceptImportProgress } from "../lib/importProgress";
-import { GameTransferDialog } from "./GameTransferDialog";
 
 const FALLBACK_PATH = "/";
 const MAX_PATH_HISTORY = 50;
@@ -144,6 +139,7 @@ interface FileExplorerProps {
 
 export function FileExplorer(props: FileExplorerProps) {
 	const dispatch = useDispatch();
+	const { busyPaths, isPathBusy: isDbBusy } = useTasks();
 	const configStore = useConfig();
 	const [currentPath, setCurrentPath] = createSignal(FALLBACK_PATH);
 	const [pathHistory, setPathHistory] = createSignal<string[]>([]);
@@ -190,33 +186,7 @@ export function FileExplorer(props: FileExplorerProps) {
 	const [dragOverPath, setDragOverPath] = createSignal<string | null>(null);
 	const [draggingPath, setDraggingPath] = createSignal<string | null>(null);
 	let favoritesInitialized = false;
-	const [importDialog, setImportDialog] = createSignal<{
-		dbPath: string;
-		dbName: string;
-		pgnFiles: { path: string; name: string }[];
-	} | null>(null);
-	const [importDialogState, setImportDialogState] = createSignal<
-		"confirm" | "importing" | "cancelling" | "result"
-	>("confirm");
-	const [importResult, setImportResult] = createSignal<IngestReport[] | null>(
-		null,
-	);
-	const [importError, setImportError] = createSignal<string | null>(null);
-	const [importProgress, setImportProgress] =
-		createSignal<ImportProgressDto | null>(null);
-	const [gameTransfer, setGameTransfer] = createSignal<{
-		transfer: GameTransferPayload;
-		destination: GameTransferDestination;
-		state: "calculating" | "confirm" | "importing" | "cancelling" | "result";
-		progress?: ImportProgressDto | null;
-		reports?: GameTransferReport[] | null;
-		error?: string | null;
-	} | null>(null);
-	const [purgeTarget, setPurgeTarget] = createSignal<{
-		entry: FsEntry;
-		state: "confirm" | "purging";
-		error: string | null;
-	} | null>(null);
+	const [purgeTarget, setPurgeTarget] = createSignal<FsEntry | null>(null);
 	const [renameTarget, setRenameTarget] = createSignal<FsEntry | null>(null);
 	const [deleteConfirm, setDeleteConfirm] = createSignal<{
 		paths: string[];
@@ -597,19 +567,6 @@ export function FileExplorer(props: FileExplorerProps) {
 		const gameSource = readGameTransfer(e);
 		if (gameSource && entry.entry_type === "database") {
 			e.preventDefault();
-			const destination = {
-				kind: "chess_browser" as const,
-				path: entry.path,
-				pane: null,
-				name: entry.name,
-			};
-			setGameTransfer({
-				transfer: gameSource,
-				destination,
-				state: "calculating",
-				reports: null,
-				error: null,
-			});
 			try {
 				const inspected = await inspectGameTransfer(
 					gameSource.sources.map((source) => ({
@@ -621,34 +578,32 @@ export function FileExplorer(props: FileExplorerProps) {
 						sourceName: source.sourceName,
 					})),
 				);
-				const current = gameTransfer();
-				if (!current || current.state !== "calculating") {
-					setGameTransfer(null);
-					return;
-				}
-				const transfer = {
-					...gameSource,
+				const transfer: GameTransferPayload = {
+					version: 1,
 					sources: gameSource.sources.map((source, index) => ({
 						...source,
 						sourceIds: inspected[index].sourceIds,
 						count: inspected[index].count,
 					})),
 				};
-				setGameTransfer({
-					transfer,
-					destination,
-					state: "confirm",
-					reports: null,
-					error: null,
+				await createGameTransferTask({
+					sources: transfer.sources.map((source) => ({
+						sourceKind: source.sourceKind,
+						sourcePath: source.sourcePath,
+						sourcePane: source.sourcePane,
+						sourceIds: source.sourceIds,
+						allGames: source.allGames,
+						selector: source.selector ?? null,
+						sourceName: source.sourceName,
+					})),
+					destinationKind: "chess_browser",
+					destinationPath: entry.path,
+					destinationPane: null,
+					destinationName: entry.name,
+					autoConfirmMs: 15_000,
 				});
+				openTasksTab();
 			} catch (error) {
-				setGameTransfer({
-					transfer: gameSource,
-					destination,
-					state: "result",
-					reports: null,
-					error: extractError(error).message,
-				});
 				showError("Import unavailable", extractError(error).message);
 			}
 			return;
@@ -664,17 +619,12 @@ export function FileExplorer(props: FileExplorerProps) {
 		if (!Array.isArray(pgnPaths) || pgnPaths.length === 0) return;
 
 		if (entry.entry_type === "database") {
-			setImportDialog({
-				dbPath: entry.path,
-				dbName: entry.name,
-				pgnFiles: pgnPaths.map((p) => ({
-					path: p,
-					name: p.split("/").pop() || p,
-				})),
-			});
-			setImportDialogState("confirm");
-			setImportResult(null);
-			setImportError(null);
+			try {
+				await createImportTask(entry.path, pgnPaths);
+				openTasksTab();
+			} catch (error) {
+				showError("Could not start import", extractError(error).message);
+			}
 		} else if (entry.entry_type === "pgn_file") {
 			showError(
 				"Not supported",
@@ -683,122 +633,23 @@ export function FileExplorer(props: FileExplorerProps) {
 		}
 	};
 
-	const confirmGameTransfer = async () => {
-		const transfer = gameTransfer();
-		if (!transfer) return;
-		setGameTransfer({
-			...transfer,
-			state: "importing",
-			error: null,
-			progress: null,
-		});
-		try {
-			const reports = await importGameTransfer(
-				transfer.transfer.sources.map((source) => ({
-					sourceKind: source.sourceKind,
-					sourcePath: source.sourcePath,
-					sourcePane: source.sourcePane,
-					sourceIds: source.sourceIds,
-					allGames: source.allGames,
-					sourceName: source.sourceName,
-				})),
-				transfer.destination.kind,
-				transfer.destination.path,
-				transfer.destination.pane,
-				(progress) =>
-					setGameTransfer((current) =>
-						current
-							? {
-									...current,
-									progress: acceptImportProgress(current.progress, progress),
-								}
-							: current,
-					),
-			);
-			setGameTransfer({ ...transfer, state: "result", reports });
-		} catch (e) {
-			if (gameTransfer()?.state === "cancelling") {
-				setGameTransfer(null);
-				showSuccess(
-					"Import cancelled",
-					"The import was stopped. The database is in a consistent state.",
-				);
-				return;
-			}
-			setGameTransfer({
-				...transfer,
-				state: "result",
-				error: extractError(e).message,
-			});
-		}
-	};
-
-	const handleTransferAbort = async () => {
-		setGameTransfer((current) =>
-			current ? { ...current, state: "cancelling" } : current,
-		);
-		cancelImport();
-	};
-
-	const handleImportConfirm = async () => {
-		const dlg = importDialog();
-		if (!dlg) return;
-		setImportDialogState("importing");
-		setImportProgress(null);
-		try {
-			const result = await importPgnsWithProgress(
-				dlg.dbPath,
-				dlg.pgnFiles.map((f) => f.path),
-				(p) => setImportProgress((current) => acceptImportProgress(current, p)),
-			);
-			setImportResult(result);
-			setImportDialogState("result");
-		} catch (e) {
-			if (importDialogState() === "cancelling") {
-				setImportDialog(null);
-				showSuccess(
-					"Import cancelled",
-					"The import was stopped. The database is in a consistent state.",
-				);
-				return;
-			}
-			setImportError(extractError(e).message);
-			setImportDialogState("result");
-		}
-	};
-
-	const handleImportAbort = async () => {
-		setImportDialogState("cancelling");
-		cancelImport();
-	};
-
-	const handleImportClose = () => {
-		setImportDialog(null);
-	};
-
-	const handlePurge = async () => {
+	const handlePurgeConfirm = () => {
 		const target = purgeTarget();
 		if (!target) return;
-		setPurgeTarget({ ...target, state: "purging", error: null });
-		try {
-			const count = await purgeDeletedGames(target.entry.path);
-			setPurgeTarget(null);
-			if (count === 0) {
-				showSuccess(
-					"Nothing to remove",
-					`${target.entry.name} has no deleted games.`,
-				);
-			} else {
-				showSuccess(
-					"Purge complete",
-					`Removed ${count} deleted ${pluralize(count, "game")} from ${target.entry.name}.`,
-				);
-			}
-		} catch (e) {
-			const message = extractError(e).message;
-			setPurgeTarget({ ...target, state: "confirm", error: message });
-			showError("Purge failed", message);
+		void createMaintenanceTask("purge", target.path)
+			.then(() => openTasksTab())
+			.catch((e) =>
+				showError("Could not start purge", extractError(e).message),
+			);
+		setPurgeTarget(null);
+	};
+
+	/** Blocks destructive filesystem operations on busy databases. */
+	const busyAmong = (paths: string[]): string | null => {
+		for (const path of paths) {
+			if (isDbBusy(path)) return path;
 		}
+		return null;
 	};
 
 	const handleCreateDatabase = async (name: string) => {
@@ -865,6 +716,13 @@ export function FileExplorer(props: FileExplorerProps) {
 	const handleRenameSubmit = async (newName: string) => {
 		const target = renameTarget();
 		if (!target) return;
+		if (isDbBusy(target.path)) {
+			showError(
+				"Database is busy",
+				`${target.name} has a background task running. Wait for it to finish first.`,
+			);
+			return;
+		}
 		const renamed = await renameEntry(target.path, newName);
 		setRenameTarget(null);
 		void emitDatabasesChanged({
@@ -890,6 +748,16 @@ export function FileExplorer(props: FileExplorerProps) {
 		closeContextMenu();
 		closeEmptyContextMenu();
 		const paths = selected.map((item) => item.path);
+		const busyPath = busyAmong(paths);
+		if (busyPath != null) {
+			const busyName =
+				selected.find((item) => item.path === busyPath)?.name ?? busyPath;
+			showError(
+				"Database is busy",
+				`${busyName} has a background task running. Wait for it to finish before deleting.`,
+			);
+			return;
+		}
 		try {
 			const report = await trashEntries(paths);
 			if (report.succeeded.length > 0) {
@@ -972,6 +840,14 @@ export function FileExplorer(props: FileExplorerProps) {
 	};
 
 	const performMove = async (paths: string[], destinationDir: string) => {
+		const busyPath = busyAmong(paths);
+		if (busyPath != null) {
+			showError(
+				"Database is busy",
+				"A background task is using a moved database. Wait for it to finish first.",
+			);
+			return;
+		}
 		try {
 			const report = await moveEntries(paths, destinationDir);
 			await loadDirectory(currentPath());
@@ -1332,7 +1208,7 @@ export function FileExplorer(props: FileExplorerProps) {
 			const entry = (ctx as FsEntry | undefined) ?? contextMenu()?.entry;
 			if (!entry) return;
 			closeContextMenu();
-			setPurgeTarget({ entry, state: "confirm", error: null });
+			setPurgeTarget(entry);
 		},
 	});
 	useAction({
@@ -1481,6 +1357,7 @@ export function FileExplorer(props: FileExplorerProps) {
 				entries={entries()}
 				selectedIndex={selectedIndex()}
 				activePath={props.activeDbPath}
+				busyPaths={[...busyPaths()]}
 				onSelect={handleSelect}
 				onActivate={(entry) => dispatch("explorer.activate", entry)}
 				onOpenInWindow={(entry) => dispatch("explorer.open-new-window", entry)}
@@ -1732,36 +1609,6 @@ export function FileExplorer(props: FileExplorerProps) {
 					</ContextMenu>
 				)}
 			</Show>
-			<Show when={importDialog()}>
-				{(dlg) => (
-					<ImportDialog
-						dbName={dlg().dbName}
-						pgnFiles={dlg().pgnFiles}
-						state={importDialogState()}
-						result={importResult() ?? undefined}
-						error={importError() ?? undefined}
-						progress={importProgress() ?? undefined}
-						onConfirm={handleImportConfirm}
-						onClose={handleImportClose}
-						onAbort={handleImportAbort}
-					/>
-				)}
-			</Show>
-			<Show when={gameTransfer()}>
-				{(transfer) => (
-					<GameTransferDialog
-						transfer={transfer().transfer}
-						destination={transfer().destination}
-						state={transfer().state}
-						reports={transfer().reports}
-						error={transfer().error}
-						progress={transfer().progress ?? undefined}
-						onConfirm={confirmGameTransfer}
-						onClose={() => setGameTransfer(null)}
-						onAbort={handleTransferAbort}
-					/>
-				)}
-			</Show>
 			<Show when={propertiesEntry()}>
 				{(entry) => (
 					<PropertiesDialog
@@ -1773,10 +1620,8 @@ export function FileExplorer(props: FileExplorerProps) {
 			<Show when={purgeTarget()}>
 				{(target) => (
 					<PurgeDialog
-						dbName={target().entry.name}
-						state={target().state}
-						error={target().error}
-						onConfirm={handlePurge}
+						dbName={target().name}
+						onConfirm={handlePurgeConfirm}
 						onCancel={() => setPurgeTarget(null)}
 					/>
 				)}

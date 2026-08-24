@@ -9,7 +9,6 @@ import type {
 	ClipboardMove,
 	ClipboardPaneKind,
 	ClipboardWriteBack,
-	CompactionResult,
 	Config,
 	ConfigDiagnostic,
 	ConfigLoadResult,
@@ -27,13 +26,11 @@ import type {
 	GameRecord,
 	GameTagsView,
 	GameViewData,
-	MigrationResult,
 	MoveResultDto,
 	PasteMode,
 	PasteOutcome,
 	PgnListResult,
 	StyleCatalog,
-	VerifyReport,
 } from "./types";
 
 export type {
@@ -364,30 +361,6 @@ export function cancelIndexRebuild(path: string): Promise<boolean> {
 	return request<boolean>("cancel_index_rebuild", { path }, { silent: true });
 }
 
-/** Rebuilds every stale board-search index; resolves with the rebuilt names. */
-export function reindexDatabase(path: string): Promise<string[]> {
-	return request<string[]>("reindex_database", { path }, { silent: true });
-}
-
-export function migrateDatabase(path: string): Promise<MigrationResult> {
-	return request<MigrationResult>("migrate_database", { path });
-}
-
-export function verifyDatabase(
-	path: string,
-	deep: boolean,
-): Promise<VerifyReport> {
-	return request<VerifyReport>("verify_database", { path, deep });
-}
-
-export function compactDatabase(path: string): Promise<CompactionResult> {
-	return request<CompactionResult>("compact_database", { path });
-}
-
-export function vacuumDatabase(path: string): Promise<number> {
-	return request<number>("vacuum_database", { path });
-}
-
 export function queryGameIds(
 	path: string,
 	filter: GameFilter | null,
@@ -406,14 +379,6 @@ export function queryGameIds(
 			offset,
 			limit,
 		},
-		{ silent: true },
-	);
-}
-
-export function purgeDeletedGames(dbPath: string): Promise<number> {
-	return request<number>(
-		"purge_deleted_games",
-		{ path: dbPath },
 		{ silent: true },
 	);
 }
@@ -631,37 +596,6 @@ export function pasteGames(
 	);
 }
 
-export interface ImportProgressDto {
-	phase: "opening" | "parsing" | "persisting" | "completed";
-	fileIndex: number;
-	totalFiles: number;
-	file: string;
-	completed: number;
-	total?: number | null;
-	completedWork: number;
-	totalWork: number;
-	gamesAdded: number;
-	gamesRestored: number;
-	gamesSkipped: number;
-	errorCount: number;
-	errors: [number, string][];
-	error?: string | null;
-}
-
-export function importPgnsWithProgress(
-	dbPath: string,
-	pgnPaths: string[],
-	onProgress: (p: ImportProgressDto) => void,
-): Promise<IngestReport[]> {
-	const channel = new Channel<ImportProgressDto>();
-	channel.onmessage = (p) => onProgress(p);
-	return request<IngestReport[]>(
-		"import_pgns_with_progress",
-		{ dbPath, pgnPaths, onProgress: channel },
-		{ silent: true },
-	);
-}
-
 export function getFileProperties(path: string): Promise<FileProperties> {
 	return request<FileProperties>(
 		"get_file_properties",
@@ -844,32 +778,148 @@ export function inspectGameTransfer(
 	);
 }
 
-export function importGameTransfer(
-	sources: TransferSourceCommand[],
-	destinationKind: string,
-	destinationPath: string,
-	destinationPane: string | null,
-	onProgress: (p: ImportProgressDto) => void,
-): Promise<GameTransferReport[]> {
-	const channel = new Channel<ImportProgressDto>();
-	channel.onmessage = (p) => onProgress(p);
-	return request<GameTransferReport[]>(
-		"import_game_transfer",
+export function clearScratchpad(): Promise<void> {
+	return request<void>("clear_scratchpad", {}, { silent: true });
+}
+
+// ---------------------------------------------------------------------------
+// Background tasks
+// ---------------------------------------------------------------------------
+
+export type TaskStatus =
+	| "awaiting-confirmation"
+	| "queued"
+	| "running"
+	| "cancelling"
+	| "completed"
+	| "failed"
+	| "cancelled";
+
+export interface TaskProgress {
+	current: number;
+	total?: number | null;
+	message: string;
+}
+
+export type TaskPayload =
+	| { type: "importPgn"; files: string[] }
+	| {
+			type: "gameTransfer";
+			sources: { name: string; count: number }[];
+			destinationName: string;
+			destinationKind: string;
+	  };
+
+export interface Task {
+	id: number;
+	kind:
+		| "import-pgn"
+		| "import-transfer"
+		| "verify"
+		| "verify-deep"
+		| "migrate"
+		| "compact"
+		| "vacuum"
+		| "reindex"
+		| "purge"
+		| "delete-games"
+		| "restore-games"
+		| (string & {});
+	title: string;
+	targetPath?: string | null;
+	targetName: string;
+	status: TaskStatus;
+	cancellable: boolean;
+	createdAt: number;
+	startedAt?: number | null;
+	endedAt?: number | null;
+	autoConfirmDeadline?: number | null;
+	payload?: TaskPayload | null;
+	progress?: TaskProgress | null;
+	result?: unknown | null;
+	error?: string | null;
+}
+
+/** Creates an import task for PGN files; it starts in awaiting-confirmation. */
+export function createImportTask(
+	dbPath: string,
+	pgnPaths: string[],
+): Promise<Task> {
+	return request<Task>(
+		"create_import_task",
+		{ dbPath, pgnPaths },
+		{ silent: true },
+	);
+}
+
+/** Creates a game-transfer task; pass autoConfirmMs to enable a countdown. */
+export function createGameTransferTask(params: {
+	sources: TransferSourceCommand[];
+	destinationKind: string;
+	destinationPath: string;
+	destinationPane: string | null;
+	destinationName: string;
+	autoConfirmMs?: number;
+}): Promise<Task> {
+	return request<Task>(
+		"create_game_transfer_task",
 		{
-			sources,
-			destinationKind,
-			destinationPath,
-			destinationPane,
-			onProgress: channel,
+			sources: params.sources,
+			destinationKind: params.destinationKind,
+			destinationPath: params.destinationPath,
+			destinationPane: params.destinationPane,
+			destinationName: params.destinationName,
+			autoConfirmMs: params.autoConfirmMs ?? null,
 		},
 		{ silent: true },
 	);
 }
 
-export function cancelImport(): Promise<void> {
-	return request<void>("cancel_import", {}, { silent: true });
+export type MaintenanceTaskKind =
+	| "verify"
+	| "verify-deep"
+	| "migrate"
+	| "compact"
+	| "vacuum"
+	| "reindex"
+	| "purge"
+	| "delete-games"
+	| "restore-games";
+
+/** Creates and immediately starts (or queues) a maintenance/bulk-edit task. */
+export function createMaintenanceTask(
+	kind: MaintenanceTaskKind,
+	path: string,
+	selector?: GameSelector,
+): Promise<Task> {
+	return request<Task>(
+		"create_maintenance_task",
+		{ kind, path, selector: selector ?? null },
+		{ silent: true },
+	);
 }
 
-export function clearScratchpad(): Promise<void> {
-	return request<void>("clear_scratchpad", {}, { silent: true });
+export function listTasks(): Promise<Task[]> {
+	return request<Task[]>("list_tasks", {}, { silent: true });
+}
+
+export function startTask(id: number): Promise<Task> {
+	return request<Task>("start_task", { id }, { silent: true });
+}
+
+export function cancelTask(id: number): Promise<Task> {
+	return request<Task>("cancel_task", { id }, { silent: true });
+}
+
+export function removeTask(id: number): Promise<Task> {
+	return request<Task>("remove_task", { id }, { silent: true });
+}
+
+export function clearFinishedTasks(): Promise<number> {
+	return request<number>("clear_finished_tasks", {}, { silent: true });
+}
+
+/** Confirms quitting despite active background tasks. */
+export function requestExit(): Promise<void> {
+	return request<void>("request_exit", {}, { silent: true });
 }

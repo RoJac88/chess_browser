@@ -3,6 +3,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
+use crate::ChessBrowserError;
 use crate::Result;
 use crate::annotation::AnnotatedGame;
 use crate::types::*;
@@ -372,7 +373,38 @@ impl MetadataDb {
 
     /// Reclaims SQLite pages left behind by permanently deleted metadata.
     pub fn vacuum(&self) -> Result<()> {
-        self.conn.execute_batch("PRAGMA optimize; VACUUM;")?;
+        self.vacuum_with_cancel(None)
+    }
+
+    /// Like [`Self::vacuum`] but aborts with an error when `cancel` is set.
+    /// Cancellation is checked from SQLite's progress handler, so it lands
+    /// quickly; VACUUM is transactional, so an interrupted run simply rolls
+    /// back and can be retried.
+    pub fn vacuum_with_cancel(
+        &self,
+        cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    ) -> Result<()> {
+        use std::sync::atomic::Ordering;
+        let handler_cancel = cancel.clone();
+        if let Some(cancel_flag) = handler_cancel {
+            // The progress handler returns true to interrupt the statement.
+            self.conn
+                .progress_handler(20_000, Some(move || cancel_flag.load(Ordering::Relaxed)));
+        }
+        let result = self.conn.execute_batch("PRAGMA optimize; VACUUM;");
+        let was_cancelled = cancel
+            .as_ref()
+            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+        if cancel.is_some() {
+            self.conn.progress_handler(0, None::<fn() -> bool>);
+        }
+        result.map_err(|e| {
+            if was_cancelled {
+                ChessBrowserError::Other("Operation cancelled".into())
+            } else {
+                e.into()
+            }
+        })?;
         Ok(())
     }
 

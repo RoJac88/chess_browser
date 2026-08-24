@@ -1,0 +1,158 @@
+import { For, type JSX, Show } from "solid-js";
+import type { Task } from "../../commands";
+import { formatBytes } from "../../lib/taskSummary";
+import type { CompactionResult, VerifyReport } from "../../types";
+import { ImportResult } from "../ImportResult";
+import { StatusMessage } from "../ui/StatusMessage";
+import "./TasksPane.css";
+
+interface TaskResultProps {
+	task: Task;
+}
+
+function VerifyReportView(props: { report: VerifyReport; deep: boolean }) {
+	const broken = () => props.report.files.filter((f) => !f.ok);
+	return (
+		<div class="task-result">
+			<p class="task-result__summary">
+				{broken().length === 0
+					? props.deep
+						? `All checks passed (${props.report.recordsChecked.toLocaleString()} records decoded).`
+						: "Structure checks passed."
+					: `${broken().length} file(s) failed verification.`}
+			</p>
+			<Show when={broken().length > 0}>
+				<div class="task-result__table">
+					<For each={broken()}>
+						{(file) => (
+							<div class="task-result__row">
+								<span class="task-result__name">{file.path}</span>
+								<span class="task-result__value">
+									{file.problem ?? "failed"}
+								</span>
+							</div>
+						)}
+					</For>
+				</div>
+			</Show>
+		</div>
+	);
+}
+
+function CompactResultView(props: { report: CompactionResult }) {
+	const merged = () => props.report.indexes.filter((i) => i.merged);
+	return (
+		<div class="task-result">
+			<Show
+				when={merged().length > 0}
+				fallback={<p class="task-result__summary">Nothing to merge.</p>}
+			>
+				<For each={merged()}>
+					{(index) => (
+						<p class="task-result__summary">
+							Merged <strong>{index.name}</strong> ({index.segmentsBefore} →{" "}
+							{index.segmentsAfter} segments · {formatBytes(index.bytesAfter)})
+						</p>
+					)}
+				</For>
+			</Show>
+			<Show when={props.report.tombstonesCleared}>
+				<p class="task-result__summary">Cleared deleted-game markers.</p>
+			</Show>
+		</div>
+	);
+}
+
+function CountView(props: { text: string }) {
+	return <p class="task-result__summary">{props.text}</p>;
+}
+
+function MigrationResultView(props: {
+	report: { migrated?: boolean; fromVersion?: number };
+}) {
+	return (
+		<CountView
+			text={
+				props.report.migrated
+					? "Database upgraded to the current format."
+					: "Database is already at the current format."
+			}
+		/>
+	);
+}
+
+/** Renders the kind-specific result payload of a finished task. */
+export function TaskResult(props: TaskResultProps): JSX.Element {
+	const result = () => props.task.result;
+	return (
+		<Show when={result() != null}>
+			<Show
+				when={
+					props.task.kind === "import-pgn" ||
+					props.task.kind === "import-transfer"
+				}
+			>
+				<ImportResult result={result() as never} />
+			</Show>
+			<Show
+				when={props.task.kind === "verify" || props.task.kind === "verify-deep"}
+			>
+				<VerifyReportView
+					report={result() as VerifyReport}
+					deep={props.task.kind === "verify-deep"}
+				/>
+			</Show>
+			<Show when={props.task.kind === "compact"}>
+				<CompactResultView report={result() as CompactionResult} />
+			</Show>
+			<Show when={props.task.kind === "migrate"}>
+				<MigrationResultView report={result() as { migrated?: boolean }} />
+			</Show>
+			<Show when={props.task.kind === "vacuum"}>
+				<CountView
+					text={`Reclaimed ${formatBytes(Number(result()))} from metadata.db.`}
+				/>
+			</Show>
+			<Show when={props.task.kind === "reindex"}>
+				<CountView
+					text={
+						((result() as string[])?.length ?? 0) > 0
+							? `Rebuilt ${(result() as string[]).join(", ")}.`
+							: "No indexes needed rebuilding."
+					}
+				/>
+			</Show>
+			<Show
+				when={
+					props.task.kind === "purge" ||
+					props.task.kind === "delete-games" ||
+					props.task.kind === "restore-games"
+				}
+			>
+				<CountView
+					text={`${props.task.kind === "purge" ? "Removed" : props.task.kind === "delete-games" ? "Deleted" : "Restored"} ${Number(result()).toLocaleString()} games.`}
+				/>
+			</Show>
+		</Show>
+	);
+}
+
+export function TaskErrorView(props: { error?: string | null }) {
+	return (
+		<Show when={props.error}>
+			<StatusMessage variant="danger" class="status-message--inline">
+				{props.error}
+			</StatusMessage>
+		</Show>
+	);
+}
+
+/** Detail content shown inside a task row (error message + result). */
+export function TaskDetailsSection(props: { task: Task }) {
+	return (
+		<div class="task-details">
+			<TaskErrorView error={props.task.error} />
+			<TaskResult task={props.task} />
+		</div>
+	);
+}

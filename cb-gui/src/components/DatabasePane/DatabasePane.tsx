@@ -8,21 +8,15 @@ import {
 	Show,
 } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
-import type {
-	CommandError,
-	ImportProgressDto,
-	IngestReport,
-} from "../../commands";
+import type { CommandError, IngestReport } from "../../commands";
 import {
 	appendGamesToScratchpad,
-	cancelImport,
 	cancelIndexRebuild,
 	copyGamesPgn,
-	deleteGames,
+	createGameTransferTask,
+	createMaintenanceTask,
 	extractError,
 	type GameSelector,
-	type GameTransferReport,
-	importGameTransfer,
 	inspectGameTransfer,
 	listEvents,
 	listPlayers,
@@ -32,7 +26,6 @@ import {
 	pgnListGames,
 	queryGames,
 	readClipboardText,
-	restoreGames,
 	type SelectionStats,
 	selectionStats,
 } from "../../commands";
@@ -40,11 +33,7 @@ import {
 	DATABASES_CHANGED_EVENT,
 	type DatabasesChangedPayload,
 } from "../../fsEvents";
-import {
-	type GameTransferDestination,
-	type GameTransferPayload,
-	readGameTransfer,
-} from "../../gameTransfer";
+import { type GameTransferPayload, readGameTransfer } from "../../gameTransfer";
 import {
 	useColumnDefaults,
 	useColumnWidths,
@@ -52,8 +41,8 @@ import {
 	useSelectionState,
 	useTauriEvent,
 } from "../../lib/composables";
-import { acceptImportProgress } from "../../lib/importProgress";
 import { showError, showSuccess } from "../../notify";
+import { openTasksTab } from "../../stores/tasksStore";
 import type {
 	EntityEntry,
 	GameFilter,
@@ -74,7 +63,6 @@ import {
 } from "../../utils";
 import { openGameWindow } from "../../webview";
 import { getWindowKind } from "../../windowKind";
-import { GameTransferDialog } from "../GameTransferDialog";
 import { ClipboardPlusIcon, InfoIcon, NewGameIcon, PasteIcon } from "../icons";
 import { PropertiesDialog } from "../PropertiesDialog";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
@@ -168,14 +156,6 @@ export function DatabasePane(props: DatabasePaneProps) {
 	const [clipboardConflict, setClipboardConflict] = createSignal<{
 		systemCount: number;
 		appCount: number;
-	} | null>(null);
-	const [gameTransfer, setGameTransfer] = createSignal<{
-		transfer: GameTransferPayload;
-		destination: GameTransferDestination;
-		state: "calculating" | "confirm" | "importing" | "cancelling" | "result";
-		progress?: ImportProgressDto | null;
-		reports?: GameTransferReport[] | null;
-		error?: string | null;
 	} | null>(null);
 	const [emptyContextMenu, setEmptyContextMenu] = createSignal<{
 		x: number;
@@ -651,20 +631,13 @@ export function DatabasePane(props: DatabasePaneProps) {
 		if (!sel) return;
 
 		const doRestore = restoreMode();
-		setDeleting(true);
-		const promise = doRestore
-			? restoreGames(props.database.path, sel)
-			: deleteGames(props.database.path, sel);
-		promise
-			.then((count) => {
-				const verb = doRestore ? "restored" : "deleted";
-				showSuccess(
-					doRestore ? "Restored" : "Deleted",
-					`${count} ${pluralize(count, "game")} ${verb}.`,
-				);
-			})
-			.catch((e) => showError("Operation failed", extractError(e).message))
-			.finally(() => setDeleting(false));
+		createMaintenanceTask(
+			doRestore ? "restore-games" : "delete-games",
+			props.database.path,
+			sel,
+		)
+			.then(() => openTasksTab())
+			.catch((e) => showError("Operation failed", extractError(e).message));
 	};
 
 	const handleConfirmDelete = async () => {
@@ -841,18 +814,26 @@ export function DatabasePane(props: DatabasePaneProps) {
 							},
 						];
 		setClipboardConflict(null);
-		setGameTransfer({
-			transfer: { version: 1, sources },
-			destination: {
-				kind: isPgn() ? "pgn" : "chess_browser",
-				path: props.database.path,
-				pane: null,
-				name: props.database.name,
-			},
-			state: "confirm",
-			reports: null,
-			error: null,
-		});
+		createGameTransferTask({
+			sources: sources.map((source) => ({
+				sourceKind: source.sourceKind,
+				sourcePath: source.sourcePath,
+				sourcePane: source.sourcePane,
+				sourceIds: source.sourceIds,
+				allGames: source.allGames,
+				selector: null,
+				sourceName: source.sourceName,
+			})),
+			destinationKind: isPgn() ? "pgn" : "chess_browser",
+			destinationPath: props.database.path,
+			destinationPane: null,
+			destinationName: props.database.name,
+			autoConfirmMs: 15_000,
+		})
+			.then(() => openTasksTab())
+			.catch((e) =>
+				showError("Could not start import", extractError(e).message),
+			);
 	};
 
 	const transferSource = (): GameTransferPayload => {
@@ -888,19 +869,6 @@ export function DatabasePane(props: DatabasePaneProps) {
 		)
 			return;
 		e.preventDefault();
-		const destination = {
-			kind: (isPgn() ? "pgn" : "chess_browser") as "pgn" | "chess_browser",
-			path: props.database.path,
-			pane: null,
-			name: props.database.name,
-		};
-		setGameTransfer({
-			transfer: source,
-			destination,
-			state: "calculating",
-			reports: null,
-			error: null,
-		});
 		try {
 			const inspected = await inspectGameTransfer(
 				source.sources.map((item) => ({
@@ -913,26 +881,23 @@ export function DatabasePane(props: DatabasePaneProps) {
 					sourceName: item.sourceName,
 				})),
 			);
-			const current = gameTransfer();
-			if (!current || current.state !== "calculating") {
-				setGameTransfer(null);
-				return;
-			}
-			const transfer = {
-				...source,
+			await createGameTransferTask({
 				sources: source.sources.map((item, index) => ({
-					...item,
+					sourceKind: item.sourceKind,
+					sourcePath: item.sourcePath,
+					sourcePane: item.sourcePane,
 					sourceIds: inspected[index].sourceIds,
-					count: inspected[index].count,
+					allGames: item.allGames,
+					selector: item.selector ?? null,
+					sourceName: item.sourceName,
 				})),
-			};
-			setGameTransfer({
-				transfer,
-				destination,
-				state: "confirm",
-				reports: null,
-				error: null,
+				destinationKind: isPgn() ? "pgn" : "chess_browser",
+				destinationPath: props.database.path,
+				destinationPane: null,
+				destinationName: props.database.name,
+				autoConfirmMs: 15_000,
 			});
+			openTasksTab();
 		} catch (error) {
 			showError("Import unavailable", extractError(error).message);
 		}
@@ -942,66 +907,6 @@ export function DatabasePane(props: DatabasePaneProps) {
 		if ((e.target as HTMLElement).closest(".data-table__row")) return;
 		e.preventDefault();
 		setEmptyContextMenu({ x: e.clientX, y: e.clientY });
-	};
-
-	const confirmGameTransfer = async () => {
-		const transfer = gameTransfer();
-		if (!transfer) return;
-		setGameTransfer({
-			...transfer,
-			state: "importing",
-			error: null,
-			progress: null,
-		});
-		try {
-			const reports = await importGameTransfer(
-				transfer.transfer.sources.map((source) => ({
-					sourceKind: source.sourceKind,
-					sourcePath: source.sourcePath,
-					sourcePane: source.sourcePane,
-					sourceIds: source.sourceIds,
-					allGames: source.allGames,
-					selector: source.selector ?? null,
-					sourceName: source.sourceName,
-				})),
-				transfer.destination.kind,
-				transfer.destination.path,
-				transfer.destination.pane,
-				(progress) =>
-					setGameTransfer((current) =>
-						current
-							? {
-									...current,
-									progress: acceptImportProgress(current.progress, progress),
-								}
-							: current,
-					),
-			);
-			await refreshGames();
-			await refreshEntities();
-			setGameTransfer({ ...transfer, state: "result", reports });
-		} catch (e) {
-			if (gameTransfer()?.state === "cancelling") {
-				setGameTransfer(null);
-				showSuccess(
-					"Import cancelled",
-					"The import was stopped. The database is in a consistent state.",
-				);
-				return;
-			}
-			setGameTransfer({
-				...transfer,
-				state: "result",
-				error: extractError(e).message,
-			});
-		}
-	};
-
-	const handleTransferAbort = async () => {
-		setGameTransfer((current) =>
-			current ? { ...current, state: "cancelling" } : current,
-		);
-		cancelImport();
 	};
 
 	const handleCreate = () => {
@@ -1218,21 +1123,6 @@ export function DatabasePane(props: DatabasePaneProps) {
 								}}
 								onDrop={handleGameDrop}
 							/>
-						</Show>
-						<Show when={gameTransfer()}>
-							{(transfer) => (
-								<GameTransferDialog
-									transfer={transfer().transfer}
-									destination={transfer().destination}
-									state={transfer().state}
-									reports={transfer().reports}
-									error={transfer().error}
-									progress={transfer().progress ?? undefined}
-									onConfirm={confirmGameTransfer}
-									onClose={() => setGameTransfer(null)}
-									onAbort={handleTransferAbort}
-								/>
-							)}
 						</Show>
 						<Show when={deleteTarget()}>
 							<ConfirmDialog

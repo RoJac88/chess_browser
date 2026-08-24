@@ -31,6 +31,37 @@ pub use database::{
 };
 pub use error::{ChessBrowserError, Result};
 pub use format::CURRENT_VERSION;
+
+/// Coarse progress report emitted by long-running maintenance operations
+/// (compaction, verification, migration). Observers receive these between
+/// work units; they must be cheap, as they run on the worker thread.
+#[derive(Debug, Clone)]
+pub struct OperationProgress {
+    /// Machine-readable stage label, e.g. `"merge"`, `"records"`, `"segments"`.
+    pub stage: String,
+    /// Human-readable description suitable for direct display.
+    pub message: String,
+    pub current: u64,
+    /// `None` when the operation cannot know its total upfront.
+    pub total: Option<u64>,
+}
+
+impl OperationProgress {
+    pub fn new(stage: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            stage: stage.into(),
+            message: message.into(),
+            current: 0,
+            total: None,
+        }
+    }
+
+    pub fn with_counts(mut self, current: u64, total: Option<u64>) -> Self {
+        self.current = current;
+        self.total = total;
+        self
+    }
+}
 pub use game_view::{
     GameTagsDto, GameTreeNode, GameViewData, annotated_game_from_tree,
     annotated_game_from_tree_with_initial_tags, build_game_view, load_game_view,
@@ -43,6 +74,7 @@ pub use maintenance::{
 pub use migration::{
     MigrationOutcome, MigrationPlan, MigrationReport, detect_format_version,
     dry_run as migrate_dry_run, migrate as migrate_database,
+    migrate_with_observer as migrate_database_with_observer,
 };
 pub use paste::{
     ParsedPgnGame, PasteMode, PasteOutcome, PasteRequest, apply_paste, parse_pgn_text,
@@ -59,4 +91,5 @@ pub use types::{
 pub use verify::{
     FileReport, VerificationReport, VerifyDepth, verify as verify_database,
     verify_with as verify_database_with,
+    verify_with_observer as verify_database_with_observer,
 };

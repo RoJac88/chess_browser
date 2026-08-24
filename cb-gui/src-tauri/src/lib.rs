@@ -6,6 +6,7 @@ use chess_browser_core::CbdbGameId;
 use tauri::{Emitter, Manager};
 
 use crate::engine::EngineTasks;
+use crate::tasks::TaskManager;
 
 mod board_state;
 mod clipboard;
@@ -21,6 +22,7 @@ mod import;
 mod maintenance;
 mod paste;
 mod pgn;
+mod tasks;
 
 /// Single-slot cache for expensive position-candidate scans, so paging a
 /// large filtered selection does not rescan index matches on every page.
@@ -36,14 +38,19 @@ pub struct AppState {
     pub board_states: Mutex<HashMap<String, board_state::BoardStateEntry>>,
     pub pgn_clipboard: Mutex<Option<clipboard::PgnClipboardSlot>>,
     pub engine_tasks: EngineTasks,
-    pub import_cancel: Arc<AtomicBool>,
     /// Bounds how many game-page queries may hit SQLite concurrently.
     pub page_permits: Arc<tokio::sync::Semaphore>,
-    /// Active index-rebuild cancel flags keyed by database path.
+    /// Active index-rebuild cancel flags keyed by database path (lazy
+    /// rebuilds triggered by queries; explicit operations use task-scoped
+    /// flags in [`TaskManager`]).
     pub rebuild_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     /// Bumped by every mutating command; used for candidate-cache invalidation.
     pub generation: AtomicU64,
     pub candidate_cache: Mutex<Option<CandidateCacheEntry>>,
+    /// Registry of long-running background operations.
+    pub tasks: TaskManager,
+    /// Set once the user confirms quitting despite active tasks.
+    pub force_exit: AtomicBool,
 }
 
 impl AppState {
@@ -62,29 +69,46 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Destroyed = event {
-                let label = window.label();
-                if label.starts_with("game-") {
-                    let app = window.app_handle();
-                    app.state::<AppState>()
-                        .board_states
-                        .lock()
-                        .unwrap()
-                        .remove(label);
-                    engine::kill_engine(&app.state::<AppState>().engine_tasks, label);
-                    let _ = app.emit("board-states-changed", ());
+            match event {
+                tauri::WindowEvent::Destroyed => {
+                    let label = window.label();
+                    if label.starts_with("game-") {
+                        let app = window.app_handle();
+                        app.state::<AppState>()
+                            .board_states
+                            .lock()
+                            .unwrap()
+                            .remove(label);
+                        engine::kill_engine(&app.state::<AppState>().engine_tasks, label);
+                        let _ = app.emit("board-states-changed", ());
+                    }
                 }
+                // Block closing the main window while background tasks are
+                // running; the frontend confirms and calls `request_exit`.
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    if window.label() == "main" {
+                        let state = window.state::<AppState>();
+                        if !state.force_exit.load(std::sync::atomic::Ordering::Relaxed)
+                            && state.tasks.has_active()
+                        {
+                            api.prevent_close();
+                            let _ = window.emit(tasks::APP_CLOSE_REQUESTED_EVENT, ());
+                        }
+                    }
+                }
+                _ => {}
             }
         })
         .manage(AppState {
             board_states: Mutex::new(HashMap::new()),
             pgn_clipboard: Mutex::new(None),
             engine_tasks: Arc::new(Mutex::new(HashMap::new())),
-            import_cancel: Arc::new(AtomicBool::new(false)),
             page_permits: Arc::new(tokio::sync::Semaphore::new(8)),
             rebuild_cancels: Mutex::new(HashMap::new()),
             generation: AtomicU64::new(0),
             candidate_cache: Mutex::new(None),
+            tasks: TaskManager::new(),
+            force_exit: AtomicBool::new(false),
         })
         .invoke_handler(tauri::generate_handler![
             filesystem::list_directory,
@@ -101,13 +125,17 @@ pub fn run() {
             games::query_game_ids,
             games::selection_stats,
             games::cancel_index_rebuild,
-            games::reindex_database,
-            maintenance::migrate_database,
-            maintenance::verify_database,
-            maintenance::compact_database,
-            maintenance::vacuum_database,
             games::list_players,
             games::list_events,
+            tasks::list_tasks,
+            tasks::create_import_task,
+            tasks::create_game_transfer_task,
+            tasks::create_maintenance_task,
+            tasks::start_task,
+            tasks::cancel_task,
+            tasks::remove_task,
+            tasks::clear_finished_tasks,
+            tasks::request_exit,
             game_viewer::load_game,
             game_viewer::save_game,
             game_viewer::new_game_view,
@@ -118,11 +146,9 @@ pub fn run() {
             paste::paste_games_scratch,
             paste::paste_games_both,
             paste::paste_games,
+            paste::inspect_game_transfer,
             game_crud::create_game,
             game_crud::delete_game,
-            game_crud::delete_games,
-            game_crud::restore_games,
-            game_crud::purge_deleted_games,
             pgn::pgn_list_games,
             pgn::pgn_load_game,
             pgn::pgn_save_game,
@@ -137,8 +163,6 @@ pub fn run() {
             clipboard::clipboard_move,
             clipboard::clipboard_copy_game,
             paste::append_games_to_scratchpad,
-            paste::import_game_transfer,
-            paste::inspect_game_transfer,
             paste::clear_scratchpad,
             game_viewer::validate_move,
             board_state::set_board_state,
@@ -153,9 +177,6 @@ pub fn run() {
             config::save_config,
             config::save_keybindings,
             filesystem::resolve_favorites,
-            import::import_pgns,
-            import::import_pgns_with_progress,
-            import::cancel_import,
             filesystem::get_file_properties,
             engine::engine_handshake,
             engine::engine_start,
@@ -177,6 +198,81 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use crate::dto::*;
+
+    #[test]
+    fn task_dto_serde_shape() {
+        let dto = TaskDto {
+            id: 7,
+            kind: "import-pgn".into(),
+            title: "Import PGN files".into(),
+            target_path: Some("/db/A.cbdb".into()),
+            target_name: "A".into(),
+            status: TaskStatusDto::Running,
+            cancellable: true,
+            created_at: 1_000,
+            started_at: Some(1_100),
+            ended_at: None,
+            auto_confirm_deadline: None,
+            payload: Some(TaskPayloadDto::ImportPgn {
+                files: vec!["a.pgn".into()],
+            }),
+            progress: Some(TaskProgressDto {
+                current: 2,
+                total: Some(10),
+                message: "Parsing · a.pgn (1/1)".into(),
+            }),
+            result: None,
+            error: None,
+        };
+        let json = serde_json::to_value(&dto).unwrap();
+        assert_eq!(json["id"], 7);
+        assert_eq!(json["kind"], "import-pgn");
+        assert_eq!(json["targetPath"], "/db/A.cbdb");
+        assert_eq!(json["status"], "running");
+        assert_eq!(json["cancellable"], true);
+        assert_eq!(json["payload"]["type"], "importPgn");
+        assert_eq!(json["payload"]["files"][0], "a.pgn");
+        assert_eq!(json["progress"]["total"], 10);
+        assert_eq!(json["progress"]["message"], "Parsing · a.pgn (1/1)");
+        assert!(json["result"].is_null());
+        assert!(json["endedAt"].is_null());
+    }
+
+    #[test]
+    fn task_status_and_transfer_payload_serialize_kebab_camel() {
+        let cases = [
+            (TaskStatusDto::AwaitingConfirmation, "awaiting-confirmation"),
+            (TaskStatusDto::Queued, "queued"),
+            (TaskStatusDto::Cancelling, "cancelling"),
+            (TaskStatusDto::Completed, "completed"),
+            (TaskStatusDto::Failed, "failed"),
+            (TaskStatusDto::Cancelled, "cancelled"),
+        ];
+        for (status, expected) in cases {
+            assert_eq!(
+                serde_json::to_value(status).unwrap(),
+                serde_json::json!(expected)
+            );
+        }
+
+        let transfer = TaskPayloadDto::GameTransfer {
+            sources: vec![TaskTransferSourceDto {
+                name: "System clipboard".into(),
+                count: 5,
+            }],
+            destination_name: "Scratch".into(),
+            destination_kind: "clipboard".into(),
+        };
+        let json = serde_json::to_value(&transfer).unwrap();
+        assert_eq!(json["type"], "gameTransfer");
+        assert_eq!(json["sources"][0]["name"], "System clipboard");
+        assert_eq!(json["destinationKind"], "clipboard");
+
+        assert!(!TaskStatusDto::Running.is_terminal());
+        assert!(TaskStatusDto::Completed.is_terminal());
+        assert!(TaskStatusDto::Failed.is_terminal());
+        assert!(TaskStatusDto::Cancelled.is_terminal());
+    }
 
     #[test]
     fn filter_dto_accepts_partial_filters() {

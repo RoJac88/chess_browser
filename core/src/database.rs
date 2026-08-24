@@ -1,7 +1,7 @@
 use crate::journal::{self, Journal};
 use crate::lock::DbLock;
 use crate::{
-    Result,
+    OperationProgress, Result,
     annotation::{AnnotatedGame, AnnotatedMove},
     board::BoardState,
     metadata_db::MetadataDb,
@@ -3195,6 +3195,16 @@ impl Database {
     /// Single-segment indexes cannot be compacted further by merging; use
     /// [`Database::reindex_forced`] for a from-scratch rebuild in that case.
     pub fn compact_indexes(&mut self, cancel: Option<&AtomicBool>) -> Result<CompactionReport> {
+        self.compact_indexes_with_progress(cancel, None)
+    }
+
+    /// Like [`Self::compact_indexes`] but reports merge progress per index as
+    /// [`OperationProgress`] updates (`stage = "merge"`).
+    pub fn compact_indexes_with_progress(
+        &mut self,
+        cancel: Option<&AtomicBool>,
+        mut progress: Option<&mut dyn FnMut(OperationProgress)>,
+    ) -> Result<CompactionReport> {
         self.ensure_writable()?;
         let tombstones = crate::index_maintenance::tombstone_map(&self.path)?;
         let skip = tombstones.as_ref();
@@ -3203,38 +3213,51 @@ impl Database {
         let mut merged_any = false;
 
         let db_path = self.path.clone();
-        let mut compact_one = |index: &mut PositionIndex,
-                               name: DbIndex,
-                               db_path: &Path|
-         -> Result<IndexCompactionReport> {
-            let dir = db_path.join(name.directory_name());
-            let segments_before = index.segment_count();
-            let bytes_before = Self::dir_size(&dir)?;
-            let merged = match index.compact(cancel, skip) {
-                Ok(merged) => merged,
-                Err(error) => {
-                    Self::write_index_dirty_marker(db_path, IndexKind::Exact)?;
-                    Self::write_index_dirty_marker(db_path, IndexKind::Mask)?;
-                    return Err(error);
-                }
-            };
-            Ok(IndexCompactionReport {
-                name: name.directory_name().to_string(),
-                segments_before,
-                segments_after: index.segment_count(),
-                bytes_before,
-                bytes_after: Self::dir_size(&dir)?,
-                merged,
-            })
-        };
 
-        indexes.push(compact_one(
-            &mut self.position_index,
-            DbIndex::Positions,
-            &db_path,
-        )?);
+        // Compacts one index, reporting merge progress through `progress`.
+        macro_rules! compact_one {
+            ($index:expr, $db_index:expr) => {{
+                let name = $db_index.directory_name().to_string();
+                let dir = db_path.join($db_index.directory_name());
+                let segments_before = $index.segment_count();
+                let bytes_before = Self::dir_size(&dir)?;
+                let mut mapper = |keys_done: u64, keys_total: u64| {
+                    if let Some(sink) = progress.as_deref_mut() {
+                        sink(
+                            OperationProgress::new(
+                                "merge",
+                                format!("Merging {}", name),
+                            )
+                            .with_counts(keys_done, Some(keys_total)),
+                        );
+                    }
+                };
+                let merged =
+                    match $index.compact_with_progress(cancel, skip, Some(&mut mapper)) {
+                        Ok(merged) => merged,
+                        Err(error) => {
+                            Self::write_index_dirty_marker(&db_path, IndexKind::Exact)?;
+                            Self::write_index_dirty_marker(&db_path, IndexKind::Mask)?;
+                            return Err(error);
+                        }
+                    };
+                IndexCompactionReport {
+                    name,
+                    segments_before,
+                    segments_after: $index.segment_count(),
+                    bytes_before,
+                    bytes_after: Self::dir_size(&dir)?,
+                    merged,
+                }
+            }};
+        }
+
+        indexes.push(compact_one!(
+            self.position_index,
+            DbIndex::Positions
+        ));
         merged_any |= indexes[0].merged;
-        indexes.push(compact_one(&mut self.mask_index, DbIndex::Mask, &db_path)?);
+        indexes.push(compact_one!(self.mask_index, DbIndex::Mask));
         merged_any |= indexes[1].merged;
 
         let tombstones_cleared = if merged_any && tombstones.is_some_and(|m| !m.is_empty()) {
@@ -3256,6 +3279,11 @@ impl Database {
     /// Reclaims free pages inside `metadata.db`. Returns the bytes reclaimed
     /// (an approximation while SQLite's WAL files are involved).
     pub fn vacuum(&self) -> Result<u64> {
+        self.vacuum_with_cancel(None)
+    }
+
+    /// Like [`Self::vacuum`] but aborts cleanly when `cancel` is set.
+    pub fn vacuum_with_cancel(&self, cancel: Option<Arc<AtomicBool>>) -> Result<u64> {
         self.ensure_writable()?;
         let size = |name: &str| {
             std::fs::metadata(self.path.join(name))
@@ -3263,7 +3291,7 @@ impl Database {
                 .unwrap_or(0)
         };
         let before = size("metadata.db") + size("metadata.db-wal") + size("metadata.db-shm");
-        self.metadata_db.vacuum()?;
+        self.metadata_db.vacuum_with_cancel(cancel)?;
         let after = size("metadata.db") + size("metadata.db-wal") + size("metadata.db-shm");
         Ok(before.saturating_sub(after))
     }

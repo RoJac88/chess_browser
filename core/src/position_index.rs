@@ -30,6 +30,42 @@ const DAT_POSTING_SIZE: u64 = 6; // game_id u32 + ply u16
 const EXACT_IDX_ENTRY_SIZE: usize = 16; // hash u64 + offset u32 + count u32
 const MASK_IDX_ENTRY_SIZE: usize = 10; // key u16 + offset u32 + count u32
 
+/// Progress tracker for segment merges. Counts distinct key groups against a
+/// pre-computed total and invokes the observer at a bounded rate so the
+/// callback cost stays negligible even for multi-gigabyte indexes.
+struct MergeProgress<'a> {
+    total: u64,
+    done: u64,
+    sink: Option<&'a mut dyn FnMut(u64, u64)>,
+}
+
+impl<'a> MergeProgress<'a> {
+    fn new(total: u64, sink: Option<&'a mut dyn FnMut(u64, u64)>) -> Self {
+        Self {
+            total,
+            done: 0,
+            sink,
+        }
+    }
+
+    fn tick(&mut self) {
+        self.done += 1;
+        if self.done.is_multiple_of(4096) {
+            self.report();
+        }
+    }
+
+    fn finish(&mut self) {
+        self.report();
+    }
+
+    fn report(&mut self) {
+        if let Some(sink) = self.sink.as_deref_mut() {
+            sink(self.done.min(self.total), self.total);
+        }
+    }
+}
+
 /// Writer wrapper that computes the xxh3-64 of everything written, so an
 /// immutable segment file's payload checksum comes free during the write.
 struct HashingWriter<W: Write> {
@@ -834,6 +870,17 @@ impl PositionIndex {
         cancel: Option<&AtomicBool>,
         skip_game_ids: Option<&std::collections::HashMap<u32, u32>>,
     ) -> Result<bool> {
+        self.compact_with_progress(cancel, skip_game_ids, None)
+    }
+
+    /// Like [`Self::compact`] but reports merge progress as `(keys_done,
+    /// keys_total)` — one tick per distinct key group merged.
+    pub fn compact_with_progress(
+        &mut self,
+        cancel: Option<&AtomicBool>,
+        skip_game_ids: Option<&std::collections::HashMap<u32, u32>>,
+        progress: Option<&mut dyn FnMut(u64, u64)>,
+    ) -> Result<bool> {
         if self.segments.len() <= 1 {
             return Ok(false);
         }
@@ -844,7 +891,7 @@ impl PositionIndex {
         let seg_id = self.next_segment_id();
         let idx_path = self.segment_idx_path(seg_id);
         let dat_path = self.segment_dat_path(seg_id);
-        let result = self.merge_segments_to(seg_id, &idx_path, &dat_path, cancel, skip_game_ids);
+        let result = self.merge_segments_to(seg_id, &idx_path, &dat_path, cancel, skip_game_ids, progress);
         if let Err(error) = result {
             let _ = fs::remove_file(&idx_path);
             let _ = fs::remove_file(&dat_path);
@@ -877,6 +924,7 @@ impl PositionIndex {
         dat_path: &Path,
         cancel: Option<&AtomicBool>,
         skip_game_ids: Option<&std::collections::HashMap<u32, u32>>,
+        progress: Option<&mut dyn FnMut(u64, u64)>,
     ) -> Result<()> {
         let mut cursors = Vec::with_capacity(self.segments.len());
         for &segment_id in &self.segments {
@@ -890,20 +938,39 @@ impl PositionIndex {
             }
         }
 
+        // Distinct key groups still unread across every cursor; the merge
+        // consumes exactly one group per loop iteration.
+        let keys_total: u64 = cursors
+            .iter()
+            .map(|cursor| cursor.remaining_entries as u64)
+            .sum();
+        let mut progress = MergeProgress::new(keys_total, progress);
+
         let mut dat = BufWriter::new(HashingWriter::new(File::create(dat_path)?));
         Self::write_header(dat.get_mut(), self.kind)?;
         let mut idx_entries: Vec<u8> = Vec::new();
         {
             let mut idx = &mut idx_entries;
             match self.kind {
-                IndexKind::Exact => {
-                    Self::merge_exact_cursors(cursors, &mut dat, &mut idx, cancel, skip_game_ids)?
-                }
-                IndexKind::Mask => {
-                    Self::merge_mask_cursors(cursors, &mut dat, &mut idx, cancel, skip_game_ids)?
-                }
+                IndexKind::Exact => Self::merge_exact_cursors(
+                    cursors,
+                    &mut dat,
+                    &mut idx,
+                    cancel,
+                    skip_game_ids,
+                    &mut progress,
+                )?,
+                IndexKind::Mask => Self::merge_mask_cursors(
+                    cursors,
+                    &mut dat,
+                    &mut idx,
+                    cancel,
+                    skip_game_ids,
+                    &mut progress,
+                )?,
             }
         }
+        progress.finish();
 
         let dat_checksum = dat.get_ref().checksum();
         seal_dat_segment(dat, dat_checksum)?;
@@ -924,6 +991,7 @@ impl PositionIndex {
         idx: &mut dyn Write,
         cancel: Option<&AtomicBool>,
         skip_game_ids: Option<&std::collections::HashMap<u32, u32>>,
+        progress: &mut MergeProgress,
     ) -> Result<()> {
         let mut postings_written = 0usize;
         let mut output_offset = format::HEADER_SIZE as u64;
@@ -940,7 +1008,7 @@ impl PositionIndex {
                 if postings_written.is_multiple_of(200_000)
                     && cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
                 {
-                    return Err(crate::ChessBrowserError::Other("Import cancelled".into()));
+                    return Err(crate::ChessBrowserError::Other("Operation cancelled".into()));
                 }
                 let written = match skip_game_ids {
                     None => cursor.copy_exact_group_to(dat)?,
@@ -951,6 +1019,7 @@ impl PositionIndex {
                 postings_written += cursor.current.unwrap().count as usize;
                 cursor.advance()?;
             }
+            progress.tick();
 
             let mut entry = Vec::with_capacity(EXACT_IDX_ENTRY_SIZE);
             Self::push_idx_entry(&mut entry, first, group_offset, group_count, 8);
@@ -970,6 +1039,7 @@ impl PositionIndex {
         idx: &mut dyn Write,
         cancel: Option<&AtomicBool>,
         skip_game_ids: Option<&std::collections::HashMap<u32, u32>>,
+        progress: &mut MergeProgress,
     ) -> Result<()> {
         let mut ids: Vec<u32> = Vec::new();
         let mut postings_written = 0usize;
@@ -979,7 +1049,7 @@ impl PositionIndex {
             if postings_written.is_multiple_of(200_000)
                 && cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
             {
-                return Err(crate::ChessBrowserError::Other("Import cancelled".into()));
+                return Err(crate::ChessBrowserError::Other("Operation cancelled".into()));
             }
 
             ids.clear();
@@ -997,6 +1067,7 @@ impl PositionIndex {
                 }
                 cursor.advance()?;
             }
+            progress.tick();
             ids.sort_unstable();
             ids.dedup();
 

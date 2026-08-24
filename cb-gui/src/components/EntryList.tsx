@@ -26,6 +26,8 @@ interface EntryListProps {
 	draggingPath?: string | null;
 	onDragEnd?: (entry: FsEntry, e: DragEvent) => void;
 	onContainerRef?: (element: HTMLDivElement) => void;
+	/** Entries with an active background task. */
+	busyPaths?: string[];
 }
 
 export function EntryList(props: EntryListProps) {
@@ -55,6 +57,7 @@ export function EntryList(props: EntryListProps) {
 						entry={entry}
 						selected={props.selectedIndex === index()}
 						active={entry.path === props.activePath}
+						busy={props.busyPaths?.includes(entry.path) ?? false}
 						multiSelected={props.multiSelected?.(index())}
 						dragOver={props.dragOverPath === entry.path}
 						dragging={props.draggingPath === entry.path}

@@ -1,0 +1,125 @@
+import type { IngestReport, Task } from "../commands";
+
+function formatCount(n: number): string {
+	return n.toLocaleString();
+}
+
+/** Human-readable one-line summary of a finished import's reports. */
+export function summarizeIngestReports(reports: IngestReport[]): string {
+	let added = 0;
+	let restored = 0;
+	let skipped = 0;
+	let errors = 0;
+	for (const report of reports) {
+		added += report.gamesAdded;
+		restored += report.gamesRestored;
+		skipped += report.gamesSkipped;
+		errors += report.error ? 1 : report.errors.length;
+	}
+	const parts: string[] = [`${formatCount(added)} added`];
+	if (restored > 0) parts.push(`${formatCount(restored)} restored`);
+	if (skipped > 0) parts.push(`${formatCount(skipped)} skipped`);
+	if (errors > 0) parts.push(`${formatCount(errors)} error(s)`);
+	return parts.join(", ");
+}
+
+/**
+ * One-line result summary for a finished task, used by completion toasts
+ * and the collapsed result line in the Tasks pane.
+ */
+export function summarizeTaskResult(task: Task): string | undefined {
+	if (task.status === "failed") {
+		return task.error ?? "The operation failed.";
+	}
+	if (task.status === "cancelled") {
+		return "The operation was cancelled.";
+	}
+	if (task.status !== "completed" || task.result == null) return undefined;
+
+	const result = task.result;
+	switch (task.kind) {
+		case "import-pgn":
+		case "import-transfer": {
+			const reports = result as IngestReport[];
+			if (!Array.isArray(reports)) return undefined;
+			return summarizeIngestReports(reports);
+		}
+		case "verify":
+			return "Structure checks passed.";
+		case "verify-deep": {
+			const r = result as { recordsChecked?: number };
+			return `All checks passed (${(r.recordsChecked ?? 0).toLocaleString()} records decoded).`;
+		}
+		case "migrate": {
+			const r = result as { migrated?: boolean };
+			return r.migrated
+				? "Database upgraded to the current format."
+				: "Database is already at the current format.";
+		}
+		case "compact": {
+			const r = result as {
+				indexes?: { merged: boolean; name: string }[];
+				tombstonesCleared?: boolean;
+			};
+			const merged = (r.indexes ?? []).filter((i) => i.merged);
+			if (merged.length === 0) return "Nothing to merge.";
+			return `Merged ${merged.map((i) => i.name).join(", ")}.`;
+		}
+		case "vacuum": {
+			const bytes = Number(result);
+			if (Number.isNaN(bytes)) return undefined;
+			return `Reclaimed ${formatBytes(bytes)} from metadata.db.`;
+		}
+		case "reindex": {
+			const names = result as string[];
+			if (!Array.isArray(names) || names.length === 0)
+				return "No indexes needed rebuilding.";
+			return `Rebuilt ${names.join(", ")}.`;
+		}
+		case "purge": {
+			const count = Number(result);
+			if (Number.isNaN(count)) return undefined;
+			return count === 0
+				? "There were no deleted games."
+				: `Removed ${formatCount(count)} deleted games.`;
+		}
+		case "delete-games":
+		case "restore-games": {
+			const count = Number(result);
+			if (Number.isNaN(count)) return undefined;
+			return `${task.kind === "delete-games" ? "Deleted" : "Restored"} ${formatCount(count)} games.`;
+		}
+		default:
+			return undefined;
+	}
+}
+
+export function formatBytes(bytes: number): string {
+	if (bytes < 1024) return `${bytes} B`;
+	const units = ["KB", "MB", "GB", "TB"];
+	let value = bytes;
+	let unit = -1;
+	do {
+		value /= 1024;
+		unit += 1;
+	} while (value >= 1024 && unit < units.length - 1);
+	return `${value.toFixed(value >= 100 ? 0 : 1)} ${units[unit]}`;
+}
+
+/** Formats an elapsed duration like "2h 5min 3s". */
+export function formatDuration(ms: number): string {
+	let seconds = Math.max(0, Math.round(ms / 1000));
+	const hours = Math.floor(seconds / 3600);
+	seconds %= 3600;
+	const minutes = Math.floor(seconds / 60);
+	seconds %= 60;
+	const parts: string[] = [];
+	if (hours > 0) parts.push(`${hours}h`);
+	if (minutes > 0 || hours > 0) parts.push(`${minutes}min`);
+	parts.push(`${seconds}s`);
+	return parts.join(" ");
+}
+
+export function formatTime(unixMs: number): string {
+	return new Date(unixMs).toLocaleTimeString();
+}

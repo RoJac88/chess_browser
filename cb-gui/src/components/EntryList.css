@@ -5,3 +5,23 @@
 	background: var(--color-bg-surface);
 	outline: none;
 }
+
+.list-row__busy {
+	flex-shrink: 0;
+	width: 8px;
+	height: 8px;
+	margin-left: auto;
+	border-radius: 50%;
+	background: var(--color-accent);
+	animation: entry-busy-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes entry-busy-pulse {
+	0%,
+	100% {
+		opacity: 0.35;
+	}
+	50% {
+		opacity: 1;
+	}
+}

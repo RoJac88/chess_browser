@@ -226,6 +226,39 @@ pub async fn system_write_back(
     Ok(true)
 }
 
+/// Blocking variant of [`system_write_back`] for background-task workers that
+/// already run on the blocking pool. Returns `true` when the write failed and
+/// the text was saved to the app scratch instead.
+pub fn system_write_back_sync(
+    state: &tauri::State<'_, crate::AppState>,
+    app: &tauri::AppHandle,
+    text: &str,
+) -> Result<bool, CommandError> {
+    if text.trim().is_empty() {
+        let _ = system_clipboard_write_verified("");
+        return Ok(false);
+    }
+    let verified = std::thread::scope(|scope| {
+        let handle = scope.spawn(|| system_clipboard_write_verified(text));
+        // Bound the (rare) hang case like the async variant does.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            if handle.is_finished() {
+                break handle.join().unwrap_or(false);
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    });
+    if verified {
+        return Ok(false);
+    }
+    append_to_scratch(state, app, text)?;
+    Ok(true)
+}
+
 pub fn system_clipboard_write_verified(text: &str) -> bool {
     let mut clipboard = match arboard::Clipboard::new() {
         Ok(c) => c,

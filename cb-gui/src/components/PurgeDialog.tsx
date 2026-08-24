@@ -2,12 +2,14 @@ import { ConfirmDialog } from "./ui/ConfirmDialog";
 
 interface PurgeDialogProps {
 	dbName: string;
-	state: "confirm" | "purging";
-	error: string | null;
 	onConfirm: () => void;
 	onCancel: () => void;
 }
 
+/**
+ * Intent confirmation for purging soft-deleted games. The purge itself runs
+ * as a background task; progress and results surface in the Tasks tab.
+ */
 export function PurgeDialog(props: PurgeDialogProps) {
 	return (
 		<ConfirmDialog
@@ -20,15 +22,7 @@ export function PurgeDialog(props: PurgeDialogProps) {
 				</>
 			}
 			confirmLabel="Remove"
-			busy={props.state === "purging"}
-			busyTitle="Removing deleted games..."
-			busyMessage={
-				<>
-					Removing soft-deleted games from <strong>{props.dbName}</strong>...
-				</>
-			}
 			danger
-			error={props.error}
 			onConfirm={props.onConfirm}
 			onCancel={props.onCancel}
 		/>

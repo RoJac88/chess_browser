@@ -1,17 +1,30 @@
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use chess_browser_core::{ChessBrowserError, Database, ImportPhase, ImportProgress};
-use tauri::Emitter;
 
-use crate::dto::{GamesChangedDto, ImportProgressDto, IngestReportDto};
+use crate::dto::{ImportProgressDto, IngestReportDto};
+use crate::tasks::TASK_CANCELLED;
 
+/// Imports `pgn_paths` into the database at `db_path`, reporting per-file
+/// progress and honoring `cancel` between files *and* inside each file's
+/// parse/persist loop.
+///
+/// Cancellation aborts the entire run: partial reports are discarded and
+/// [`TASK_CANCELLED`] is returned so callers can distinguish an aborted run
+/// from per-file failures (which are reported as rows instead).
 pub fn run_import(
     db_path: String,
     pgn_paths: Vec<String>,
-    cancel: Option<&std::sync::atomic::AtomicBool>,
+    cancel: Option<&AtomicBool>,
     mut on_progress: impl FnMut(ImportProgressDto) -> Result<(), String>,
 ) -> Result<Vec<IngestReportDto>, String> {
+    let cancelled = |cancel: Option<&AtomicBool>| {
+        cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
+    };
+    if cancelled(cancel) {
+        return Err(TASK_CANCELLED.to_string());
+    }
     let path = Path::new(&db_path).to_path_buf();
     let mut db =
         Database::open_writer(path).map_err(|e| format!("Failed to open database: {}", e))?;
@@ -22,6 +35,9 @@ pub fn run_import(
         .deleted_ids()
         .map_err(|e| format!("Failed to load deleted IDs: {}", e))?;
     for (index, pgn_path) in pgn_paths.iter().enumerate() {
+        if cancelled(cancel) {
+            return Err(TASK_CANCELLED.to_string());
+        }
         let result =
             db.ingest_pgn_with_progress_cancel(Path::new(pgn_path), cancel, &deleted, |progress| {
                 let file_work = match progress.phase {
@@ -123,62 +139,4 @@ fn progress_dto(
         errors,
         error,
     }
-}
-
-#[tauri::command]
-pub async fn import_pgns(
-    db_path: String,
-    pgn_paths: Vec<String>,
-    state: tauri::State<'_, crate::AppState>,
-    app: tauri::AppHandle,
-) -> Result<Vec<IngestReportDto>, String> {
-    state.bump_generation();
-    let import_path = db_path.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        run_import(import_path, pgn_paths, None, |_| Ok(()))
-    })
-    .await
-    .map_err(|e| format!("Import task panicked: {}", e))
-    .and_then(|r| r);
-    if result.is_ok() {
-        let _ = app.emit("games-changed", GamesChangedDto { path: db_path });
-    }
-    result
-}
-
-#[tauri::command]
-pub async fn import_pgns_with_progress(
-    db_path: String,
-    pgn_paths: Vec<String>,
-    on_progress: tauri::ipc::Channel<ImportProgressDto>,
-    state: tauri::State<'_, crate::AppState>,
-    app: tauri::AppHandle,
-) -> Result<Vec<IngestReportDto>, String> {
-    state.bump_generation();
-    state.import_cancel.store(false, Ordering::Relaxed);
-    let cancel = state.import_cancel.clone();
-    let import_path = db_path.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        run_import(import_path, pgn_paths, Some(&cancel), |progress| {
-            if cancel.load(Ordering::Relaxed) {
-                return Err("Import cancelled".to_string());
-            }
-            on_progress
-                .send(progress)
-                .map_err(|e| format!("Failed to send progress: {}", e))
-        })
-    })
-    .await
-    .map_err(|e| format!("Import task panicked: {}", e))
-    .and_then(|r| r);
-    if result.is_ok() {
-        let _ = app.emit("games-changed", GamesChangedDto { path: db_path });
-    }
-    result
-}
-
-#[tauri::command]
-pub async fn cancel_import(state: tauri::State<'_, crate::AppState>) -> Result<(), String> {
-    state.import_cancel.store(true, Ordering::Relaxed);
-    Ok(())
 }

@@ -1,16 +1,19 @@
 import { List as ToastList, Region as ToastRegion } from "@kobalte/core/toast";
 import { createEffect, createSignal, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "./actions";
-import { getConfigDiagnostics } from "./commands";
+import { extractError, getConfigDiagnostics, requestExit } from "./commands";
 import { ClipboardPane } from "./components/ClipboardPane/ClipboardPane";
 import { DatabaseHeader } from "./components/DatabasePane/DatabaseHeader";
 import { DatabasePane } from "./components/DatabasePane/DatabasePane";
 import { FileExplorer } from "./components/FileExplorer";
 import { GameViewer } from "./components/GameViewer/GameViewer";
 import { ChessIcon, NewGameIcon } from "./components/icons";
+import { TasksPane } from "./components/TasksPane/TasksPane";
 import { Button } from "./components/ui/Button";
+import { ConfirmDialog } from "./components/ui/ConfirmDialog";
 import { GlobalConfirmDialog } from "./components/ui/GlobalConfirmDialog";
 import { KeybindingsDialog } from "./components/ui/KeybindingsDialog";
+import { TabsBar } from "./components/ui/TabsBar";
 import {
 	DATABASES_CHANGED_EVENT,
 	type DatabasesChangedPayload,
@@ -23,6 +26,7 @@ import {
 	createConfigStore,
 	useConfig,
 } from "./stores/configStore";
+import { OPEN_TASKS_EVENT, TasksProvider, useTasks } from "./stores/tasksStore";
 import type { ClipboardPaneKind, DbKind, OpenDatabase } from "./types";
 import { applyUiPreferences } from "./uiPreferences";
 import {
@@ -40,6 +44,21 @@ const MIN_SIDEBAR_WIDTH = 20;
 const MAX_SIDEBAR_WIDTH = 80;
 
 type AppFormat = DbKind | "clipboard";
+
+/** Persisted main-area tab: the right pane shows either databases or tasks. */
+type MainTab = "databases" | "tasks";
+
+const MAIN_TAB_STORAGE_KEY = "main.tab";
+
+function loadMainTab(): MainTab {
+	try {
+		return localStorage.getItem(MAIN_TAB_STORAGE_KEY) === "tasks"
+			? "tasks"
+			: "databases";
+	} catch {
+		return "databases";
+	}
+}
 
 function getFormat(): AppFormat {
 	const format = new URLSearchParams(window.location.search).get("format");
@@ -121,6 +140,7 @@ function getDatabaseWindowParams(): DatabaseWindowParams | null {
 function AppContent() {
 	const dispatch = useDispatch();
 	const configStore = useConfig();
+	const tasks = useTasks();
 
 	const [newGameParams] = createSignal(getNewGameViewerParams());
 	const [gameViewerParams] = createSignal(getGameViewerParams());
@@ -246,6 +266,44 @@ function AppContent() {
 		DEFAULT_SIDEBAR_WIDTH,
 	);
 	const [isResizing, setIsResizing] = createSignal(false);
+	const [mainTab, setMainTab] = createSignal<MainTab>(loadMainTab());
+	const [closeGuard, setCloseGuard] = createSignal(false);
+
+	const openTasks = () => {
+		setMainTab("tasks");
+		try {
+			localStorage.setItem(MAIN_TAB_STORAGE_KEY, "tasks");
+		} catch {
+			// ignore
+		}
+	};
+
+	onMount(() => {
+		window.addEventListener(OPEN_TASKS_EVENT, openTasks);
+	});
+
+	const handleMainTabChange = (tab: string) => {
+		if (tab !== "databases" && tab !== "tasks") return;
+		setMainTab(tab);
+		try {
+			localStorage.setItem(MAIN_TAB_STORAGE_KEY, tab);
+		} catch {
+			// ignore
+		}
+	};
+
+	useTauriEvent("app-close-requested", () => {
+		setCloseGuard(true);
+	});
+
+	const confirmExit = async () => {
+		setCloseGuard(false);
+		try {
+			await requestExit();
+		} catch (e) {
+			showError("Could not close the app", extractError(e).message);
+		}
+	};
 
 	onMount(() => {
 		const savedPercent = loadSidebarWidthPercent();
@@ -363,41 +421,83 @@ function AppContent() {
 			</div>
 			<div class="app-layout__divider" onMouseDown={handleDividerMouseDown} />
 			<main class="app-layout__main">
-				<Show when={openDatabase()} keyed>
-					{(db) => (
-						<>
-							<DatabaseHeader name={db.name} />
-							<DatabasePane database={db} onClose={handleCloseDatabase} />
-						</>
-					)}
-				</Show>
-				<Show when={!openDatabase() && clipboardOpen()}>
-					<>
-						<DatabaseHeader name="Clipboard" />
-						<ClipboardPane />
-					</>
-				</Show>
-				<Show when={!openDatabase() && !clipboardOpen()}>
-					<div class="app-layout__welcome">
-						<span class="app-layout__welcome-icon">
-							<ChessIcon size={48} />
-						</span>
-						<p>Open a chess database to browse games</p>
-						<Button
-							variant="primary"
-							class="app-layout__welcome-button"
-							onClick={() => dispatch("game.new-game")}
-							title="Open a new game in the app scratch"
-							aria-label="Open a new game in the app scratch"
-						>
-							<NewGameIcon size={18} />
-							<span>New game</span>
-						</Button>
+				<div class="app-layout__main-tabs">
+					<TabsBar
+						value={mainTab()}
+						onChange={handleMainTabChange}
+						tabs={[
+							{ id: "databases", label: "Databases" },
+							{
+								id: "tasks",
+								label:
+									tasks.activeCount() > 0
+										? `Tasks (${tasks.activeCount()})`
+										: "Tasks",
+							},
+						]}
+					/>
+				</div>
+				<div class="app-layout__main-content">
+					<div
+						class="app-layout__databases"
+						classList={{
+							"app-layout__pane--hidden": mainTab() !== "databases",
+						}}
+					>
+						<Show when={openDatabase()} keyed>
+							{(db) => (
+								<>
+									<DatabaseHeader name={db.name} />
+									<DatabasePane database={db} onClose={handleCloseDatabase} />
+								</>
+							)}
+						</Show>
+						<Show when={!openDatabase() && clipboardOpen()}>
+							<>
+								<DatabaseHeader name="Clipboard" />
+								<ClipboardPane />
+							</>
+						</Show>
+						<Show when={!openDatabase() && !clipboardOpen()}>
+							<div class="app-layout__welcome">
+								<span class="app-layout__welcome-icon">
+									<ChessIcon size={48} />
+								</span>
+								<p>Open a chess database to browse games</p>
+								<Button
+									variant="primary"
+									class="app-layout__welcome-button"
+									onClick={() => dispatch("game.new-game")}
+									title="Open a new game in the app scratch"
+									aria-label="Open a new game in the app scratch"
+								>
+									<NewGameIcon size={18} />
+									<span>New game</span>
+								</Button>
+							</div>
+						</Show>
 					</div>
-				</Show>
+					<Show when={mainTab() === "tasks"}>
+						<TasksPane />
+					</Show>
+				</div>
 			</main>
 			<GlobalConfirmDialog />
 			<KeybindingsDialog />
+			<Show when={closeGuard()}>
+				<ConfirmDialog
+					title="Tasks still running"
+					message={
+						<>
+							Background operations are still running. If you quit now they will
+							be stopped. Databases stay consistent either way.
+						</>
+					}
+					confirmLabel="Quit anyway"
+					onConfirm={() => void confirmExit()}
+					onCancel={() => setCloseGuard(false)}
+				/>
+			</Show>
 			<ToastRegion class="toast-region">
 				<ToastList class="toast-list" />
 			</ToastRegion>
@@ -409,7 +509,9 @@ export function App() {
 	const configStore = createConfigStore();
 	return (
 		<ConfigProvider store={configStore}>
-			<AppContent />
+			<TasksProvider>
+				<AppContent />
+			</TasksProvider>
 		</ConfigProvider>
 	);
 }

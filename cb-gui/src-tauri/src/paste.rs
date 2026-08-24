@@ -4,13 +4,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use chess_browser_core::{CbdbGameId, Database, ImportPhase, ImportProgress, PgnDatabase};
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 use crate::dto::{
-    CopyGamesPgnDto, GamesChangedDto, ImportProgressDto, IngestReportDto, PasteOutcomeDto,
-    PasteResolveDto, PasteSourceDto, PasteSourcesDto, TransferInspectionDto, TransferSourceDto,
+    CopyGamesPgnDto, GamesChangedDto, IngestReportDto, PasteOutcomeDto, PasteResolveDto,
+    PasteSourceDto, PasteSourcesDto, TransferInspectionDto, TransferSourceDto,
 };
 use crate::error::{cmd_error, paste_error, CommandError};
+use crate::tasks::GameTransferParams;
 
 pub(crate) fn phase_work(phase: ImportPhase, completed: u64, file_games: u64) -> u64 {
     let file_total = file_games.saturating_mul(2).saturating_add(1);
@@ -22,69 +23,6 @@ pub(crate) fn phase_work(phase: ImportPhase, completed: u64, file_games: u64) ->
             .min(file_total),
         ImportPhase::Completed => file_total,
     }
-}
-
-fn transfer_progress(
-    file_index: usize,
-    total_files: usize,
-    file: String,
-    phase: &str,
-    completed: u64,
-    total: Option<u64>,
-    completed_work: u64,
-    total_work: u64,
-    games_added: u32,
-    games_restored: u32,
-    games_skipped: u32,
-    error_count: usize,
-) -> ImportProgressDto {
-    ImportProgressDto {
-        phase: phase.to_string(),
-        file_index,
-        total_files,
-        file,
-        completed,
-        total,
-        completed_work,
-        total_work,
-        games_added,
-        games_restored,
-        games_skipped,
-        error_count,
-        errors: Vec::new(),
-        error: None,
-    }
-}
-
-fn transfer_progress_from_core(
-    file_index: usize,
-    total_files: usize,
-    file: String,
-    progress: ImportProgress,
-    file_games: u64,
-    work_offset: u64,
-    operation_total: u64,
-) -> ImportProgressDto {
-    let phase = match progress.phase {
-        ImportPhase::Opening => "opening",
-        ImportPhase::Parsing => "parsing",
-        ImportPhase::Persisting => "persisting",
-        ImportPhase::Completed => "completed",
-    };
-    transfer_progress(
-        file_index,
-        total_files,
-        file,
-        phase,
-        progress.completed,
-        progress.total,
-        work_offset + phase_work(progress.phase, progress.completed, file_games),
-        operation_total,
-        progress.games_added,
-        progress.games_restored,
-        progress.games_skipped,
-        progress.errors,
-    )
 }
 
 fn extract_game_texts(path: &str, format: &str, ids: &[u32]) -> Result<Vec<String>, CommandError> {
@@ -809,18 +747,12 @@ pub async fn append_games_to_scratchpad(
 #[tauri::command]
 pub async fn inspect_game_transfer(
     sources: Vec<TransferSourceDto>,
-    state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
 ) -> Result<Vec<TransferInspectionDto>, CommandError> {
-    state.import_cancel.store(false, Ordering::Relaxed);
-    let cancel = state.import_cancel.clone();
     tauri::async_runtime::spawn_blocking(move || {
         sources
             .iter()
             .map(|source| {
-                if cancel.load(Ordering::Relaxed) {
-                    return Err(CommandError::new("import_cancelled", "Import cancelled"));
-                }
                 let ids = resolve_transfer_ids(&app, source)?;
                 Ok(TransferInspectionDto {
                     count: ids.len() as u32,
@@ -833,49 +765,47 @@ pub async fn inspect_game_transfer(
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
 }
 
-#[tauri::command]
-pub async fn import_game_transfer(
-    sources: Vec<TransferSourceDto>,
-    destination_kind: String,
-    destination_path: String,
-    destination_pane: Option<String>,
-    on_progress: tauri::ipc::Channel<ImportProgressDto>,
-    state: tauri::State<'_, crate::AppState>,
-    app: tauri::AppHandle,
+/// Synchronous worker for the game-transfer background task. Mirrors the
+/// former `import_game_transfer` command: resolve per-source ids, extract
+/// PGN text source-by-source (with cancellation between every unit) and
+/// either concatenate into a clipboard destination or stream into the target
+/// database one source at a time.
+pub fn run_game_transfer_job(
+    params: &GameTransferParams,
+    ctx: &crate::tasks::TaskContext,
 ) -> Result<Vec<IngestReportDto>, CommandError> {
-    state.bump_generation();
-    if sources.is_empty() {
-        return Err(CommandError::new(
-            "empty_transfer",
-            "No games were selected",
-        ));
-    }
+    use crate::tasks::TASK_CANCELLED;
 
-    state.import_cancel.store(false, Ordering::Relaxed);
-    let cancel = state.import_cancel.clone();
+    let GameTransferParams {
+        sources,
+        destination_kind,
+        destination_path,
+        destination_pane,
+    } = params;
+    let app = ctx.app_handle();
+    let cancel = ctx.cancel_flag();
+    let cancelled = || cancel.load(Ordering::Relaxed);
+    let ensure_active = || -> Result<(), CommandError> {
+        if cancelled() {
+            return Err(CommandError::new("cancelled", TASK_CANCELLED));
+        }
+        Ok(())
+    };
 
-    let source_total = sources.len();
+    ctx.bump_generation();
 
     // Phase 1: Resolve game IDs for every source (fast – metadata only).
     // This gives us per-source game counts so the progress bar can be
     // calibrated before the slow text extraction begins.
-    let (source_id_lists, pgn_cache) = {
-        let descriptors = sources.clone();
-        let app_clone = app.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            let mut pgn_cache: PgnSourceCache = HashMap::new();
-            let ids = descriptors
-                .iter()
-                .map(|source| resolve_transfer_ids_cached(&app_clone, source, &mut pgn_cache))
-                .collect::<Result<Vec<Vec<u32>>, CommandError>>()?;
-            Ok::<_, CommandError>((ids, pgn_cache))
-        })
-        .await
-        .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??
-    };
+    let mut pgn_cache: PgnSourceCache = HashMap::new();
+    let source_id_lists = sources
+        .iter()
+        .map(|source| resolve_transfer_ids_cached(&app, source, &mut pgn_cache))
+        .collect::<Result<Vec<Vec<u32>>, CommandError>>()?;
 
     let source_games: Vec<u64> = source_id_lists.iter().map(|ids| ids.len() as u64).collect();
-    let source_work_totals: Vec<u64> = source_games.iter().map(|games| games * 2 + 1).collect();
+    let source_work_totals: Vec<u64> =
+        source_games.iter().map(|games| games * 2 + 1).collect();
     let operation_total: u64 = source_work_totals.iter().sum();
     let source_work_offsets: Vec<u64> = source_work_totals
         .iter()
@@ -895,44 +825,22 @@ pub async fn import_game_transfer(
 
         let mut all_texts: Vec<String> = Vec::new();
         for (index, source) in sources.iter().enumerate() {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(CommandError::new("import_cancelled", "Import cancelled"));
-            }
+            ensure_active()?;
             if source_games[index] == 0 {
                 continue;
             }
-            on_progress
-                .send(transfer_progress(
-                    index,
-                    source_total,
-                    source.source_name.clone(),
-                    "opening",
-                    0,
-                    None,
-                    source_work_offsets[index],
-                    operation_total,
-                    0,
-                    0,
-                    0,
-                    0,
-                ))
-                .map_err(|e| CommandError::new("progress_closed", e.to_string()))?;
-            let texts = tauri::async_runtime::spawn_blocking({
-                let app = app.clone();
-                let ids = source_id_lists[index].clone();
-                let source = source.clone();
-                move || {
-                    extract_transfer_texts(
-                        &app,
-                        &source.source_kind,
-                        &source.source_path,
-                        source.source_pane.as_deref(),
-                        &ids,
-                    )
-                }
-            })
-            .await
-            .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+            ctx.report(
+                source_work_offsets[index],
+                Some(operation_total),
+                format!("{} · preparing", source.source_name),
+            );
+            let texts = extract_transfer_texts(
+                &app,
+                &source.source_kind,
+                &source.source_path,
+                source.source_pane.as_deref(),
+                &source_id_lists[index],
+            )?;
             all_texts.extend(texts);
         }
 
@@ -944,27 +852,15 @@ pub async fn import_game_transfer(
             ));
         }
 
-        if cancel.load(Ordering::Relaxed) {
-            return Err(CommandError::new("import_cancelled", "Import cancelled"));
-        }
-        on_progress
-            .send(transfer_progress(
-                source_total.saturating_sub(1),
-                source_total,
-                "Game transfer".into(),
-                "completed",
-                1,
-                Some(1),
-                operation_total,
-                operation_total,
-                all_texts.len() as u32,
-                0,
-                0,
-                0,
-            ))
-            .map_err(|e| CommandError::new("progress_closed", e.to_string()))?;
+        ensure_active()?;
+        ctx.report(
+            operation_total.saturating_sub(1),
+            Some(operation_total),
+            "Writing to clipboard…".to_string(),
+        );
 
         if pane == crate::clipboard::PANE_SCRATCH {
+            let state = app.state::<crate::AppState>();
             crate::clipboard::append_to_scratch(&state, &app, &pgn)?;
             crate::clipboard::emit_clipboard_changed(&app, pane);
             let path = crate::clipboard::scratch_path_str(&app)?;
@@ -979,154 +875,112 @@ pub async fn import_game_transfer(
             }]);
         }
 
-        let current =
-            tauri::async_runtime::spawn_blocking(crate::clipboard::read_os_clipboard_blocking)
-                .await
-                .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?;
+        // Append after whatever the OS clipboard currently holds, mirroring
+        // the historical behavior of paste-into-system-clipboard.
+        let current = crate::clipboard::read_os_clipboard_blocking();
         let joined = if current.trim().is_empty() {
             pgn.clone()
         } else {
             format!("{current}\n\n{pgn}")
         };
-        if crate::clipboard::system_write_back(&state, &app, &joined).await? {
-            return Err(CommandError::new(
-                "clipboard_write_failed",
-                "Could not update the system clipboard",
-            ));
+        let state = app.state::<crate::AppState>();
+        if !crate::clipboard::system_write_back_sync(&state, &app, &joined)? {
+            crate::clipboard::emit_clipboard_changed(&app, pane);
+            return Ok(vec![IngestReportDto {
+                file: "Game transfer".into(),
+                games_added: all_texts.len() as u32,
+                games_restored: 0,
+                games_skipped: 0,
+                errors: Vec::new(),
+                error: None,
+            }]);
         }
-        crate::clipboard::emit_clipboard_changed(&app, pane);
-        return Ok(vec![IngestReportDto {
-            file: "Game transfer".into(),
-            games_added: all_texts.len() as u32,
-            games_restored: 0,
-            games_skipped: 0,
-            errors: Vec::new(),
-            error: None,
-        }]);
+        return Err(CommandError::new(
+            "clipboard_write_failed",
+            "Could not update the system clipboard",
+        ));
     }
 
     // Phase 2b: Database destination – extract and import one source at a
-    // time.  This lets the cancel flag be checked between every source and
-    // gives the user visible progress during the (potentially slow) text
-    // extraction phase.
-    let destination = destination_path.clone();
-    let destination_progress = on_progress.clone();
-    let app_clone = app.clone();
-    let reports = tauri::async_runtime::spawn_blocking(move || {
-        let mut db =
-            Database::open_writer(Path::new(&destination).to_path_buf()).map_err(cmd_error)?;
-        let mut reports = Vec::new();
-        for (index, source) in sources.iter().enumerate() {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(CommandError::new("import_cancelled", "Import cancelled"));
-            }
+    // time. This lets the cancel flag be checked between every source and
+    // gives visible progress during the (potentially slow) text extraction.
+    let mut db =
+        Database::open_writer(Path::new(destination_path).to_path_buf()).map_err(cmd_error)?;
+    let mut reports = Vec::new();
+    for (index, source) in sources.iter().enumerate() {
+        ensure_active()?;
 
-            // --- Extract texts for this source ---
-            if source_games[index] == 0 {
-                destination_progress
-                    .send(transfer_progress(
-                        index,
-                        source_total,
-                        source.source_name.clone(),
-                        "completed",
-                        1,
-                        Some(1),
-                        source_work_offsets[index] + 1,
-                        operation_total,
-                        0,
-                        0,
-                        0,
-                        0,
-                    ))
-                    .map_err(|e| CommandError::new("progress_closed", e.to_string()))?;
-                continue;
-            }
-
-            // Tell the dialog which source we are working on.
-            destination_progress
-                .send(transfer_progress(
-                    index,
-                    source_total,
-                    source.source_name.clone(),
-                    "opening",
-                    0,
-                    None,
-                    source_work_offsets[index],
-                    operation_total,
-                    0,
-                    0,
-                    0,
-                    0,
-                ))
-                .map_err(|e| CommandError::new("progress_closed", e.to_string()))?;
-
-            let texts = extract_transfer_texts_cached(
-                &app_clone,
-                &source.source_kind,
-                &source.source_path,
-                source.source_pane.as_deref(),
-                &source_id_lists[index],
-                &pgn_cache,
-            )?;
-
-            if cancel.load(Ordering::Relaxed) {
-                return Err(CommandError::new("import_cancelled", "Import cancelled"));
-            }
-
-            // --- Import texts for this source ---
-            let source_pgn = texts.join("\n\n");
-            let progress = destination_progress.clone();
-            let cancel_clone = cancel.clone();
-            let report = db
-                .ingest_pgn_text_with_progress(
-                    &source_pgn,
-                    PathBuf::from(&source.source_name),
-                    |event| {
-                        if cancel_clone.load(Ordering::Relaxed) {
-                            return Err(chess_browser_core::ChessBrowserError::Other(
-                                "Import cancelled".into(),
-                            ));
-                        }
-                        progress
-                            .send(transfer_progress_from_core(
-                                index,
-                                source_total,
-                                source.source_name.clone(),
-                                event,
-                                source_games[index],
-                                source_work_offsets[index],
-                                operation_total,
-                            ))
-                            .map_err(|e| {
-                                chess_browser_core::ChessBrowserError::Other(e.to_string())
-                            })?;
-                        Ok(())
-                    },
-                )
-                .map_err(cmd_error)?;
-            if source.all_games && source.source_kind == "pgn" {
-                db.register_source_file(Path::new(&source.source_path))
-                    .map_err(cmd_error)?;
-            }
-            let mut report = report;
-            report.file = PathBuf::from(&source.source_name);
-            reports.push(IngestReportDto {
-                file: report.file.to_string_lossy().to_string(),
-                games_added: report.games_added,
-                games_restored: report.games_restored,
-                games_skipped: report.games_skipped,
-                errors: report.errors,
-                error: None,
-            });
+        if source_games[index] == 0 {
+            continue;
         }
-        Ok::<Vec<IngestReportDto>, CommandError>(reports)
-    })
-    .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+
+        ctx.report(
+            source_work_offsets[index],
+            Some(operation_total),
+            format!("{} · opening", source.source_name),
+        );
+
+        let texts = extract_transfer_texts_cached(
+            &app,
+            &source.source_kind,
+            &source.source_path,
+            source.source_pane.as_deref(),
+            &source_id_lists[index],
+            &pgn_cache,
+        )?;
+
+        ensure_active()?;
+
+        let source_pgn = texts.join("\n\n");
+        let report = db
+            .ingest_pgn_text_with_progress(
+                &source_pgn,
+                PathBuf::from(&source.source_name),
+                |event| {
+                    if cancelled() {
+                        return Err(chess_browser_core::ChessBrowserError::Other(
+                            TASK_CANCELLED.to_string(),
+                        ));
+                    }
+                    let phase = match event.phase {
+                        ImportPhase::Opening => "opening",
+                        ImportPhase::Parsing => "parsing",
+                        ImportPhase::Persisting => "persisting",
+                        ImportPhase::Completed => "completed",
+                    };
+                    let work = source_work_offsets[index]
+                        + phase_work(event.phase, event.completed, source_games[index]);
+                    ctx.report(
+                        work,
+                        Some(operation_total),
+                        format!(
+                            "{} · {} · {} added",
+                            source.source_name, phase, event.games_added
+                        ),
+                    );
+                    Ok(())
+                },
+            )
+            .map_err(cmd_error)?;
+        if source.all_games && source.source_kind == "pgn" {
+            db.register_source_file(Path::new(&source.source_path))
+                .map_err(cmd_error)?;
+        }
+        let mut report = report;
+        report.file = PathBuf::from(&source.source_name);
+        reports.push(IngestReportDto {
+            file: report.file.to_string_lossy().to_string(),
+            games_added: report.games_added,
+            games_restored: report.games_restored,
+            games_skipped: report.games_skipped,
+            errors: report.errors,
+            error: None,
+        });
+    }
     let _ = app.emit(
         "games-changed",
         GamesChangedDto {
-            path: destination_path,
+            path: destination_path.clone(),
         },
     );
     Ok(reports)

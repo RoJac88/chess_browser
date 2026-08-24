@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use chess_browser_core::{CbdbGameId, Database};
-use tauri::{Emitter, Manager};
+use tauri::Emitter;
 
 use crate::dto::GamesChangedDto;
 use crate::error::{cmd_error, CommandError};
@@ -58,84 +58,6 @@ pub async fn delete_game(
     .map(|()| {
         state.bump_generation();
         let _ = app.emit("games-changed", GamesChangedDto { path });
-    });
-    result
-}
-
-#[tauri::command]
-pub async fn delete_games(
-    state: tauri::State<'_, crate::AppState>,
-    path: String,
-    selector: crate::dto::GameSelectorDto,
-    app: tauri::AppHandle,
-) -> Result<u32, CommandError> {
-    let delete_path = path.clone();
-    let delete_app = app.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        let state_guard = delete_app.state::<crate::AppState>();
-        let mut db =
-            Database::open_writer(Path::new(&delete_path).to_path_buf()).map_err(cmd_error)?;
-        crate::games::attach_rebuild_hooks(&mut db, &delete_app, &state_guard, &delete_path);
-        let outcome = crate::games::apply_selection_deleted(&mut db, &selector, true);
-        crate::games::detach_rebuild_hooks(&state_guard, &delete_app, &delete_path);
-        outcome
-    })
-    .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
-    .map(|count| {
-        state.bump_generation();
-        let _ = app.emit("games-changed", GamesChangedDto { path });
-        count
-    });
-    result
-}
-
-#[tauri::command]
-pub async fn restore_games(
-    state: tauri::State<'_, crate::AppState>,
-    path: String,
-    selector: crate::dto::GameSelectorDto,
-    app: tauri::AppHandle,
-) -> Result<u32, CommandError> {
-    let restore_path = path.clone();
-    let restore_app = app.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        let state_guard = restore_app.state::<crate::AppState>();
-        let mut db =
-            Database::open_writer(Path::new(&restore_path).to_path_buf()).map_err(cmd_error)?;
-        crate::games::attach_rebuild_hooks(&mut db, &restore_app, &state_guard, &restore_path);
-        let outcome = crate::games::apply_selection_deleted(&mut db, &selector, false);
-        crate::games::detach_rebuild_hooks(&state_guard, &restore_app, &restore_path);
-        outcome
-    })
-    .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
-    .map(|count| {
-        state.bump_generation();
-        let _ = app.emit("games-changed", GamesChangedDto { path });
-        count
-    });
-    result
-}
-
-#[tauri::command]
-pub async fn purge_deleted_games(
-    state: tauri::State<'_, crate::AppState>,
-    path: String,
-    app: tauri::AppHandle,
-) -> Result<u32, CommandError> {
-    let purge_path = path.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        let mut db =
-            Database::open_writer(Path::new(&purge_path).to_path_buf()).map_err(cmd_error)?;
-        db.purge_deleted().map_err(cmd_error)
-    })
-    .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
-    .map(|count| {
-        state.bump_generation();
-        let _ = app.emit("games-changed", GamesChangedDto { path });
-        count
     });
     result
 }

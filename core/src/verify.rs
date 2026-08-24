@@ -103,6 +103,19 @@ pub fn verify(db_path: &Path, deep: bool) -> Result<VerificationReport> {
 
 /// Verifies at an explicit depth (see [`VerifyDepth`]).
 pub fn verify_with(db_path: &Path, depth: VerifyDepth) -> Result<VerificationReport> {
+    verify_with_observer(db_path, depth, None, None)
+}
+
+/// Like [`verify_with`] but supports cooperative cancellation between work
+/// units and reports [`OperationProgress`] updates as files are checked.
+pub fn verify_with_observer(
+    db_path: &Path,
+    depth: VerifyDepth,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    mut progress: Option<&mut dyn FnMut(crate::OperationProgress)>,
+) -> Result<VerificationReport> {
+    use std::sync::atomic::Ordering;
+
     if !db_path.is_dir() {
         return Err(ChessBrowserError::Other(format!(
             "Database does not exist: {}",
@@ -110,11 +123,22 @@ pub fn verify_with(db_path: &Path, depth: VerifyDepth) -> Result<VerificationRep
         )));
     }
 
+    let cancelled = || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
+
     let mut files = Vec::new();
     let mut records_checked = 0u64;
     let mut idx_entries_checked = 0u64;
 
     // ---- games pair ------------------------------------------------------
+    if cancelled() {
+        return Err(ChessBrowserError::Other("Operation cancelled".into()));
+    }
+    if let Some(progress) = progress.as_deref_mut() {
+        progress(
+            crate::OperationProgress::new("verify", "Checking games.dat")
+                .with_counts(files.len() as u64, None),
+        );
+    }
     let dat_path = db_path.join("games.dat");
 
     let mut dat_file = File::open(&dat_path)?;
@@ -134,13 +158,37 @@ pub fn verify_with(db_path: &Path, depth: VerifyDepth) -> Result<VerificationRep
 
     // Records mode decodes every record (CRC + decompression); lower modes
     // stop at index-entry checksums, ordering and bounds.
+    if cancelled() {
+        return Err(ChessBrowserError::Other("Operation cancelled".into()));
+    }
+    if let Some(progress) = progress.as_deref_mut() {
+        progress(
+            crate::OperationProgress::new("verify", "Checking games.idx")
+                .with_counts(files.len() as u64, None),
+        );
+    }
     match verify_games_index(db_path, &mut idx_entries_checked) {
         Ok(()) => files.push(FileReport::ok("games.idx")),
         Err(e) => files.push(FileReport::bad("games.idx", e.to_string())),
     }
 
     if depth == VerifyDepth::Records {
-        match verify_game_records(&dat_path) {
+        if cancelled() {
+            return Err(ChessBrowserError::Other("Operation cancelled".into()));
+        }
+        if let Some(progress) = progress.as_deref_mut() {
+            progress(
+                crate::OperationProgress::new("records", "Decoding game records")
+                    .with_counts(0, Some(idx_entries_checked)),
+            );
+        }
+        let outcome = verify_game_records(
+            &dat_path,
+            idx_entries_checked,
+            cancel,
+            &mut progress,
+        );
+        match outcome {
             Ok(count) => records_checked += count,
             Err(e) => files.push(FileReport::bad("games.dat", e.to_string())),
         }
@@ -151,6 +199,9 @@ pub fn verify_with(db_path: &Path, depth: VerifyDepth) -> Result<VerificationRep
         ("positions", IndexKind::Exact, "positions"),
         ("mask", IndexKind::Mask, "mask"),
     ] {
+        if cancelled() {
+            return Err(ChessBrowserError::Other("Operation cancelled".into()));
+        }
         let subdir = db_path.join(dir);
         if !subdir.is_dir() {
             continue;
@@ -164,16 +215,35 @@ pub fn verify_with(db_path: &Path, depth: VerifyDepth) -> Result<VerificationRep
         };
         drop(index);
 
-        for entry in std::fs::read_dir(&subdir)?.filter_map(std::result::Result::ok) {
-            let path = entry.path();
-            let ext = path.extension().and_then(|e| e.to_str());
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if !name.starts_with("seg_") || !matches!(ext, Some("dat") | Some("idx")) {
-                continue;
+        // Collect segment paths upfront so per-file progress can be reported.
+        let mut segments: Vec<std::path::PathBuf> = std::fs::read_dir(&subdir)?
+            .filter_map(std::result::Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                let ext = path.extension().and_then(|e| e.to_str());
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                name.starts_with("seg_") && matches!(ext, Some("dat") | Some("idx"))
+            })
+            .collect();
+        segments.sort();
+        let segment_total = segments.len() as u64;
+        for (seen, path) in segments.iter().enumerate() {
+            if cancelled() {
+                return Err(ChessBrowserError::Other("Operation cancelled".into()));
             }
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
             let rel = format!("{label}/{name}");
+            if let Some(progress) = progress.as_deref_mut() {
+                progress(
+                    crate::OperationProgress::new(
+                        "verify",
+                        format!("Checking {rel}"),
+                    )
+                    .with_counts(seen as u64, Some(segment_total)),
+                );
+            }
             files.push(
-                match check_segment(&path, kind, depth != VerifyDepth::Structure) {
+                match check_segment(path, kind, depth != VerifyDepth::Structure) {
                     Ok(()) => FileReport::ok(rel),
                     Err(e) => FileReport::bad(rel, e.to_string()),
                 },
@@ -263,12 +333,32 @@ fn verify_games_index(db_path: &Path, idx_entries_checked: &mut u64) -> Result<(
 
 /// Deep pass over `games.dat`: every record is decoded, which verifies its
 /// CRC and decompresses compressed payloads. Returns the record count.
-fn verify_game_records(dat_path: &Path) -> Result<u64> {
+/// `records_total` (from the games.idx entry count) calibrates progress;
+/// cancellation is checked between records.
+fn verify_game_records(
+    dat_path: &Path,
+    records_total: u64,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    progress: &mut Option<&mut dyn FnMut(crate::OperationProgress)>,
+) -> Result<u64> {
+    use std::sync::atomic::Ordering;
+
     let mut src = BufReader::new(File::open(dat_path)?);
     src.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
     let mut count = 0u64;
     while crate::storage::read_record_for_migration(&mut src)?.is_some() {
         count += 1;
+        if count.is_multiple_of(1024) {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Err(ChessBrowserError::Other("Operation cancelled".into()));
+            }
+            if let Some(progress) = progress.as_deref_mut() {
+                progress(
+                    crate::OperationProgress::new("records", "Decoding game records")
+                        .with_counts(count, Some(records_total)),
+                );
+            }
+        }
     }
     Ok(count)
 }

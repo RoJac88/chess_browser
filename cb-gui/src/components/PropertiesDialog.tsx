@@ -1,17 +1,16 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "../actions";
 import {
-	compactDatabase,
+	createMaintenanceTask,
 	extractError,
 	getFileProperties,
-	migrateDatabase,
-	reindexDatabase,
-	vacuumDatabase,
-	verifyDatabase,
+	type MaintenanceTaskKind,
+	type Task,
 } from "../commands";
 import { useTauriEvent } from "../lib/composables";
-import { showSuccess } from "../notify";
-import type { FileProperties, VerifyReport } from "../types";
+import { showError } from "../notify";
+import { isActiveStatus, openTasksTab, useTasks } from "../stores/tasksStore";
+import type { FileProperties } from "../types";
 import { formatBytes } from "../utils";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { StorageBreakdown } from "./StorageBreakdown";
@@ -33,20 +32,26 @@ function formatDate(unixSecs: number): string {
 export function PropertiesDialog(props: PropertiesDialogProps) {
 	const dispatch = useDispatch();
 	useAction({ id: "dialog.cancel", run: props.onClose });
+	const tasks = useTasks();
 	const [data, setData] = createSignal<FileProperties | null>(null);
 	const [error, setError] = createSignal<string | null>(null);
-	const [rebuilding, setRebuilding] = createSignal(false);
-	const [rebuildError, setRebuildError] = createSignal<string | null>(null);
-	const [progress, setProgress] = createSignal<{
-		done: number;
-		total: number;
-	} | null>(null);
-	const [busy, setBusy] = createSignal<string | null>(null);
-	const [actionError, setActionError] = createSignal<string | null>(null);
-	const [notice, setNotice] = createSignal<string | null>(null);
-	const [verifyResult, setVerifyResult] = createSignal<VerifyReport | null>(
-		null,
-	);
+
+	/**
+	 * Tasks currently targeting this database. The dialog stays fully usable
+	 * while they run; buttons are disabled per operation and closing the
+	 * dialog never interrupts anything.
+	 */
+	const pathTasks = () =>
+		tasks
+			.tasks()
+			.filter((t) => t.targetPath === props.path && isActiveStatus(t.status));
+	const hasActiveTask = (kind: MaintenanceTaskKind) =>
+		pathTasks().some((t) => t.kind === kind);
+	const busy = () => pathTasks().length > 0;
+	const activeLabel = () => {
+		const current = pathTasks()[0];
+		return current ? `${current.title}…` : null;
+	};
 
 	const refresh = () => {
 		return getFileProperties(props.path)
@@ -58,90 +63,26 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 		void refresh();
 	});
 
-	useTauriEvent<{ path: string; gamesDone: number; gamesTotal: number }>(
-		"index-rebuild-progress",
-		(event) => {
-			if (event.path !== props.path) return;
-			setProgress({ done: event.gamesDone, total: event.gamesTotal });
-		},
-	);
-	useTauriEvent<{ path: string }>("index-rebuild-finished", (event) => {
-		if (event.path === props.path) setProgress(null);
-	});
-
-	const startRebuild = () => {
-		setRebuilding(true);
-		setRebuildError(null);
-		setProgress(null);
-		reindexDatabase(props.path)
-			.then(async (rebuilt) => {
-				if (rebuilt.length > 0) {
-					showSuccess("Indexes rebuilt", `Rebuilt ${rebuilt.join(", ")}`);
-				}
-				await refresh();
-			})
-			.catch((e) => setRebuildError(extractError(e).message))
-			.finally(() => {
-				setRebuilding(false);
-				setProgress(null);
-			});
-	};
-
-	const withBusy = async (label: string, run: () => Promise<string | null>) => {
-		setBusy(label);
-		setActionError(null);
-		setNotice(null);
-		setVerifyResult(null);
-		try {
-			const message = await run();
-			if (message) setNotice(message);
-			await refresh();
-		} catch (e) {
-			setActionError(extractError(e).message);
-		} finally {
-			setBusy(null);
+	// Refresh the property snapshot whenever a task for this database
+	// finishes, so counts/index badges stay accurate.
+	const maybeRefresh = (task: Task) => {
+		if (
+			task.targetPath === props.path &&
+			task.status != null &&
+			!isActiveStatus(task.status)
+		) {
+			void refresh();
 		}
 	};
+	useTauriEvent<Task>("task-updated", maybeRefresh);
 
-	const startMigrate = () =>
-		withBusy("migrate", async () => {
-			const result = await migrateDatabase(props.path);
-			return result.migrated
-				? `Migrated format v${result.fromVersion} to the current version.`
-				: "Database is already at the current format.";
-		});
-
-	const startVerify = (deep: boolean) =>
-		withBusy(deep ? "verify-deep" : "verify", async () => {
-			const report = await verifyDatabase(props.path, deep);
-			setVerifyResult(report);
-			const broken = report.files.filter((f) => !f.ok);
-			if (broken.length > 0) {
-				setActionError(
-					`${broken.length} file(s) failed verification — see details below.`,
-				);
-				return null;
-			}
-			return deep
-				? `All checks passed (${report.recordsChecked.toLocaleString()} records decoded).`
-				: "Structure checks passed.";
-		});
-
-	const startCompact = () =>
-		withBusy("compact", async () => {
-			const result = await compactDatabase(props.path);
-			const merged = result.indexes.filter((i) => i.merged);
-			if (merged.length === 0) return "Nothing to merge.";
-			return `Merged ${merged
-				.map((i) => `${i.name} (${i.segmentsBefore} → ${i.segmentsAfter})`)
-				.join(", ")}.`;
-		});
-
-	const startVacuum = () =>
-		withBusy("vacuum", async () => {
-			const reclaimed = await vacuumDatabase(props.path);
-			return `Reclaimed ${formatBytes(reclaimed)} from metadata.db.`;
-		});
+	const startTask = (kind: MaintenanceTaskKind) => {
+		createMaintenanceTask(kind, props.path)
+			.then(() => openTasksTab())
+			.catch((e) =>
+				showError("Could not start operation", extractError(e).message),
+			);
+	};
 
 	const typeLabel = () =>
 		data()?.entryType === "database" ? "Chess Browser Database" : "PGN file";
@@ -166,12 +107,6 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 		data()?.indexes.some((i) => i.segmentCount >= 8) ?? false;
 
 	const canCompact = () => hasPendingWork() || segmentBudgetReached();
-
-	const progressLabel = () => {
-		const p = progress();
-		if (!p || p.total === 0) return "Rebuilding…";
-		return `Rebuilding… ${Math.min(p.done, p.total).toLocaleString()}/${p.total.toLocaleString()} games`;
-	};
 
 	const filterNote = (indexName: string) => {
 		const coverage = data()?.filters.find((f) => f.index === indexName);
@@ -475,14 +410,6 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 													</For>
 												</div>
 											</Show>
-											<Show when={rebuildError()}>
-												<StatusMessage
-													variant="danger"
-													class="status-message--inline"
-												>
-													{rebuildError()}
-												</StatusMessage>
-											</Show>
 											<div class="properties-dialog__collection-footer properties-dialog__actions">
 												<Show
 													when={anyIndexDirty()}
@@ -490,10 +417,17 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 												>
 													<Button
 														variant="primary"
-														onClick={startRebuild}
-														disabled={rebuilding()}
+														onClick={() => startTask("reindex")}
+														disabled={busy()}
+														title={
+															busy()
+																? (activeLabel() ?? undefined)
+																: "Runs in the background with progress and cancel support"
+														}
 													>
-														{rebuilding() ? progressLabel() : "Rebuild indexes"}
+														{hasActiveTask("reindex")
+															? "Rebuilding… see Tasks"
+															: "Rebuild indexes"}
 													</Button>
 												</Show>
 											</div>
@@ -504,45 +438,28 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 										<div class="properties-dialog__collection-header">
 											<div>
 												<h3>Maintenance</h3>
-												<p>Integrity checks and optimization</p>
+												<p>
+													Integrity checks and optimization — each runs in the
+													background
+												</p>
 											</div>
 											<FileEntryIcon type="database" />
 										</div>
-										<Show when={actionError()}>
+										<Show when={busy()}>
 											<StatusMessage
-												variant="danger"
+												variant="info"
 												class="status-message--inline"
 											>
-												{actionError()}
+												{activeLabel()} Progress and results are in the{" "}
+												<button
+													type="button"
+													class="link-button"
+													onClick={openTasksTab}
+												>
+													Tasks tab
+												</button>
+												. It is safe to close this dialog.
 											</StatusMessage>
-										</Show>
-										<Show when={notice()}>
-											<StatusMessage
-												variant="success"
-												class="status-message--inline"
-											>
-												{notice()}
-											</StatusMessage>
-										</Show>
-										<Show when={verifyResult()}>
-											{(vr) => (
-												<Show when={vr().files.some((f) => !f.ok)}>
-													<div class="properties-dialog__table">
-														<For each={vr().files.filter((f) => !f.ok)}>
-															{(file) => (
-																<div class="properties-dialog__table-row">
-																	<span class="properties-dialog__table-name">
-																		{file.path}
-																	</span>
-																	<span class="properties-dialog__table-size">
-																		{file.problem ?? "failed"}
-																	</span>
-																</div>
-															)}
-														</For>
-													</div>
-												</Show>
-											)}
 										</Show>
 										<Show when={pendingWorkLabel()}>
 											{(label) => (
@@ -553,44 +470,46 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 										</Show>
 										<div class="properties-dialog__collection-footer properties-dialog__actions">
 											<Button
-												onClick={() => void startVerify(false)}
-												disabled={busy() !== null}
+												onClick={() => startTask("verify")}
+												disabled={busy()}
 											>
-												{busy() === "verify" ? "Verifying…" : "Verify"}
+												{hasActiveTask("verify") ? "Verifying…" : "Verify"}
 											</Button>
 											<Button
-												onClick={() => void startVerify(true)}
-												disabled={busy() !== null}
+												onClick={() => startTask("verify-deep")}
+												disabled={busy()}
 												title="Reads every game record; may take a while on large databases"
 											>
-												{busy() === "verify-deep"
+												{hasActiveTask("verify-deep")
 													? "Deep verifying…"
 													: "Verify (deep)"}
 											</Button>
 											<Button
-												onClick={() => void startCompact()}
-												disabled={busy() !== null || !canCompact()}
+												onClick={() => startTask("compact")}
+												disabled={busy() || !canCompact()}
 												title={
-													canCompact()
+													busy()
 														? undefined
-														: "Available when updates are pending or indexes span many segments"
+														: canCompact()
+															? undefined
+															: "Available when updates are pending or indexes span many segments"
 												}
 											>
-												{busy() === "compact" ? "Compacting…" : "Compact"}
+												{hasActiveTask("compact") ? "Compacting…" : "Compact"}
 											</Button>
 											<Button
-												onClick={() => void startVacuum()}
-												disabled={busy() !== null}
+												onClick={() => startTask("vacuum")}
+												disabled={busy()}
 											>
-												{busy() === "vacuum" ? "Vacuuming…" : "Vacuum"}
+												{hasActiveTask("vacuum") ? "Vacuuming…" : "Vacuum"}
 											</Button>
 											<Show when={!p().formatCurrent}>
 												<Button
 													variant="primary"
-													onClick={() => void startMigrate()}
-													disabled={busy() !== null}
+													onClick={() => startTask("migrate")}
+													disabled={busy()}
 												>
-													{busy() === "migrate"
+													{hasActiveTask("migrate")
 														? "Upgrading format…"
 														: "Upgrade format"}
 												</Button>

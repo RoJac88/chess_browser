@@ -1,4 +1,5 @@
 import { Button } from "@kobalte/core/button";
+import { Show } from "solid-js";
 import { FILE_MOVE_MIME } from "../gameTransfer";
 import type { FsEntry } from "../types";
 import { FileEntryIcon } from "./FileEntryIcon";
@@ -7,6 +8,8 @@ interface EntryRowProps {
 	entry: FsEntry;
 	selected: boolean;
 	active?: boolean;
+	/** A background task is currently targeting this entry. */
+	busy?: boolean;
 	multiSelected?: boolean;
 	dragOver?: boolean;
 	dragging?: boolean;
@@ -73,6 +76,12 @@ export function EntryRow(props: EntryRowProps) {
 				<FileEntryIcon type={props.entry.entry_type} />
 			</span>
 			<span class="list-row__name">{props.entry.name}</span>
+			<Show when={props.busy}>
+				<span
+					class="list-row__busy"
+					title="A background task is running on this database"
+				/>
+			</Show>
 		</>
 	);
 

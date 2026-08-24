@@ -16,6 +16,12 @@ impl CommandError {
     }
 }
 
+impl std::fmt::Display for CommandError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message)
+    }
+}
+
 pub fn cmd_error(e: chess_browser_core::ChessBrowserError) -> CommandError {
     use chess_browser_core::ChessBrowserError;
     match e {

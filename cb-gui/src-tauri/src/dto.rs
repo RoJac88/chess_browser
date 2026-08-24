@@ -2171,6 +2171,90 @@ pub struct EngineInfoDto {
     pub status: String,
 }
 
+// ---------------------------------------------------------------------------
+// Background tasks
+// ---------------------------------------------------------------------------
+
+/// Snapshot of a task's progress. `total` is `None` when the operation
+/// cannot know its total work upfront (indeterminate progress).
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskProgressDto {
+    pub current: u64,
+    pub total: Option<u64>,
+    pub message: String,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskTransferSourceDto {
+    pub name: String,
+    pub count: u32,
+}
+
+/// Structured content shown while a task awaits confirmation, so the Tasks
+/// pane can render the same summary the old dialogs did.
+#[derive(Serialize, Clone)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum TaskPayloadDto {
+    ImportPgn { files: Vec<String> },
+    #[serde(rename_all = "camelCase")]
+    GameTransfer {
+        sources: Vec<TaskTransferSourceDto>,
+        destination_name: String,
+        destination_kind: String,
+    },
+}
+
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskStatusDto {
+    AwaitingConfirmation,
+    Queued,
+    Running,
+    Cancelling,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+impl TaskStatusDto {
+    pub fn is_terminal(self) -> bool {
+        matches!(
+            self,
+            TaskStatusDto::Completed | TaskStatusDto::Failed | TaskStatusDto::Cancelled
+        )
+    }
+}
+
+/// One entry of the background task list. `result` carries the kind-specific
+/// success payload (`IngestReportDto[]`, `CompactionResultDto`,
+/// `VerifyReportDto`, ...), mirroring what the old modal dialogs displayed.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskDto {
+    pub id: u64,
+    /// Machine-readable kind: `import-pgn`, `import-transfer`, `verify`,
+    /// `verify-deep`, `migrate`, `compact`, `vacuum`, `reindex`, `purge`,
+    /// `delete-games`, `restore-games`.
+    pub kind: String,
+    pub title: String,
+    pub target_path: Option<String>,
+    pub target_name: String,
+    pub status: TaskStatusDto,
+    pub cancellable: bool,
+    /// Unix epoch milliseconds.
+    pub created_at: u64,
+    pub started_at: Option<u64>,
+    pub ended_at: Option<u64>,
+    /// Deadline for the awaiting-confirmation auto-confirm countdown.
+    pub auto_confirm_deadline: Option<u64>,
+    pub payload: Option<TaskPayloadDto>,
+    pub progress: Option<TaskProgressDto>,
+    pub result: Option<serde_json::Value>,
+    pub error: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

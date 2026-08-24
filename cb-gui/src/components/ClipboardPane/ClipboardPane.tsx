@@ -7,16 +7,14 @@ import {
 	Show,
 } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
-import type { CommandError, ImportProgressDto } from "../../commands";
+import type { CommandError } from "../../commands";
 import {
-	cancelImport,
 	clearScratchpad,
 	clipboardDeleteGames,
 	clipboardList,
 	clipboardMoveGames,
+	createGameTransferTask,
 	extractError,
-	type GameTransferReport,
-	importGameTransfer,
 	inspectGameTransfer,
 	readClipboardText,
 } from "../../commands";
@@ -27,8 +25,8 @@ import {
 	useSelectionState,
 	useTauriEvent,
 } from "../../lib/composables";
-import { acceptImportProgress } from "../../lib/importProgress";
 import { showError, showSuccess } from "../../notify";
+import { openTasksTab } from "../../stores/tasksStore";
 import type {
 	ClipboardDb,
 	ClipboardPaneKind,
@@ -64,12 +62,7 @@ import { StatusMessage } from "../ui/StatusMessage";
 import { TabsBar } from "../ui/TabsBar";
 import { Toolbar, ToolbarSpacer } from "../ui/Toolbar";
 import "./ClipboardPane.css";
-import {
-	type GameTransferDestination,
-	type GameTransferPayload,
-	readGameTransfer,
-} from "../../gameTransfer";
-import { GameTransferDialog } from "../GameTransferDialog";
+import { type GameTransferPayload, readGameTransfer } from "../../gameTransfer";
 
 export function ClipboardPane() {
 	const [db, setDb] = createSignal<ClipboardDb | null>(null);
@@ -97,14 +90,6 @@ export function ClipboardPane() {
 	const [clearTarget, setClearTarget] = createSignal(false);
 	const [clearing, setClearing] = createSignal(false);
 	const [moving, setMoving] = createSignal(false);
-	const [gameTransfer, setGameTransfer] = createSignal<{
-		transfer: GameTransferPayload;
-		destination: GameTransferDestination;
-		state: "calculating" | "confirm" | "importing" | "cancelling" | "result";
-		progress?: ImportProgressDto | null;
-		reports?: GameTransferReport[] | null;
-		error?: string | null;
-	} | null>(null);
 
 	let refreshGen = 0;
 	let lastSystemText = "";
@@ -229,19 +214,6 @@ export function ClipboardPane() {
 		)
 			return;
 		e.preventDefault();
-		const destination = {
-			kind: "clipboard" as const,
-			path: "",
-			pane: activePane(),
-			name: CLIPBOARD_PANE_LABELS[activePane()],
-		};
-		setGameTransfer({
-			transfer: source,
-			destination,
-			state: "calculating",
-			reports: null,
-			error: null,
-		});
 		try {
 			const inspected = await inspectGameTransfer(
 				source.sources.map((item) => ({
@@ -253,87 +225,26 @@ export function ClipboardPane() {
 					sourceName: item.sourceName,
 				})),
 			);
-			const current = gameTransfer();
-			if (!current || current.state !== "calculating") {
-				setGameTransfer(null);
-				return;
-			}
-			const transfer = {
-				...source,
+			await createGameTransferTask({
 				sources: source.sources.map((item, index) => ({
-					...item,
+					sourceKind: item.sourceKind,
+					sourcePath: item.sourcePath,
+					sourcePane: item.sourcePane,
 					sourceIds: inspected[index].sourceIds,
-					count: inspected[index].count,
+					allGames: item.allGames,
+					selector: null,
+					sourceName: item.sourceName,
 				})),
-			};
-			setGameTransfer({
-				transfer,
-				destination,
-				state: "confirm",
-				reports: null,
-				error: null,
+				destinationKind: "clipboard",
+				destinationPath: "",
+				destinationPane: activePane(),
+				destinationName: CLIPBOARD_PANE_LABELS[activePane()],
+				autoConfirmMs: 15_000,
 			});
+			openTasksTab();
 		} catch (error) {
 			showError("Import unavailable", extractError(error).message);
 		}
-	};
-
-	const confirmGameTransfer = async () => {
-		const transfer = gameTransfer();
-		if (!transfer) return;
-		setGameTransfer({
-			...transfer,
-			state: "importing",
-			error: null,
-			progress: null,
-		});
-		try {
-			const reports = await importGameTransfer(
-				transfer.transfer.sources.map((source) => ({
-					sourceKind: source.sourceKind,
-					sourcePath: source.sourcePath,
-					sourcePane: source.sourcePane,
-					sourceIds: source.sourceIds,
-					allGames: source.allGames,
-					sourceName: source.sourceName,
-				})),
-				transfer.destination.kind,
-				transfer.destination.path,
-				transfer.destination.pane,
-				(progress) =>
-					setGameTransfer((current) =>
-						current
-							? {
-									...current,
-									progress: acceptImportProgress(current.progress, progress),
-								}
-							: current,
-					),
-			);
-			await refresh();
-			setGameTransfer({ ...transfer, state: "result", reports });
-		} catch (e) {
-			if (gameTransfer()?.state === "cancelling") {
-				setGameTransfer(null);
-				showSuccess(
-					"Import cancelled",
-					"The import was stopped. The database is in a consistent state.",
-				);
-				return;
-			}
-			setGameTransfer({
-				...transfer,
-				state: "result",
-				error: extractError(e).message,
-			});
-		}
-	};
-
-	const handleTransferAbort = async () => {
-		setGameTransfer((current) =>
-			current ? { ...current, state: "cancelling" } : current,
-		);
-		cancelImport();
 	};
 
 	const handleMove = async () => {
@@ -575,21 +486,6 @@ export function ClipboardPane() {
 							}}
 							onDrop={handleGameDrop}
 						/>
-					</Show>
-					<Show when={gameTransfer()}>
-						{(transfer) => (
-							<GameTransferDialog
-								transfer={transfer().transfer}
-								destination={transfer().destination}
-								state={transfer().state}
-								reports={transfer().reports}
-								error={transfer().error}
-								progress={transfer().progress ?? undefined}
-								onConfirm={confirmGameTransfer}
-								onClose={() => setGameTransfer(null)}
-								onAbort={handleTransferAbort}
-							/>
-						)}
 					</Show>
 					<Show when={deleteTarget()}>
 						<ConfirmDialog

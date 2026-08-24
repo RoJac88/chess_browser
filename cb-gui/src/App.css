@@ -46,7 +46,34 @@ body,
 	overflow: hidden;
 }
 
-.app-layout__main > .database-pane {
+.app-layout__main-tabs {
+	flex-shrink: 0;
+	border-bottom: 1px solid var(--color-border);
+}
+
+.app-layout__main-content {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+
+.app-layout__databases {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+
+/* Keeps the inactive pane mounted (preserving caches) but out of view. */
+.app-layout__pane--hidden {
+	display: none;
+}
+
+.app-layout__main-content > .tasks-pane,
+.app-layout__databases > .database-pane {
 	height: auto;
 	flex: 1;
 	min-height: 0;
