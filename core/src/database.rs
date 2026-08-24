@@ -23,11 +23,11 @@ const PROGRESS_INTERVAL: usize = 100;
 /// Upper bound on exact postings buffered before a streaming index rebuild
 /// flushes them into a fresh segment (16 bytes each).
 const EXACT_REBUILD_FLUSH_POSTINGS: usize = 4_000_000;
-/// Upper bound on mask postings buffered before a flush (8 bytes each). Mask
-/// volume dwarfs exact volume (~30 piece keys per position), so its segment
-/// count dominates; the post-rebuild compaction folds the segments back
-/// together with memory proportional to their number.
-const MASK_REBUILD_FLUSH_POSTINGS: usize = 8_000_000;
+/// Upper bound on mask postings buffered before a flush. Mask postings are
+/// deduplicated per game (roughly 100-150 distinct piece-square keys per
+/// game) and delta-varint encoded (~1-2 bytes each), so this cap yields far
+/// fewer, much smaller segments than the old per-ply index produced.
+const MASK_REBUILD_FLUSH_POSTINGS: usize = 16_000_000;
 
 /// Minimum game count before an index rebuild fans out across worker
 /// threads; below this the single-threaded path avoids pool setup overhead.
@@ -35,9 +35,11 @@ const PARALLEL_REBUILD_MIN_GAMES: u64 = 50_000;
 /// Cap on concurrent replay workers during index rebuilds.
 const REBUILD_MAX_WORKERS: usize = 8;
 /// Large databases deliberately retain their flushed segments: merging
-/// hundreds of multi-gigabyte segments immediately after replay can take
-/// longer than the rebuild itself, while streaming queries remain correct.
-const MAX_SEGMENTS_TO_COMPACT_AFTER_REBUILD: usize = 64;
+/// dozens of segments immediately after replay can take longer than the
+/// rebuild itself, while streaming queries remain correct. Deduplicated mask
+/// segments are small, so this threshold stays low enough that typical
+/// rebuilds compact down to one segment.
+const MAX_SEGMENTS_TO_COMPACT_AFTER_REBUILD: usize = 24;
 
 /// Postings per header-fetch chunk when converting position matches: bounds
 /// the transient header map instead of loading headers for every match at
@@ -47,6 +49,64 @@ const MATCH_CHUNK_SIZE: usize = 50_000;
 pub struct IndexInfo {
     pub name: String,
     pub size_bytes: u64,
+}
+
+/// Identifies one of the board-search indexes in public APIs (`IndexKind` is
+/// internal).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DbIndex {
+    /// Exact-position index, backed by the `positions` directory.
+    Positions,
+    /// Deduplicated piece-square index, backed by the `mask` directory.
+    Mask,
+}
+
+impl DbIndex {
+    pub fn directory_name(self) -> &'static str {
+        match self {
+            DbIndex::Positions => "positions",
+            DbIndex::Mask => "mask",
+        }
+    }
+
+    pub(crate) fn to_kind(self) -> IndexKind {
+        match self {
+            DbIndex::Positions => IndexKind::Exact,
+            DbIndex::Mask => IndexKind::Mask,
+        }
+    }
+}
+
+/// On-disk health of one board-search index.
+#[derive(Debug, Clone)]
+pub struct IndexStatus {
+    pub index: DbIndex,
+    pub size_bytes: u64,
+    pub segment_count: usize,
+    /// True when a dirty marker says this index must be rebuilt before its
+    /// next query can be served.
+    pub dirty: bool,
+}
+
+/// Point-in-time health report for a database directory. Produced without
+/// opening the database, so it also works on databases whose format version
+/// is older than the running build.
+#[derive(Debug, Clone)]
+pub struct DatabaseStatus {
+    /// Format version of `games.dat` (see `format::CURRENT_VERSION`).
+    pub format_version: u16,
+    pub game_count: u64,
+    pub deleted_games: u64,
+    pub imported_files_count: usize,
+    pub total_size_bytes: u64,
+    pub indexes: Vec<IndexStatus>,
+}
+
+impl DatabaseStatus {
+    /// True when the database needs no migration.
+    pub fn format_is_current(&self) -> bool {
+        self.format_version == crate::format::CURRENT_VERSION
+    }
 }
 
 pub struct ImportedFileInfo {
@@ -61,43 +121,76 @@ pub struct DatabaseProperties {
     pub imported_files: Vec<ImportedFileInfo>,
 }
 
+/// Bitset over the 768 possible piece-square keys, used to deduplicate mask
+/// postings per game before they reach the index.
+#[derive(Clone, Copy, Default)]
+struct MaskKeySet {
+    bits: [u64; 12], // 12 * 64 = 768 keys: piece(6) << 7 | color(1) << 6 | square(6)
+}
+
+impl MaskKeySet {
+    fn insert(&mut self, key: u64) {
+        self.bits[(key / 64) as usize] |= 1 << (key % 64);
+    }
+
+    fn insert_keys(&mut self, keys: &[u64]) {
+        for &key in keys {
+            self.insert(key);
+        }
+    }
+
+    /// One posting per set key, ascending.
+    fn postings(self, game_id: CbdbGameId) -> Vec<MaskPosting> {
+        let mut postings = Vec::new();
+        for (word_idx, word) in self.bits.iter().enumerate() {
+            let mut word = *word;
+            while word != 0 {
+                let bit = word.trailing_zeros();
+                postings.push(MaskPosting {
+                    key: ((word_idx as u64 * 64 + bit as u64) as u16),
+                    game_id,
+                });
+                word &= word - 1;
+            }
+        }
+        postings
+    }
+}
+
 fn position_postings_from_replayed(
     replay: &pgn::ReplayData,
     game_id: CbdbGameId,
 ) -> (Vec<ExactPosting>, Vec<MaskPosting>) {
     let mut exact = Vec::with_capacity(replay.positions.len() + 1);
-    let mut mask = Vec::new();
 
     exact.push(ExactPosting {
         hash: replay.initial_hash,
         game_id,
         ply: 0,
     });
-    mask.extend(replay.initial_piece_keys.iter().map(|&key| MaskPosting {
-        key: key as u16,
-        game_id,
-        ply: 0,
-    }));
-
-    for (ply, (hash, piece_keys)) in replay.positions.iter().enumerate() {
-        let ply = (ply + 1) as u32;
+    for (ply, (hash, _piece_keys)) in replay.positions.iter().enumerate() {
         exact.push(ExactPosting {
             hash: *hash,
             game_id,
-            ply,
+            ply: (ply + 1) as u32,
         });
-        mask.extend(piece_keys.iter().map(|&key| MaskPosting {
-            key: key as u16,
-            game_id,
-            ply: ply as u16,
-        }));
     }
+
+    // The mask index stores one entry per distinct piece-square key ever seen
+    // in the game, not one per (ply, piece): a rook that never moves would
+    // otherwise be re-indexed at every ply.
+    let mut seen = MaskKeySet::default();
+    seen.insert_keys(&replay.initial_piece_keys);
+    for (_hash, piece_keys) in &replay.positions {
+        seen.insert_keys(piece_keys);
+    }
+    let mask = seen.postings(game_id);
 
     (exact, mask)
 }
 
-/// Replays one stored game, appending an exact posting per position and a
-/// mask posting per piece key, mirroring what live ingestion indexes.
+/// Replays one stored game, appending an exact posting per position and the
+/// game's deduplicated mask keys, mirroring what live ingestion indexes.
 fn push_game_postings(
     game: &StoredGame,
     exact: &mut Vec<ExactPosting>,
@@ -106,6 +199,7 @@ fn push_game_postings(
     rebuild_mask: bool,
 ) -> Result<()> {
     let mut board = BoardState::new(Some(&game.initial_fen))?;
+    let mut seen = MaskKeySet::default();
     if rebuild_exact {
         exact.push(ExactPosting {
             hash: board.hash(),
@@ -114,12 +208,8 @@ fn push_game_postings(
         });
     }
     if rebuild_mask {
-        for &key in &board.piece_keys() {
-            mask.push(MaskPosting {
-                key: key as u16,
-                game_id: game.id,
-                ply: 0,
-            });
+        for key in board.piece_keys() {
+            seen.insert(key);
         }
     }
 
@@ -133,14 +223,13 @@ fn push_game_postings(
             });
         }
         if rebuild_mask {
-            for &key in &board.piece_keys() {
-                mask.push(MaskPosting {
-                    key: key as u16,
-                    game_id: game.id,
-                    ply: (ply_idx + 1) as u16,
-                });
+            for key in board.piece_keys() {
+                seen.insert(key);
             }
         }
+    }
+    if rebuild_mask {
+        mask.extend(seen.postings(game.id));
     }
     Ok(())
 }
@@ -1140,31 +1229,129 @@ impl Database {
         Ok(ids.into_iter().map(CbdbGameId).collect())
     }
 
+    /// Finds every (game, ply) occurrence of a position containing all
+    /// constrained pieces. The mask index narrows the field to candidate
+    /// games cheaply; each candidate is then replayed to confirm that a
+    /// single position satisfies all constraints at once, because the index
+    /// only knows each piece appeared somewhere in the game.
     pub fn search_by_mask(&mut self, constraints: &[MaskConstraint]) -> Result<Vec<PositionMatch>> {
+        let mut matches = Vec::new();
+        self.for_each_mask_match(constraints, false, &mut |m| {
+            matches.push(m);
+            Ok(())
+        })?;
+        Ok(matches)
+    }
+
+    /// Streams mask matches through `on_match`. With
+    /// `early_exit_per_game`, verification stops at a game's first matching
+    /// ply — enough for callers that dedupe to game ids.
+    pub fn for_each_mask_match(
+        &mut self,
+        constraints: &[MaskConstraint],
+        early_exit_per_game: bool,
+        on_match: &mut dyn FnMut(PositionMatch) -> Result<()>,
+    ) -> Result<()> {
         if constraints.is_empty() {
-            return Ok(Vec::new());
+            return Ok(());
         }
 
         self.ensure_indexes_current(IndexKind::Mask)?;
+        let candidates = self.mask_candidate_ids(constraints)?;
+        self.verify_mask_candidates(candidates, constraints, early_exit_per_game, on_match)
+    }
+
+    /// Intersects the per-key game-id lists of the mask index. Every list is
+    /// ascending and duplicate-free, so the intersection keeps ids from the
+    /// smallest list that appear in all others.
+    fn mask_candidate_ids(&mut self, constraints: &[MaskConstraint]) -> Result<Vec<u32>> {
         let keys: Vec<u64> = constraints
             .iter()
             .map(|c| piece_square_key(c.piece, c.color, c.square))
             .collect();
 
-        let mut lists = Vec::with_capacity(keys.len());
+        let mut lists: Vec<Vec<u32>> = Vec::with_capacity(keys.len());
         for &key in &keys {
-            lists.push(self.mask_index.query(key)?);
+            lists.push(
+                self.mask_index
+                    .query_ids(key)?
+                    .into_iter()
+                    .map(|id| id.0)
+                    .collect(),
+            );
+            if lists.last().is_some_and(Vec::is_empty) {
+                return Ok(Vec::new());
+            }
+        }
+        // Ids ascend within a segment but not across segments, and segments
+        // can overlap after parallel rebuilds; normalize before intersecting.
+        for list in &mut lists {
+            list.sort_unstable();
+            list.dedup();
         }
 
         lists.sort_by_key(|l| l.len());
-
-        let mut candidates: HashSet<_> = lists[0].iter().copied().collect();
-        for list in &lists[1..] {
-            let next: HashSet<_> = list.iter().copied().collect();
-            candidates.retain(|posting| next.contains(posting));
+        let mut candidates: Vec<u32> = lists[0].clone();
+        for other in &lists[1..] {
+            candidates.retain(|id| other.binary_search(id).is_ok());
+            if candidates.is_empty() {
+                break;
+            }
         }
+        Ok(candidates)
+    }
 
-        self.postings_to_matches(candidates.into_iter().map(Ok))
+    /// Replays candidate games in id order, emitting a match for every ply
+    /// whose position contains all constrained pieces. Soft-deleted and
+    /// unreadable games are skipped.
+    fn verify_mask_candidates(
+        &mut self,
+        candidates: Vec<u32>,
+        constraints: &[MaskConstraint],
+        early_exit_per_game: bool,
+        on_match: &mut dyn FnMut(PositionMatch) -> Result<()>,
+    ) -> Result<()> {
+        for game_id in candidates {
+            if self.metadata_db.is_deleted(game_id)? {
+                continue;
+            }
+            let Some(game) = self.storage.read_game(CbdbGameId(game_id))? else {
+                continue;
+            };
+
+            let mut board = BoardState::new(Some(&game.initial_fen))?;
+            let emit = |ply: u32, on_match: &mut dyn FnMut(PositionMatch) -> Result<()>| {
+                on_match(PositionMatch {
+                    game_id: CbdbGameId(game_id),
+                    ply,
+                    game_hash: game.game_hash,
+                    initial_fen: game.initial_fen.clone(),
+                })
+            };
+
+            if Self::constraints_satisfied(&board, constraints) {
+                emit(0, on_match)?;
+                if early_exit_per_game {
+                    continue;
+                }
+            }
+            for (i, uci) in game.moves.iter().enumerate() {
+                board.apply_uci(uci)?;
+                if Self::constraints_satisfied(&board, constraints) {
+                    emit((i + 1) as u32, on_match)?;
+                    if early_exit_per_game {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn constraints_satisfied(board: &BoardState, constraints: &[MaskConstraint]) -> bool {
+        constraints
+            .iter()
+            .all(|c| board.has_piece(c.piece, c.color, c.square))
     }
 
     /// Converts postings to matches, fetching game headers in bounded chunks
@@ -1463,38 +1650,29 @@ impl Database {
         let initial_keys = board.piece_keys();
         let mut moves: Vec<pgn::GameMove> = Vec::with_capacity(mainline.len());
         let mut exact_postings: Vec<ExactPosting> = Vec::with_capacity(mainline.len() + 1);
-        let mut mask_postings: Vec<MaskPosting> =
-            Vec::with_capacity(mainline.len() * 8 + initial_keys.len());
+        let mut seen_keys = MaskKeySet::default();
         exact_postings.push(ExactPosting {
             hash: initial_hash,
             game_id,
             ply: 0,
         });
-        for &key in &initial_keys {
-            mask_postings.push(MaskPosting {
-                key: key as u16,
-                game_id,
-                ply: 0,
-            });
+        for key in &initial_keys {
+            seen_keys.insert(*key);
         }
         for (i, uci) in mainline.iter().enumerate() {
             board.apply_uci(uci)?;
             let hash = board.hash();
-            let keys = board.piece_keys();
             exact_postings.push(ExactPosting {
                 hash,
                 game_id,
                 ply: (i + 1) as u32,
             });
-            for &key in &keys {
-                mask_postings.push(MaskPosting {
-                    key: key as u16,
-                    game_id,
-                    ply: (i + 1) as u16,
-                });
+            for key in board.piece_keys() {
+                seen_keys.insert(key);
             }
             moves.push(pgn::GameMove { uci: uci.clone() });
         }
+        let mut mask_postings = seen_keys.postings(game_id);
 
         let tx = self.metadata_db.begin_transaction()?;
         {
@@ -1885,18 +2063,40 @@ impl Database {
     /// `Database`, and a save may happen in another command after this one
     /// was opened.
     fn dirty_marker_path(&self) -> PathBuf {
-        self.path.join("indexes.dirty")
+        Self::generic_dirty_marker_path(&self.path)
+    }
+
+    pub(crate) fn generic_dirty_marker_path(db_path: &Path) -> PathBuf {
+        db_path.join("indexes.dirty")
     }
 
     fn index_dirty_marker_path(&self, kind: IndexKind) -> PathBuf {
-        self.path.join(match kind {
+        Self::specific_dirty_marker_path(&self.path, kind)
+    }
+
+    pub(crate) fn specific_dirty_marker_path(db_path: &Path, kind: IndexKind) -> PathBuf {
+        db_path.join(match kind {
             IndexKind::Exact => "positions.dirty",
             IndexKind::Mask => "mask.dirty",
         })
     }
 
+    /// True when `kind` must be rebuilt before it can be queried: either its
+    /// own marker exists or the legacy combined marker flags both indexes.
+    pub(crate) fn index_is_dirty(db_path: &Path, kind: IndexKind) -> bool {
+        Self::generic_dirty_marker_path(db_path).exists()
+            || Self::specific_dirty_marker_path(db_path, kind).exists()
+    }
+
     fn mark_index_dirty(&self, kind: IndexKind) -> Result<()> {
-        let marker = self.index_dirty_marker_path(kind);
+        Self::write_index_dirty_marker(&self.path, kind)
+    }
+
+    /// Atomically drops a dirty marker for one index. Shared with
+    /// `migration`, which flags the mask index stale after replacing a v2
+    /// database's files with their v3 equivalents.
+    pub(crate) fn write_index_dirty_marker(db_path: &Path, kind: IndexKind) -> Result<()> {
+        let marker = Self::specific_dirty_marker_path(db_path, kind);
         let tmp = marker.with_extension("dirty.tmp");
         std::fs::write(&tmp, b"")?;
         std::fs::rename(&tmp, &marker)?;
@@ -1952,13 +2152,16 @@ impl Database {
         if generic_dirty {
             // Preserve staleness of the other index before clearing the legacy
             // combined marker. Exact searches can therefore avoid rebuilding
-            // the much larger mask index, and vice versa.
+            // the much larger mask index, and vice versa. This index's own
+            // specific marker (if any) is also cleared: the rebuild just made
+            // it current.
             let other = match kind {
                 IndexKind::Exact => IndexKind::Mask,
                 IndexKind::Mask => IndexKind::Exact,
             };
             self.mark_index_dirty(other)?;
             std::fs::remove_file(generic_marker)?;
+            let _ = std::fs::remove_file(specific_marker);
         } else {
             std::fs::remove_file(specific_marker)?;
         }
@@ -2077,6 +2280,107 @@ impl Database {
             indexes,
             imported_files,
         })
+    }
+
+    /// Health report for a database directory, assembled from the filesystem
+    /// and metadata store without opening the CBDB files. Safe on databases
+    /// whose format version differs from this build — `format_version` tells
+    /// the caller whether a migration applies.
+    pub fn inspect_status(db_path: &Path) -> Result<DatabaseStatus> {
+        let format_version = crate::migration::detect_format_version(db_path)?;
+        let game_count = Self::game_count_on_disk(db_path)?;
+
+        let deleted_games = if db_path.join("metadata.db").is_file() {
+            MetadataDb::open_existing(db_path)?.deleted_ids()?.len() as u64
+        } else {
+            0
+        };
+
+        let imported_files_count = Self::load_file_registry(db_path)?.len();
+
+        let mut indexes = Vec::with_capacity(2);
+        for index in [DbIndex::Positions, DbIndex::Mask] {
+            let dir = db_path.join(index.directory_name());
+            indexes.push(IndexStatus {
+                index,
+                size_bytes: if dir.is_dir() {
+                    Self::dir_size(&dir)?
+                } else {
+                    0
+                },
+                segment_count: PositionIndex::segment_count_on_disk(&dir),
+                dirty: Self::index_is_dirty(db_path, index.to_kind()),
+            });
+        }
+
+        Ok(DatabaseStatus {
+            format_version,
+            game_count,
+            deleted_games,
+            imported_files_count,
+            total_size_bytes: Self::dir_size(db_path)?,
+            indexes,
+        })
+    }
+
+    /// The board-search indexes that a dirty marker currently flags as stale.
+    pub fn dirty_indexes(&self) -> Vec<DbIndex> {
+        let mut dirty = Vec::with_capacity(2);
+        for (index, kind) in [
+            (DbIndex::Positions, IndexKind::Exact),
+            (DbIndex::Mask, IndexKind::Mask),
+        ] {
+            if Self::index_is_dirty(&self.path, kind) {
+                dirty.push(index);
+            }
+        }
+        dirty
+    }
+
+    /// Rebuilds every stale board-search index in one replay pass over
+    /// `games.dat`, returning the indexes that were rebuilt. Returns an empty
+    /// vector when nothing is stale.
+    ///
+    /// A single pass matters when both indexes are stale: each worker replays
+    /// its games once and emits both posting kinds, instead of the lazy path's
+    /// two full replays through [`Self::ensure_indexes_current`].
+    pub fn reindex_dirty(&mut self) -> Result<Vec<DbIndex>> {
+        let targets = self.dirty_indexes();
+        if targets.is_empty() {
+            return Ok(targets);
+        }
+        let rebuild_exact = targets.contains(&DbIndex::Positions);
+        let rebuild_mask = targets.contains(&DbIndex::Mask);
+
+        self.rebuild_indexes_selected(rebuild_exact, rebuild_mask)?;
+
+        // The rebuilt indexes are current; drop every marker that flagged
+        // them. The generic marker implies both were stale, so removing it is
+        // safe exactly when both were rebuilt.
+        let _ = std::fs::remove_file(self.dirty_marker_path());
+        if rebuild_exact {
+            let _ = std::fs::remove_file(Self::specific_dirty_marker_path(
+                &self.path,
+                IndexKind::Exact,
+            ));
+        }
+        if rebuild_mask {
+            let _ = std::fs::remove_file(Self::specific_dirty_marker_path(
+                &self.path,
+                IndexKind::Mask,
+            ));
+        }
+        Ok(targets)
+    }
+
+    /// Rebuilds one board-search index even when no marker flags it stale.
+    /// Routes through the lazy machinery so marker bookkeeping (including the
+    /// legacy combined marker) and post-rebuild compaction stay identical to
+    /// an ordinary staleness repair.
+    pub fn reindex_forced(&mut self, index: DbIndex) -> Result<()> {
+        let kind = index.to_kind();
+        self.mark_index_dirty(kind)?;
+        self.ensure_indexes_current(kind)
     }
 
     fn game_count_on_disk(db_path: &Path) -> Result<u64> {
@@ -2258,14 +2562,13 @@ impl Database {
         let ids = match board {
             BoardFilter::Exact(fen) => self.search_position_ids(fen)?,
             BoardFilter::Mask(constraints) => {
-                let matches = self.search_by_mask(constraints)?;
-                let mut seen = HashSet::with_capacity(matches.len());
+                // Early exit per game: the caller only consumes game ids, so
+                // one verified ply per game is enough.
                 let mut ids = Vec::new();
-                for pm in matches {
-                    if seen.insert(pm.game_id.0) {
-                        ids.push(pm.game_id);
-                    }
-                }
+                self.for_each_mask_match(constraints, true, &mut |m| {
+                    ids.push(m.game_id);
+                    Ok(())
+                })?;
                 ids
             }
         };
@@ -2332,7 +2635,13 @@ impl Database {
         constraints: &[MaskConstraint],
         metadata: &MetadataQuery,
     ) -> Result<Vec<ListedGame>> {
-        let matches = self.search_by_mask(constraints)?;
+        // Listed results are game-level, so verification can stop at each
+        // game's first satisfying ply.
+        let mut matches = Vec::new();
+        self.for_each_mask_match(constraints, true, &mut |m| {
+            matches.push(m);
+            Ok(())
+        })?;
         self.matches_to_listed(matches, metadata)
     }
 
@@ -2613,6 +2922,239 @@ mod tests {
         by_game.values_mut().for_each(|v| v.sort_unstable());
         assert_eq!(by_game[&0], vec![1, 2, 3, 4]);
         assert_eq!(by_game[&1], vec![1, 2]);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn mask_index_deduplicates_static_pieces_per_game() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        // The a1/h1 rooks and the e1 king never move in this game, yet the
+        // old per-ply index re-indexed them at every single ply.
+        let pgn_path = db_path.join("games.pgn");
+        std::fs::write(
+            &pgn_path,
+            r#"[Event "Quiet"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 Nf6 4. d3 Bc5 5. c3 d6
+6. Nbd2 a6 7. Ba4 b5 8. Bb3 Be6 9. a4 O-O 10. Qc2 Qe7 1-0
+"#,
+        )
+        .unwrap();
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let static_keys = [
+            (PieceType::Rook, "a1"),
+            (PieceType::Rook, "h1"),
+            (PieceType::King, "e1"),
+            (PieceType::Pawn, "e4"), // sits on e4 from ply 1 to the end
+        ];
+        for (piece, square) in static_keys {
+            let key = piece_square_key(piece, Color::White, parse_square(square).unwrap());
+            let ids = db.mask_index.query_ids(key).unwrap();
+            assert_eq!(ids, vec![CbdbGameId(0)], "key for {piece:?}{square}");
+        }
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn mask_search_rejects_mutually_exclusive_constraints() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        // One game: the white e-pawn is on e2 only at ply 0 and on e4 from
+        // ply 1 onward. Both keys contain the game in the deduplicated
+        // index, but no single position satisfies both constraints.
+        let pgn_path = db_path.join("games.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let matches = db
+            .search_by_mask(&[
+                MaskConstraint {
+                    piece: PieceType::Pawn,
+                    color: Color::White,
+                    square: parse_square("e2").unwrap(),
+                },
+                MaskConstraint {
+                    piece: PieceType::Pawn,
+                    color: Color::White,
+                    square: parse_square("e4").unwrap(),
+                },
+            ])
+            .unwrap();
+        assert!(matches.is_empty());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn mask_search_skips_deleted_games_and_reports_plies() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        // Game 1 opens 1. d4 d5: it never contains a white pawn on e4.
+        db.delete_game(CbdbGameId(1)).unwrap();
+
+        let constraint = MaskConstraint {
+            piece: PieceType::Pawn,
+            color: Color::White,
+            square: parse_square("e4").unwrap(),
+        };
+        let matches = db.search_by_mask(&[constraint]).unwrap();
+        assert!(!matches.is_empty());
+        assert!(matches.iter().all(|m| m.game_id == CbdbGameId(0)));
+
+        // Game-level consumers get one id per surviving game.
+        let ids = db
+            .position_candidate_ids(
+                &BoardFilter::Mask(vec![constraint]),
+                &MetadataQuery::default(),
+            )
+            .unwrap();
+        assert_eq!(ids, vec![CbdbGameId(0)]);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn inspect_status_reports_version_sizes_and_dirty_flags() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+        db.delete_game(CbdbGameId(1)).unwrap();
+
+        let status = Database::inspect_status(&db_path).unwrap();
+        assert!(status.format_is_current());
+        assert_eq!(status.game_count, 2);
+        assert_eq!(status.deleted_games, 1);
+        assert_eq!(status.imported_files_count, 1);
+        assert!(status.total_size_bytes > 0);
+
+        let mask = status
+            .indexes
+            .iter()
+            .find(|i| i.index == DbIndex::Mask)
+            .unwrap();
+        let positions = status
+            .indexes
+            .iter()
+            .find(|i| i.index == DbIndex::Positions)
+            .unwrap();
+        assert!(!mask.dirty);
+        assert!(!positions.dirty);
+        assert!(mask.size_bytes > 0);
+        assert_eq!(positions.segment_count, 1);
+
+        // Stale flags show up per-index once marked.
+        db.mark_index_dirty(IndexKind::Mask).unwrap();
+        let status = Database::inspect_status(&db_path).unwrap();
+        let mask = status
+            .indexes
+            .iter()
+            .find(|i| i.index == DbIndex::Mask)
+            .unwrap();
+        let positions = status
+            .indexes
+            .iter()
+            .find(|i| i.index == DbIndex::Positions)
+            .unwrap();
+        assert!(mask.dirty);
+        assert!(!positions.dirty);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn reindex_dirty_rebuilds_every_stale_index_and_clears_markers() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        assert!(db.dirty_indexes().is_empty());
+        assert_eq!(db.reindex_dirty().unwrap(), Vec::<DbIndex>::new());
+
+        db.mark_indexes_dirty().unwrap();
+        assert_eq!(db.dirty_indexes(), vec![DbIndex::Positions, DbIndex::Mask]);
+
+        let events = Arc::new(AtomicU32::new(0));
+        let observer_hits = events.clone();
+        db.set_rebuild_observer(Some(Box::new(move |_| {
+            observer_hits.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })));
+        let rebuilt = db.reindex_dirty().unwrap();
+        assert!(events.load(Ordering::SeqCst) > 0);
+        assert_eq!(rebuilt, vec![DbIndex::Positions, DbIndex::Mask]);
+        assert!(db.dirty_indexes().is_empty());
+        assert!(!db_path.join("indexes.dirty").exists());
+
+        // Results survive the rebuild on both sides.
+        let initial = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        assert_eq!(db.search_by_position(initial).unwrap().len(), 2);
+        let constraint = MaskConstraint {
+            piece: PieceType::Pawn,
+            color: Color::White,
+            square: parse_square("e4").unwrap(),
+        };
+        // Both plies of game 0 ("1. e4 e5") hold the pawn on e4.
+        assert_eq!(db.search_by_mask(&[constraint]).unwrap().len(), 2);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn reindex_forced_rebuilds_clean_mask_without_disturbing_exact() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        // Baseline exact-index query before the forced rebuild.
+        let mut pos = BoardState::new(None).unwrap();
+        pos.apply_uci("e2e4").unwrap();
+        let baseline = sorted_match_keys(&db.search_by_position(&pos.fen()).unwrap());
+        assert_eq!(db.dirty_indexes(), Vec::<DbIndex>::new());
+
+        db.reindex_forced(DbIndex::Mask).unwrap();
+        assert!(db.dirty_indexes().is_empty());
+        assert_eq!(
+            sorted_match_keys(&db.search_by_position(&pos.fen()).unwrap()),
+            baseline
+        );
+        let constraint = MaskConstraint {
+            piece: PieceType::Pawn,
+            color: Color::White,
+            square: parse_square("e4").unwrap(),
+        };
+        assert!(!db.search_by_mask(&[constraint]).unwrap().is_empty());
+
+        // The legacy combined marker keeps its meaning across a forced
+        // rebuild of only one side: exact stays flagged stale.
+        db.mark_indexes_dirty().unwrap();
+        db.reindex_forced(DbIndex::Mask).unwrap();
+        assert_eq!(db.dirty_indexes(), vec![DbIndex::Positions]);
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
@@ -4620,47 +5162,53 @@ mod tests {
         ];
         exact.append_exact_segment(&mut seg_b).unwrap();
 
-        for key in [10u64, 20, 30, 999] {
-            let collected = exact.query(key).unwrap();
-            let streamed: Vec<_> = exact
+        for (key, expected) in [
+            (10u64, vec![(1u32, 0u32), (3, 7), (4, 1)]),
+            (20, vec![(2, 3)]),
+            (30, vec![(5, 9)]),
+            (999, vec![]),
+        ] {
+            let mut streamed: Vec<_> = exact
                 .query_streaming(key)
                 .unwrap()
-                .collect::<Result<Vec<_>>>()
-                .unwrap();
-            assert_eq!(streamed, collected);
+                .map(|posting| {
+                    let posting = posting.unwrap();
+                    (posting.game_id.0, posting.ply)
+                })
+                .collect();
+            streamed.sort_unstable();
+            assert_eq!(streamed, expected);
         }
-        let mut ids: Vec<u32> = exact
-            .query_streaming(10)
-            .unwrap()
-            .map(|posting| posting.unwrap().game_id.0)
-            .collect();
-        ids.sort_unstable();
-        assert_eq!(ids, vec![1, 3, 4]);
         drop(exact);
 
         let mut mask = PositionIndex::open(&dir, "mask", IndexKind::Mask).unwrap();
         let mut mask_seg = vec![
             MaskPosting {
                 key: 5,
-                game_id: CbdbGameId(1),
-                ply: 0,
+                game_id: CbdbGameId(2),
             },
             MaskPosting {
                 key: 5,
-                game_id: CbdbGameId(2),
-                ply: 2,
+                game_id: CbdbGameId(1),
             },
             MaskPosting {
                 key: 6,
                 game_id: CbdbGameId(3),
-                ply: 4,
             },
         ];
         mask.append_mask_segment(&mut mask_seg).unwrap();
-        for key in [5u64, 6, 77] {
-            let collected = mask.query(key).unwrap();
-            let streamed: Vec<_> = mask
-                .query_streaming(key)
+        // Ids come back ascending regardless of insertion order.
+        for (key, expected) in [(5u64, vec![1u32, 2]), (6, vec![3u32]), (77, vec![])] {
+            let collected: Vec<u32> = mask
+                .query_ids(key)
+                .unwrap()
+                .into_iter()
+                .map(|id| id.0)
+                .collect();
+            assert_eq!(collected, expected);
+
+            let streamed: Vec<u32> = mask
+                .stream_ids(key)
                 .unwrap()
                 .collect::<Result<Vec<_>>>()
                 .unwrap();

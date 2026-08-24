@@ -1,4 +1,4 @@
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -9,6 +9,15 @@ use std::path::PathBuf;
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
+}
+
+/// A single board-search index selectable on the command line.
+#[derive(ValueEnum, Clone, Copy, Debug)]
+pub enum IndexArg {
+    /// Exact-position index (positions directory)
+    Positions,
+    /// Piece-square mask index (mask directory)
+    Mask,
 }
 
 #[derive(Subcommand)]
@@ -45,5 +54,29 @@ pub enum Command {
         db_path: PathBuf,
         /// Piece-square constraints (e.g. wNf3, bKg8)
         constraints: Vec<String>,
+    },
+    /// Upgrade an old database format to the current version, in place
+    Migrate {
+        /// Path to the database directory
+        db_path: PathBuf,
+        /// Report what would change without touching the database
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Show database health: games, disk usage and index state
+    Status {
+        /// Path to the database directory
+        db_path: PathBuf,
+    },
+    /// Rebuild board-search indexes (stale ones by default)
+    Reindex {
+        /// Path to the database directory
+        db_path: PathBuf,
+        /// Which index to rebuild; omit to rebuild all stale indexes
+        #[arg(value_enum)]
+        index: Option<IndexArg>,
+        /// Rebuild even when the selected index is not stale
+        #[arg(long)]
+        force: bool,
     },
 }

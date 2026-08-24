@@ -130,6 +130,28 @@ impl BoardState {
             })
         })
     }
+
+    /// True when a piece of the given type and color stands on `square`.
+    /// Used by mask-search verification to test individual constraints
+    /// without materializing every piece.
+    pub fn has_piece(&self, piece: PieceType, color: Color, square: Square) -> bool {
+        let role = match piece {
+            PieceType::Pawn => shakmaty::Role::Pawn,
+            PieceType::Knight => shakmaty::Role::Knight,
+            PieceType::Bishop => shakmaty::Role::Bishop,
+            PieceType::Rook => shakmaty::Role::Rook,
+            PieceType::Queen => shakmaty::Role::Queen,
+            PieceType::King => shakmaty::Role::King,
+        };
+        let shak_color = match color {
+            Color::White => shakmaty::Color::White,
+            Color::Black => shakmaty::Color::Black,
+        };
+        self.chess
+            .board()
+            .piece_at(shakmaty::Square::new(square.0 as u32))
+            .is_some_and(|p| p.role == role && p.color == shak_color)
+    }
 }
 
 pub struct MoveResult {

@@ -2,6 +2,7 @@ pub mod annotation;
 pub mod database;
 pub mod error;
 pub mod game_view;
+pub mod migration;
 pub mod paste;
 pub mod pgn_db;
 pub mod types;
@@ -20,13 +21,19 @@ pub use annotation::{
 };
 pub use board::{BoardState, MoveResult};
 pub use database::{
-    Database, DatabaseProperties, ImportedFileInfo, IndexInfo, RebuildObserver, RebuildProgress,
+    Database, DatabaseProperties, DatabaseStatus, DbIndex, ImportedFileInfo, IndexInfo,
+    IndexStatus, RebuildObserver, RebuildProgress,
 };
 pub use error::{ChessBrowserError, Result};
+pub use format::CURRENT_VERSION;
 pub use game_view::{
     GameTagsDto, GameTreeNode, GameViewData, annotated_game_from_tree,
     annotated_game_from_tree_with_initial_tags, build_game_view, load_game_view,
     validate_annotated_move, validate_annotated_sequence,
+};
+pub use migration::{
+    MigrationOutcome, MigrationPlan, MigrationReport, detect_format_version,
+    dry_run as migrate_dry_run, migrate as migrate_database,
 };
 pub use paste::{
     ParsedPgnGame, PasteMode, PasteOutcome, PasteRequest, apply_paste, parse_pgn_text,

@@ -8,7 +8,7 @@ use crate::{Result, format, types::CbdbGameId};
 
 type SegmentId = u32;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IndexKind {
     Exact,
     Mask,
@@ -24,10 +24,47 @@ pub(crate) struct ExactPosting {
     pub ply: u32,
 }
 
+/// One deduplicated game id stored under a piece-square key. Mask groups are
+/// sorted ascending and delta-varint encoded, so a posting carries no ply:
+/// the index answers "which games ever had this piece-square configuration",
+/// and same-position verification is done at query time by replaying the
+/// candidate games.
 pub(crate) struct MaskPosting {
     pub key: u16,
     pub game_id: CbdbGameId,
-    pub ply: u16,
+}
+
+fn write_varint(w: &mut impl Write, mut value: u32) -> Result<usize> {
+    let mut written = 0;
+    loop {
+        let byte = (value as u8) & 0x7f;
+        value >>= 7;
+        if value == 0 {
+            w.write_all(&[byte])?;
+            return Ok(written + 1);
+        }
+        w.write_all(&[byte | 0x80])?;
+        written += 1;
+    }
+}
+
+fn read_varint(r: &mut impl Read) -> Result<u32> {
+    let mut value = 0u32;
+    let mut shift = 0;
+    loop {
+        let mut byte = [0u8; 1];
+        r.read_exact(&mut byte)?;
+        value |= ((byte[0] & 0x7f) as u32) << shift;
+        if byte[0] & 0x80 == 0 {
+            return Ok(value);
+        }
+        shift += 7;
+        if shift >= 35 {
+            return Err(crate::ChessBrowserError::DatabaseCorrupt(
+                "mask index group contains a truncated or oversized varint".into(),
+            ));
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -129,6 +166,35 @@ impl SegmentCursor {
         self.remaining_entries -= 1;
         Ok(())
     }
+
+    /// Copies the current exact group's postings to `out` verbatim, returning
+    /// the number of bytes written.
+    fn copy_exact_group_to(&mut self, out: &mut impl Write) -> Result<u64> {
+        let count = self.current.expect("cursor has a current group").count;
+        let mut remaining = count as u64 * DAT_POSTING_SIZE;
+        let mut buf = [0u8; 8192];
+        while remaining > 0 {
+            let chunk = remaining.min(buf.len() as u64) as usize;
+            self.dat.read_exact(&mut buf[..chunk])?;
+            out.write_all(&buf[..chunk])?;
+            remaining -= chunk as u64;
+        }
+        Ok(count as u64 * DAT_POSTING_SIZE)
+    }
+
+    /// Decodes the current mask group's game ids into `out`. Ids are
+    /// ascending within the group.
+    fn read_mask_group_into(&mut self, out: &mut Vec<u32>) -> Result<()> {
+        let count = self.current.expect("cursor has a current group").count;
+        let mut prev: Option<u32> = None;
+        for _ in 0..count {
+            let delta = read_varint(&mut self.dat)?;
+            let id = prev.map_or(delta, |p| p.wrapping_add(delta));
+            prev = Some(id);
+            out.push(id);
+        }
+        Ok(())
+    }
 }
 
 impl PositionIndex {
@@ -184,6 +250,15 @@ impl PositionIndex {
 
     fn manifest_path(dir: &Path) -> PathBuf {
         dir.join("manifest")
+    }
+
+    /// Segment count per the directory's manifest, without opening the index.
+    /// Missing or unreadable manifests count as zero segments; used by status
+    /// reporting on databases that may not even be openable.
+    pub(crate) fn segment_count_on_disk(dir: &Path) -> usize {
+        Self::read_manifest(dir)
+            .map(|segments| segments.len())
+            .unwrap_or(0)
     }
 
     fn read_manifest(dir: &Path) -> Result<Vec<SegmentId>> {
@@ -376,30 +451,47 @@ impl PositionIndex {
         })
     }
 
-    /// Appends a segment for the piece-square mask index.
+    /// Appends a segment for the deduplicated piece-square mask index.
+    /// Postings are sorted by (key, game_id) and duplicate ids are dropped;
+    /// each key group is stored as ascending delta-varint game ids.
     pub fn append_mask_segment(&mut self, postings: &mut [MaskPosting]) -> Result<()> {
-        postings.sort_unstable_by_key(|p| (p.key, p.game_id, p.ply));
+        postings.sort_unstable_by_key(|p| (p.key, p.game_id));
+
+        // Compact duplicates in place: the same (key, game_id) can be pushed
+        // more than once when callers replay a game's positions naively.
+        let mut unique = 0usize;
+        for i in 1..postings.len() {
+            if postings[i].key != postings[unique].key
+                || postings[i].game_id != postings[unique].game_id
+            {
+                unique += 1;
+                postings.swap(unique, i);
+            }
+        }
+        let n = if postings.is_empty() { 0 } else { unique + 1 };
 
         let seg_id = self.next_segment_id();
         self.write_segment(seg_id, |dat| {
             let mut idx_entries: Vec<u8> = Vec::new();
             let mut offset: u64 = format::HEADER_SIZE as u64;
             let mut i = 0;
-            let n = postings.len();
-            let mut posting_buf = [0u8; DAT_POSTING_SIZE as usize];
 
             while i < n {
                 let key = postings[i].key as u64;
+                let group_offset = offset;
                 let mut count = 0u32;
+                let mut prev: Option<u32> = None;
                 while i < n && postings[i].key as u64 == key {
-                    posting_buf[0..4].copy_from_slice(&postings[i].game_id.0.to_le_bytes());
-                    posting_buf[4..6].copy_from_slice(&(postings[i].ply as u16).to_le_bytes());
-                    dat.write_all(&posting_buf)?;
+                    let id = postings[i].game_id.0;
+                    offset += match prev {
+                        None => write_varint(dat, id)?,
+                        Some(p) => write_varint(dat, id - p)?,
+                    } as u64;
+                    prev = Some(id);
                     count += 1;
                     i += 1;
                 }
-                Self::push_idx_entry(&mut idx_entries, key, offset, count, 2);
-                offset += count as u64 * DAT_POSTING_SIZE;
+                Self::push_idx_entry(&mut idx_entries, key, group_offset, count, 2);
             }
 
             Ok(idx_entries)
@@ -475,48 +567,9 @@ impl PositionIndex {
         let mut idx = BufWriter::new(File::create(idx_path)?);
         Self::write_header(idx.get_mut())?;
 
-        let mut output_offset = format::HEADER_SIZE as u64;
-        let mut postings_written = 0usize;
-        let mut posting_buf = [0u8; DAT_POSTING_SIZE as usize];
-
-        while let Some(first) = cursors
-            .iter()
-            .enumerate()
-            .filter_map(|(i, cursor)| cursor.current.map(|entry| (i, entry.key)))
-            .min_by_key(|(_, key)| *key)
-        {
-            let key = first.1;
-            let group_offset = output_offset;
-            let mut group_count = 0u32;
-
-            for cursor in &mut cursors {
-                if cursor.current.is_none_or(|entry| entry.key != key) {
-                    continue;
-                }
-
-                let count = cursor.current.unwrap().count;
-                for _ in 0..count {
-                    if postings_written.is_multiple_of(200_000)
-                        && cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
-                    {
-                        return Err(crate::ChessBrowserError::Other("Import cancelled".into()));
-                    }
-                    cursor.dat.read_exact(&mut posting_buf)?;
-                    dat.write_all(&posting_buf)?;
-                    output_offset += DAT_POSTING_SIZE;
-                    group_count += 1;
-                    postings_written += 1;
-                }
-                cursor.advance()?;
-            }
-
-            let key_size = match self.kind {
-                IndexKind::Exact => 8,
-                IndexKind::Mask => 2,
-            };
-            let mut entry = Vec::with_capacity(if key_size == 8 { 16 } else { 10 });
-            Self::push_idx_entry(&mut entry, key, group_offset, group_count, key_size);
-            idx.write_all(&entry)?;
+        match self.kind {
+            IndexKind::Exact => Self::merge_exact_cursors(cursors, &mut dat, &mut idx, cancel)?,
+            IndexKind::Mask => Self::merge_mask_cursors(cursors, &mut dat, &mut idx, cancel)?,
         }
 
         dat.flush()?;
@@ -524,23 +577,112 @@ impl PositionIndex {
         Ok(())
     }
 
+    /// K-way merge for exact segments: postings are fixed-size and each
+    /// key's group is already ascending, so groups are copied verbatim.
+    fn merge_exact_cursors(
+        mut cursors: Vec<SegmentCursor>,
+        dat: &mut BufWriter<File>,
+        idx: &mut BufWriter<File>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<()> {
+        let mut postings_written = 0usize;
+        let mut output_offset = format::HEADER_SIZE as u64;
+
+        while let Some(first) = Self::min_cursor_key(&cursors) {
+            let group_offset = output_offset;
+            let mut group_count = 0u32;
+
+            for cursor in &mut cursors {
+                if cursor.current.is_none_or(|entry| entry.key != first) {
+                    continue;
+                }
+
+                if postings_written.is_multiple_of(200_000)
+                    && cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
+                {
+                    return Err(crate::ChessBrowserError::Other("Import cancelled".into()));
+                }
+                output_offset += cursor.copy_exact_group_to(dat)?;
+                group_count += cursor.current.unwrap().count;
+                postings_written += cursor.current.unwrap().count as usize;
+                cursor.advance()?;
+            }
+
+            let mut entry = Vec::with_capacity(EXACT_IDX_ENTRY_SIZE);
+            Self::push_idx_entry(&mut entry, first, group_offset, group_count, 8);
+            idx.write_all(&entry)?;
+        }
+        Ok(())
+    }
+
+    /// K-way merge for mask segments. Game id ranges are not globally ordered
+    /// across segments (parallel rebuilds flush worker batches in arrival
+    /// order), so each key's contributions are gathered, sorted, deduplicated
+    /// and re-encoded as one ascending delta-varint group. Memory is bounded
+    /// by the largest single key group, not by the total index size.
+    fn merge_mask_cursors(
+        mut cursors: Vec<SegmentCursor>,
+        dat: &mut BufWriter<File>,
+        idx: &mut BufWriter<File>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<()> {
+        let mut ids: Vec<u32> = Vec::new();
+        let mut postings_written = 0usize;
+        let mut output_offset = format::HEADER_SIZE as u64;
+
+        while let Some(first) = Self::min_cursor_key(&cursors) {
+            if postings_written.is_multiple_of(200_000)
+                && cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
+            {
+                return Err(crate::ChessBrowserError::Other("Import cancelled".into()));
+            }
+
+            ids.clear();
+            for cursor in &mut cursors {
+                if cursor.current.is_none_or(|entry| entry.key != first) {
+                    continue;
+                }
+                postings_written += cursor.current.unwrap().count as usize;
+                cursor.read_mask_group_into(&mut ids)?;
+                cursor.advance()?;
+            }
+            ids.sort_unstable();
+            ids.dedup();
+
+            let group_offset = output_offset;
+            let mut prev: Option<u32> = None;
+            for &id in &ids {
+                output_offset += match prev {
+                    None => write_varint(dat, id)?,
+                    Some(p) => write_varint(dat, id - p)?,
+                } as u64;
+                prev = Some(id);
+            }
+
+            let mut entry = Vec::with_capacity(MASK_IDX_ENTRY_SIZE);
+            Self::push_idx_entry(&mut entry, first, group_offset, ids.len() as u32, 2);
+            idx.write_all(&entry)?;
+        }
+        Ok(())
+    }
+
+    fn min_cursor_key(cursors: &[SegmentCursor]) -> Option<u64> {
+        cursors
+            .iter()
+            .filter_map(|cursor| cursor.current.map(|entry| entry.key))
+            .min()
+    }
+
     /// Returns the number of segments currently tracked.
     pub fn segment_count(&self) -> usize {
         self.segments.len()
     }
 
-    pub fn query(&self, key: u64) -> Result<Vec<PositionPosting>> {
-        let mut results = Vec::new();
-        for posting in self.query_streaming(key)? {
-            results.push(posting?);
-        }
-        Ok(results)
-    }
-
-    /// Streams every posting stored for `key` without collecting them:
-    /// memory is bounded by the number of segments (one small run descriptor
-    /// each), never by the size of the posting list itself.
+    /// Exact-index lookup: streams every posting (game, ply) stored under
+    /// `hash`. Memory is bounded by the number of segments (one small run
+    /// descriptor each), never by the size of the posting list itself.
     pub fn query_streaming(&self, key: u64) -> Result<PostingStream> {
+        debug_assert_eq!(self.kind, IndexKind::Exact);
         let mut runs = Vec::new();
 
         for &seg_id in &self.segments {
@@ -550,6 +692,36 @@ impl PositionIndex {
         }
 
         Ok(PostingStream {
+            runs: runs.into_iter(),
+            current: None,
+        })
+    }
+
+    /// Mask-index lookup: every game id whose mainline ever contains the
+    /// piece-square configuration `key`, ascending and deduplicated.
+    pub fn query_ids(&self, key: u64) -> Result<Vec<CbdbGameId>> {
+        debug_assert_eq!(self.kind, IndexKind::Mask);
+        let mut ids = Vec::new();
+        for id in self.stream_ids(key)? {
+            ids.push(CbdbGameId(id?));
+        }
+        Ok(ids)
+    }
+
+    /// Streams the deduplicated game ids stored under a mask key without
+    /// collecting them; peak memory is one varint at a time plus the run
+    /// descriptors.
+    pub fn stream_ids(&self, key: u64) -> Result<IdStream> {
+        debug_assert_eq!(self.kind, IndexKind::Mask);
+        let mut runs = Vec::new();
+
+        for &seg_id in &self.segments {
+            if let Some(run) = self.locate_key(seg_id, key)? {
+                runs.push(run);
+            }
+        }
+
+        Ok(IdStream {
             runs: runs.into_iter(),
             current: None,
         })
@@ -706,6 +878,67 @@ impl Iterator for PostingStream {
     }
 }
 
+/// Lazy iterator over the deduplicated game ids stored under one mask key
+/// across all segments. Each run's group is a delta-varint sequence that is
+/// decoded incrementally, so peak memory does not grow with list size.
+pub struct IdStream {
+    runs: std::vec::IntoIter<PostingRun>,
+    current: Option<IdRunReader>,
+}
+
+struct IdRunReader {
+    dat: BufReader<File>,
+    remaining: u32,
+    prev: Option<u32>,
+}
+
+impl Iterator for IdStream {
+    type Item = Result<u32>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if self.current.is_none() {
+                let run = self.runs.next()?;
+                let mut dat_file = match File::open(&run.dat_path) {
+                    Ok(file) => file,
+                    Err(e) => return Some(Err(e.into())),
+                };
+                if let Err(e) = PositionIndex::check_header(&mut dat_file, "segment data") {
+                    return Some(Err(e));
+                }
+                let mut dat = BufReader::new(dat_file);
+                if let Err(e) = dat.seek(SeekFrom::Start(run.data_offset)) {
+                    return Some(Err(e.into()));
+                }
+                self.current = Some(IdRunReader {
+                    dat,
+                    remaining: run.count,
+                    prev: None,
+                });
+            }
+
+            let reader = self.current.as_mut().expect("run reader just assigned");
+            if reader.remaining == 0 {
+                self.current = None;
+                continue;
+            }
+
+            match read_varint(&mut reader.dat) {
+                Ok(delta) => {
+                    reader.remaining -= 1;
+                    let id = reader.prev.map_or(delta, |p| p.wrapping_add(delta));
+                    reader.prev = Some(id);
+                    return Some(Ok(id));
+                }
+                Err(e) => {
+                    self.current = None;
+                    return Some(Err(e));
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -744,12 +977,19 @@ mod tests {
             index.append_exact_segment(&mut postings).unwrap();
         }
 
-        let before = index.query(10).unwrap();
+        let collect = |index: &PositionIndex, key: u64| -> Vec<PositionPosting> {
+            index
+                .query_streaming(key)
+                .unwrap()
+                .collect::<Result<Vec<_>>>()
+                .unwrap()
+        };
+        let before = collect(&index, 10);
         index.compact(None).unwrap();
 
         assert_eq!(index.segment_count(), 1);
-        assert_eq!(index.query(10).unwrap(), before);
-        assert_eq!(index.query(20).unwrap().len(), 3);
+        assert_eq!(collect(&index, 10), before);
+        assert_eq!(collect(&index, 20).len(), 3);
 
         let _ = fs::remove_dir_all(path);
     }
@@ -764,24 +1004,104 @@ mod tests {
                 MaskPosting {
                     key: 7,
                     game_id: CbdbGameId(segment),
-                    ply: segment as u16,
+                },
+                // Duplicate id for the same key: must collapse to one entry.
+                MaskPosting {
+                    key: 7,
+                    game_id: CbdbGameId(segment),
                 },
                 MaskPosting {
                     key: 9,
                     game_id: CbdbGameId(segment),
-                    ply: (segment + 1) as u16,
                 },
             ];
             index.append_mask_segment(&mut postings).unwrap();
         }
 
-        let before = index.query(7).unwrap();
+        assert_eq!(
+            index.query_ids(7).unwrap(),
+            vec![CbdbGameId(0), CbdbGameId(1), CbdbGameId(2)]
+        );
         index.compact(None).unwrap();
 
         assert_eq!(index.segment_count(), 1);
-        assert_eq!(index.query(7).unwrap(), before);
-        assert_eq!(index.query(9).unwrap().len(), 3);
+        assert_eq!(
+            index.query_ids(7).unwrap(),
+            vec![CbdbGameId(0), CbdbGameId(1), CbdbGameId(2)]
+        );
+        assert_eq!(
+            index.query_ids(9).unwrap(),
+            vec![CbdbGameId(0), CbdbGameId(1), CbdbGameId(2)]
+        );
 
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn mask_groups_roundtrip_multibyte_deltas() {
+        let path = temp_path();
+        let mut index = PositionIndex::open(&path, "mask", IndexKind::Mask).unwrap();
+
+        let mut postings: Vec<MaskPosting> = [1u32, 127, 128, 12_345, u32::MAX - 7, u32::MAX]
+            .iter()
+            .map(|&id| MaskPosting {
+                key: 5,
+                game_id: CbdbGameId(id),
+            })
+            .collect();
+        index.append_mask_segment(&mut postings).unwrap();
+
+        assert_eq!(
+            index.query_ids(5).unwrap(),
+            vec![
+                CbdbGameId(1),
+                CbdbGameId(127),
+                CbdbGameId(128),
+                CbdbGameId(12_345),
+                CbdbGameId(u32::MAX - 7),
+                CbdbGameId(u32::MAX)
+            ]
+        );
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn mask_merge_reencodes_groups_across_segments() {
+        let path = temp_path();
+        let mut index = PositionIndex::open(&path, "mask", IndexKind::Mask).unwrap();
+
+        // Each segment holds ids that interleave with other segments' ranges;
+        // the merged group must be re-encoded as one ascending sequence.
+        let mut first: Vec<MaskPosting> = [10u32, 500, 9_000]
+            .iter()
+            .map(|&id| MaskPosting {
+                key: 42,
+                game_id: CbdbGameId(id),
+            })
+            .collect();
+        index.append_mask_segment(&mut first).unwrap();
+        let mut second: Vec<MaskPosting> = [11u32, 600]
+            .iter()
+            .map(|&id| MaskPosting {
+                key: 42,
+                game_id: CbdbGameId(id),
+            })
+            .collect();
+        index.append_mask_segment(&mut second).unwrap();
+
+        assert_eq!(index.segment_count(), 2);
+        index.compact(None).unwrap();
+        assert_eq!(index.segment_count(), 1);
+        assert_eq!(
+            index.query_ids(42).unwrap(),
+            vec![
+                CbdbGameId(10),
+                CbdbGameId(11),
+                CbdbGameId(500),
+                CbdbGameId(600),
+                CbdbGameId(9_000)
+            ]
+        );
         let _ = fs::remove_dir_all(path);
     }
 
