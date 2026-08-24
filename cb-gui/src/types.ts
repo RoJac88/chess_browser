@@ -167,6 +167,9 @@ export interface PgnListResult {
 export interface IndexInfo {
 	name: string;
 	sizeBytes: number;
+	segmentCount: number;
+	/** True when a dirty marker says this index must be rebuilt before its next query. */
+	dirty: boolean;
 }
 
 export interface ImportedFileInfo {
@@ -183,6 +186,10 @@ export interface FileProperties {
 	sizeBytes: number;
 	createdAt: number | null;
 	gameCount: number;
+	/** CBDB format version; null for plain PGN files. */
+	formatVersion: number | null;
+	/** True when the format matches the running build. */
+	formatCurrent: boolean;
 	importedFiles: ImportedFileInfo[];
 	indexes: IndexInfo[];
 }

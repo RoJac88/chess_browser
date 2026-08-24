@@ -100,6 +100,7 @@ pub fn run() {
             games::query_game_ids,
             games::selection_stats,
             games::cancel_index_rebuild,
+            games::reindex_database,
             games::list_players,
             games::list_events,
             game_viewer::load_game,

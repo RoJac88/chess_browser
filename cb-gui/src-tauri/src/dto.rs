@@ -1925,6 +1925,10 @@ pub struct FilePropertiesDto {
     pub size_bytes: u64,
     pub created_at: Option<u64>,
     pub game_count: u64,
+    /// CBDB format version of `games.dat`; `None` for plain PGN files.
+    pub format_version: Option<u16>,
+    /// True when the format version matches the running build.
+    pub format_current: bool,
     pub imported_files: Vec<ImportedFileDto>,
     pub indexes: Vec<IndexDto>,
 }
@@ -1943,6 +1947,11 @@ pub struct ImportedFileDto {
 pub struct IndexDto {
     pub name: String,
     pub size_bytes: u64,
+    /// Number of on-disk segments the index is spread across.
+    pub segment_count: u32,
+    /// True when a dirty marker says this index must be rebuilt before its
+    /// next query.
+    pub dirty: bool,
 }
 
 #[derive(Serialize)]

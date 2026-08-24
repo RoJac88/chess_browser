@@ -46,6 +46,7 @@ const MAX_SEGMENTS_TO_COMPACT_AFTER_REBUILD: usize = 24;
 /// once.
 const MATCH_CHUNK_SIZE: usize = 50_000;
 
+#[derive(Debug, Clone)]
 pub struct IndexInfo {
     pub name: String,
     pub size_bytes: u64,
@@ -97,7 +98,8 @@ pub struct DatabaseStatus {
     pub format_version: u16,
     pub game_count: u64,
     pub deleted_games: u64,
-    pub imported_files_count: usize,
+    /// PGN sources recorded in the ingested-files registry.
+    pub imported_files: Vec<ImportedFileInfo>,
     pub total_size_bytes: u64,
     pub indexes: Vec<IndexStatus>,
 }
@@ -109,12 +111,14 @@ impl DatabaseStatus {
     }
 }
 
+#[derive(Debug, Clone)]
 pub struct ImportedFileInfo {
     pub path: PathBuf,
     pub exists: bool,
     pub size_bytes: Option<u64>,
 }
 
+#[derive(Debug, Clone)]
 pub struct DatabaseProperties {
     pub game_count: u64,
     pub indexes: Vec<IndexInfo>,
@@ -2296,7 +2300,7 @@ impl Database {
             0
         };
 
-        let imported_files_count = Self::load_file_registry(db_path)?.len();
+        let imported_files = Self::imported_files_on_disk(db_path)?;
 
         let mut indexes = Vec::with_capacity(2);
         for index in [DbIndex::Positions, DbIndex::Mask] {
@@ -2317,7 +2321,7 @@ impl Database {
             format_version,
             game_count,
             deleted_games,
-            imported_files_count,
+            imported_files,
             total_size_bytes: Self::dir_size(db_path)?,
             indexes,
         })
@@ -3044,7 +3048,7 @@ mod tests {
         assert!(status.format_is_current());
         assert_eq!(status.game_count, 2);
         assert_eq!(status.deleted_games, 1);
-        assert_eq!(status.imported_files_count, 1);
+        assert_eq!(status.imported_files.len(), 1);
         assert!(status.total_size_bytes > 0);
 
         let mask = status

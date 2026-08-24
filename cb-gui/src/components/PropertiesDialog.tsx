@@ -1,7 +1,13 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "../actions";
-import { extractError, getFileProperties } from "../commands";
+import {
+	extractError,
+	getFileProperties,
+	reindexDatabase,
+} from "../commands";
 import type { FileProperties } from "../types";
+import { useTauriEvent } from "../lib/composables";
+import { showSuccess } from "../notify";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { Button } from "./ui/Button";
 import { DialogFooter } from "./ui/DialogFooter";
@@ -35,12 +41,54 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 	useAction({ id: "dialog.cancel", run: props.onClose });
 	const [data, setData] = createSignal<FileProperties | null>(null);
 	const [error, setError] = createSignal<string | null>(null);
+	const [rebuilding, setRebuilding] = createSignal(false);
+	const [rebuildError, setRebuildError] = createSignal<string | null>(null);
+	const [progress, setProgress] = createSignal<{
+		done: number;
+		total: number;
+	} | null>(null);
+
+	const refresh = () => {
+		return getFileProperties(props.path)
+			.then((properties) => setData(properties))
+			.catch((e) => setError(extractError(e).message));
+	};
 
 	onMount(() => {
-		getFileProperties(props.path)
-			.then(setData)
-			.catch((e) => setError(extractError(e).message));
+		void refresh();
 	});
+
+	useTauriEvent<{ path: string; gamesDone: number; gamesTotal: number }>(
+		"index-rebuild-progress",
+		(event) => {
+			if (event.path !== props.path) return;
+			setProgress({ done: event.gamesDone, total: event.gamesTotal });
+		},
+	);
+	useTauriEvent<{ path: string }>("index-rebuild-finished", (event) => {
+		if (event.path === props.path) setProgress(null);
+	});
+
+	const startRebuild = () => {
+		setRebuilding(true);
+		setRebuildError(null);
+		setProgress(null);
+		reindexDatabase(props.path)
+			.then(async (rebuilt) => {
+				if (rebuilt.length > 0) {
+					showSuccess(
+						"Indexes rebuilt",
+						`Rebuilt ${rebuilt.join(", ")}`,
+					);
+				}
+				await refresh();
+			})
+			.catch((e) => setRebuildError(extractError(e).message))
+			.finally(() => {
+				setRebuilding(false);
+				setProgress(null);
+			});
+	};
 
 	const typeLabel = () =>
 		data()?.entryType === "database" ? "Chess Browser Database" : "PGN file";
@@ -49,6 +97,19 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 		const d = data();
 		if (!d) return "";
 		return d.createdAt !== null ? formatDate(d.createdAt) : "Unknown";
+	};
+
+	const hasDatabaseIndexes = () =>
+		data() !== null &&
+		data()?.entryType === "database" &&
+		(data()?.indexes.length ?? 0) > 0;
+
+	const anyIndexDirty = () => data()?.indexes.some((i) => i.dirty) ?? false;
+
+	const progressLabel = () => {
+		const p = progress();
+		if (!p || p.total === 0) return "Rebuilding…";
+		return `Rebuilding… ${Math.min(p.done, p.total).toLocaleString()}/${p.total.toLocaleString()} games`;
 	};
 
 	return (
@@ -102,6 +163,30 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 										{p().gameCount.toLocaleString()}
 									</span>
 								</div>
+								<Show
+									when={
+										p().entryType === "database" && p().formatVersion !== null
+									}
+								>
+									<div class="properties-dialog__row">
+										<span class="properties-dialog__row-label">Format</span>
+										<span class="properties-dialog__row-value">
+											v{p().formatVersion}{" "}
+											<Show
+												when={p().formatCurrent}
+												fallback={
+													<span class="properties-dialog__badge properties-dialog__badge--warn">
+														Migration required
+													</span>
+												}
+											>
+												<span class="properties-dialog__badge properties-dialog__badge--ok">
+													Current
+												</span>
+											</Show>
+										</span>
+									</div>
+								</Show>
 								<div class="properties-dialog__row">
 									<span class="properties-dialog__row-label">Created</span>
 									<span class="properties-dialog__row-value">
@@ -160,19 +245,61 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 											</div>
 											<FileEntryIcon type="database" />
 										</div>
-										<div class="properties-dialog__table">
-											<For each={p().indexes}>
-												{(i) => (
-													<div class="properties-dialog__table-row">
-														<span class="properties-dialog__table-name">
-															<span>{i.name}</span>
-														</span>
-														<span class="properties-dialog__table-size">
-															{formatBytes(i.sizeBytes)}
-														</span>
-													</div>
-												)}
-											</For>
+										<Show when={hasDatabaseIndexes()}>
+											<div class="properties-dialog__table">
+												<For each={p().indexes}>
+													{(i) => (
+														<div class="properties-dialog__table-row properties-dialog__table-row--index">
+															<span class="properties-dialog__table-name">
+																<span>{i.name}</span>
+															</span>
+															<span class="properties-dialog__table-meta">
+																{i.segmentCount}{" "}
+																{i.segmentCount === 1 ? "segment" : "segments"}
+															</span>
+															<Show
+																when={i.dirty}
+																fallback={
+																	<span class="properties-dialog__badge properties-dialog__badge--ok">
+																		Up to date
+																	</span>
+																}
+															>
+																<span class="properties-dialog__badge properties-dialog__badge--warn">
+																	Needs rebuild
+																</span>
+															</Show>
+															<span class="properties-dialog__table-size">
+																{formatBytes(i.sizeBytes)}
+															</span>
+														</div>
+													)}
+												</For>
+											</div>
+										</Show>
+										<Show when={rebuildError()}>
+											<StatusMessage
+												variant="danger"
+												class="status-message--inline"
+											>
+												{rebuildError()}
+											</StatusMessage>
+										</Show>
+										<div class="properties-dialog__index-footer">
+											<Show
+												when={anyIndexDirty()}
+												fallback={
+													<span>All indexes up to date</span>
+												}
+											>
+												<Button
+													variant="primary"
+													onClick={startRebuild}
+													disabled={rebuilding()}
+												>
+													{rebuilding() ? progressLabel() : "Rebuild indexes"}
+												</Button>
+											</Show>
 										</div>
 									</section>
 								</div>

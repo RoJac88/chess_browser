@@ -361,6 +361,11 @@ export function cancelIndexRebuild(path: string): Promise<boolean> {
 	return request<boolean>("cancel_index_rebuild", { path }, { silent: true });
 }
 
+/** Rebuilds every stale board-search index; resolves with the rebuilt names. */
+export function reindexDatabase(path: string): Promise<string[]> {
+	return request<string[]>("reindex_database", { path }, { silent: true });
+}
+
 export function queryGameIds(
 	path: string,
 	filter: GameFilter | null,

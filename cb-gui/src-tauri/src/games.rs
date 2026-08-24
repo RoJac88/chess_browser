@@ -272,6 +272,45 @@ pub async fn cancel_index_rebuild(
     Ok(false)
 }
 
+/// Rebuilds every board-search index flagged stale (the same core path the
+/// CLI `reindex` command uses). Progress flows through the shared
+/// `index-rebuild-progress` events; returns the rebuilt index names, empty
+/// when nothing was stale.
+#[tauri::command]
+pub async fn reindex_database(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    path: String,
+) -> Result<Vec<String>, CommandError> {
+    let hook_app = app.clone();
+    let rebuilt: Vec<String> = tauri::async_runtime::spawn_blocking(move || {
+        let state = hook_app.state::<AppState>();
+        let result = (|| -> Result<Vec<String>, CommandError> {
+            let mut db =
+                Database::open_existing(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+            attach_rebuild_hooks(&mut db, &hook_app, &state, &path);
+            let outcome = db
+                .reindex_dirty()
+                .map(|targets| {
+                    targets
+                        .iter()
+                        .map(|t| t.directory_name().to_string())
+                        .collect()
+                })
+                .map_err(cmd_error);
+            detach_rebuild_hooks(&state, &hook_app, &path);
+            outcome
+        })();
+        result
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+
+    // Fresh index contents invalidate memoized candidate sets.
+    state.bump_generation();
+    Ok(rebuilt)
+}
+
 /// Counts for a selection without materializing it: total size plus how many
 /// rows are deletable/restorable. All-matching selections are resolved with
 /// SQL COUNTs so multi-million-game selections stay cheap.

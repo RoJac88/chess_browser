@@ -309,7 +309,7 @@ fn run_status(db_path: &Path) -> Result<()> {
     } else {
         println!("Games: {}", status.game_count);
     }
-    println!("Imported files: {}", status.imported_files_count);
+    println!("Imported files: {}", status.imported_files.len());
     println!("Disk usage: {}", format_bytes(status.total_size_bytes));
     println!("Indexes:");
     for index in &status.indexes {

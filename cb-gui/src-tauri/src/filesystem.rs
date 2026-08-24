@@ -545,9 +545,14 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
             && path_buf.join("games.dat").exists();
 
         if is_database {
-            let props =
-                chess_browser_core::Database::inspect(&path_buf).map_err(|e| e.to_string())?;
-            let imported_files = props
+            // Shared health snapshot (format version, index segments, dirty
+            // flags) — the same core API the CLI `status` command reports.
+            let status = chess_browser_core::Database::inspect_status(&path_buf)
+                .map_err(|e| e.to_string())?;
+            let format_version = status.format_version;
+            let format_current = status.format_is_current();
+            let game_count = status.game_count;
+            let imported_files = status
                 .imported_files
                 .into_iter()
                 .map(|f| ImportedFileDto {
@@ -561,12 +566,14 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
                     size_bytes: f.size_bytes,
                 })
                 .collect();
-            let indexes = props
+            let indexes = status
                 .indexes
                 .into_iter()
                 .map(|i| IndexDto {
-                    name: i.name,
+                    name: i.index.directory_name().to_string(),
                     size_bytes: i.size_bytes,
+                    segment_count: i.segment_count as u32,
+                    dirty: i.dirty,
                 })
                 .collect();
             return Ok(FilePropertiesDto {
@@ -575,7 +582,9 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
                 entry_type: "database".to_string(),
                 size_bytes,
                 created_at,
-                game_count: props.game_count,
+                game_count,
+                format_version: Some(format_version),
+                format_current,
                 imported_files,
                 indexes,
             });
@@ -591,6 +600,8 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
                 size_bytes,
                 created_at,
                 game_count,
+                format_version: None,
+                format_current: false,
                 imported_files: Vec::new(),
                 indexes: Vec::new(),
             });
