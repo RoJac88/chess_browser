@@ -1,17 +1,17 @@
 //! Integrity verification of a database directory.
 //!
-//! Two levels:
+//! Three levels, cheapest first:
 //!
-//! * **structural** (default): every header-bearing file is opened, its v4
-//!   header validated, sealed payload checksums are verified for index
-//!   segments, and the games pair's cross-file invariants (entry count,
-//!   monotonic offsets, offsets within `games.dat` bounds) are checked.
-//! * **deep** (`--deep`): additionally decodes every game record, verifying
-//!   each record CRC and decompressing every compressed payload. Cost is a
-//!   full sequential read of `games.dat`.
+//! * **[`VerifyDepth::Structure`]** — headers of every binary file plus
+//!   cross-file invariants of the games pair (entry CRCs, monotonic offsets,
+//!   bounds). Cheap enough for `status` and the GUI properties tab.
+//! * **[`VerifyDepth::Payloads`]** — additionally verifies sealed segment
+//!   payload checksums (a full read of every index segment).
+//! * **[`VerifyDepth::Records`]** — additionally decodes every game record,
+//!   verifying each record CRC and decompressing compressed payloads (a full
+//!   read of `games.dat`). This is what `--deep` means on the CLI.
 //!
-//! Verification never mutates the database and takes only the shared lock,
-//! so it runs while other processes browse.
+//! Verification never mutates the database.
 
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
@@ -23,8 +23,19 @@ use crate::{
     ChessBrowserError, Result, format, position_index::IndexKind, position_index::PositionIndex,
 };
 
+/// How much verification work to perform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub enum VerifyDepth {
+    /// Headers and cross-file structure only.
+    Structure,
+    /// Structure plus sealed segment payload checksums.
+    Payloads,
+    /// Payloads plus full decode of every game record.
+    Records,
+}
+
 /// Outcome of checking one file.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct FileReport {
     /// Path relative to the database directory.
     pub path: String,
@@ -52,7 +63,7 @@ impl FileReport {
 }
 
 /// Full verification report.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct VerificationReport {
     pub files: Vec<FileReport>,
     /// Game records decoded during a deep pass (0 otherwise).
@@ -82,6 +93,16 @@ impl VerificationReport {
 /// produce an error rather than a report; everything else is reported per
 /// file so partial corruption stays visible.
 pub fn verify(db_path: &Path, deep: bool) -> Result<VerificationReport> {
+    let depth = if deep {
+        VerifyDepth::Records
+    } else {
+        VerifyDepth::Payloads
+    };
+    verify_with(db_path, depth)
+}
+
+/// Verifies at an explicit depth (see [`VerifyDepth`]).
+pub fn verify_with(db_path: &Path, depth: VerifyDepth) -> Result<VerificationReport> {
     if !db_path.is_dir() {
         return Err(ChessBrowserError::Other(format!(
             "Database does not exist: {}",
@@ -111,14 +132,14 @@ pub fn verify(db_path: &Path, deep: bool) -> Result<VerificationReport> {
         ),
     });
 
-    // Deep mode decodes every record (CRC + decompression); structural mode
-    // only checks index-entry checksums, ordering and bounds.
+    // Records mode decodes every record (CRC + decompression); lower modes
+    // stop at index-entry checksums, ordering and bounds.
     match verify_games_index(db_path, &mut idx_entries_checked) {
         Ok(()) => files.push(FileReport::ok("games.idx")),
         Err(e) => files.push(FileReport::bad("games.idx", e.to_string())),
     }
 
-    if deep {
+    if depth == VerifyDepth::Records {
         match verify_game_records(&dat_path) {
             Ok(count) => records_checked += count,
             Err(e) => files.push(FileReport::bad("games.dat", e.to_string())),
@@ -151,10 +172,12 @@ pub fn verify(db_path: &Path, deep: bool) -> Result<VerificationReport> {
                 continue;
             }
             let rel = format!("{label}/{name}");
-            files.push(match check_segment(&path, kind) {
-                Ok(()) => FileReport::ok(rel),
-                Err(e) => FileReport::bad(rel, e.to_string()),
-            });
+            files.push(
+                match check_segment(&path, kind, depth != VerifyDepth::Structure) {
+                    Ok(()) => FileReport::ok(rel),
+                    Err(e) => FileReport::bad(rel, e.to_string()),
+                },
+            );
         }
     }
 
@@ -252,7 +275,7 @@ fn verify_game_records(dat_path: &Path) -> Result<u64> {
 
 /// Validates one segment file: current header, and for sealed payloads a
 /// full-stream checksum comparison.
-fn check_segment(path: &Path, kind: IndexKind) -> Result<()> {
+fn check_segment(path: &Path, kind: IndexKind, hash_payload: bool) -> Result<()> {
     let mut file = File::open(path)?;
     let expected_component = kind.component();
     match format::peek_header(&mut file)? {
@@ -265,7 +288,7 @@ fn check_segment(path: &Path, kind: IndexKind) -> Result<()> {
                 )));
             }
             header.ensure_current()?;
-            if header.is_sealed() {
+            if header.is_sealed() && hash_payload {
                 let mut hasher = Xxh3::new();
                 let mut buf = [0u8; 64 * 1024];
                 loop {
@@ -354,5 +377,19 @@ mod tests {
         assert!(failures[0].1.contains("checksum"), "{}", failures[0].1);
 
         let _ = std::fs::remove_dir_all(&db_path);
+    }
+}
+
+/// Cheap structure-only pass returning `(file, problem)` pairs; used by the
+/// maintenance report and `status`. Missing required components are reported
+/// as problems instead of hard errors.
+pub(crate) fn structural_problems(db_path: &Path) -> Vec<(String, String)> {
+    match verify_with(db_path, VerifyDepth::Structure) {
+        Ok(report) => report
+            .failures()
+            .into_iter()
+            .map(|(f, m)| (f.to_string(), m.to_string()))
+            .collect(),
+        Err(e) => vec![("<database>".to_string(), e.to_string())],
     }
 }

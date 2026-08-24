@@ -18,6 +18,7 @@ mod game_crud;
 mod game_viewer;
 mod games;
 mod import;
+mod maintenance;
 mod paste;
 mod pgn;
 
@@ -101,6 +102,10 @@ pub fn run() {
             games::selection_stats,
             games::cancel_index_rebuild,
             games::reindex_database,
+            maintenance::migrate_database,
+            maintenance::verify_database,
+            maintenance::compact_database,
+            maintenance::vacuum_database,
             games::list_players,
             games::list_events,
             game_viewer::load_game,

@@ -545,15 +545,15 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
             && path_buf.join("games.dat").exists();
 
         if is_database {
-            // Shared health snapshot (format version, index segments, dirty
-            // flags) — the same core API the CLI `status` command reports.
-            let status = chess_browser_core::Database::inspect_status(&path_buf)
-                .map_err(|e| e.to_string())?;
-            let format_version = status.format_version;
-            let format_current = status.format_is_current();
-            let game_count = status.game_count;
-            let imported_files = status
-                .imported_files
+            // Full maintenance snapshot — superset of the CLI `status` data:
+            // format/component versions, storage breakdown, compression,
+            // journal and incremental-maintenance state, quick integrity.
+            let mut report =
+                chess_browser_core::maintenance_report(&path_buf).map_err(|e| e.to_string())?;
+            let format_version = report.status.format_version;
+            let format_current = report.status.format_is_current();
+            let game_count = report.status.game_count;
+            let imported_files = std::mem::take(&mut report.status.imported_files)
                 .into_iter()
                 .map(|f| ImportedFileDto {
                     name: f
@@ -566,8 +566,7 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
                     size_bytes: f.size_bytes,
                 })
                 .collect();
-            let indexes = status
-                .indexes
+            let indexes = std::mem::take(&mut report.status.indexes)
                 .into_iter()
                 .map(|i| IndexDto {
                     name: i.index.directory_name().to_string(),
@@ -576,6 +575,19 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
                     dirty: i.dirty,
                 })
                 .collect();
+            use chess_browser_core::MaintenanceReport;
+            let MaintenanceReport {
+                status,
+                storage,
+                compression,
+                pending_edits,
+                tombstones,
+                journal,
+                filters,
+                integrity,
+                ..
+            } = report;
+
             return Ok(FilePropertiesDto {
                 name: database_display_name(raw_name),
                 path,
@@ -587,6 +599,54 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
                 format_current,
                 imported_files,
                 indexes,
+                components: status
+                    .components
+                    .iter()
+                    .map(|(name, version)| crate::dto::ComponentVersionDto {
+                        name: name.clone(),
+                        version: *version,
+                    })
+                    .collect(),
+                deleted_games: status.deleted_games,
+                storage: storage
+                    .into_iter()
+                    .map(|entry| crate::dto::StorageEntryDto {
+                        name: entry.name,
+                        size_bytes: entry.size_bytes,
+                    })
+                    .collect(),
+                compression: compression.map(|stats| {
+                    let saved = stats.saved_bytes();
+                    crate::dto::CompressionStatsDto {
+                        records: stats.records,
+                        compressed_records: stats.compressed_records,
+                        stored_bytes: stats.stored_bytes,
+                        uncompressed_bytes: stats.uncompressed_bytes,
+                        saved_bytes: saved,
+                        ratio_percent: if stats.uncompressed_bytes == 0 {
+                            0
+                        } else {
+                            ((saved as f64 / stats.uncompressed_bytes as f64) * 100.0).round()
+                                as u32
+                        },
+                    }
+                }),
+                pending_edits,
+                tombstones,
+                journal_pending_op: journal.map(|pending| pending.op),
+                filters: filters
+                    .into_iter()
+                    .map(|f| crate::dto::FilterCoverageDto {
+                        index: f.index,
+                        segments_with_filter: f.segments_with_filter,
+                        total_segments: f.total_segments,
+                    })
+                    .collect(),
+                integrity_problems: integrity
+                    .problems
+                    .into_iter()
+                    .map(|(file, problem)| crate::dto::IntegrityProblemDto { file, problem })
+                    .collect(),
             });
         }
 
@@ -604,6 +664,15 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
                 format_current: false,
                 imported_files: Vec::new(),
                 indexes: Vec::new(),
+                components: Vec::new(),
+                deleted_games: 0,
+                storage: Vec::new(),
+                compression: None,
+                pending_edits: 0,
+                tombstones: 0,
+                journal_pending_op: None,
+                filters: Vec::new(),
+                integrity_problems: Vec::new(),
             });
         }
 

@@ -598,6 +598,7 @@ version = "0.1.0"
 dependencies = [
  "chess_browser_core",
  "clap",
+ "serde_json",
 ]
 
 [[package]]

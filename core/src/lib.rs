@@ -2,6 +2,7 @@ pub mod annotation;
 pub mod database;
 pub mod error;
 pub mod game_view;
+pub mod maintenance;
 pub mod migration;
 pub mod paste;
 pub mod pgn_db;
@@ -25,8 +26,8 @@ pub use annotation::{
 };
 pub use board::{BoardState, MoveResult};
 pub use database::{
-    Database, DatabaseProperties, DatabaseStatus, DbIndex, ImportedFileInfo, IndexInfo,
-    IndexStatus, RebuildObserver, RebuildProgress,
+    CompactionReport, Database, DatabaseProperties, DatabaseStatus, DbIndex, ImportedFileInfo,
+    IndexCompactionReport, IndexInfo, IndexStatus, RebuildObserver, RebuildProgress,
 };
 pub use error::{ChessBrowserError, Result};
 pub use format::CURRENT_VERSION;
@@ -34,6 +35,10 @@ pub use game_view::{
     GameTagsDto, GameTreeNode, GameViewData, annotated_game_from_tree,
     annotated_game_from_tree_with_initial_tags, build_game_view, load_game_view,
     validate_annotated_move, validate_annotated_sequence,
+};
+pub use maintenance::{
+    CompressionStats, FilterCoverage, MaintenanceReport, PendingJournal, QuickIntegrity,
+    StorageEntry, maintenance_report,
 };
 pub use migration::{
     MigrationOutcome, MigrationPlan, MigrationReport, detect_format_version,
@@ -51,4 +56,7 @@ pub use types::{
     PieceType, PlayerEntry, PlayerFilter, PositionMatch, RangeFilter, Square, parse_square,
     piece_square_key, square_name,
 };
-pub use verify::{FileReport, VerificationReport, verify as verify_database};
+pub use verify::{
+    FileReport, VerificationReport, VerifyDepth, verify as verify_database,
+    verify_with as verify_database_with,
+};

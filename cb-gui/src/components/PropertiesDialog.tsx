@@ -1,13 +1,17 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "../actions";
 import {
+	compactDatabase,
 	extractError,
 	getFileProperties,
+	migrateDatabase,
 	reindexDatabase,
+	vacuumDatabase,
+	verifyDatabase,
 } from "../commands";
-import type { FileProperties } from "../types";
 import { useTauriEvent } from "../lib/composables";
 import { showSuccess } from "../notify";
+import type { FileProperties, VerifyReport } from "../types";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { Button } from "./ui/Button";
 import { DialogFooter } from "./ui/DialogFooter";
@@ -47,6 +51,12 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 		done: number;
 		total: number;
 	} | null>(null);
+	const [busy, setBusy] = createSignal<string | null>(null);
+	const [actionError, setActionError] = createSignal<string | null>(null);
+	const [notice, setNotice] = createSignal<string | null>(null);
+	const [verifyResult, setVerifyResult] = createSignal<VerifyReport | null>(
+		null,
+	);
 
 	const refresh = () => {
 		return getFileProperties(props.path)
@@ -76,10 +86,7 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 		reindexDatabase(props.path)
 			.then(async (rebuilt) => {
 				if (rebuilt.length > 0) {
-					showSuccess(
-						"Indexes rebuilt",
-						`Rebuilt ${rebuilt.join(", ")}`,
-					);
+					showSuccess("Indexes rebuilt", `Rebuilt ${rebuilt.join(", ")}`);
 				}
 				await refresh();
 			})
@@ -89,6 +96,62 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 				setProgress(null);
 			});
 	};
+
+	const withBusy = async (label: string, run: () => Promise<string | null>) => {
+		setBusy(label);
+		setActionError(null);
+		setNotice(null);
+		setVerifyResult(null);
+		try {
+			const message = await run();
+			if (message) setNotice(message);
+			await refresh();
+		} catch (e) {
+			setActionError(extractError(e).message);
+		} finally {
+			setBusy(null);
+		}
+	};
+
+	const startMigrate = () =>
+		withBusy("migrate", async () => {
+			const result = await migrateDatabase(props.path);
+			return result.migrated
+				? `Migrated format v${result.fromVersion} to the current version.`
+				: "Database is already at the current format.";
+		});
+
+	const startVerify = (deep: boolean) =>
+		withBusy(deep ? "verify-deep" : "verify", async () => {
+			const report = await verifyDatabase(props.path, deep);
+			setVerifyResult(report);
+			const broken = report.files.filter((f) => !f.ok);
+			if (broken.length > 0) {
+				setActionError(
+					`${broken.length} file(s) failed verification — see details below.`,
+				);
+				return null;
+			}
+			return deep
+				? `All checks passed (${report.recordsChecked.toLocaleString()} records decoded).`
+				: "Structure checks passed.";
+		});
+
+	const startCompact = () =>
+		withBusy("compact", async () => {
+			const result = await compactDatabase(props.path);
+			const merged = result.indexes.filter((i) => i.merged);
+			if (merged.length === 0) return "Nothing to merge.";
+			return `Merged ${merged
+				.map((i) => `${i.name} (${i.segmentsBefore} → ${i.segmentsAfter})`)
+				.join(", ")}.`;
+		});
+
+	const startVacuum = () =>
+		withBusy("vacuum", async () => {
+			const reclaimed = await vacuumDatabase(props.path);
+			return `Reclaimed ${formatBytes(reclaimed)} from metadata.db.`;
+		});
 
 	const typeLabel = () =>
 		data()?.entryType === "database" ? "Chess Browser Database" : "PGN file";
@@ -106,10 +169,25 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 
 	const anyIndexDirty = () => data()?.indexes.some((i) => i.dirty) ?? false;
 
+	const hasPendingWork = () =>
+		(data()?.pendingEdits ?? 0) > 0 || (data()?.tombstones ?? 0) > 0;
+
+	const segmentBudgetReached = () =>
+		data()?.indexes.some((i) => i.segmentCount >= 8) ?? false;
+
+	const canCompact = () => hasPendingWork() || segmentBudgetReached();
+
 	const progressLabel = () => {
 		const p = progress();
 		if (!p || p.total === 0) return "Rebuilding…";
 		return `Rebuilding… ${Math.min(p.done, p.total).toLocaleString()}/${p.total.toLocaleString()} games`;
+	};
+
+	const filterNote = (indexName: string) => {
+		const coverage = data()?.filters.find((f) => f.index === indexName);
+		if (!coverage || coverage.totalSegments === 0) return null;
+		if (coverage.segmentsWithFilter === coverage.totalSegments) return null;
+		return `${coverage.segmentsWithFilter}/${coverage.totalSegments} filtered`;
 	};
 
 	return (
@@ -161,6 +239,19 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 									<span class="properties-dialog__row-label">Games</span>
 									<span class="properties-dialog__row-value">
 										{p().gameCount.toLocaleString()}
+										<Show
+											when={
+												p().entryType === "database" && p().deletedGames > 0
+											}
+										>
+											{" "}
+											<span
+												class="properties-dialog__badge properties-dialog__badge--warn"
+												title="Soft-deleted games; purge removes them permanently"
+											>
+												{p().deletedGames.toLocaleString()} deleted
+											</span>
+										</Show>
 									</span>
 								</div>
 								<Show
@@ -176,7 +267,7 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 												when={p().formatCurrent}
 												fallback={
 													<span class="properties-dialog__badge properties-dialog__badge--warn">
-														Migration required
+														Migration available below
 													</span>
 												}
 											>
@@ -184,6 +275,23 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 													Current
 												</span>
 											</Show>
+										</span>
+									</div>
+								</Show>
+								<Show
+									when={
+										p().entryType === "database" && p().components.length > 0
+									}
+								>
+									<div class="properties-dialog__row">
+										<span class="properties-dialog__row-label">Components</span>
+										<span class="properties-dialog__row-value">
+											{p()
+												.components.map(
+													(component) =>
+														`${component.name} v${component.version}`,
+												)
+												.join(" · ")}
 										</span>
 									</div>
 								</Show>
@@ -199,9 +307,89 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 										{formatBytes(p().sizeBytes)}
 									</span>
 								</div>
+								<Show when={p().storage.length > 0}>
+									<div class="properties-dialog__row">
+										<span class="properties-dialog__row-label">
+											Storage breakdown
+										</span>
+										<span class="properties-dialog__row-value">
+											{p()
+												.storage.map(
+													(entry) =>
+														`${entry.name} ${formatBytes(entry.sizeBytes)}`,
+												)
+												.join(" · ")}
+										</span>
+									</div>
+								</Show>
+								<Show
+									when={
+										p().compression !== null &&
+										p().compression!.records > 0 &&
+										p().entryType === "database"
+									}
+								>
+									<div class="properties-dialog__row">
+										<span class="properties-dialog__row-label">
+											Compression
+										</span>
+										<span class="properties-dialog__row-value">
+											{p()!.compression!.compressedRecords.toLocaleString()}/
+											{p()!.compression!.records.toLocaleString()} records ·{" "}
+											{formatBytes(p()!.compression!.savedBytes)} saved (
+											{p()!.compression!.ratioPercent}%)
+										</span>
+									</div>
+								</Show>
+								<Show
+									when={p().entryType === "database" && p().pendingEdits > 0}
+								>
+									<div class="properties-dialog__row">
+										<span class="properties-dialog__row-label">
+											Pending updates
+										</span>
+										<span class="properties-dialog__row-value">
+											{p().pendingEdits.toLocaleString()} edited game(s) will be
+											re-indexed on the next board search
+										</span>
+									</div>
+								</Show>
 							</div>
 
 							<Show when={p().entryType === "database"}>
+								<Show when={p().journalPendingOp !== null}>
+									<StatusMessage
+										variant="warning"
+										class="status-message--inline"
+									>
+										An interrupted {p().journalPendingOp} operation was found.
+										It will be resolved automatically the next time this
+										database is opened.
+									</StatusMessage>
+								</Show>
+								<Show when={!p().formatCurrent}>
+									<StatusMessage
+										variant="warning"
+										class="status-message--inline"
+									>
+										This database uses an older format. Upgrade it below to
+										enable all v4 features.
+									</StatusMessage>
+								</Show>
+								<Show when={p().integrityProblems.length > 0}>
+									<StatusMessage
+										variant="danger"
+										class="status-message--inline"
+									>
+										Integrity problems detected:{" "}
+										{p()
+											.integrityProblems.map(
+												(problem) => `${problem.file}: ${problem.problem}`,
+											)
+											.join("; ")}
+									</StatusMessage>
+								</Show>
+
 								<div class="properties-dialog__collections">
 									<section class="properties-dialog__collection">
 										<div class="properties-dialog__collection-header">
@@ -256,13 +444,29 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 															<span class="properties-dialog__table-meta">
 																{i.segmentCount}{" "}
 																{i.segmentCount === 1 ? "segment" : "segments"}
+																<Show when={filterNote(i.name)}>
+																	{" · "}
+																	{filterNote(i.name)}
+																</Show>
 															</span>
 															<Show
 																when={i.dirty}
 																fallback={
-																	<span class="properties-dialog__badge properties-dialog__badge--ok">
-																		Up to date
-																	</span>
+																	<Show
+																		when={
+																			p().pendingEdits > 0 &&
+																			p().entryType === "database"
+																		}
+																		fallback={
+																			<span class="properties-dialog__badge properties-dialog__badge--ok">
+																				Up to date
+																			</span>
+																		}
+																	>
+																		<span class="properties-dialog__badge properties-dialog__badge--warn">
+																			Updates pending
+																		</span>
+																	</Show>
 																}
 															>
 																<span class="properties-dialog__badge properties-dialog__badge--warn">
@@ -288,9 +492,7 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 										<div class="properties-dialog__index-footer">
 											<Show
 												when={anyIndexDirty()}
-												fallback={
-													<span>All indexes up to date</span>
-												}
+												fallback={<span>All indexes up to date</span>}
 											>
 												<Button
 													variant="primary"
@@ -298,6 +500,97 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 													disabled={rebuilding()}
 												>
 													{rebuilding() ? progressLabel() : "Rebuild indexes"}
+												</Button>
+											</Show>
+										</div>
+									</section>
+
+									<section class="properties-dialog__collection">
+										<div class="properties-dialog__collection-header">
+											<div>
+												<h3>Maintenance</h3>
+												<p>Integrity checks and optimization</p>
+											</div>
+											<FileEntryIcon type="database" />
+										</div>
+										<Show when={actionError()}>
+											<StatusMessage
+												variant="danger"
+												class="status-message--inline"
+											>
+												{actionError()}
+											</StatusMessage>
+										</Show>
+										<Show when={notice()}>
+											<StatusMessage
+												variant="success"
+												class="status-message--inline"
+											>
+												{notice()}
+											</StatusMessage>
+										</Show>
+										<Show when={verifyResult()}>
+											{(vr) => (
+												<Show when={vr().files.some((f) => !f.ok)}>
+													<div class="properties-dialog__table">
+														<For each={vr().files.filter((f) => !f.ok)}>
+															{(file) => (
+																<div class="properties-dialog__table-row">
+																	<span class="properties-dialog__table-name">
+																		{file.path}
+																	</span>
+																	<span class="properties-dialog__table-size">
+																		{file.problem ?? "failed"}
+																	</span>
+																</div>
+															)}
+														</For>
+													</div>
+												</Show>
+											)}
+										</Show>
+										<div class="properties-dialog__index-footer">
+											<Button
+												onClick={() => void startVerify(false)}
+												disabled={busy() !== null}
+											>
+												{busy() === "verify" ? "Verifying…" : "Verify"}
+											</Button>
+											<Button
+												onClick={() => void startVerify(true)}
+												disabled={busy() !== null}
+												title="Reads every game record; may take a while on large databases"
+											>
+												{busy() === "verify-deep"
+													? "Deep verifying…"
+													: "Verify (deep)"}
+											</Button>
+											<Button
+												onClick={() => void startCompact()}
+												disabled={busy() !== null || !canCompact()}
+												title={
+													canCompact()
+														? undefined
+														: "Available when updates are pending or indexes span many segments"
+												}
+											>
+												{busy() === "compact" ? "Compacting…" : "Compact"}
+											</Button>
+											<Button
+												onClick={() => void startVacuum()}
+												disabled={busy() !== null}
+											>
+												{busy() === "vacuum" ? "Vacuuming…" : "Vacuum"}
+											</Button>
+											<Show when={!p().formatCurrent}>
+												<Button
+													variant="primary"
+													onClick={() => void startMigrate()}
+													disabled={busy() !== null}
+												>
+													{busy() === "migrate"
+														? "Upgrading format…"
+														: "Upgrade format"}
 												</Button>
 											</Show>
 										</div>

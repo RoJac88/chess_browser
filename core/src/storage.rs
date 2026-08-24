@@ -13,6 +13,12 @@ use crate::{
 };
 
 /// `games.idx` entry: data offset + identity hash + CRC over both.
+/// The record flag bit marking a zstd-compressed payload; shared with the
+/// maintenance stats scanner.
+pub(crate) fn record_flag_zstd() -> u8 {
+    record::FLAG_ZSTD
+}
+
 pub(crate) const IDX_ENTRY_SIZE: u64 = 24;
 const IDX_ENTRY_FIXED: usize = 16; // offset + hash, covered by the entry CRC
 
@@ -39,6 +45,11 @@ mod record {
     pub(super) const FLAG_ZSTD: u8 = 1;
     /// id + flags + fen_len + move_count + payload_len + stored_len + crc
     pub(super) const FIXED_PREFIX: usize = 4 + 1 + 2 + 2 + 4 + 4 + 8;
+
+    /// The zstd flag bit, shared with the maintenance stats scanner.
+    pub(crate) fn record_flag_zstd() -> u8 {
+        FLAG_ZSTD
+    }
 }
 
 fn compress_payload(payload: &[u8]) -> Option<Vec<u8>> {

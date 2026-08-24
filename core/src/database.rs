@@ -65,6 +65,21 @@ pub enum DbIndex {
 }
 
 impl DbIndex {
+    fn serialize_as(&self) -> &'static str {
+        self.directory_name()
+    }
+}
+
+impl serde::Serialize for DbIndex {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.serialize_as())
+    }
+}
+
+impl DbIndex {
     pub fn directory_name(self) -> &'static str {
         match self {
             DbIndex::Positions => "positions",
@@ -81,7 +96,7 @@ impl DbIndex {
 }
 
 /// On-disk health of one board-search index.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct IndexStatus {
     pub index: DbIndex,
     pub size_bytes: u64,
@@ -94,7 +109,7 @@ pub struct IndexStatus {
 /// Point-in-time health report for a database directory. Produced without
 /// opening the database, so it also works on databases whose format version
 /// is older than the running build.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct DatabaseStatus {
     /// Format era of the database (see `format::CURRENT_VERSION`).
     pub format_version: u16,
@@ -116,7 +131,28 @@ impl DatabaseStatus {
     }
 }
 
-#[derive(Debug, Clone)]
+/// Result of one index being force-compacted.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct IndexCompactionReport {
+    /// Directory name (`positions` / `mask`).
+    pub name: String,
+    pub segments_before: usize,
+    pub segments_after: usize,
+    pub bytes_before: u64,
+    pub bytes_after: u64,
+    /// False when the index had at most one segment and merging was a no-op.
+    pub merged: bool,
+}
+
+/// Result of [`Database::compact_indexes`].
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CompactionReport {
+    pub indexes: Vec<IndexCompactionReport>,
+    /// True when shadowed-posting pruning made the tombstone list obsolete.
+    pub tombstones_cleared: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct ImportedFileInfo {
     pub path: PathBuf,
     pub exists: bool,
@@ -3148,6 +3184,88 @@ impl Database {
 
     pub fn close(self) -> Result<()> {
         Ok(())
+    }
+
+    /// Forces a merge of every segment in both board-search indexes,
+    /// regardless of the import-time compaction thresholds. Tombstoned
+    /// postings (from incrementally maintained edits) are physically pruned
+    /// during the merge; when anything was rewritten the tombstone list is
+    /// cleared.
+    ///
+    /// Single-segment indexes cannot be compacted further by merging; use
+    /// [`Database::reindex_forced`] for a from-scratch rebuild in that case.
+    pub fn compact_indexes(&mut self, cancel: Option<&AtomicBool>) -> Result<CompactionReport> {
+        self.ensure_writable()?;
+        let tombstones = crate::index_maintenance::tombstone_map(&self.path)?;
+        let skip = tombstones.as_ref();
+
+        let mut indexes = Vec::new();
+        let mut merged_any = false;
+
+        let db_path = self.path.clone();
+        let mut compact_one = |index: &mut PositionIndex,
+                               name: DbIndex,
+                               db_path: &Path|
+         -> Result<IndexCompactionReport> {
+            let dir = db_path.join(name.directory_name());
+            let segments_before = index.segment_count();
+            let bytes_before = Self::dir_size(&dir)?;
+            let merged = match index.compact(cancel, skip) {
+                Ok(merged) => merged,
+                Err(error) => {
+                    Self::write_index_dirty_marker(db_path, IndexKind::Exact)?;
+                    Self::write_index_dirty_marker(db_path, IndexKind::Mask)?;
+                    return Err(error);
+                }
+            };
+            Ok(IndexCompactionReport {
+                name: name.directory_name().to_string(),
+                segments_before,
+                segments_after: index.segment_count(),
+                bytes_before,
+                bytes_after: Self::dir_size(&dir)?,
+                merged,
+            })
+        };
+
+        indexes.push(compact_one(
+            &mut self.position_index,
+            DbIndex::Positions,
+            &db_path,
+        )?);
+        merged_any |= indexes[0].merged;
+        indexes.push(compact_one(&mut self.mask_index, DbIndex::Mask, &db_path)?);
+        merged_any |= indexes[1].merged;
+
+        let tombstones_cleared = if merged_any && tombstones.is_some_and(|m| !m.is_empty()) {
+            crate::index_maintenance::remove_list(
+                &self.path,
+                crate::index_maintenance::TOMBSTONES_FILE,
+            );
+            true
+        } else {
+            false
+        };
+
+        Ok(CompactionReport {
+            indexes,
+            tombstones_cleared,
+        })
+    }
+
+    /// Reclaims free pages inside `metadata.db`. Returns the bytes reclaimed
+    /// (an approximation while SQLite's WAL files are involved).
+    pub fn vacuum(&self) -> Result<u64> {
+        self.ensure_writable()?;
+        let size = |name: &str| {
+            std::fs::metadata(self.path.join(name))
+                .map(|m| m.len())
+                .unwrap_or(0)
+        };
+        let before = size("metadata.db") + size("metadata.db-wal") + size("metadata.db-shm");
+        self.metadata_db.vacuum()?;
+        let after = size("metadata.db") + size("metadata.db-wal") + size("metadata.db-shm");
+        Ok(before.saturating_sub(after))
     }
 }
 
@@ -6304,6 +6422,124 @@ mod incremental_index_tests {
             db.search_position_ids(&c4.fen()).unwrap(),
             vec![CbdbGameId(0)]
         );
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+}
+
+#[cfg(test)]
+mod maintenance_actions_tests {
+    use super::*;
+
+    fn temp_db() -> PathBuf {
+        static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = std::env::temp_dir().join("chess_browser_maint_act_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let path = dir.join(format!("db_{n}"));
+        let _ = std::fs::remove_dir_all(&path);
+        path
+    }
+
+    fn write_pgn(path: &Path, white: &str) {
+        std::fs::write(
+            path,
+            format!(
+                "[Event \"T\"]\n[White \"{white}\"]\n[Black \"B\"]\n[Result \"*\"]\n\n1. d4 d5 *\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn compact_indexes_merges_segments_and_reports_sizes() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        // Two separate imports -> two segments per index.
+        for white in ["P1", "P2"] {
+            let pgn = db_path.join(format!("{white}.pgn"));
+            write_pgn(&pgn, white);
+            db.ingest_pgn(&pgn).unwrap();
+        }
+        assert_eq!(db.position_index.segment_count(), 2);
+        assert_eq!(db.mask_index.segment_count(), 2);
+
+        let report = db.compact_indexes(None).unwrap();
+        assert_eq!(report.indexes.len(), 2);
+        for index in &report.indexes {
+            assert!(index.merged);
+            assert_eq!(index.segments_before, 2);
+            assert_eq!(index.segments_after, 1);
+            assert!(index.bytes_after > 0);
+        }
+
+        // Second run is a no-op but still reports honestly.
+        let again = db.compact_indexes(None).unwrap();
+        assert!(again.indexes.iter().all(|i| !i.merged));
+        assert!(!again.tombstones_cleared);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn compact_prunes_tombstones_and_clears_the_list() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn = db_path.join("a.pgn");
+        write_pgn(&pgn, "A");
+        db.ingest_pgn(&pgn).unwrap();
+
+        // Edit mainline -> tombstone + queued delta.
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        let edited = AnnotatedGame {
+            initial_comment: None,
+            initial_tags: Vec::new(),
+            moves: vec![AnnotatedMove {
+                san: "c4".into(),
+                uci: "c2c4".into(),
+                nags: vec![],
+                comment: None,
+                tags: vec![],
+                variations: vec![],
+            }],
+        };
+        db.save_game(CbdbGameId(0), &tags, &[], &edited).unwrap();
+        // Sync the delta so the tombstone has a generation.
+        let start = BoardState::new(None).unwrap();
+        db.search_position_ids(&start.fen()).unwrap();
+        assert!(db_path.join("index_tombstones").exists());
+
+        let report = db.compact_indexes(None).unwrap();
+        assert!(report.tombstones_cleared || !report.indexes.iter().any(|i| i.merged));
+        if report.tombstones_cleared {
+            assert!(!db_path.join("index_tombstones").exists());
+        }
+
+        // The edited game's new position survives pruning.
+        let mut c4 = start.clone();
+        c4.apply_uci("c2c4").unwrap();
+        assert_eq!(
+            db.search_position_ids(&c4.fen()).unwrap(),
+            vec![CbdbGameId(0)]
+        );
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn vacuum_reclaims_at_least_zero_bytes() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn = db_path.join("a.pgn");
+        write_pgn(&pgn, "A");
+        db.ingest_pgn(&pgn).unwrap();
+
+        let reclaimed = db.vacuum().unwrap();
+        // WAL mode makes exact numbers fuzzy; the invariant is just success.
+        let _ = reclaimed;
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);

@@ -63,10 +63,13 @@ pub enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Show database health: games, disk usage and index state
+    /// Show database health: storage, compression, maintenance and integrity
     Status {
         /// Path to the database directory
         db_path: PathBuf,
+        /// Emit the machine-readable report instead of formatted text
+        #[arg(long)]
+        json: bool,
     },
     /// Check database integrity: headers, checksums and cross-file structure
     Verify {
@@ -75,6 +78,27 @@ pub enum Command {
         /// Decode every game record, verifying each record checksum
         #[arg(long)]
         deep: bool,
+        /// Emit the machine-readable report instead of formatted text
+        #[arg(long)]
+        json: bool,
+    },
+    /// Physically remove soft-deleted games and rebuild the indexes
+    Purge {
+        /// Path to the database directory
+        db_path: PathBuf,
+        /// Skip the confirmation prompt (required when stdin is not a TTY)
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Merge index segments into one per index, pruning stale postings
+    Compact {
+        /// Path to the database directory
+        db_path: PathBuf,
+    },
+    /// Reclaim free space inside metadata.db
+    Vacuum {
+        /// Path to the database directory
+        db_path: PathBuf,
     },
     /// Rebuild board-search indexes (stale ones by default)
     Reindex {

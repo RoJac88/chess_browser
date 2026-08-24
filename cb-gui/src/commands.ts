@@ -9,6 +9,7 @@ import type {
 	ClipboardMove,
 	ClipboardPaneKind,
 	ClipboardWriteBack,
+	CompactionResult,
 	Config,
 	ConfigDiagnostic,
 	ConfigLoadResult,
@@ -26,11 +27,13 @@ import type {
 	GameRecord,
 	GameTagsView,
 	GameViewData,
+	MigrationResult,
 	MoveResultDto,
 	PasteMode,
 	PasteOutcome,
 	PgnListResult,
 	StyleCatalog,
+	VerifyReport,
 } from "./types";
 
 export type {
@@ -364,6 +367,25 @@ export function cancelIndexRebuild(path: string): Promise<boolean> {
 /** Rebuilds every stale board-search index; resolves with the rebuilt names. */
 export function reindexDatabase(path: string): Promise<string[]> {
 	return request<string[]>("reindex_database", { path }, { silent: true });
+}
+
+export function migrateDatabase(path: string): Promise<MigrationResult> {
+	return request<MigrationResult>("migrate_database", { path });
+}
+
+export function verifyDatabase(
+	path: string,
+	deep: boolean,
+): Promise<VerifyReport> {
+	return request<VerifyReport>("verify_database", { path, deep });
+}
+
+export function compactDatabase(path: string): Promise<CompactionResult> {
+	return request<CompactionResult>("compact_database", { path });
+}
+
+export function vacuumDatabase(path: string): Promise<number> {
+	return request<number>("vacuum_database", { path });
 }
 
 export function queryGameIds(

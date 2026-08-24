@@ -179,6 +179,71 @@ export interface ImportedFileInfo {
 	sizeBytes: number | null;
 }
 
+export interface ComponentVersion {
+	name: string;
+	version: number;
+}
+
+export interface StorageEntry {
+	name: string;
+	sizeBytes: number;
+}
+
+export interface CompressionStats {
+	records: number;
+	compressedRecords: number;
+	storedBytes: number;
+	uncompressedBytes: number;
+	/** Precomputed backend-side: uncompressedBytes - storedBytes. */
+	savedBytes: number;
+	/** Saved fraction as a whole percentage, 0-100. */
+	ratioPercent: number;
+}
+
+export interface FilterCoverage {
+	index: string;
+	segmentsWithFilter: number;
+	totalSegments: number;
+}
+
+export interface IntegrityProblem {
+	file: string;
+	problem: string;
+}
+
+export interface VerifyReport {
+	files: { path: string; ok: boolean; problem: string | null }[];
+	recordsChecked: number;
+	idxEntriesChecked: number;
+}
+
+export interface IndexCompaction {
+	name: string;
+	segmentsBefore: number;
+	segmentsAfter: number;
+	bytesBefore: number;
+	bytesAfter: number;
+	merged: boolean;
+}
+
+export interface CompactionResult {
+	indexes: IndexCompaction[];
+	tombstonesCleared: boolean;
+}
+
+export interface MigrationReport {
+	filesScanned: number;
+	gameRecordsRewritten: number;
+	filesRewritten: number;
+	bytesWritten: number;
+}
+
+export interface MigrationResult {
+	migrated: boolean;
+	fromVersion: number;
+	report: MigrationReport | null;
+}
+
 export interface FileProperties {
 	name: string;
 	path: string;
@@ -192,6 +257,18 @@ export interface FileProperties {
 	formatCurrent: boolean;
 	importedFiles: ImportedFileInfo[];
 	indexes: IndexInfo[];
+	/** Per-component payload versions (v4 databases only). */
+	components: ComponentVersion[];
+	deletedGames: number;
+	storage: StorageEntry[];
+	compression: CompressionStats | null;
+	/** Games queued for incremental re-indexing. */
+	pendingEdits: number;
+	tombstones: number;
+	/** Operation kind found unfinished in the journal, if any. */
+	journalPendingOp: string | null;
+	filters: FilterCoverage[];
+	integrityProblems: IntegrityProblem[];
 }
 
 export interface EntityEntry {

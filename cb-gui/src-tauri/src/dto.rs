@@ -1933,6 +1933,127 @@ pub struct FilePropertiesDto {
     pub format_current: bool,
     pub imported_files: Vec<ImportedFileDto>,
     pub indexes: Vec<IndexDto>,
+    // ---- v4 maintenance surface (databases only; empty/zero for PGN) ----
+    /// Per-component payload versions as `(name, version)`.
+    #[serde(default)]
+    pub components: Vec<ComponentVersionDto>,
+    /// Soft-deleted games awaiting purge.
+    #[serde(default)]
+    pub deleted_games: u64,
+    #[serde(default)]
+    pub storage: Vec<StorageEntryDto>,
+    #[serde(default)]
+    pub compression: Option<CompressionStatsDto>,
+    /// Games queued for incremental re-indexing.
+    #[serde(default)]
+    pub pending_edits: u64,
+    /// Tombstoned postings awaiting physical pruning by compaction.
+    #[serde(default)]
+    pub tombstones: u64,
+    /// Operation kind found unfinished in the journal, if any.
+    #[serde(default)]
+    pub journal_pending_op: Option<String>,
+    #[serde(default)]
+    pub filters: Vec<FilterCoverageDto>,
+    #[serde(default)]
+    pub integrity_problems: Vec<IntegrityProblemDto>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComponentVersionDto {
+    pub name: String,
+    pub version: u16,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageEntryDto {
+    pub name: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompressionStatsDto {
+    pub records: u64,
+    pub compressed_records: u64,
+    pub stored_bytes: u64,
+    pub uncompressed_bytes: u64,
+    /// Precomputed on the backend: `uncompressed_bytes - stored_bytes`. The
+    /// frontend must treat these as plain numbers — serde never emits Rust
+    /// methods, only fields.
+    pub saved_bytes: u64,
+    /// Saved fraction as a whole percentage, 0–100.
+    pub ratio_percent: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilterCoverageDto {
+    pub index: String,
+    pub segments_with_filter: u64,
+    pub total_segments: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntegrityProblemDto {
+    pub file: String,
+    pub problem: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyReportDto {
+    pub files: Vec<VerifyFileDto>,
+    pub records_checked: u64,
+    pub idx_entries_checked: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyFileDto {
+    pub path: String,
+    pub ok: bool,
+    pub problem: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactionResultDto {
+    pub indexes: Vec<IndexCompactionDto>,
+    pub tombstones_cleared: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndexCompactionDto {
+    pub name: String,
+    pub segments_before: usize,
+    pub segments_after: usize,
+    pub bytes_before: u64,
+    pub bytes_after: u64,
+    pub merged: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationResultDto {
+    /// True when the database was upgraded; false when already current.
+    pub migrated: bool,
+    pub from_version: u16,
+    /// Present when `migrated` is true.
+    pub report: Option<MigrationReportDto>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationReportDto {
+    pub files_scanned: usize,
+    pub game_records_rewritten: u64,
+    pub files_rewritten: usize,
+    pub bytes_written: u64,
 }
 
 #[derive(Serialize)]
@@ -2048,4 +2169,31 @@ pub struct EngineInfoDto {
     pub supports_multi_pv: bool,
     pub lines: Vec<EngineLineDto>,
     pub status: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression guard: the properties dialog renders compression numbers
+    /// directly from serialized fields. Derived values must therefore be
+    /// emitted as JSON fields, never as Rust-only methods.
+    #[test]
+    fn compression_stats_serialize_derived_fields() {
+        let stats = CompressionStatsDto {
+            records: 3,
+            compressed_records: 1,
+            stored_bytes: 542,
+            uncompressed_bytes: 708,
+            saved_bytes: 166,
+            ratio_percent: 23,
+        };
+        let json = serde_json::to_value(&stats).unwrap();
+        assert_eq!(json["records"], 3);
+        assert_eq!(json["compressedRecords"], 1);
+        assert_eq!(json["storedBytes"], 542);
+        assert_eq!(json["uncompressedBytes"], 708);
+        assert_eq!(json["savedBytes"], 166);
+        assert_eq!(json["ratioPercent"], 23);
+    }
 }

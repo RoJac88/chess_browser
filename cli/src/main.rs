@@ -1,6 +1,6 @@
 mod cli;
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -290,10 +290,18 @@ fn run_migrate(db_path: &Path, dry_run_flag: bool) -> Result<()> {
     Ok(())
 }
 
-fn run_status(db_path: &Path) -> Result<()> {
-    let status = chess_browser_core::Database::inspect_status(db_path)?;
+fn run_status(db_path: &Path, json: bool) -> Result<()> {
+    use chess_browser_core::maintenance_report;
+
+    let report = maintenance_report(db_path)?;
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
 
     println!("Database: {}", db_path.display());
+    let status = &report.status;
     if status.format_is_current() {
         println!("Format: v{} (current)", status.format_version);
     } else {
@@ -301,6 +309,12 @@ fn run_status(db_path: &Path) -> Result<()> {
             "Format: v{} (run 'chess_browser migrate' to upgrade)",
             status.format_version
         );
+    }
+    if !status.components.is_empty() {
+        println!("Components:");
+        for (name, version) in &status.components {
+            println!("  {name}: v{version}");
+        }
     }
     if status.deleted_games > 0 {
         println!(
@@ -310,35 +324,90 @@ fn run_status(db_path: &Path) -> Result<()> {
     } else {
         println!("Games: {}", status.game_count);
     }
-    if !status.components.is_empty() {
-        println!("Components:");
-        for (name, version) in &status.components {
-            println!("  {name}: v{version}");
-        }
-    }
     println!("Imported files: {}", status.imported_files.len());
-    println!("Disk usage: {}", format_bytes(status.total_size_bytes));
+    println!();
+
+    println!("Storage:");
+    for entry in &report.storage {
+        println!("  {:<14} {}", entry.name, format_bytes(entry.size_bytes));
+    }
+    println!(
+        "  {:<14} {}",
+        "total",
+        format_bytes(status.total_size_bytes)
+    );
+
+    if let Some(stats) = &report.compression {
+        println!();
+        println!(
+            "Compression: {}/{} record(s) compressed, saved {} ({:.0}%)",
+            stats.compressed_records,
+            stats.records,
+            format_bytes(stats.saved_bytes()),
+            stats.ratio() * 100.0
+        );
+    }
+
+    println!();
+    println!("Maintenance:");
+    match &report.journal {
+        Some(pending) => println!(
+            "  Journal:          interrupted {} (txn {}) — resolved on next open",
+            pending.op, pending.txn
+        ),
+        None => println!("  Journal:          clean"),
+    }
+    println!("  Pending edits:    {}", report.pending_edits);
+    println!("  Tombstones:       {}", report.tombstones);
+
+    println!();
     println!("Indexes:");
     for index in &status.indexes {
+        let filters = report
+            .filters
+            .iter()
+            .find(|f| f.index == index.index.directory_name());
+        let filter_note = match filters {
+            Some(f) => format!("{}/{}", f.segments_with_filter, f.total_segments),
+            None => "-".to_string(),
+        };
         println!(
-            "  {:<10} {:>9}  {:>4} segment(s)  {}",
+            "  {:<10} {:>9}  {:>4} segment(s)  filters {}  {}",
             index.index.directory_name(),
             format_bytes(index.size_bytes),
             index.segment_count,
+            filter_note,
             if index.dirty {
                 "NEEDS REBUILD"
+            } else if report.pending_edits > 0 {
+                "updates pending"
             } else {
                 "up to date"
             }
         );
     }
+
+    println!();
+    if report.integrity.ok {
+        println!("Integrity: structure OK (run 'verify --deep' for a full scan)");
+    } else {
+        println!("Integrity: {} problem(s):", report.integrity.problems.len());
+        for (file, problem) in &report.integrity.problems {
+            println!("  {file}: {problem}");
+        }
+        println!("  Run 'chess_browser verify --deep' for details.");
+    }
     Ok(())
 }
 
-fn run_verify(db_path: &Path, deep: bool) -> Result<()> {
+fn run_verify(db_path: &Path, deep: bool, json: bool) -> Result<()> {
     use chess_browser_core::verify_database;
 
     let report = verify_database(db_path, deep)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
     println!("Database: {}", db_path.display());
     for file in &report.files {
         if file.ok {
@@ -415,6 +484,88 @@ fn run_reindex(db_path: &Path, index: Option<IndexArg>, force: bool) -> Result<(
     Ok(())
 }
 
+fn confirm_or_yes(yes: bool, prompt: &str) -> Result<()> {
+    if yes {
+        return Ok(());
+    }
+    if !std::io::stdin().is_terminal() {
+        return Err(chess_browser_core::ChessBrowserError::Other(
+            "refusing to proceed without --yes when stdin is not a terminal".into(),
+        ));
+    }
+    print!("{prompt} [y/N] ");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    if answer.trim().eq_ignore_ascii_case("y") || answer.trim().eq_ignore_ascii_case("yes") {
+        Ok(())
+    } else {
+        Err(chess_browser_core::ChessBrowserError::Other(
+            "aborted by user".into(),
+        ))
+    }
+}
+
+fn run_purge(db_path: &Path, yes: bool) -> Result<()> {
+    use chess_browser_core::{Database, DatabaseStatus};
+
+    let status = Database::inspect_status(db_path)?;
+    let DatabaseStatus { deleted_games, .. } = &status;
+    if *deleted_games == 0 {
+        println!("No soft-deleted games; nothing to purge.");
+        return Ok(());
+    }
+    println!(
+        "Purging {} soft-deleted game(s) from {}.",
+        deleted_games,
+        db_path.display()
+    );
+    println!("This physically rewrites games.dat/games.idx and rebuilds both indexes.");
+    confirm_or_yes(yes, "Proceed?")?;
+
+    let mut db = Database::open_writer(db_path.to_path_buf())?;
+    attach_rebuild_progress(&mut db);
+    let purged = db.purge_deleted()?;
+    finish_rebuild_progress();
+    println!("Purged {purged} game(s).");
+    Ok(())
+}
+
+fn run_compact(db_path: &Path) -> Result<()> {
+    use chess_browser_core::CompactionReport;
+
+    let mut db = Database::open_writer(db_path.to_path_buf())?;
+    let report: CompactionReport = db.compact_indexes(None)?;
+    for index in &report.indexes {
+        if index.merged {
+            println!(
+                "  {}: {} segment(s) -> {}, {} -> {}",
+                index.name,
+                index.segments_before,
+                index.segments_after,
+                format_bytes(index.bytes_before),
+                format_bytes(index.bytes_after)
+            );
+        } else {
+            println!(
+                "  {}: already a single segment; nothing to merge",
+                index.name
+            );
+        }
+    }
+    if report.tombstones_cleared {
+        println!("  tombstone list cleared (stale postings pruned)");
+    }
+    Ok(())
+}
+
+fn run_vacuum(db_path: &Path) -> Result<()> {
+    let db = Database::open_writer(db_path.to_path_buf())?;
+    let reclaimed = db.vacuum()?;
+    println!("Reclaimed {} from metadata.db.", format_bytes(reclaimed));
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
@@ -428,8 +579,15 @@ fn main() -> ExitCode {
             constraints,
         } => run_query_mask(&db_path, constraints),
         Command::Migrate { db_path, dry_run } => run_migrate(&db_path, dry_run),
-        Command::Status { db_path } => run_status(&db_path),
-        Command::Verify { db_path, deep } => run_verify(&db_path, deep),
+        Command::Status { db_path, json } => run_status(&db_path, json),
+        Command::Verify {
+            db_path,
+            deep,
+            json,
+        } => run_verify(&db_path, deep, json),
+        Command::Purge { db_path, yes } => run_purge(&db_path, yes),
+        Command::Compact { db_path } => run_compact(&db_path),
+        Command::Vacuum { db_path } => run_vacuum(&db_path),
         Command::Reindex {
             db_path,
             index,
