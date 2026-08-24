@@ -12,7 +12,9 @@ import {
 import { useTauriEvent } from "../lib/composables";
 import { showSuccess } from "../notify";
 import type { FileProperties, VerifyReport } from "../types";
+import { formatBytes } from "../utils";
 import { FileEntryIcon } from "./FileEntryIcon";
+import { StorageBreakdown } from "./StorageBreakdown";
 import { Button } from "./ui/Button";
 import { DialogFooter } from "./ui/DialogFooter";
 import { Modal } from "./ui/Modal";
@@ -22,18 +24,6 @@ import "./PropertiesDialog.css";
 interface PropertiesDialogProps {
 	path: string;
 	onClose: () => void;
-}
-
-function formatBytes(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
-	const units = ["KB", "MB", "GB", "TB"];
-	let value = bytes;
-	let unit = -1;
-	do {
-		value /= 1024;
-		unit += 1;
-	} while (value >= 1024 && unit < units.length - 1);
-	return `${value.toFixed(1)} ${units[unit]}`;
 }
 
 function formatDate(unixSecs: number): string {
@@ -190,6 +180,52 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 		return `${coverage.segmentsWithFilter}/${coverage.totalSegments} filtered`;
 	};
 
+	const pendingWorkLabel = () => {
+		const d = data();
+		if (!d) return null;
+		const parts: string[] = [];
+		if (d.pendingEdits > 0) {
+			parts.push(
+				`${d.pendingEdits.toLocaleString()} edited ${
+					d.pendingEdits === 1 ? "game" : "games"
+				} will be re-indexed on the next board search`,
+			);
+		}
+		if (d.tombstones > 0) {
+			parts.push(
+				`${d.tombstones.toLocaleString()} soft-deleted ${
+					d.tombstones === 1 ? "game" : "games"
+				} awaiting cleanup`,
+			);
+		}
+		return parts.length > 0 ? parts.join(" · ") : null;
+	};
+
+	const indexStatus = (
+		p: FileProperties,
+		index: FileProperties["indexes"][number],
+	) => {
+		if (index.dirty) {
+			return (
+				<span class="properties-dialog__badge properties-dialog__badge--warn">
+					Needs rebuild
+				</span>
+			);
+		}
+		if (p.pendingEdits > 0) {
+			return (
+				<span class="properties-dialog__badge properties-dialog__badge--warn">
+					Updates pending
+				</span>
+			);
+		}
+		return (
+			<span class="properties-dialog__badge properties-dialog__badge--ok">
+				Up to date
+			</span>
+		);
+	};
+
 	return (
 		<Modal
 			onClose={() => dispatch("dialog.cancel")}
@@ -224,7 +260,7 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 				<Show when={data()}>
 					{(p) => (
 						<>
-							<div class="properties-dialog__rows">
+							<div class="properties-dialog__overview">
 								<div class="properties-dialog__row">
 									<span class="properties-dialog__row-label">Name</span>
 									<span class="properties-dialog__row-value">{p().name}</span>
@@ -278,23 +314,6 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 										</span>
 									</div>
 								</Show>
-								<Show
-									when={
-										p().entryType === "database" && p().components.length > 0
-									}
-								>
-									<div class="properties-dialog__row">
-										<span class="properties-dialog__row-label">Components</span>
-										<span class="properties-dialog__row-value">
-											{p()
-												.components.map(
-													(component) =>
-														`${component.name} v${component.version}`,
-												)
-												.join(" · ")}
-										</span>
-									</div>
-								</Show>
 								<div class="properties-dialog__row">
 									<span class="properties-dialog__row-label">Created</span>
 									<span class="properties-dialog__row-value">
@@ -307,53 +326,6 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 										{formatBytes(p().sizeBytes)}
 									</span>
 								</div>
-								<Show when={p().storage.length > 0}>
-									<div class="properties-dialog__row">
-										<span class="properties-dialog__row-label">
-											Storage breakdown
-										</span>
-										<span class="properties-dialog__row-value">
-											{p()
-												.storage.map(
-													(entry) =>
-														`${entry.name} ${formatBytes(entry.sizeBytes)}`,
-												)
-												.join(" · ")}
-										</span>
-									</div>
-								</Show>
-								<Show
-									when={
-										p().compression !== null &&
-										p().compression!.records > 0 &&
-										p().entryType === "database"
-									}
-								>
-									<div class="properties-dialog__row">
-										<span class="properties-dialog__row-label">
-											Compression
-										</span>
-										<span class="properties-dialog__row-value">
-											{p()!.compression!.compressedRecords.toLocaleString()}/
-											{p()!.compression!.records.toLocaleString()} records ·{" "}
-											{formatBytes(p()!.compression!.savedBytes)} saved (
-											{p()!.compression!.ratioPercent}%)
-										</span>
-									</div>
-								</Show>
-								<Show
-									when={p().entryType === "database" && p().pendingEdits > 0}
-								>
-									<div class="properties-dialog__row">
-										<span class="properties-dialog__row-label">
-											Pending updates
-										</span>
-										<span class="properties-dialog__row-value">
-											{p().pendingEdits.toLocaleString()} edited game(s) will be
-											re-indexed on the next board search
-										</span>
-									</div>
-								</Show>
 							</div>
 
 							<Show when={p().entryType === "database"}>
@@ -390,122 +362,145 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 									</StatusMessage>
 								</Show>
 
-								<div class="properties-dialog__collections">
-									<section class="properties-dialog__collection">
-										<div class="properties-dialog__collection-header">
-											<div>
-												<h3>Imported files</h3>
-												<p>PGN sources used to build this database</p>
+								<div class="properties-dialog__sections">
+									<Show when={p().storage.length > 0}>
+										<section class="properties-dialog__collection properties-dialog__collection--full">
+											<div class="properties-dialog__collection-header">
+												<div>
+													<h3>Storage</h3>
+													<p>
+														How this database uses disk space and how much
+														compression saves
+													</p>
+												</div>
+												<FileEntryIcon type="database" />
 											</div>
-											<FileEntryIcon type="pgn_file" />
-										</div>
-										<div class="properties-dialog__table">
-											<For each={p().importedFiles}>
-												{(f) => (
-													<div class="properties-dialog__table-row">
-														<span
-															class="properties-dialog__table-name"
-															title={f.path}
-														>
-															<FileEntryIcon type="pgn_file" />
-															<span>{f.name}</span>
-														</span>
-														<span class="properties-dialog__table-size">
-															{f.exists && f.sizeBytes !== null
-																? formatBytes(f.sizeBytes)
-																: "missing"}
-														</span>
-													</div>
-												)}
-											</For>
-										</div>
-										<div class="properties-dialog__collection-footer">
-											{p().importedFiles.length.toLocaleString()}{" "}
-											{p().importedFiles.length === 1 ? "file" : "files"}
-										</div>
-									</section>
+											<div class="properties-dialog__collection-body">
+												<StorageBreakdown
+													entries={p().storage}
+													compression={
+														p().compression !== null &&
+														p().compression!.records > 0
+															? p().compression
+															: null
+													}
+												/>
+											</div>
+											<Show when={p().components.length > 0}>
+												<div class="properties-dialog__collection-footer">
+													Components:{" "}
+													{p()
+														.components.map(
+															(component) =>
+																`${component.name} v${component.version}`,
+														)
+														.join(" · ")}
+												</div>
+											</Show>
+										</section>
+									</Show>
 
-									<section class="properties-dialog__collection">
-										<div class="properties-dialog__collection-header">
-											<div>
-												<h3>Indexes</h3>
-												<p>On-disk structures used for search</p>
+									<div class="properties-dialog__split">
+										<section class="properties-dialog__collection">
+											<div class="properties-dialog__collection-header">
+												<div>
+													<h3>Imported files</h3>
+													<p>PGN sources used to build this database</p>
+												</div>
+												<FileEntryIcon type="pgn_file" />
 											</div>
-											<FileEntryIcon type="database" />
-										</div>
-										<Show when={hasDatabaseIndexes()}>
 											<div class="properties-dialog__table">
-												<For each={p().indexes}>
-													{(i) => (
-														<div class="properties-dialog__table-row properties-dialog__table-row--index">
-															<span class="properties-dialog__table-name">
-																<span>{i.name}</span>
-															</span>
-															<span class="properties-dialog__table-meta">
-																{i.segmentCount}{" "}
-																{i.segmentCount === 1 ? "segment" : "segments"}
-																<Show when={filterNote(i.name)}>
-																	{" · "}
-																	{filterNote(i.name)}
-																</Show>
-															</span>
-															<Show
-																when={i.dirty}
-																fallback={
-																	<Show
-																		when={
-																			p().pendingEdits > 0 &&
-																			p().entryType === "database"
-																		}
-																		fallback={
-																			<span class="properties-dialog__badge properties-dialog__badge--ok">
-																				Up to date
-																			</span>
-																		}
-																	>
-																		<span class="properties-dialog__badge properties-dialog__badge--warn">
-																			Updates pending
-																		</span>
-																	</Show>
-																}
+												<For each={p().importedFiles}>
+													{(f) => (
+														<div class="properties-dialog__table-row">
+															<span
+																class="properties-dialog__table-name"
+																title={f.path}
 															>
-																<span class="properties-dialog__badge properties-dialog__badge--warn">
-																	Needs rebuild
-																</span>
-															</Show>
+																<FileEntryIcon type="pgn_file" />
+																<span>{f.name}</span>
+															</span>
 															<span class="properties-dialog__table-size">
-																{formatBytes(i.sizeBytes)}
+																{f.exists && f.sizeBytes !== null
+																	? formatBytes(f.sizeBytes)
+																	: "missing"}
 															</span>
 														</div>
 													)}
 												</For>
 											</div>
-										</Show>
-										<Show when={rebuildError()}>
-											<StatusMessage
-												variant="danger"
-												class="status-message--inline"
-											>
-												{rebuildError()}
-											</StatusMessage>
-										</Show>
-										<div class="properties-dialog__index-footer">
-											<Show
-												when={anyIndexDirty()}
-												fallback={<span>All indexes up to date</span>}
-											>
-												<Button
-													variant="primary"
-													onClick={startRebuild}
-													disabled={rebuilding()}
-												>
-													{rebuilding() ? progressLabel() : "Rebuild indexes"}
-												</Button>
-											</Show>
-										</div>
-									</section>
+											<div class="properties-dialog__collection-footer">
+												{p().importedFiles.length.toLocaleString()}{" "}
+												{p().importedFiles.length === 1 ? "file" : "files"}
+											</div>
+										</section>
 
-									<section class="properties-dialog__collection">
+										<section class="properties-dialog__collection">
+											<div class="properties-dialog__collection-header">
+												<div>
+													<h3>Indexes</h3>
+													<p>On-disk structures used for search</p>
+												</div>
+												<FileEntryIcon type="database" />
+											</div>
+											<Show when={hasDatabaseIndexes()}>
+												<div class="properties-dialog__table">
+													<For each={p().indexes}>
+														{(i) => (
+															<div class="properties-dialog__index-row">
+																<div class="properties-dialog__index-main">
+																	<span
+																		class="properties-dialog__index-name"
+																		title={i.name}
+																	>
+																		{i.name}
+																	</span>
+																	{indexStatus(p(), i)}
+																	<span class="properties-dialog__table-size">
+																		{formatBytes(i.sizeBytes)}
+																	</span>
+																</div>
+																<div class="properties-dialog__index-meta">
+																	{i.segmentCount}{" "}
+																	{i.segmentCount === 1
+																		? "segment"
+																		: "segments"}
+																	<Show when={filterNote(i.name)}>
+																		{" · "}
+																		{filterNote(i.name)}
+																	</Show>
+																</div>
+															</div>
+														)}
+													</For>
+												</div>
+											</Show>
+											<Show when={rebuildError()}>
+												<StatusMessage
+													variant="danger"
+													class="status-message--inline"
+												>
+													{rebuildError()}
+												</StatusMessage>
+											</Show>
+											<div class="properties-dialog__collection-footer properties-dialog__actions">
+												<Show
+													when={anyIndexDirty()}
+													fallback={<span>All indexes up to date</span>}
+												>
+													<Button
+														variant="primary"
+														onClick={startRebuild}
+														disabled={rebuilding()}
+													>
+														{rebuilding() ? progressLabel() : "Rebuild indexes"}
+													</Button>
+												</Show>
+											</div>
+										</section>
+									</div>
+
+									<section class="properties-dialog__collection properties-dialog__collection--full">
 										<div class="properties-dialog__collection-header">
 											<div>
 												<h3>Maintenance</h3>
@@ -549,7 +544,14 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 												</Show>
 											)}
 										</Show>
-										<div class="properties-dialog__index-footer">
+										<Show when={pendingWorkLabel()}>
+											{(label) => (
+												<p class="properties-dialog__maintenance-note">
+													{label()}
+												</p>
+											)}
+										</Show>
+										<div class="properties-dialog__collection-footer properties-dialog__actions">
 											<Button
 												onClick={() => void startVerify(false)}
 												disabled={busy() !== null}
