@@ -43,7 +43,12 @@ export function FavoritesList(props: FavoritesListProps) {
 	};
 
 	return (
-		<div class="favorites-list" ref={props.onContainerRef} tabIndex={0}>
+		<div
+			class="favorites-list"
+			ref={props.onContainerRef}
+			// biome-ignore lint/a11y/noNoninteractiveTabindex: focusable list container so keyboard users can reach favorites
+			tabIndex={0}
+		>
 			<div class="favorites-list__header">
 				<StarIcon size={12} /> Favorites
 			</div>
@@ -61,6 +66,7 @@ export function FavoritesList(props: FavoritesListProps) {
 							trailing={
 								<Show when={entry.status !== "available"}>
 									<span
+										role="img"
 										class="favorites-list__warning"
 										title={entry.error ?? "Favorite is unavailable"}
 										aria-label={entry.error ?? "Favorite is unavailable"}

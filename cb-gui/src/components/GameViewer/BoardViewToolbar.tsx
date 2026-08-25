@@ -18,7 +18,11 @@ interface BoardViewToolbarProps {
 
 export function BoardViewToolbar(props: BoardViewToolbarProps) {
 	return (
-		<div class="board-view-toolbar" aria-label="Board view controls">
+		<div
+			role="toolbar"
+			class="board-view-toolbar"
+			aria-label="Board view controls"
+		>
 			<IconButton
 				size="sm"
 				title={

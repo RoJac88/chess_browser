@@ -206,10 +206,6 @@
 	text-overflow: ellipsis;
 }
 
-.properties-dialog__index-main .properties-dialog__badge {
-	flex-shrink: 0;
-}
-
 .properties-dialog__index-meta {
 	color: var(--color-text-secondary);
 	font-size: var(--font-size-2xs);
@@ -263,6 +259,10 @@
 	font-size: var(--font-size-2xs);
 	font-weight: var(--font-weight-semibold);
 	white-space: nowrap;
+}
+
+.properties-dialog__index-main .properties-dialog__badge {
+	flex-shrink: 0;
 }
 
 .properties-dialog__badge--ok {

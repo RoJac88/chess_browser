@@ -1,5 +1,5 @@
 import { Chessground } from "@lichess-org/chessground";
-import type { Key } from "@lichess-org/chessground/types";
+import type { Color, Key, Piece, Role } from "@lichess-org/chessground/types";
 import {
 	createEffect,
 	createMemo,
@@ -20,10 +20,7 @@ const INITIAL_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 type CgApi = ReturnType<typeof Chessground>;
 
-type PalettePiece =
-	| { color: "white" | "black"; role: string }
-	| "delete"
-	| null;
+type PalettePiece = { color: Color; role: Role } | "delete" | null;
 
 export interface BoardFilterOutput {
 	mode: "exact" | "mask";
@@ -56,11 +53,11 @@ function fenCastling(fen: string): { oo: boolean; ooo: boolean; ep: boolean } {
 
 function fenToPieceInfo(
 	fen: string,
-): { piece: string; color: string; square: string }[] {
+): { piece: Role; color: Color; square: Key }[] {
 	const parts = fen.split(" ");
 	const ranks = parts[0].split("/");
-	const pieces: { piece: string; color: string; square: string }[] = [];
-	const roleMap: Record<string, string> = {
+	const pieces: { piece: Role; color: Color; square: Key }[] = [];
+	const roleMap: Record<string, Role> = {
 		p: "pawn",
 		n: "knight",
 		b: "bishop",
@@ -73,10 +70,10 @@ function fenToPieceInfo(
 		let file = 0;
 		for (const ch of rank) {
 			if (ch >= "1" && ch <= "8") {
-				file += parseInt(ch);
+				file += parseInt(ch, 10);
 			} else {
-				const square = "abcdefgh"[file] + (8 - r);
-				const color = ch === ch.toUpperCase() ? "white" : "black";
+				const square = ("abcdefgh"[file] + (8 - r)) as Key;
+				const color: Color = ch === ch.toUpperCase() ? "white" : "black";
 				const piece = roleMap[ch.toLowerCase()];
 				if (piece) pieces.push({ piece, color, square });
 				file++;
@@ -126,9 +123,9 @@ export function BoardFilter(props: BoardFilterProps) {
 		}
 	}
 
-	function placePiece(key: Key, color: "white" | "black", role: string) {
+	function placePiece(key: Key, color: Color, role: Role) {
 		if (!api) return;
-		api.setPieces(new Map([[key as Key, { color, role } as any]]));
+		api.setPieces(new Map<Key, Piece>([[key, { color, role }]]));
 		if (mode() === "exact") setMode("mask");
 		setSourceFen(null);
 		emitChange();
@@ -147,7 +144,7 @@ export function BoardFilter(props: BoardFilterProps) {
 		if (!sel) return;
 
 		if (sel === "delete") {
-			if (api && api.state.pieces.has(key)) removePiece(key);
+			if (api?.state.pieces.has(key)) removePiece(key);
 		} else {
 			placePiece(key, sel.color, sel.role);
 		}
@@ -252,9 +249,13 @@ export function BoardFilter(props: BoardFilterProps) {
 			output.pieces &&
 			output.pieces.length > 0
 		) {
-			const piecesMap = new Map<Key, any>();
+			const piecesMap = new Map<Key, Piece>();
 			for (const p of output.pieces) {
-				piecesMap.set(p.square as Key, { color: p.color, role: p.piece });
+				// pieces arrive as plain strings from the persisted filter payload; values are produced by this component
+				piecesMap.set(p.square as Key, {
+					color: p.color as Color,
+					role: p.piece as Role,
+				});
 			}
 			api.setPieces(piecesMap);
 			setMode("mask");
@@ -310,19 +311,19 @@ export function BoardFilter(props: BoardFilterProps) {
 		if (props.activeTab !== "board") setSelectedPalette(null);
 	});
 
-	const pieces = [
-		{ color: "white" as const, role: "king", label: "♔" },
-		{ color: "white" as const, role: "queen", label: "♕" },
-		{ color: "white" as const, role: "rook", label: "♖" },
-		{ color: "white" as const, role: "bishop", label: "♗" },
-		{ color: "white" as const, role: "knight", label: "♘" },
-		{ color: "white" as const, role: "pawn", label: "♙" },
-		{ color: "black" as const, role: "king", label: "♚" },
-		{ color: "black" as const, role: "queen", label: "♛" },
-		{ color: "black" as const, role: "rook", label: "♜" },
-		{ color: "black" as const, role: "bishop", label: "♝" },
-		{ color: "black" as const, role: "knight", label: "♞" },
-		{ color: "black" as const, role: "pawn", label: "♟" },
+	const pieces: { color: Color; role: Role; label: string }[] = [
+		{ color: "white", role: "king", label: "♔" },
+		{ color: "white", role: "queen", label: "♕" },
+		{ color: "white", role: "rook", label: "♖" },
+		{ color: "white", role: "bishop", label: "♗" },
+		{ color: "white", role: "knight", label: "♘" },
+		{ color: "white", role: "pawn", label: "♙" },
+		{ color: "black", role: "king", label: "♚" },
+		{ color: "black", role: "queen", label: "♛" },
+		{ color: "black", role: "rook", label: "♜" },
+		{ color: "black", role: "bishop", label: "♝" },
+		{ color: "black", role: "knight", label: "♞" },
+		{ color: "black", role: "pawn", label: "♟" },
 	];
 
 	return (
@@ -354,6 +355,7 @@ export function BoardFilter(props: BoardFilterProps) {
 							sel.role === p.role;
 						return (
 							<button
+								type="button"
 								class="board-filter__palette-piece"
 								classList={{ "board-filter__palette-piece--selected": isSel }}
 								onClick={() =>
@@ -376,6 +378,7 @@ export function BoardFilter(props: BoardFilterProps) {
 							sel.role === p.role;
 						return (
 							<button
+								type="button"
 								class="board-filter__palette-piece board-filter__palette-piece--black"
 								classList={{ "board-filter__palette-piece--selected": isSel }}
 								onClick={() =>
@@ -389,6 +392,7 @@ export function BoardFilter(props: BoardFilterProps) {
 					<span class="board-filter__palette-spacer" />
 					<span class="board-filter__palette-label">Tool</span>
 					<button
+						type="button"
 						class="board-filter__palette-piece board-filter__palette-tool"
 						classList={{
 							"board-filter__palette-piece--selected":

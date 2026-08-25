@@ -102,18 +102,18 @@ function buildFilter(
 	if (state.white) filter.white = state.white;
 	if (state.black) filter.black = state.black;
 	filter.ignoreColors = state.ignoreColors;
-	const wm = parseInt(state.whiteMinElo);
-	if (!isNaN(wm)) filter.whiteMinElo = wm;
-	const wx = parseInt(state.whiteMaxElo);
-	if (!isNaN(wx)) filter.whiteMaxElo = wx;
-	const bm = parseInt(state.blackMinElo);
-	if (!isNaN(bm)) filter.blackMinElo = bm;
-	const bx = parseInt(state.blackMaxElo);
-	if (!isNaN(bx)) filter.blackMaxElo = bx;
-	const rdm = parseInt(state.minRatingDiff);
-	if (!isNaN(rdm)) filter.minRatingDiff = rdm;
-	const rdx = parseInt(state.maxRatingDiff);
-	if (!isNaN(rdx)) filter.maxRatingDiff = rdx;
+	const wm = parseInt(state.whiteMinElo, 10);
+	if (!Number.isNaN(wm)) filter.whiteMinElo = wm;
+	const wx = parseInt(state.whiteMaxElo, 10);
+	if (!Number.isNaN(wx)) filter.whiteMaxElo = wx;
+	const bm = parseInt(state.blackMinElo, 10);
+	if (!Number.isNaN(bm)) filter.blackMinElo = bm;
+	const bx = parseInt(state.blackMaxElo, 10);
+	if (!Number.isNaN(bx)) filter.blackMaxElo = bx;
+	const rdm = parseInt(state.minRatingDiff, 10);
+	if (!Number.isNaN(rdm)) filter.minRatingDiff = rdm;
+	const rdx = parseInt(state.maxRatingDiff, 10);
+	if (!Number.isNaN(rdx)) filter.maxRatingDiff = rdx;
 	if (state.event) filter.event = state.event;
 	if (state.site) filter.site = state.site;
 	if (state.round) filter.round = state.round;
@@ -125,10 +125,10 @@ function buildFilter(
 	if (state.resultDraw) results.push(GAME_RESULTS[2]);
 	if (state.resultAny) results.push(GAME_RESULTS[3]);
 	if (results.length > 0) filter.results = results;
-	const mm = parseInt(state.minMoves);
-	if (!isNaN(mm)) filter.minMoves = mm;
-	const mx = parseInt(state.maxMoves);
-	if (!isNaN(mx)) filter.maxMoves = mx;
+	const mm = parseInt(state.minMoves, 10);
+	if (!Number.isNaN(mm)) filter.minMoves = mm;
+	const mx = parseInt(state.maxMoves, 10);
+	if (!Number.isNaN(mx)) filter.maxMoves = mx;
 	if (boardOutput) {
 		filter.boardMode = boardOutput.mode;
 		if (boardOutput.mode === "exact" && boardOutput.fen) {
@@ -315,7 +315,7 @@ export function FilterDialog(props: FilterDialogProps) {
 								/>
 							</FormField>
 							<div class="form-field form-field--fixed">
-								<label class="form-field__label">&nbsp;</label>
+								<span class="form-field__label">&nbsp;</span>
 								<Button
 									class="filter-dialog__clear-btn"
 									onClick={() => patch({ dateFrom: "", dateTo: "" })}

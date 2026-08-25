@@ -41,6 +41,13 @@
 	color: var(--color-selection-fg);
 }
 
+.list-row__icon {
+	flex-shrink: 0;
+	width: 24px;
+	text-align: center;
+	font-size: var(--font-size-lg);
+}
+
 .list-row--selected .list-row__icon,
 .list-row--multi-selected .list-row__icon,
 .list-row[data-selected="true"] .list-row__icon,
@@ -82,13 +89,6 @@
 .list-row--selected.list-row--unavailable:hover {
 	background: var(--color-selection-bg);
 	color: var(--color-selection-fg);
-}
-
-.list-row__icon {
-	flex-shrink: 0;
-	width: 24px;
-	text-align: center;
-	font-size: var(--font-size-lg);
 }
 
 .list-row[data-entry-type="database"] .list-row__icon {

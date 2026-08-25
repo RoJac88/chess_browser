@@ -1504,6 +1504,7 @@ export function FileExplorer(props: FileExplorerProps) {
 							}
 						>
 							<button
+								type="button"
 								class="context-menu__item"
 								onClick={() => {
 									dispatch("explorer.open-new-window", menu().entry);
@@ -1517,6 +1518,7 @@ export function FileExplorer(props: FileExplorerProps) {
 						</Show>
 						<Show when={menu().entry.entry_type === "database"}>
 							<button
+								type="button"
 								class="context-menu__item"
 								onClick={() => {
 									dispatch("explorer.purge-deleted", menu().entry);
@@ -1531,6 +1533,7 @@ export function FileExplorer(props: FileExplorerProps) {
 							</button>
 						</Show>
 						<button
+							type="button"
 							class="context-menu__item"
 							onClick={() =>
 								dispatch("explorer.toggle-favorite", getContextMenuEntries())
@@ -1595,6 +1598,7 @@ export function FileExplorer(props: FileExplorerProps) {
 							}
 						>
 							<button
+								type="button"
 								class="context-menu__item"
 								onClick={() => {
 									dispatch("explorer.open-properties", menu().entry);

@@ -17,6 +17,7 @@ body,
 
 .app-layout--resizing,
 .app-layout--resizing * {
+	/* biome-ignore lint/complexity/noImportantStyles: must override widget-level cursor rules while dragging the splitter */
 	cursor: col-resize !important;
 }
 

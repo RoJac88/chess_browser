@@ -69,6 +69,7 @@ export function CircularTimer(props: CircularTimerProps) {
 		<div class="circular-timer">
 			<svg
 				class="circular-timer__svg"
+				aria-hidden="true"
 				viewBox={`0 0 ${VIEWBOX} ${VIEWBOX}`}
 				width={VIEWBOX}
 				height={VIEWBOX}

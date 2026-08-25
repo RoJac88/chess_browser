@@ -410,7 +410,7 @@ function AppContent() {
 		>
 			<div
 				class="app-layout__sidebar"
-				style={{ width: sidebarPercent() + "%" }}
+				style={{ width: `${sidebarPercent()}%` }}
 			>
 				<FileExplorer
 					onDatabaseOpen={handleDatabaseOpen}
@@ -453,10 +453,8 @@ function AppContent() {
 							)}
 						</Show>
 						<Show when={!openDatabase() && clipboardOpen()}>
-							<>
-								<DatabaseHeader name="Clipboard" />
-								<ClipboardPane />
-							</>
+							<DatabaseHeader name="Clipboard" />
+							<ClipboardPane />
 						</Show>
 						<Show when={!openDatabase() && !clipboardOpen()}>
 							<div class="app-layout__welcome">

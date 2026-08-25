@@ -376,11 +376,17 @@ export function SettingsModal(props: SettingsModalProps) {
 								onWriteEvalPolicyChange={handleWriteEvalPolicyChange}
 							/>
 						</Show>
-						<Show when={activeTab() === "gameViewer"}>
-							<GameViewerTab
-								config={configStore.config()?.gameViewer!}
-								onChange={handleGameViewerChange}
-							/>
+						<Show
+							when={
+								activeTab() === "gameViewer" && configStore.config()?.gameViewer
+							}
+						>
+							{(cfg) => (
+								<GameViewerTab
+									config={cfg()}
+									onChange={handleGameViewerChange}
+								/>
+							)}
 						</Show>
 					</div>
 				</div>

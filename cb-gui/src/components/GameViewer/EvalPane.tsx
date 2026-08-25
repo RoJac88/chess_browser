@@ -163,7 +163,7 @@ export function EvalPane(props: EvalPaneProps) {
 	useAction({ id: "engine.toggle-pause", run: togglePaused });
 
 	return (
-		<div class="eval-pane" aria-label="Engine evaluation">
+		<div class="eval-pane">
 			<div class="eval-pane__controls">
 				<div class="eval-pane__left">
 					<Switch

@@ -46,7 +46,7 @@ function toDests(legalMoves: Record<string, string[]>): Dests {
 function pieceAtSquare(fen: string, square: string): string | null {
 	const boardPart = fen.split(" ")[0];
 	const file = square.charCodeAt(0) - 97;
-	const rank = parseInt(square[1]) - 1;
+	const rank = parseInt(square[1], 10) - 1;
 	const rankIndex = 7 - rank;
 	let currentRank = 0;
 	let currentFile = 0;
@@ -57,7 +57,7 @@ function pieceAtSquare(fen: string, square: string): string | null {
 			continue;
 		}
 		if (ch >= "1" && ch <= "8") {
-			currentFile += parseInt(ch);
+			currentFile += parseInt(ch, 10);
 			continue;
 		}
 		if (currentRank === rankIndex && currentFile === file) {
@@ -75,14 +75,14 @@ function intermediatePromotionFen(fen: string, uci: string): string {
 	const parts = fen.split(" ");
 	const boardPart = parts[0];
 	const destFile = dest.charCodeAt(0) - 97;
-	const destRank = parseInt(dest[1]) - 1;
+	const destRank = parseInt(dest[1], 10) - 1;
 	const destRankIndex = 7 - destRank;
 	const ranks = boardPart.split("/");
 	const rank = ranks[destRankIndex];
 	const squares: string[] = [];
 	for (const ch of rank) {
 		if (ch >= "1" && ch <= "8") {
-			for (let i = 0; i < parseInt(ch); i++) squares.push("1");
+			for (let i = 0; i < parseInt(ch, 10); i++) squares.push("1");
 		} else {
 			squares.push(ch);
 		}

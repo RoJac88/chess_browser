@@ -64,15 +64,15 @@
 	color: var(--color-selection-fg);
 }
 
-.file-explorer__clipboard--active .file-explorer__clipboard-icon {
-	color: var(--color-selection-fg);
-}
-
 .file-explorer__clipboard-icon {
 	flex-shrink: 0;
 	width: 24px;
 	text-align: center;
 	color: var(--color-text-secondary);
+}
+
+.file-explorer__clipboard--active .file-explorer__clipboard-icon {
+	color: var(--color-selection-fg);
 }
 
 .file-explorer__clipboard-name {

@@ -943,7 +943,7 @@ export function GameViewer(props: GameViewerProps) {
 			data.initial_tags,
 			data.tree,
 		);
-		let outcome;
+		let outcome: Awaited<ReturnType<typeof applyPasteGame>>;
 		try {
 			outcome = await applyPasteGame({
 				gameId: gameId(),

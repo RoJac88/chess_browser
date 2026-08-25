@@ -29,7 +29,11 @@ export function GameToolbar(props: GameToolbarProps) {
 				onClick={() => props.dispatch("game.save")}
 			>
 				{props.isSaving ? (
-					<span class="spinner spinner--mini" aria-label="Saving game" />
+					<span
+						role="status"
+						class="spinner spinner--mini"
+						aria-label="Saving game"
+					/>
 				) : (
 					<SaveIcon size={toolbarIconSize(20)} />
 				)}

@@ -10,10 +10,6 @@
 	border-bottom-color: transparent;
 }
 
-.game-viewer__clocks--hidden .clocks__cell {
-	display: none;
-}
-
 .clocks__cell {
 	display: flex;
 	align-items: center;
@@ -30,6 +26,10 @@
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 	color: var(--color-text-primary);
+}
+
+.game-viewer__clocks--hidden .clocks__cell {
+	display: none;
 }
 
 .clocks__cell--black {

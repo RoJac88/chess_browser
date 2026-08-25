@@ -47,6 +47,7 @@ export function EntryList(props: EntryListProps) {
 		<div
 			class="entry-list"
 			ref={props.onContainerRef}
+			// biome-ignore lint/a11y/noNoninteractiveTabindex: focusable list container so keyboard users can reach rows and open the context menu
 			tabIndex={0}
 			onClick={handleContainerClick}
 			onContextMenu={handleContainerContextMenu}

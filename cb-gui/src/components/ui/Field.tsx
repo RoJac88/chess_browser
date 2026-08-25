@@ -25,7 +25,7 @@ export function Field(props: FieldProps) {
 			classList={local.classList}
 			{...others}
 		>
-			<label class="field__label">{local.label}</label>
+			<span class="field__label">{local.label}</span>
 			<div class="field__row">
 				{local.children}
 				<Show when={local.action}>{local.action}</Show>

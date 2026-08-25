@@ -606,6 +606,7 @@ export function DataTable<T, K extends string | number>(
 			<div
 				class="data-table__scroll"
 				ref={containerRef}
+				// biome-ignore lint/a11y/noNoninteractiveTabindex: focusable virtualized scroll region for keyboard scrolling
 				tabIndex={0}
 				onClick={handleContainerClick}
 				onDragOver={props.onDragOver}

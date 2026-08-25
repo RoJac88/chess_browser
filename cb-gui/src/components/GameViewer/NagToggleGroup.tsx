@@ -42,11 +42,7 @@ export function NagToggleGroup(props: NagToggleGroupProps) {
 			<Show when={props.conflict}>
 				<div class="nag-group__conflict-hint">{props.conflictHint}</div>
 			</Show>
-			<div
-				class="nag-group__options"
-				role="group"
-				aria-label={props.category.title}
-			>
+			<div class="nag-group__options">
 				<For each={props.options}>
 					{(option) => {
 						const pressed = () => props.selected.includes(option.nag);

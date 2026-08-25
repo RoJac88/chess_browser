@@ -63,10 +63,6 @@
 	min-height: 2.8em;
 }
 
-.dialog__progress-layout > .spinner {
-	margin: 0 auto;
-}
-
 .dialog__auto-confirm {
 	display: flex;
 	align-items: center;
@@ -291,6 +287,10 @@
 	border-top-color: var(--color-text-secondary);
 }
 
+.dialog__progress-layout > .spinner {
+	margin: 0 auto;
+}
+
 @keyframes cb-spin {
 	to {
 		transform: rotate(360deg);
@@ -438,7 +438,6 @@
 	cursor: pointer;
 	font-size: var(--font-size-base);
 	color: var(--color-text-secondary);
-	display: block;
 	width: 100%;
 	border: none;
 	background: transparent;

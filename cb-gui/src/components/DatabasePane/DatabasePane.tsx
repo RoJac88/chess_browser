@@ -90,7 +90,7 @@ function hasFilter(f: GameFilter): boolean {
 	return Object.entries(f).some(([k, v]) => {
 		if (k === "ignoreColors") return v === true;
 		if (Array.isArray(v)) return v.length > 0;
-		return v != null && v !== "" && !(typeof v === "number" && isNaN(v));
+		return v != null && v !== "" && !(typeof v === "number" && Number.isNaN(v));
 	});
 }
 

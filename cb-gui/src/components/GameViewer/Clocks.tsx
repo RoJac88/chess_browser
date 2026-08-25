@@ -91,9 +91,12 @@ export function Clocks(props: ClocksProps) {
 					"game-viewer__clocks--hidden": configStore.clocksHidden(),
 				}}
 				onContextMenu={props.onContextMenu}
-				aria-label="Player clocks"
 			>
-				<div class="clocks__cell clocks__cell--white">
+				<div
+					role="timer"
+					class="clocks__cell clocks__cell--white"
+					aria-label="White clock"
+				>
 					<span
 						class="clocks__indicator clocks__indicator--white"
 						aria-hidden="true"
@@ -106,7 +109,11 @@ export function Clocks(props: ClocksProps) {
 						)}
 					</span>
 				</div>
-				<div class="clocks__cell clocks__cell--black">
+				<div
+					role="timer"
+					class="clocks__cell clocks__cell--black"
+					aria-label="Black clock"
+				>
 					<span
 						class="clocks__indicator clocks__indicator--black"
 						aria-hidden="true"

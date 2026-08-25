@@ -47,7 +47,8 @@ export function loadColumnWidths(): Record<string, number> {
 		const parsed = JSON.parse(raw) as Record<string, unknown>;
 		const result: Record<string, number> = {};
 		for (const [key, value] of Object.entries(parsed)) {
-			if (typeof value === "number" && isFinite(value)) result[key] = value;
+			if (typeof value === "number" && Number.isFinite(value))
+				result[key] = value;
 		}
 		return result;
 	} catch {
@@ -92,7 +93,7 @@ function loadNumber(key: string): number | null {
 		const raw = localStorage.getItem(key);
 		if (raw == null) return null;
 		const n = Number(raw);
-		return isFinite(n) ? n : null;
+		return Number.isFinite(n) ? n : null;
 	} catch {
 		return null;
 	}
