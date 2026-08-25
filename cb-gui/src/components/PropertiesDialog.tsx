@@ -12,6 +12,7 @@ import { showError } from "../notify";
 import { isActiveStatus, openTasksTab, useTasks } from "../stores/tasksStore";
 import type { FileProperties } from "../types";
 import { formatBytes } from "../utils";
+import { CacheSection } from "./CacheSection";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { StorageBreakdown } from "./StorageBreakdown";
 import { Button } from "./ui/Button";
@@ -518,6 +519,14 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 									</section>
 								</div>
 							</Show>
+
+							{/* Cache applies to both kinds; the section adapts its rows. */}
+							<div class="properties-dialog__sections">
+								<CacheSection
+									path={p().path}
+									isDatabase={p().entryType === "database"}
+								/>
+							</div>
 						</>
 					)}
 				</Show>

@@ -6,6 +6,7 @@ import {
 	createSignal,
 	onCleanup,
 	Show,
+	untrack,
 } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
 import type { CommandError, IngestReport } from "../../commands";
@@ -32,6 +33,8 @@ import {
 import {
 	DATABASES_CHANGED_EVENT,
 	type DatabasesChangedPayload,
+	DB_CACHE_CLEARED_EVENT,
+	type DbCacheClearedPayload,
 } from "../../fsEvents";
 import { type GameTransferPayload, readGameTransfer } from "../../gameTransfer";
 import {
@@ -42,6 +45,15 @@ import {
 	useTauriEvent,
 } from "../../lib/composables";
 import { showError, showSuccess } from "../../notify";
+import {
+	adoptSnapshot,
+	dropSnapshot,
+	gamesFingerprint,
+	type PaneSnapshot,
+	PGN_FINGERPRINT,
+	peekSnapshot,
+	replacePgnSnapshot,
+} from "../../stores/dbPaneCache";
 import { openTasksTab } from "../../stores/tasksStore";
 import type {
 	EntityEntry,
@@ -101,11 +113,32 @@ function openErrorTitle(code: string): string {
 	return "Could not open database";
 }
 
+/**
+ * Structural equality of a validated page against its cached copy: same
+ * rows, same ids, same soft-delete flags. Content edits inside a game do not
+ * change these and are caught by the `games-changed` event instead.
+ */
+function sameGameIds(a: GameRecord[], b: GameRecord[]): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i].id !== b[i].id || a[i].deleted !== b[i].deleted) return false;
+	}
+	return true;
+}
+
 export function DatabasePane(props: DatabasePaneProps) {
 	let gamesTableAreaRef: HTMLDivElement | undefined;
 	const [allGames, setAllGames] = createSignal<GameRecord[]>([]);
 	const [totalCount, setTotalCount] = createSignal(0);
-	const pageCache = new Map<number, GameRecord[]>();
+	/**
+	 * Live page cache. On switch-back this becomes the shared snapshot's
+	 * page map (see `stores/dbPaneCache`), so ordinary fetching keeps the
+	 * cross-switch cache fresh; rebinding (rather than clearing) is what
+	 * preserves the previous database's pages for its return visit.
+	 */
+	let pageCache = new Map<number, GameRecord[]>();
+	/** Snapshot currently backing `pageCache`, if any. */
+	let paneSnapshot: PaneSnapshot | null = null;
 	const [cacheVersion, setCacheVersion] = createSignal(0);
 	const PAGE_SIZE = 500;
 	const MAX_CACHED_PAGES = 20;
@@ -148,8 +181,11 @@ export function DatabasePane(props: DatabasePaneProps) {
 	);
 	const [players, setPlayers] = createSignal<EntityEntry[]>([]);
 	const [events, setEvents] = createSignal<EntityEntry[]>([]);
-	const [playersLoading, setPlayersLoading] = createSignal(false);
-	const [eventsLoading, setEventsLoading] = createSignal(false);
+	// Entity tabs start "loading" so a spinner shows until their first lazy
+	// load completes; the pane load effect clears the flags for PGN, which
+	// has no entity lists.
+	const [playersLoading, setPlayersLoading] = createSignal(true);
+	const [eventsLoading, setEventsLoading] = createSignal(true);
 	const [pgnErrors, setPgnErrors] = createSignal<PgnParseError[]>([]);
 	const [deleteTarget, setDeleteTarget] = createSignal<number[] | null>(null);
 	const [deleting, setDeleting] = createSignal(false);
@@ -193,6 +229,10 @@ export function DatabasePane(props: DatabasePaneProps) {
 	// Standalone database windows surface this through the error banner; in
 	// the main window App owns the lifecycle and closes/follows instead.
 	useTauriEvent<DatabasesChangedPayload>(DATABASES_CHANGED_EVENT, (payload) => {
+		// Forget cached views for paths that vanished or moved, no matter
+		// which window owns the pane.
+		for (const deleted of payload.deletedPaths) dropSnapshot(deleted);
+		for (const rename of payload.renamedPaths) dropSnapshot(rename.from);
 		if (getWindowKind() === "main") return;
 		if (payload.deletedPaths.includes(props.database.path)) {
 			setLoadError({
@@ -218,65 +258,87 @@ export function DatabasePane(props: DatabasePaneProps) {
 
 	let loadGeneration = 0;
 	let queryGeneration = 0;
+	let validationGeneration = 0;
+	/** True while the current database's player/event lists are up to date. */
+	let entitiesFresh = false;
+	let entitiesInflight = false;
 
 	createEffect(() => {
 		const gen = ++loadGeneration;
 		const path = props.database.path;
 
-		setLoading(true);
+		// Reset transient state first. The two signal writes at the bottom
+		// can nest-run the query/entity effects below (Solid propagates
+		// synchronously), so everything they read or overwrite must be
+		// settled before they fire.
 		setLoadError(null);
+		setAllMatching(null);
+		clearSelection();
 		setAllGames([]);
 		setTotalCount(0);
-		setAllMatching(null);
-		pageCache.clear();
-		setCacheVersion((v) => v + 1);
-		clearSelection();
-		setActiveFilter({});
-		setActiveTab("games");
+		setPgnErrors([]);
 		setPlayers([]);
 		setEvents([]);
-		setPgnErrors([]);
-		setPlayersLoading(true);
-		setEventsLoading(true);
+		entitiesFresh = false;
+		entitiesInflight = false;
+
+		let warm = false;
+		if (isPgn()) {
+			pageCache = new Map<number, GameRecord[]>();
+			paneSnapshot = null;
+			setPlayersLoading(false);
+			setEventsLoading(false);
+			const cached = peekSnapshot(path, PGN_FINGERPRINT);
+			if (cached?.allGames) {
+				// Render the remembered file immediately; the fetch below
+				// quietly revalidates it against the file on disk.
+				warm = true;
+				paneSnapshot = cached;
+				batch(() => {
+					setAllGames(cached.allGames ?? []);
+					setTotalCount(cached.totalCount);
+					setPgnErrors(cached.pgnErrors ?? []);
+				});
+			}
+		} else {
+			// Read without registering dependencies: this effect also writes
+			// activeFilter below, and a fresh {} is never ===-equal to the
+			// old value, so a tracked read here would re-trigger this very
+			// effect recursively until the stack overflows. Only the query
+			// effect may track filter/sort.
+			warm = !!untrack(() =>
+				peekSnapshot(path, gamesFingerprint(activeFilter(), sortState())),
+			);
+		}
+		setActiveFilter({});
+		setActiveTab("games");
+		setLoading(!warm);
 
 		void (async () => {
 			try {
-				if (isPgn()) {
-					setPlayersLoading(false);
-					setEventsLoading(false);
-				} else {
+				if (!isPgn()) {
+					if (warm) return;
+					// Cold open: probe the database first so a broken or
+					// incompatible file surfaces as a proper error banner
+					// before queries start hitting it.
 					await openDatabase(path);
+					if (gen !== loadGeneration) return;
 				}
-				if (gen !== loadGeneration) return;
 
 				const result = isPgn() ? await pgnListGames(path) : undefined;
 				if (gen !== loadGeneration) return;
 				if (isPgn() && result && "errors" in result) {
+					paneSnapshot = replacePgnSnapshot(path, result.games, result.errors);
 					batch(() => {
 						setAllGames(result.games);
 						setTotalCount(result.games.length);
+						setPgnErrors(result.errors);
 					});
-					setPgnErrors(result.errors);
-				}
-
-				if (!isPgn()) {
-					await Promise.all([
-						listPlayers(path).then((entries) => {
-							if (gen === loadGeneration) setPlayers(entries);
-						}),
-						listEvents(path).then((entries) => {
-							if (gen === loadGeneration) setEvents(entries);
-						}),
-					]);
 				}
 			} catch (err) {
 				if (gen === loadGeneration) reportOpenError(err);
 			} finally {
-				if (gen === loadGeneration) {
-					setLoading(false);
-					setPlayersLoading(false);
-					setEventsLoading(false);
-				}
+				if (gen === loadGeneration) setLoading(false);
 			}
 		})();
 	});
@@ -289,6 +351,11 @@ export function DatabasePane(props: DatabasePaneProps) {
 				: undefined;
 			if (gen !== loadGeneration) return;
 			if (isPgn() && result && "errors" in result) {
+				paneSnapshot = replacePgnSnapshot(
+					props.database.path,
+					result.games,
+					result.errors,
+				);
 				batch(() => {
 					setAllGames(result.games);
 					setTotalCount(result.games.length);
@@ -297,6 +364,11 @@ export function DatabasePane(props: DatabasePaneProps) {
 			}
 			if (!isPgn()) {
 				pageCache.clear();
+				if (paneSnapshot) {
+					// Refill happens when the page-0 fetch below commits.
+					paneSnapshot.totalCount = 0;
+					paneSnapshot.filled = false;
+				}
 				setCacheVersion((v) => v + 1);
 				pageLoader.markWanted(0);
 				await pageLoader.fetchPage(0);
@@ -307,31 +379,30 @@ export function DatabasePane(props: DatabasePaneProps) {
 		}
 	};
 
-	const refreshEntities = async () => {
-		if (isPgn()) return;
-		const gen = loadGeneration;
-		const path = props.database.path;
-		await Promise.all([
-			listPlayers(path)
-				.then((entries) => {
-					if (gen === loadGeneration) setPlayers(entries);
-				})
-				.catch(() => {}),
-			listEvents(path)
-				.then((entries) => {
-					if (gen === loadGeneration) setEvents(entries);
-				})
-				.catch(() => {}),
-		]);
-	};
-
 	useTauriEvent<{ path?: string }>("games-changed", (payload) => {
 		if (payload.path === props.database.path) {
 			clearSelection();
 			setDeleteTarget(null);
-			refreshGames();
-			refreshEntities();
+			void refreshGames();
+			// Entity lists are memoized server-side and invalidated there on
+			// every mutation; only refetch while an entity tab is visible —
+			// otherwise the next tab activation loads fresh lists anyway.
+			entitiesFresh = false;
+			const tab = activeTab();
+			if (tab === "players" || tab === "events") void loadEntities();
 		}
+	});
+
+	// The properties dialog (here or in another window) cleared this
+	// database's caches. Forget the snapshot immediately and rebuild the
+	// visible view from fresh queries so stale rows never linger on screen.
+	useTauriEvent<DbCacheClearedPayload>(DB_CACHE_CLEARED_EVENT, (payload) => {
+		if (payload.path !== props.database.path) return;
+		dropSnapshot(payload.path);
+		entitiesFresh = false;
+		const tab = activeTab();
+		if (tab === "players" || tab === "events") void loadEntities();
+		void refreshGames();
 	});
 
 	// Page loader: dedups concurrent requests, caps backend concurrency, and
@@ -477,6 +548,12 @@ export function DatabasePane(props: DatabasePaneProps) {
 								);
 							}
 							setTotalCount(result.total);
+							if (paneSnapshot) {
+								// Mirror into the shared snapshot so a later
+								// switch-back hydrates from real data.
+								paneSnapshot.totalCount = result.total;
+								paneSnapshot.filled = true;
+							}
 						}
 						if (!lastWanted.has(page)) return;
 						pageCache.set(page, result.games);
@@ -502,15 +579,97 @@ export function DatabasePane(props: DatabasePaneProps) {
 		return { markWanted, fetchPage };
 	})();
 
+	/**
+	 * Compares the hydrated view against a fresh page-0 query. Structural
+	 * drift (different total or different leading rows) drops the snapshot
+	 * and falls back to the ordinary spinner-gated refresh; transient errors
+	 * leave the cached view on screen, matching the page-fetch backoff
+	 * policy, while hard failures (deleted/incompatible database) surface
+	 * through the error banner.
+	 */
+	const validateSnapshot = (snapshot: PaneSnapshot, queryGen: number) => {
+		const gen = ++validationGeneration;
+		queryGames(
+			props.database.path,
+			activeFilter(),
+			0,
+			PAGE_SIZE,
+			sortState().column,
+			sortState().direction === "desc",
+			true,
+		)
+			.then((result) => {
+				if (
+					gen !== validationGeneration ||
+					queryGen !== queryGeneration ||
+					paneSnapshot !== snapshot
+				) {
+					return;
+				}
+				const cachedPage = snapshot.pages.get(0);
+				if (
+					result.total === snapshot.totalCount &&
+					cachedPage !== undefined &&
+					sameGameIds(result.games, cachedPage)
+				) {
+					return;
+				}
+				dropSnapshot(props.database.path);
+				const fresh = adoptSnapshot(props.database.path, snapshot.fingerprint);
+				pageCache = fresh.pages;
+				paneSnapshot = fresh;
+				setTotalCount(0);
+				setFilterLoading(true);
+				pageLoader.markWanted(0);
+				void pageLoader
+					.fetchPage(0)
+					.finally(() => {
+						if (queryGen === queryGeneration) setFilterLoading(false);
+					})
+					.catch(() => {});
+			})
+			.catch((err) => {
+				const commandError = extractError(err);
+				if (
+					queryGen === queryGeneration &&
+					(commandError.code === "database_not_found" ||
+						commandError.code === "incompatible_version")
+				) {
+					reportOpenError(commandError);
+				}
+			});
+	};
+
 	createEffect(() => {
+		// Tracking the path is what re-runs this effect on every database
+		// switch — including switches where filter and sort did not change.
+		const path = props.database.path;
 		activeFilter();
 		sortState();
 		if (isPgn()) return;
 		const queryGen = ++queryGeneration;
+		const snapshot = adoptSnapshot(
+			path,
+			gamesFingerprint(activeFilter(), sortState()),
+		);
+		pageCache = snapshot.pages;
+		paneSnapshot = snapshot;
+		setCacheVersion((v) => v + 1);
 		setAllMatching(null);
 		clearSelection();
-		pageCache.clear();
-		setCacheVersion((v) => v + 1);
+		if (snapshot.filled) {
+			// Returning to a recently used database: show remembered rows
+			// immediately, then quietly revalidate page 0 so external
+			// modifications are caught on the next visit cycle.
+			batch(() => {
+				setTotalCount(snapshot.totalCount);
+				setFilterLoading(false);
+			});
+			void validateSnapshot(snapshot, queryGen);
+			return;
+		}
+		snapshot.pages.clear();
+		snapshot.totalCount = 0;
 		setFilterLoading(true);
 		pageLoader.markWanted(0);
 		void pageLoader
@@ -531,6 +690,53 @@ export function DatabasePane(props: DatabasePaneProps) {
 			displayIds: sorted.map((g) => g.id),
 			filterActive: hasFilter(activeFilter()),
 		};
+	});
+
+	/**
+	 * Player and event lists load on first tab activation instead of at pane
+	 * open: both are whole-table aggregations whose cost scales with the
+	 * database, and gating the games table on them made every large-database
+	 * open pay for tabs that were never opened. The backend memoizes these
+	 * lists per path, so later activations — including after switching back
+	 * to this database in any window — resolve almost instantly. Both lists
+	 * load together to keep their tabs consistent.
+	 */
+	const loadEntities = async () => {
+		if (isPgn() || entitiesFresh || entitiesInflight) return;
+		entitiesInflight = true;
+		const gen = loadGeneration;
+		batch(() => {
+			setPlayersLoading(true);
+			setEventsLoading(true);
+		});
+		try {
+			const [playerEntries, eventEntries] = await Promise.all([
+				listPlayers(props.database.path),
+				listEvents(props.database.path),
+			]);
+			if (gen !== loadGeneration) return;
+			batch(() => {
+				setPlayers(playerEntries);
+				setEvents(eventEntries);
+				setPlayersLoading(false);
+				setEventsLoading(false);
+			});
+			entitiesFresh = true;
+		} catch {
+			// Keep whatever the tabs showed before; the next activation
+			// retries. Matches the previous refresh error policy.
+			if (gen === loadGeneration) {
+				setPlayersLoading(false);
+				setEventsLoading(false);
+			}
+		} finally {
+			entitiesInflight = false;
+		}
+	};
+
+	createEffect(() => {
+		const tab = activeTab();
+		if (tab === "players" || tab === "events") void loadEntities();
 	});
 
 	const sortedFilteredIds = () => derived().displayIds;

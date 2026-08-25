@@ -6,8 +6,8 @@ use chess_browser_core::{CbdbGameId, Database};
 use tauri::{Emitter, Manager};
 
 use crate::dto::{
-    filter_to_metadata_query, to_dto, FilterDto, GameIdsPageDto, GameRecordDto, GameSelectorDto,
-    GamesPageDto, GamesQueryDto, SelectionStatsDto,
+    filter_to_metadata_query, to_dto, DbCacheInfoDto, FilterDto, GameIdsPageDto, GameRecordDto,
+    GameSelectorDto, GamesPageDto, GamesQueryDto, SelectionStatsDto,
 };
 use crate::error::{cmd_error, CommandError};
 use crate::{AppState, CandidateCacheEntry};
@@ -423,26 +423,104 @@ pub(crate) fn apply_selection_deleted(
     }
 }
 
+/// Serializes an entity list straight into an IPC response. Returning the
+/// pre-built response avoids cloning a potentially six-figure entry vec per
+/// request; the cached `Arc` keeps repeated tab activations allocation-free.
+fn entities_response<T: serde::Serialize>(
+    entries: &[T],
+) -> Result<tauri::ipc::Response, CommandError> {
+    let json = serde_json::to_string(entries).map_err(|e| {
+        CommandError::new(
+            "serialization_error",
+            format!("Failed to serialize entities: {e}"),
+        )
+    })?;
+    Ok(tauri::ipc::Response::new(json))
+}
+
 #[tauri::command]
 pub async fn list_players(
+    state: tauri::State<'_, crate::AppState>,
     path: String,
-) -> Result<Vec<chess_browser_core::PlayerEntry>, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let db = Database::open_reader(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
-        db.list_players().map_err(cmd_error)
-    })
-    .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+) -> Result<tauri::ipc::Response, CommandError> {
+    if let Some(cached) = state.entity_cache.cached_players(&path) {
+        return entities_response(&cached);
+    }
+    let open_path = Path::new(&path).to_path_buf();
+    let entries =
+        tauri::async_runtime::spawn_blocking(move || {
+            let db = Database::open_reader(open_path).map_err(cmd_error)?;
+            db.list_players().map_err(cmd_error)
+        })
+        .await
+        .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    let entries = Arc::new(entries);
+    state.entity_cache.store_players(&path, Arc::clone(&entries));
+    entities_response(&entries)
 }
 
 #[tauri::command]
 pub async fn list_events(
+    state: tauri::State<'_, crate::AppState>,
     path: String,
-) -> Result<Vec<chess_browser_core::EventEntry>, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let db = Database::open_reader(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
-        db.list_events().map_err(cmd_error)
-    })
-    .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+) -> Result<tauri::ipc::Response, CommandError> {
+    if let Some(cached) = state.entity_cache.cached_events(&path) {
+        return entities_response(&cached);
+    }
+    let open_path = Path::new(&path).to_path_buf();
+    let entries =
+        tauri::async_runtime::spawn_blocking(move || {
+            let db = Database::open_reader(open_path).map_err(cmd_error)?;
+            db.list_events().map_err(cmd_error)
+        })
+        .await
+        .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    let entries = Arc::new(entries);
+    state.entity_cache.store_events(&path, Arc::clone(&entries));
+    entities_response(&entries)
+}
+
+/// Reports what the shared entity cache currently stores for `path`. Pure
+/// state read, so no blocking task is needed.
+#[tauri::command]
+pub fn db_cache_info(
+    state: tauri::State<'_, crate::AppState>,
+    path: String,
+) -> DbCacheInfoDto {
+    match state.entity_cache.info(&path) {
+        Some(info) => DbCacheInfoDto {
+            players_cached: info.players_cached,
+            events_cached: info.events_cached,
+            player_entries: info.player_entries as u64,
+            event_entries: info.event_entries as u64,
+            estimated_bytes: info.estimated_bytes,
+        },
+        None => DbCacheInfoDto {
+            players_cached: false,
+            events_cached: false,
+            player_entries: 0,
+            event_entries: 0,
+            estimated_bytes: 0,
+        },
+    }
+}
+
+/// Drops the entity cache for `path` and broadcasts `db-cache-cleared` so
+/// every window (including the caller) forgets its JS-side snapshot and can
+/// reload an open pane from fresh queries.
+#[tauri::command]
+pub fn clear_db_cache(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    path: String,
+) -> Result<(), CommandError> {
+    state.entity_cache.drop_paths(std::slice::from_ref(&path));
+    app.emit("db-cache-cleared", serde_json::json!({ "path": path }))
+        .map_err(|e| {
+            CommandError::new(
+                "task_failed",
+                format!("Could not broadcast cache clear: {e}"),
+            )
+        })?;
+    Ok(())
 }

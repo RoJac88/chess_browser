@@ -271,6 +271,15 @@ export interface FileProperties {
 	integrityProblems: IntegrityProblem[];
 }
 
+/** Shared (Rust-side) entity-cache state for one database path. */
+export interface DbCacheInfo {
+	playersCached: boolean;
+	eventsCached: boolean;
+	playerEntries: number;
+	eventEntries: number;
+	estimatedBytes: number;
+}
+
 export interface EntityEntry {
 	name: string;
 	games: number;

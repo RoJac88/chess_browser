@@ -13,6 +13,7 @@ import type {
 	ConfigDiagnostic,
 	ConfigLoadResult,
 	CopyGameRequest,
+	DbCacheInfo,
 	EngineConfig,
 	EngineHandshake,
 	EngineInfo,
@@ -228,6 +229,20 @@ export function listPlayers(path: string): Promise<EntityEntry[]> {
 
 export function listEvents(path: string): Promise<EntityEntry[]> {
 	return request<EntityEntry[]>("list_events", { path }, { silent: true });
+}
+
+/** Shared entity-cache state for a database path (properties dialog). */
+export function dbCacheInfo(path: string): Promise<DbCacheInfo> {
+	return request<DbCacheInfo>("db_cache_info", { path }, { silent: true });
+}
+
+/**
+ * Drops the shared entity cache for `path` and broadcasts
+ * `db-cache-cleared`, which makes every window forget its JS snapshot and
+ * reload an open pane of that database from fresh queries.
+ */
+export function clearDbCache(path: string): Promise<void> {
+	return request<void>("clear_db_cache", { path }, { silent: true });
 }
 
 export function loadGame(

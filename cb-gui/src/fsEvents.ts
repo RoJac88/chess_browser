@@ -9,6 +9,13 @@ export interface DatabasesChangedPayload {
 	renamedPaths: { from: string; to: string }[];
 }
 
+/** Emitted after the shared entity cache for a path was cleared. */
+export const DB_CACHE_CLEARED_EVENT = "db-cache-cleared";
+
+export interface DbCacheClearedPayload {
+	path: string;
+}
+
 /**
  * Broadcasts filesystem changes affecting chess databases so that windows
  * holding one open can react (main window reverts, panes show an error,

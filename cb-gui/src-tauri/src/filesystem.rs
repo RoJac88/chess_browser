@@ -290,8 +290,17 @@ pub fn create_folder(parent_path: String, name: String) -> Result<FsEntry, Strin
 }
 
 #[tauri::command]
-pub async fn rename_entry(path: String, new_name: String) -> Result<FsEntry, String> {
-    run_blocking(move || rename_entry_sync(&path, &new_name)).await
+pub async fn rename_entry(
+    state: tauri::State<'_, crate::AppState>,
+    path: String,
+    new_name: String,
+) -> Result<FsEntry, String> {
+    let original = path.clone();
+    let result = run_blocking(move || rename_entry_sync(&path, &new_name)).await;
+    // The old path (and anything below it) is gone either way; a failed
+    // rename merely costs one re-aggregation later.
+    state.entity_cache.drop_paths(std::slice::from_ref(&original));
+    result
 }
 
 fn rename_entry_sync(path: &str, new_name: &str) -> Result<FsEntry, String> {
@@ -338,10 +347,17 @@ fn remove_entry(path: &Path) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn trash_entries(paths: Vec<String>) -> Result<EntryOperationReport, String> {
-    run_blocking(move || trash_paths_sync(&paths)).await
+pub async fn trash_entries(
+    state: tauri::State<'_, crate::AppState>,
+    paths: Vec<String>,
+) -> Result<EntryOperationReport, String> {
+    let owned_paths = paths.clone();
+    let report = run_blocking(move || trash_paths_sync(&owned_paths)).await?;
+    // Drop requested paths rather than succeeded ones: a failed trash leaves
+    // the database in place and only costs one re-aggregation later.
+    state.entity_cache.drop_paths(&paths);
+    Ok(report)
 }
-
 fn trash_paths_sync(paths: &[String]) -> Result<EntryOperationReport, String> {
     let mut report = EntryOperationReport {
         succeeded: Vec::new(),
@@ -364,8 +380,14 @@ fn trash_paths_sync(paths: &[String]) -> Result<EntryOperationReport, String> {
 }
 
 #[tauri::command]
-pub async fn delete_entries(paths: Vec<String>) -> Result<EntryOperationReport, String> {
-    run_blocking(move || delete_paths_sync(paths)).await
+pub async fn delete_entries(
+    state: tauri::State<'_, crate::AppState>,
+    paths: Vec<String>,
+) -> Result<EntryOperationReport, String> {
+    let owned_paths = paths.clone();
+    let report = run_blocking(move || delete_paths_sync(owned_paths)).await?;
+    state.entity_cache.drop_paths(&paths);
+    Ok(report)
 }
 
 fn delete_paths_sync(paths: Vec<String>) -> Result<EntryOperationReport, String> {
@@ -389,10 +411,16 @@ fn delete_paths_sync(paths: Vec<String>) -> Result<EntryOperationReport, String>
 
 #[tauri::command]
 pub async fn move_entries(
+    state: tauri::State<'_, crate::AppState>,
     paths: Vec<String>,
     destination_dir: String,
 ) -> Result<EntryMoveReport, String> {
-    run_blocking(move || move_paths_sync(&paths, &destination_dir)).await
+    let owned_paths = paths.clone();
+    let report = run_blocking(move || move_paths_sync(&owned_paths, &destination_dir)).await?;
+    // Source paths stop being valid once moved; dropping them even when the
+    // move failed is harmless (one re-aggregation later).
+    state.entity_cache.drop_paths(&paths);
+    Ok(report)
 }
 
 fn move_paths_sync(paths: &[String], destination_dir: &str) -> Result<EntryMoveReport, String> {

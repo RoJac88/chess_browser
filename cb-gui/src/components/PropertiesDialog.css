@@ -238,6 +238,12 @@
 	font-weight: var(--font-weight-semibold);
 }
 
+.properties-dialog__cache-total {
+	margin-right: auto;
+	color: var(--color-text-secondary);
+	font-size: var(--font-size-sm);
+}
+
 @media (max-width: 680px) {
 	.properties-dialog {
 		width: calc(100vw - 2 * var(--spacing-md));

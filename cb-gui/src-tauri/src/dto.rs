@@ -499,6 +499,19 @@ pub struct GamesPageDto {
     pub games: Vec<GameRecordDto>,
 }
 
+/// Snapshot of the shared entity cache for one database path, shown in the
+/// properties dialog's Cache section. `estimated_bytes` is a heap
+/// approximation and is surfaced with a "~" in the UI.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbCacheInfoDto {
+    pub players_cached: bool,
+    pub events_cached: bool,
+    pub player_entries: u64,
+    pub event_entries: u64,
+    pub estimated_bytes: u64,
+}
+
 /// Selects a set of games either by explicit ids (user clicks, bounded) or as
 /// "all games matching a filter" with optional exclusions, resolved entirely
 /// on the backend so huge selections never cross the IPC boundary.

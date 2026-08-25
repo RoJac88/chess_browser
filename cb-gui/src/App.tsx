@@ -22,6 +22,8 @@ import { SectionSwitcher } from "./components/ui/SectionSwitcher";
 import {
 	DATABASES_CHANGED_EVENT,
 	type DatabasesChangedPayload,
+	DB_CACHE_CLEARED_EVENT,
+	type DbCacheClearedPayload,
 	displayNameFromPath,
 } from "./fsEvents";
 import { useTauriEvent } from "./lib/composables";
@@ -31,6 +33,7 @@ import {
 	createConfigStore,
 	useConfig,
 } from "./stores/configStore";
+import { dropSnapshot } from "./stores/dbPaneCache";
 import { OPEN_TASKS_EVENT, TasksProvider, useTasks } from "./stores/tasksStore";
 import type { ClipboardPaneKind, DbKind, OpenDatabase } from "./types";
 import { applyUiPreferences } from "./uiPreferences";
@@ -345,6 +348,11 @@ function AppContent() {
 	// explorer (possibly in another window): close the right pane for deleted
 	// databases and follow renames so browsing keeps working.
 	useTauriEvent<DatabasesChangedPayload>(DATABASES_CHANGED_EVENT, (payload) => {
+		// Forget cached pane data for paths that vanished or moved before
+		// any window-specific handling, so a later open cannot hydrate from
+		// a snapshot of a database that no longer exists at that path.
+		for (const deleted of payload.deletedPaths) dropSnapshot(deleted);
+		for (const rename of payload.renamedPaths) dropSnapshot(rename.from);
 		const active = openDatabase();
 		if (!active) return;
 		if (payload.deletedPaths.includes(active.path)) {
@@ -361,6 +369,10 @@ function AppContent() {
 				name: displayNameFromPath(rename.to),
 			});
 		}
+	});
+
+	useTauriEvent<DbCacheClearedPayload>(DB_CACHE_CLEARED_EVENT, (payload) => {
+		dropSnapshot(payload.path);
 	});
 
 	const handleNewGame = () => {

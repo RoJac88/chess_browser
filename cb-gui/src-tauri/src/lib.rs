@@ -13,6 +13,7 @@ mod clipboard;
 mod config;
 mod dto;
 mod engine;
+mod entity_cache;
 mod error;
 mod filesystem;
 mod game_crud;
@@ -47,6 +48,10 @@ pub struct AppState {
     /// Bumped by every mutating command; used for candidate-cache invalidation.
     pub generation: AtomicU64,
     pub candidate_cache: Mutex<Option<CandidateCacheEntry>>,
+    /// Memoized player/event lists keyed by database path (see
+    /// [`entity_cache`]); cleared by [`AppState::bump_generation`] so any
+    /// mutation forces a fresh aggregation.
+    pub entity_cache: entity_cache::EntityCache,
     /// Registry of long-running background operations.
     pub tasks: TaskManager,
     /// Set once the user confirms quitting despite active tasks.
@@ -60,6 +65,7 @@ impl AppState {
         if let Ok(mut cache) = self.candidate_cache.lock() {
             *cache = None;
         }
+        self.entity_cache.clear();
     }
 }
 
@@ -106,6 +112,7 @@ pub fn run() {
             rebuild_cancels: Mutex::new(HashMap::new()),
             generation: AtomicU64::new(0),
             candidate_cache: Mutex::new(None),
+            entity_cache: entity_cache::EntityCache::new(),
             tasks: TaskManager::new(),
             force_exit: AtomicBool::new(false),
         })
@@ -126,6 +133,8 @@ pub fn run() {
             games::cancel_index_rebuild,
             games::list_players,
             games::list_events,
+            games::db_cache_info,
+            games::clear_db_cache,
             tasks::list_tasks,
             tasks::create_import_task,
             tasks::create_game_transfer_task,
@@ -474,5 +483,22 @@ mod tests {
         assert_eq!(json["total"], 12);
         assert_eq!(json["offset"], 4);
         assert_eq!(json["ids"], serde_json::json!([5, 6]));
+    }
+
+    #[test]
+    fn db_cache_info_dto_serializes_camel_case() {
+        let dto = DbCacheInfoDto {
+            players_cached: true,
+            events_cached: false,
+            player_entries: 3,
+            event_entries: 0,
+            estimated_bytes: 4096,
+        };
+        let json = serde_json::to_value(&dto).unwrap();
+        assert_eq!(json["playersCached"], true);
+        assert_eq!(json["eventsCached"], false);
+        assert_eq!(json["playerEntries"], 3);
+        assert_eq!(json["eventEntries"], 0);
+        assert_eq!(json["estimatedBytes"], 4096);
     }
 }
