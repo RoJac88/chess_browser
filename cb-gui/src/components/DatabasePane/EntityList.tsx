@@ -182,6 +182,7 @@ export function EntityList(props: EntityListProps) {
 		when: (e) => e.target === searchInputRef,
 		run: submitSearch,
 		preventDefault: false,
+		allowInEditable: true,
 	});
 
 	return (

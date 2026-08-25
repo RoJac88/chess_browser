@@ -88,7 +88,11 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
 		}
 	}
 
-	useAction({ id: "game.save-confirm", run: () => void handleSave() });
+	useAction({
+		id: "game.save-confirm",
+		run: () => void handleSave(),
+		allowInEditable: true,
+	});
 	useAction({ id: "dialog.cancel", run: props.onCancel });
 
 	return (

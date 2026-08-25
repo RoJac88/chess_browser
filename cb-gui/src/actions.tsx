@@ -429,6 +429,8 @@ interface Registration {
 	when?: (event: KeyboardEvent | Event) => boolean;
 	run: (context?: unknown) => void;
 	preventDefault?: boolean;
+	/** Fire even while the event target is an editable element. */
+	allowInEditable?: boolean;
 }
 
 export interface ConfirmRequest {
@@ -452,6 +454,7 @@ function normalizedKey(key: string): string {
 	if (key === "Plus") return "+";
 	if (key === "Equals") return "=";
 	if (key === "Minus") return "-";
+	if (key === " ") return "Space";
 	if (key.length === 1) return key.toUpperCase();
 	return key;
 }
@@ -469,6 +472,12 @@ export function normalizeTrigger(event: KeyboardEvent): string | null {
 	if (event.metaKey) parts.push("Meta");
 	parts.push(normalizedKey(event.key));
 	return parts.join("+");
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+	if (!(target instanceof HTMLElement)) return false;
+	if (target.isContentEditable) return true;
+	return ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
 }
 
 function normalizeBinding(binding: string): string {
@@ -563,11 +572,13 @@ export function ActionProvider(props: {
 		const handleKeyDown = (event: KeyboardEvent) => {
 			const trigger = normalizeTrigger(event);
 			if (!trigger) return;
+			const editable = isEditableTarget(event.target);
 			let handled = false;
 			for (const id of triggerMap.get(trigger) ?? []) {
 				for (const registration of registrations) {
 					if (
 						registration.id !== id ||
+						(editable && !registration.allowInEditable) ||
 						(registration.when && !registration.when(event))
 					)
 						continue;

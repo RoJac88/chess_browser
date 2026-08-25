@@ -35,6 +35,7 @@ export function LabeledTextField(props: LabeledTextFieldProps) {
 		when: (e) => e.target === input && !!local.onEnter,
 		run: () => local.onEnter?.(),
 		preventDefault: false,
+		allowInEditable: true,
 	});
 
 	return (

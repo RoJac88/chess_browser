@@ -34,6 +34,7 @@ export function AddressBar(props: AddressBarProps) {
 			) ?? false,
 		run: () => props.onNavigate(normalizeExplorerPath(inputValue())),
 		preventDefault: false,
+		allowInEditable: true,
 	});
 	useAction({
 		id: "explorer.focus-address",

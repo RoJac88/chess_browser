@@ -219,7 +219,11 @@ export function EditMoveDialog(props: EditMoveDialogProps) {
 		});
 	}
 
-	useAction({ id: "move-edit.save", run: save });
+	useAction({
+		id: "move-edit.save",
+		run: save,
+		allowInEditable: true,
+	});
 	useAction({ id: "dialog.cancel", run: props.onCancel });
 
 	return (
