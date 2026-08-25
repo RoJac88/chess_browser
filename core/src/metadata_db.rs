@@ -55,11 +55,11 @@ fn row_to_listed_game(row: &rusqlite::Row) -> rusqlite::Result<ListedGame> {
         day: date_day.map(|v| v as u8),
     });
     let result_int: Option<i64> = row.get(11)?;
-    let result = result_int.and_then(|v| match v {
-        1 => Some(GameResult::WhiteWins),
-        2 => Some(GameResult::BlackWins),
-        3 => Some(GameResult::Draw),
-        _ => Some(GameResult::Unknown),
+    let result = result_int.map(|v| match v {
+        1 => GameResult::WhiteWins,
+        2 => GameResult::BlackWins,
+        3 => GameResult::Draw,
+        _ => GameResult::Unknown,
     });
 
     Ok(ListedGame {
@@ -156,17 +156,17 @@ fn build_where_clause(query: &MetadataQuery) -> (String, Vec<Box<dyn rusqlite::t
         }
     }
 
-    if let Some(ref range) = query.rating_diff {
-        if range.min.is_some() || range.max.is_some() {
-            sql.push_str(" AND white_elo IS NOT NULL AND black_elo IS NOT NULL");
-            if let Some(min) = range.min {
-                sql.push_str(" AND ABS(white_elo - black_elo) >= ?");
-                param_values.push(Box::new(min as i64));
-            }
-            if let Some(max) = range.max {
-                sql.push_str(" AND ABS(white_elo - black_elo) <= ?");
-                param_values.push(Box::new(max as i64));
-            }
+    if let Some(ref range) = query.rating_diff
+        && (range.min.is_some() || range.max.is_some())
+    {
+        sql.push_str(" AND white_elo IS NOT NULL AND black_elo IS NOT NULL");
+        if let Some(min) = range.min {
+            sql.push_str(" AND ABS(white_elo - black_elo) >= ?");
+            param_values.push(Box::new(min as i64));
+        }
+        if let Some(max) = range.max {
+            sql.push_str(" AND ABS(white_elo - black_elo) <= ?");
+            param_values.push(Box::new(max as i64));
         }
     }
 
@@ -572,11 +572,11 @@ impl MetadataDb {
                         }),
                     },
                     round: row.get(9)?,
-                    result: result_int.and_then(|v| match v {
-                        1 => Some(GameResult::WhiteWins),
-                        2 => Some(GameResult::BlackWins),
-                        3 => Some(GameResult::Draw),
-                        _ => Some(GameResult::Unknown),
+                    result: result_int.map(|v| match v {
+                        1 => GameResult::WhiteWins,
+                        2 => GameResult::BlackWins,
+                        3 => GameResult::Draw,
+                        _ => GameResult::Unknown,
                     }),
                 }))
             }
@@ -800,7 +800,7 @@ impl MetadataDb {
         candidates: Option<&[CbdbGameId]>,
     ) -> Result<Vec<CbdbGameId>> {
         let candidates = match candidates {
-            Some(slice) if slice.is_empty() => return Ok(Vec::new()),
+            Some([]) => return Ok(Vec::new()),
             Some(slice) => slice,
             None => &[],
         };
@@ -862,7 +862,7 @@ impl MetadataDb {
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
             param_values.iter().map(|p| p.as_ref()).collect();
         let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map(param_refs.as_slice(), |row| row_to_listed_game(row))?;
+        let rows = stmt.query_map(param_refs.as_slice(), row_to_listed_game)?;
 
         let mut games = Vec::new();
         for row in rows {
@@ -903,7 +903,7 @@ impl MetadataDb {
             .iter()
             .map(|id| &id.0 as &dyn rusqlite::types::ToSql)
             .collect();
-        let rows = stmt.query_map(param_refs.as_slice(), |row| row_to_listed_game(row))?;
+        let rows = stmt.query_map(param_refs.as_slice(), row_to_listed_game)?;
 
         for row in rows {
             games.push(row?);
@@ -911,6 +911,8 @@ impl MetadataDb {
         Ok(())
     }
 
+    /// Total number of games (including soft-deleted rows). Test-only.
+    #[cfg(test)]
     pub fn len(&self) -> Result<u32> {
         let count: i64 = self
             .conn
@@ -970,7 +972,7 @@ impl MetadataDb {
                     round, result, moves, deleted
              FROM metadata ORDER BY game_id",
         )?;
-        let rows = stmt.query_map([], |row| row_to_listed_game(row))?;
+        let rows = stmt.query_map([], row_to_listed_game)?;
         let mut games = Vec::new();
         for row in rows {
             games.push(row?);
@@ -978,29 +980,14 @@ impl MetadataDb {
         Ok(games)
     }
 
-    pub fn list_page(
-        &self,
-        query: &MetadataQuery,
-        sort: &str,
-        descending: bool,
-        offset: u64,
-        limit: u32,
-    ) -> Result<(u64, Vec<ListedGame>)> {
-        self.page_rows(query, None, sort, descending, offset, limit, true)
-    }
-
-    /// Like [`Self::list_page`] but lets the caller skip the COUNT(*) scan
-    /// when the total is already known (deep paging).
+    /// Paged listing. `include_total = false` lets the caller skip the
+    /// COUNT(*) scan when the total is already known (deep paging).
     pub fn list_page_full(
         &self,
         query: &MetadataQuery,
-        sort: &str,
-        descending: bool,
-        offset: u64,
-        limit: u32,
-        include_total: bool,
+        params: ListParams<'_>,
     ) -> Result<(u64, Vec<ListedGame>)> {
-        self.page_rows(query, None, sort, descending, offset, limit, include_total)
+        self.page_rows(query, None, params)
     }
 
     /// Paged listing over an optional candidate set (position-search results).
@@ -1012,12 +999,15 @@ impl MetadataDb {
         &self,
         query: &MetadataQuery,
         candidates: Option<&[CbdbGameId]>,
-        sort: &str,
-        descending: bool,
-        offset: u64,
-        limit: u32,
-        include_total: bool,
+        params: ListParams<'_>,
     ) -> Result<(u64, Vec<ListedGame>)> {
+        let ListParams {
+            sort,
+            descending,
+            offset,
+            limit,
+            include_total,
+        } = params;
         let (from_sql, where_values) = self.prepare_paged_source(query, candidates)?;
         let total = if include_total {
             let count_sql = format!("SELECT COUNT(*) FROM {from_sql}");
@@ -1232,7 +1222,7 @@ impl MetadataDb {
         let (where_clause, values) = build_where_clause(query);
         match candidates {
             None => Ok((format!("metadata {where_clause}"), values)),
-            Some(ids) if ids.is_empty() => Ok(("metadata WHERE 0".to_string(), Vec::new())),
+            Some([]) => Ok(("metadata WHERE 0".to_string(), Vec::new())),
             Some(ids) => {
                 self.load_paged_candidates(ids)?;
                 Ok((
@@ -2052,7 +2042,7 @@ mod tests {
         assert!(by_player[1].deleted);
 
         let by_ids = db.list_by_ids(&[CbdbGameId(0), CbdbGameId(1)]).unwrap();
-        assert_eq!(by_ids[1].deleted, true);
+        assert!(by_ids[1].deleted);
     }
 
     #[test]
@@ -2124,21 +2114,21 @@ mod tests {
         let query = MetadataQuery::default();
         // Same-year rows tie-break by game_id ascending.
         let (total, rows_asc) = db
-            .page_rows(&query, None, "date", false, 0, 100, true)
+            .page_rows(&query, None, ListParams { sort: "date", descending: false, offset: 0, limit: 100, include_total: true })
             .unwrap();
         assert_eq!(total, 7);
         let ids_asc: Vec<u32> = rows_asc.iter().map(|g| g.id.0).collect();
         assert_eq!(ids_asc, vec![0, 1, 2, 3, 4, 5, 6]);
 
         let (_, rows_desc) = db
-            .page_rows(&query, None, "date", true, 0, 100, true)
+            .page_rows(&query, None, ListParams { sort: "date", descending: true, offset: 0, limit: 100, include_total: true })
             .unwrap();
         let ids_desc: Vec<u32> = rows_desc.iter().map(|g| g.id.0).collect();
         assert_eq!(ids_desc, vec![6, 5, 4, 3, 2, 1, 0]);
 
         // Unknown sort column falls back to the date ordering.
         let (_, fallback) = db
-            .page_rows(&query, None, "nonsense", false, 0, 100, true)
+            .page_rows(&query, None, ListParams { sort: "nonsense", descending: false, offset: 0, limit: 100, include_total: true })
             .unwrap();
         let ids_fallback: Vec<u32> = fallback.iter().map(|g| g.id.0).collect();
         assert_eq!(ids_fallback, ids_asc);
@@ -2150,30 +2140,30 @@ mod tests {
         seed_paged(&mut db);
         let query = MetadataQuery::default();
 
-        let (total, page1) = db.page_rows(&query, None, "id", false, 0, 3, true).unwrap();
+        let (total, page1) = db.page_rows(&query, None, ListParams { sort: "id", descending: false, offset: 0, limit: 3, include_total: true }).unwrap();
         assert_eq!(total, 7);
         let page1_ids: Vec<u32> = page1.iter().map(|g| g.id.0).collect();
         assert_eq!(page1_ids, vec![0, 1, 2]);
 
-        let (_, page_last) = db.page_rows(&query, None, "id", false, 6, 3, true).unwrap();
+        let (_, page_last) = db.page_rows(&query, None, ListParams { sort: "id", descending: false, offset: 6, limit: 3, include_total: true }).unwrap();
         assert_eq!(page_last.len(), 1);
 
         // Offset past the end yields no rows but keeps the total.
         let (total, empty) = db
-            .page_rows(&query, None, "id", false, 50, 3, true)
+            .page_rows(&query, None, ListParams { sort: "id", descending: false, offset: 50, limit: 3, include_total: true })
             .unwrap();
         assert_eq!(total, 7);
         assert!(empty.is_empty());
 
         // Zero candidates short-circuits to an empty page set.
         let (total_c, rows_c) = db
-            .page_rows(&query, Some(&[]), "id", false, 0, 10, true)
+            .page_rows(&query, Some(&[]), ListParams { sort: "id", descending: false, offset: 0, limit: 10, include_total: true })
             .unwrap();
         assert_eq!((total_c, rows_c.len()), (0, 0));
 
         // Skipping the total still returns the correct rows.
         let (skipped, rows_no_total) = db
-            .page_rows(&query, None, "id", false, 3, 2, false)
+            .page_rows(&query, None, ListParams { sort: "id", descending: false, offset: 3, limit: 2, include_total: false })
             .unwrap();
         assert_eq!(skipped, 0);
         let skipped_ids: Vec<u32> = rows_no_total.iter().map(|g| g.id.0).collect();
@@ -2188,7 +2178,7 @@ mod tests {
 
         let candidates: Vec<CbdbGameId> = [1u32, 6, 3].iter().copied().map(CbdbGameId).collect();
         let (total, rows) = db
-            .page_rows(&query, Some(&candidates), "date", false, 0, 10, true)
+            .page_rows(&query, Some(&candidates), ListParams { sort: "date", descending: false, offset: 0, limit: 10, include_total: true })
             .unwrap();
         assert_eq!(total, 3);
         let ids: Vec<u32> = rows.iter().map(|g| g.id.0).collect();
@@ -2196,7 +2186,7 @@ mod tests {
 
         // Candidate paging respects offset/limit under the join too.
         let (total, rows_mid) = db
-            .page_rows(&query, Some(&candidates), "date", false, 1, 1, true)
+            .page_rows(&query, Some(&candidates), ListParams { sort: "date", descending: false, offset: 1, limit: 1, include_total: true })
             .unwrap();
         assert_eq!(total, 3);
         assert_eq!(rows_mid[0].id.0, 3);

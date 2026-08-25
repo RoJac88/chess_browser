@@ -1711,11 +1711,10 @@ mod tests {
                 .any(|(k, v)| k == "CustomTag" && v == "keep-me")
         );
         assert_eq!(edit.tags.white.as_deref(), Some("X"));
-        assert_eq!(
+        assert!(
             db.raw_game_text(4)
                 .unwrap()
-                .starts_with("[Event \"Pastie 2\"]"),
-            true
+                .starts_with("[Event \"Pastie 2\"]")
         );
 
         let reparsed = PgnDatabase::open(&path).unwrap();

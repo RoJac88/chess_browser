@@ -85,8 +85,8 @@ pub fn run() {
                 }
                 // Block closing the main window while background tasks are
                 // running; the frontend confirms and calls `request_exit`.
-                tauri::WindowEvent::CloseRequested { api, .. } => {
-                    if window.label() == "main" {
+                tauri::WindowEvent::CloseRequested { api, .. }
+                    if window.label() == "main" => {
                         let state = window.state::<AppState>();
                         if !state.force_exit.load(std::sync::atomic::Ordering::Relaxed)
                             && state.tasks.has_active()
@@ -95,7 +95,6 @@ pub fn run() {
                             let _ = window.emit(tasks::APP_CLOSE_REQUESTED_EVENT, ());
                         }
                     }
-                }
                 _ => {}
             }
         })
@@ -278,18 +277,18 @@ mod tests {
     fn filter_dto_accepts_partial_filters() {
         let by_event: FilterDto =
             serde_json::from_str(r#"{"event":"Alpha"}"#).expect("partial event filter");
-        assert_eq!(by_event.ignore_colors, false);
+        assert!(!by_event.ignore_colors);
         assert_eq!(by_event.event.as_deref(), Some("Alpha"));
         assert!(by_event.player.is_none());
 
         let by_player: FilterDto =
             serde_json::from_str(r#"{"player":"Alice"}"#).expect("partial player filter");
-        assert_eq!(by_player.ignore_colors, false);
+        assert!(!by_player.ignore_colors);
         assert_eq!(by_player.player.as_deref(), Some("Alice"));
 
         let with_flag: FilterDto =
             serde_json::from_str(r#"{"player":"Alice","ignoreColors":true}"#).unwrap();
-        assert_eq!(with_flag.ignore_colors, true);
+        assert!(with_flag.ignore_colors);
     }
 
     #[test]

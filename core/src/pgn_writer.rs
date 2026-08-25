@@ -9,22 +9,8 @@ pub(crate) const STANDARD_TAGS: [&str; 9] = [
     "Event", "Site", "Date", "Round", "White", "Black", "Result", "WhiteElo", "BlackElo",
 ];
 
-/// Serializes an edited game into canonical PGN text.
-///
-/// Standard tags are emitted from the edited [`GameTags`] in seven-tag-roster
-/// order (plus WhiteElo/BlackElo and a FEN tag when the game starts from a
-/// non-standard position). Custom tags that were present in the original file
-/// (`raw_tags`) are preserved. The movetext is written with move numbers,
-/// NAGs, comments, and variations (`( ... )` written right after the move they
-/// branch from).
-///
-/// Lossy-by-design behaviors, documented so callers can warn users:
-/// - SANs are written as stored, so `+`/`#` suffixes are not re-derived from
-///   the position (an edited game may lose a check/mate marker).
-/// - `{` and `}` inside comments are stripped (PGN forbids them in comments).
-/// - The result token comes from `tags.result`, falling back to the parsed
-///   `outcome`; clearing the Result tag therefore re-writes the parsed result
-///   unless the caller sends `Some(GameResult::Unknown)`.
+/// Test-only convenience wrapper without extra initial tags.
+#[cfg(test)]
 pub fn serialize_game(
     raw_tags: &[(String, String)],
     tags: &GameTags,
@@ -44,6 +30,18 @@ pub fn serialize_game(
     )
 }
 
+/// Serializes an edited game into canonical PGN text.
+///
+/// Standard tags are emitted from the edited [`GameTags`] in seven-tag-roster
+/// order (plus WhiteElo/BlackElo and a FEN tag when the game starts from a
+/// non-standard position). Custom tags that were present in the original file
+/// (`raw_tags`) are preserved. The movetext is written with move numbers,
+/// NAGs, comments, and variations (`( ... )` written right after the move they
+/// branch from).
+///
+/// The result token comes from `tags.result`, falling back to the parsed
+/// `outcome`; clearing the Result tag therefore re-writes the parsed result
+/// unless the caller sends `Some(GameResult::Unknown)`.
 pub fn serialize_game_with_initial_tags(
     raw_tags: &[(String, String)],
     tags: &GameTags,
@@ -178,11 +176,11 @@ fn single_nag_symbol(nag: u8) -> Option<&'static str> {
 }
 
 fn emit_nags(out: &mut String, nags: &[u8]) {
-    if nags.len() == 1 {
-        if let Some(sym) = single_nag_symbol(nags[0]) {
-            out.push_str(sym);
-            return;
-        }
+    if nags.len() == 1
+        && let Some(sym) = single_nag_symbol(nags[0])
+    {
+        out.push_str(sym);
+        return;
     }
     for &n in nags {
         out.push_str(" $");

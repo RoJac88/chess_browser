@@ -139,27 +139,19 @@ pub async fn query_games(
                 let metadata = filter_to_metadata_query(&query.filter);
                 let candidates = selector_candidates(&mut db, &state, &path, Some(&query.filter))?;
                 let limit = query.limit.min(500);
+                let params = chess_browser_core::ListParams {
+                    sort: &query.sort_column,
+                    descending: query.descending,
+                    offset: query.offset,
+                    limit,
+                    include_total: query.include_total,
+                };
                 let (total, games) = match candidates.as_ref().map(|v| v.as_slice()) {
                     None => db
-                        .list_games_page(
-                            &metadata,
-                            &query.sort_column,
-                            query.descending,
-                            query.offset,
-                            limit,
-                            query.include_total,
-                        )
+                        .list_games_page(&metadata, params)
                         .map_err(cmd_error)?,
                     Some(candidates) => db
-                        .list_games_page_candidates(
-                            &metadata,
-                            candidates,
-                            &query.sort_column,
-                            query.descending,
-                            query.offset,
-                            limit,
-                            query.include_total,
-                        )
+                        .list_games_page_candidates(&metadata, candidates, params)
                         .map_err(cmd_error)?,
                 };
                 Ok(GamesPageDto {
@@ -188,6 +180,9 @@ pub async fn query_games(
     Ok(tauri::ipc::Response::new(json))
 }
 
+// Tauri commands keep flat parameters: each maps 1:1 to a frontend invoke()
+// argument, so grouping them into a struct would change the IPC payload shape.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn query_game_ids(
     app: tauri::AppHandle,
@@ -328,11 +323,11 @@ pub(crate) fn compute_selection_stats(
             exclude_ids,
         } => {
             let metadata = filter
-                .as_ref()
+                .as_deref()
                 .map(filter_to_metadata_query)
                 .unwrap_or_default();
             let excluded: Vec<CbdbGameId> = exclude_ids.iter().copied().map(CbdbGameId).collect();
-            match filter.as_ref().and_then(crate::dto::filter_to_board_filter) {
+            match filter.as_deref().and_then(crate::dto::filter_to_board_filter) {
                 None => {
                     let total = db
                         .count_matching_games(&metadata, None, &excluded)
@@ -400,11 +395,11 @@ pub(crate) fn apply_selection_deleted(
             exclude_ids,
         } => {
             let metadata = filter
-                .as_ref()
+                .as_deref()
                 .map(filter_to_metadata_query)
                 .unwrap_or_default();
             let excluded: Vec<CbdbGameId> = exclude_ids.iter().copied().map(CbdbGameId).collect();
-            match filter.as_ref().and_then(crate::dto::filter_to_board_filter) {
+            match filter.as_deref().and_then(crate::dto::filter_to_board_filter) {
                 None => db
                     .mark_matching_excluding(&metadata, deleted, &excluded)
                     .map_err(cmd_error),

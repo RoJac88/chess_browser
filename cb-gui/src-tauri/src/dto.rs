@@ -510,7 +510,7 @@ pub enum GameSelectorDto {
     #[serde(rename = "allMatching")]
     AllMatching {
         #[serde(default)]
-        filter: Option<FilterDto>,
+        filter: Option<Box<FilterDto>>,
         #[serde(default, rename = "excludeIds")]
         exclude_ids: Vec<u32>,
     },
@@ -532,10 +532,10 @@ impl GameSelectorDto {
                 exclude_ids,
             } => {
                 let metadata: MetadataQuery = filter
-                    .as_ref()
+                    .as_deref()
                     .map(filter_to_metadata_query)
                     .unwrap_or_default();
-                let board = filter.as_ref().and_then(filter_to_board_filter);
+                let board = filter.as_deref().and_then(filter_to_board_filter);
                 let mut ids = match &board {
                     None => db.matching_game_ids(&metadata, true)?,
                     Some(board) => db.position_candidate_ids(board, &metadata)?,
@@ -1845,7 +1845,7 @@ pub struct PasteGameRequest {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PasteOutcomeDto {
     Applied {
-        data: chess_browser_core::GameViewData,
+        data: Box<chess_browser_core::GameViewData>,
     },
     Conflict {
         ply: usize,

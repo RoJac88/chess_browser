@@ -24,3 +24,6 @@ tempfile = "3"
 [[bench]]
 name = "database_ops"
 harness = false
+
+[lints]
+workspace = true

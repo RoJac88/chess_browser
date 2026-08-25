@@ -19,15 +19,14 @@ fn run_import(db_path: &Path, pgn_file: PathBuf) -> Result<()> {
         )));
     }
 
-    if !db_path.exists() {
-        if let Some(parent) = db_path.parent() {
-            if !parent.exists() {
-                return Err(chess_browser_core::ChessBrowserError::Other(format!(
-                    "Cannot create database: parent directory does not exist: {}\nPlease create the parent directory first or choose a different path.",
-                    parent.display()
-                )));
-            }
-        }
+    if !db_path.exists()
+        && let Some(parent) = db_path.parent()
+        && !parent.exists()
+    {
+        return Err(chess_browser_core::ChessBrowserError::Other(format!(
+            "Cannot create database: parent directory does not exist: {}\nPlease create the parent directory first or choose a different path.",
+            parent.display()
+        )));
     }
 
     let mut db = if db_path.exists() {
@@ -116,7 +115,7 @@ fn format_match_line(m: &PositionMatch) -> String {
         format!("Game {}, ply 0 (initial)", m.game_id.0)
     } else {
         let move_num = (m.ply - 1) / 2 + 1;
-        let is_white = (m.ply - 1) % 2 == 0;
+        let is_white = (m.ply - 1).is_multiple_of(2);
         if is_white {
             format!("Game {}, after {move_num}. (ply {})", m.game_id.0, m.ply)
         } else {

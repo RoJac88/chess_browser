@@ -167,8 +167,7 @@ fn open_backend(path: &Path) -> DataBackend {
         let len = file.metadata()?.len();
         // Tiny files gain nothing from mapping overhead.
         if len < 64 * 1024 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
+            return Err(std::io::Error::other(
                 "too small to map",
             ));
         }
@@ -206,7 +205,7 @@ mod segment_filter {
             let h1 = xxh3_64(&le) as u64;
             let h2 = xxhash_rust::xxh3::xxh3_64_with_seed(&le, 0x9E37_79B9_7F4A_7C15);
             for i in 0..EXACT_BLOOM_K as u64 {
-                let idx = (h1.wrapping_add(i.wrapping_mul(h2))) % m_bits as u64;
+                let idx = (h1.wrapping_add(i.wrapping_mul(h2))) % m_bits;
                 bits[(idx / 8) as usize] |= 1 << (idx % 8);
             }
         }
@@ -664,10 +663,10 @@ impl PositionIndex {
 
             if let Some(stem) = path.file_stem() {
                 let stem_str = stem.to_string_lossy();
-                if let Some(id) = Self::parse_segment_name(&stem_str) {
-                    if !live_set.contains(&id) {
-                        fs::remove_file(&path)?;
-                    }
+                if let Some(id) = Self::parse_segment_name(&stem_str)
+                    && !live_set.contains(&id)
+                {
+                    fs::remove_file(&path)?;
                 }
             }
         }
@@ -1119,8 +1118,10 @@ impl PositionIndex {
         })
     }
 
-    /// Mask-index lookup: every game id whose mainline ever contains the
-    /// piece-square configuration `key`, ascending and deduplicated.
+    /// Test-only convenience: mask-index lookup collecting every game id
+    /// whose mainline ever contains the piece-square configuration `key`,
+    /// ascending and deduplicated.
+    #[cfg(test)]
     pub fn query_ids(&self, key: u64) -> Result<Vec<CbdbGameId>> {
         debug_assert_eq!(self.kind, IndexKind::Mask);
         let mut ids = Vec::new();

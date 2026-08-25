@@ -246,6 +246,7 @@ fn lock_db(db_path: &Path) -> Result<File> {
     use fs2::FileExt;
     let lock = fs::OpenOptions::new()
         .create(true)
+        .truncate(false)
         .read(true)
         .write(true)
         .open(db_path.join("indexes.lock"))?;
@@ -843,7 +844,6 @@ mod tests {
 
     struct V3Fixture {
         path: PathBuf,
-        hashes: [u64; 2],
         /// (hash, offset-in-dat-of-record) pairs the exact index maps.
         exact_hash: u64,
     }
@@ -864,7 +864,7 @@ mod tests {
         for (i, moves) in all_moves.iter().enumerate() {
             let before = dat.len();
             legacy_record(&mut dat, i as u32, fens[i], moves);
-            idx.extend_from_slice(&(offset as u64).to_le_bytes());
+            idx.extend_from_slice(&offset.to_le_bytes());
             idx.extend_from_slice(&((1000 + i) as u64).to_le_bytes());
             offset += (dat.len() - before) as u64;
         }
@@ -910,7 +910,6 @@ mod tests {
 
         V3Fixture {
             path,
-            hashes: [1000, 1001],
             exact_hash,
         }
     }

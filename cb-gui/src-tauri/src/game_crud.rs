@@ -33,10 +33,9 @@ pub async fn create_game(
     })
     .await
     .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
-    .map(|game_id| {
+    .inspect(|_game_id| {
         state.bump_generation();
         let _ = app.emit("games-changed", GamesChangedDto { path });
-        game_id
     });
     result
 }

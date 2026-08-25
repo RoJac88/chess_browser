@@ -23,14 +23,14 @@ fn config_path() -> PathBuf {
 fn sanitize_config(config: &mut Config) -> bool {
     let mut changed = false;
     let defaults = Config::default();
-    if config.max_depth.map_or(true, |depth| depth < 1) {
+    if config.max_depth.is_none_or(|depth| depth < 1) {
         config.max_depth = defaults.max_depth;
         changed = true;
     }
     let policy_is_valid = config
         .write_eval_policy
         .as_deref()
-        .map_or(false, |policy| VALID_WRITE_EVAL_POLICIES.contains(&policy));
+        .is_some_and(|policy| VALID_WRITE_EVAL_POLICIES.contains(&policy));
     if !policy_is_valid {
         config.write_eval_policy = defaults.write_eval_policy;
         changed = true;
@@ -348,7 +348,7 @@ fn write_config_file_at(path: &Path, config: &Config) -> Result<(), String> {
     }
     let content = toml::to_string(&ConfigFile::from(config))
         .map_err(|e| format!("Failed to serialize config: {}", e))?;
-    fs::write(&path, content).map_err(|e| format!("Failed to write config: {}", e))?;
+    fs::write(path, content).map_err(|e| format!("Failed to write config: {}", e))?;
     Ok(())
 }
 
@@ -724,7 +724,7 @@ mod tests {
         assert_eq!(parsed.font_size, defaults.font_size);
         assert_eq!(parsed.piece_set, defaults.piece_set);
         assert_eq!(parsed.game_viewer.as_ref().unwrap().mouse_wheel, "mainline");
-        assert_eq!(parsed.board_behavior.as_ref().unwrap().show_dests, true);
+        assert!(parsed.board_behavior.as_ref().unwrap().show_dests);
         assert_eq!(parsed.keybindings, defaults.keybindings);
     }
 

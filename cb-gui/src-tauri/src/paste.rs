@@ -312,7 +312,7 @@ where
 }
 
 pub fn finalize_ingest(
-    state: &tauri::State<'_, crate::AppState>,
+    _state: &tauri::State<'_, crate::AppState>,
     app: &tauri::AppHandle,
     path: &str,
     dto: IngestReportDto,
@@ -336,7 +336,7 @@ pub async fn copy_game_pgn(
     let copy_path = path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let raw_tags: Vec<(String, String)> = if format == "pgn" && !new_game {
-            PgnDatabase::open(Path::new(&copy_path).to_path_buf())
+            PgnDatabase::open(Path::new(&copy_path))
                 .map_err(cmd_error)?
                 .get_game_edit(req.game_id)
                 .map(|edit| edit.raw_tags)
@@ -388,7 +388,9 @@ pub async fn apply_paste_game(
         })
         .map_err(cmd_error)?;
         Ok(match outcome {
-            chess_browser_core::PasteOutcome::Applied { data } => PasteOutcomeDto::Applied { data },
+            chess_browser_core::PasteOutcome::Applied { data } => {
+                PasteOutcomeDto::Applied { data }
+            }
             chess_browser_core::PasteOutcome::Conflict {
                 ply,
                 buffer_san,
@@ -548,11 +550,11 @@ pub async fn copy_games_pgn(
 
 #[tauri::command]
 pub async fn paste_from_clipboard(
-    path: String,
-    format: String,
+    _path: String,
+    _format: String,
     os_text: String,
     state: tauri::State<'_, crate::AppState>,
-    app: tauri::AppHandle,
+    _app: tauri::AppHandle,
 ) -> Result<PasteResolveDto, CommandError> {
     state.bump_generation();
     let scratch_text = crate::clipboard::read_scratch(&state);

@@ -45,11 +45,6 @@ mod record {
     pub(super) const FLAG_ZSTD: u8 = 1;
     /// id + flags + fen_len + move_count + payload_len + stored_len + crc
     pub(super) const FIXED_PREFIX: usize = 4 + 1 + 2 + 2 + 4 + 4 + 8;
-
-    /// The zstd flag bit, shared with the maintenance stats scanner.
-    pub(crate) fn record_flag_zstd() -> u8 {
-        FLAG_ZSTD
-    }
 }
 
 fn compress_payload(payload: &[u8]) -> Option<Vec<u8>> {
@@ -443,13 +438,11 @@ impl Storage {
     pub fn begin_append(&mut self) -> Result<StorageAppender<'_>> {
         let data_file = BufWriter::new(
             OpenOptions::new()
-                .write(true)
                 .append(true)
                 .open(&self.data_path)?,
         );
         let idx_file = BufWriter::new(
             OpenOptions::new()
-                .write(true)
                 .append(true)
                 .open(&self.idx_path)?,
         );

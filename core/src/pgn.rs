@@ -292,10 +292,10 @@ impl Visitor for MoveCollector {
 
     fn nag(&mut self, _movetext: &mut Self::Movetext, nag: Nag) -> ControlFlow<Self::Output> {
         self.has_annotations = true;
-        if let Some(branch) = self.move_stack.last_mut() {
-            if let Some(last_move) = branch.last_mut() {
-                last_move.nags.push(nag.0);
-            }
+        if let Some(branch) = self.move_stack.last_mut()
+            && let Some(last_move) = branch.last_mut()
+        {
+            last_move.nags.push(nag.0);
         }
         ControlFlow::Continue(())
     }
@@ -360,12 +360,11 @@ impl Visitor for MoveCollector {
         }
         self.board_before_last_san = self.variation_before_last_san_stack.pop().flatten();
 
-        if let Some(branch) = self.move_stack.last_mut() {
-            if let Some(last_move) = branch.last_mut() {
-                if !variation_moves.is_empty() {
-                    last_move.variations.push(variation_moves);
-                }
-            }
+        if let Some(branch) = self.move_stack.last_mut()
+            && let Some(last_move) = branch.last_mut()
+            && !variation_moves.is_empty()
+        {
+            last_move.variations.push(variation_moves);
         }
 
         ControlFlow::Continue(())
@@ -439,25 +438,33 @@ pub(crate) struct GameWithMoves {
     pub identity_hash: u64,
 }
 
-pub(crate) fn collect_games(
-    path: &Path,
-) -> Result<(Vec<GameWithMoves>, Vec<(usize, String)>, u64)> {
+/// Parsed games plus per-game parse failures as `(section_index, message)`.
+pub(crate) type GamesWithErrors = (Vec<GameWithMoves>, Vec<(usize, String)>);
+/// Parsed summaries plus per-game parse failures as `(section_index, message)`.
+pub(crate) type SummariesWithErrors = (Vec<GameSummary>, Vec<(usize, String)>);
+
+/// A PGN file read from disk: games, per-game parse failures, file hash.
+#[cfg(test)]
+pub(crate) type CollectedPgnFile = (Vec<GameWithMoves>, Vec<(usize, String)>, u64);
+
+/// Test-only convenience: reads a PGN file, returning games, per-game errors,
+/// and the file's identity hash.
+#[cfg(test)]
+pub(crate) fn collect_games(path: &Path) -> Result<CollectedPgnFile> {
     let bytes = std::fs::read(path)?;
     let file_hash = xxhash_rust::xxh3::xxh3_64(&bytes);
     let (games, errors) = collect_games_bytes(&bytes)?;
     Ok((games, errors, file_hash))
 }
 
-pub(crate) fn collect_games_bytes(
-    bytes: &[u8],
-) -> Result<(Vec<GameWithMoves>, Vec<(usize, String)>)> {
+pub(crate) fn collect_games_bytes(bytes: &[u8]) -> Result<GamesWithErrors> {
     collect_games_bytes_with_progress(bytes, |_completed, _total, _errors| Ok(()))
 }
 
 pub(crate) fn collect_games_bytes_with_progress<F>(
     bytes: &[u8],
     mut on_progress: F,
-) -> Result<(Vec<GameWithMoves>, Vec<(usize, String)>)>
+) -> Result<GamesWithErrors>
 where
     F: FnMut(usize, usize, usize) -> Result<()>,
 {
@@ -590,9 +597,7 @@ impl Visitor for SummaryVisitor {
 
 /// Collects only metadata and mainline move counts for a PGN list. Variations
 /// are skipped by the default visitor implementation.
-pub(crate) fn collect_game_summaries_bytes(
-    bytes: &[u8],
-) -> Result<(Vec<GameSummary>, Vec<(usize, String)>)> {
+pub(crate) fn collect_game_summaries_bytes(bytes: &[u8]) -> Result<SummariesWithErrors> {
     let mut reader = Reader::new(bytes);
     let mut visitor = SummaryVisitor {
         outcome: None,
@@ -777,9 +782,8 @@ impl Visitor for HashCollector {
     }
 }
 
-/// Collects only identity hashes from PGN bytes, without constructing
-/// full `GameWithMoves`. Much faster than a full parse when only dedup
-/// hashes are needed (e.g. for the `source_is_complete` fast path).
+/// Test-only convenience: identity hashes from PGN bytes in memory.
+#[cfg(test)]
 pub(crate) fn collect_hashes_only_bytes(bytes: &[u8]) -> Result<HashSet<u64>> {
     let mut reader = Reader::new(bytes);
     let mut visitor = HashCollector::new();
@@ -968,10 +972,10 @@ pub(crate) fn game_starts(bytes: &[u8]) -> Vec<usize> {
         is_new_line = b == b'\n';
         i += 1;
     }
-    if starts.is_empty() {
-        if let Some(start) = bytes.iter().position(|b| !b.is_ascii_whitespace()) {
-            starts.push(start);
-        }
+    if starts.is_empty()
+        && let Some(start) = bytes.iter().position(|b| !b.is_ascii_whitespace())
+    {
+        starts.push(start);
     }
     starts
 }
@@ -1025,10 +1029,8 @@ pub(crate) fn count_game_sections(bytes: &[u8]) -> usize {
         is_new_line = b == b'\n';
         i += 1;
     }
-    if count == 0 {
-        if bytes.iter().any(|b| !b.is_ascii_whitespace()) {
-            count = 1;
-        }
+    if count == 0 && bytes.iter().any(|b| !b.is_ascii_whitespace()) {
+        count = 1;
     }
     count
 }

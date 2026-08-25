@@ -147,7 +147,7 @@ pub struct PasteRequest<'a> {
 #[derive(Debug)]
 pub enum PasteOutcome {
     /// The buffer was updated; the frontend should swap in the new view.
-    Applied { data: GameViewData },
+    Applied { data: Box<GameViewData> },
     /// The pasted game diverges from the buffer and the caller must choose how
     /// to proceed. No mutation happened.
     Conflict {
@@ -199,7 +199,7 @@ pub fn apply_paste(req: PasteRequest<'_>) -> Result<PasteOutcome> {
                 moves,
             },
         )
-        .map(|data| PasteOutcome::Applied { data });
+        .map(|data| PasteOutcome::Applied { data: Box::new(data) });
     }
 
     match req.mode {
@@ -217,15 +217,15 @@ pub fn apply_paste(req: PasteRequest<'_>) -> Result<PasteOutcome> {
             let mut pasted_tail: Vec<AnnotatedMove> = pasted_moves[i..].to_vec();
             let mut buffer_suffix: Vec<AnnotatedMove> = buffer_moves[i..].to_vec();
             if !buffer_suffix.is_empty() && !pasted_tail.is_empty() {
-                if let Some(last) = buffer_suffix.last_mut() {
-                    if let Some(source) = source_comment(buffer_tags) {
-                        last.comment = match last.comment.take() {
-                            Some(existing) if !existing.trim().is_empty() => {
-                                Some(format!("{existing}\n{source}"))
-                            }
-                            _ => Some(source),
-                        };
-                    }
+                if let Some(last) = buffer_suffix.last_mut()
+                    && let Some(source) = source_comment(buffer_tags)
+                {
+                    last.comment = match last.comment.take() {
+                        Some(existing) if !existing.trim().is_empty() => {
+                            Some(format!("{existing}\n{source}"))
+                        }
+                        _ => Some(source),
+                    };
                 }
                 pasted_tail[0].variations.push(buffer_suffix);
             }
@@ -253,19 +253,19 @@ pub fn apply_paste(req: PasteRequest<'_>) -> Result<PasteOutcome> {
                     moves,
                 },
             )
-            .map(|data| PasteOutcome::Applied { data })
+            .map(|data| PasteOutcome::Applied { data: Box::new(data) })
         }
         PasteMode::Variation => {
             let mut pasted_branch: Vec<AnnotatedMove> = pasted_moves[i..].to_vec();
-            if let Some(last) = pasted_branch.last_mut() {
-                if let Some(source) = source_comment(&pasted.tags) {
-                    last.comment = match last.comment.take() {
-                        Some(existing) if !existing.trim().is_empty() => {
-                            Some(format!("{existing}\n{source}"))
-                        }
-                        _ => Some(source),
-                    };
-                }
+            if let Some(last) = pasted_branch.last_mut()
+                && let Some(source) = source_comment(&pasted.tags)
+            {
+                last.comment = match last.comment.take() {
+                    Some(existing) if !existing.trim().is_empty() => {
+                        Some(format!("{existing}\n{source}"))
+                    }
+                    _ => Some(source),
+                };
             }
             let mut moves = buffer_moves.clone();
             if !pasted_branch.is_empty() {
@@ -281,7 +281,7 @@ pub fn apply_paste(req: PasteRequest<'_>) -> Result<PasteOutcome> {
                     moves,
                 },
             )
-            .map(|data| PasteOutcome::Applied { data })
+            .map(|data| PasteOutcome::Applied { data: Box::new(data) })
         }
     }
 }
@@ -334,7 +334,7 @@ fn apply_different_position(
     }
     let tags = overwrite_tags(buffer_tags, &pasted.tags);
     build_view(game_id, pasted.initial_fen, tags, annotations)
-        .map(|data| PasteOutcome::Applied { data })
+        .map(|data| PasteOutcome::Applied { data: Box::new(data) })
 }
 
 fn divergence_index(buffer_moves: &[AnnotatedMove], pasted_moves: &[AnnotatedMove]) -> usize {
@@ -502,10 +502,10 @@ fn source_comment(tags: &GameTags) -> Option<String> {
     if let Some(y) = tags.date.and_then(|d| d.year) {
         parts.push(format!("{y:04}"));
     }
-    if let Some(r) = tags.result {
-        if r != GameResult::Unknown {
-            parts.push(result_str(r).to_string());
-        }
+    if let Some(r) = tags.result
+        && r != GameResult::Unknown
+    {
+        parts.push(result_str(r).to_string());
     }
     if parts.is_empty() {
         None
@@ -622,7 +622,7 @@ mod tests {
         let PasteOutcome::Applied { data } = out else {
             panic!("expected applied");
         };
-        let merged = applied(data.clone());
+        let merged = applied(*data.clone());
         assert_eq!(merged.moves.len(), 4);
         assert_eq!(merged.moves[2].uci, "g1f3");
         assert_eq!(merged.moves[3].uci, "b8c6");
@@ -641,7 +641,7 @@ mod tests {
         let PasteOutcome::Applied { data } = out else {
             panic!("expected applied");
         };
-        let merged = applied(data.clone());
+        let merged = applied(*data.clone());
         assert_eq!(merged.moves.len(), 3);
         // Empty buffer event was not touched; White is a buffer tag (wins).
         assert_eq!(data.tags.white, "Alice");
@@ -675,7 +675,7 @@ mod tests {
         let PasteOutcome::Applied { data } = out else {
             panic!("expected applied");
         };
-        let merged = applied(data.clone());
+        let merged = applied(*data.clone());
         assert_eq!(merged.moves.len(), 3);
         assert_eq!(merged.moves[0].uci, "e2e4");
         assert_eq!(merged.moves[1].uci, "c7c5");
@@ -707,7 +707,7 @@ mod tests {
         let PasteOutcome::Applied { data } = out else {
             panic!("expected applied");
         };
-        let merged = applied(data.clone());
+        let merged = applied(*data.clone());
         // Mainline unchanged.
         assert_eq!(merged.moves.len(), 3);
         assert_eq!(merged.moves[1].uci, "e7e5");
@@ -735,7 +735,7 @@ mod tests {
         let PasteOutcome::Applied { data } = out else {
             panic!("expected applied");
         };
-        let merged = applied(data);
+        let merged = applied(*data);
         assert_eq!(
             merged.moves[1].variations[0]
                 .last()
@@ -834,7 +834,7 @@ mod tests {
         assert_eq!(data.initial_fen, fen);
         assert_eq!(data.tags.white, "New White");
         assert_eq!(data.tags.event, "New Event");
-        let merged = applied(data);
+        let merged = applied(*data);
         assert_eq!(merged.moves.len(), 1);
         assert_eq!(merged.moves[0].uci, "c2c4");
     }
@@ -932,7 +932,7 @@ mod tests {
         let PasteOutcome::Applied { data } = out else {
             panic!("expected applied");
         };
-        let merged = applied(data);
+        let merged = applied(*data);
         assert_eq!(normalize_nags(merged.moves[0].nags.clone()), vec![1]);
         assert_eq!(merged.moves.len(), 3);
         assert_eq!(merged.moves[2].variations.len(), 1);

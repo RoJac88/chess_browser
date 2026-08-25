@@ -21,7 +21,7 @@ pub enum ChessBrowserError {
     IllegalUci(#[from] shakmaty::uci::IllegalUciMoveError),
 
     #[error("Position error")]
-    Position(#[from] shakmaty::PositionError<shakmaty::Chess>),
+    Position(Box<shakmaty::PositionError<shakmaty::Chess>>),
 
     #[error("UTF-8 error: {0}")]
     Utf8(#[from] std::string::FromUtf8Error),
@@ -52,6 +52,12 @@ pub enum ChessBrowserError {
 }
 
 pub type Result<T> = std::result::Result<T, ChessBrowserError>;
+
+impl From<shakmaty::PositionError<shakmaty::Chess>> for ChessBrowserError {
+    fn from(e: shakmaty::PositionError<shakmaty::Chess>) -> Self {
+        ChessBrowserError::Position(Box::new(e))
+    }
+}
 
 impl From<String> for ChessBrowserError {
     fn from(s: String) -> Self {

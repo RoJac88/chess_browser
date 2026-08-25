@@ -224,6 +224,18 @@ pub struct MetadataQuery {
     pub moves: Option<RangeFilter<u32>>,
 }
 
+/// Paging controls shared by the paged-listing entry points.
+#[derive(Debug, Clone, Copy)]
+pub struct ListParams<'a> {
+    /// Column name as accepted by the metadata store (e.g. `"date"`, `"id"`).
+    pub sort: &'a str,
+    pub descending: bool,
+    pub offset: u64,
+    pub limit: u32,
+    /// When `false`, skips the COUNT(*) scan and reports a total of 0.
+    pub include_total: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct FilterSpec {
     pub player: Option<String>,

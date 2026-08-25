@@ -329,6 +329,9 @@ fn build_lines_dto(lines: &HashMap<u16, LineAggregate>, fen: &str) -> Vec<Engine
         .collect()
 }
 
+// Flat args mirror the UCI info stream fields; grouping them into a struct
+// would not reduce complexity at the five call sites.
+#[allow(clippy::too_many_arguments)]
 fn emit_info(
     channel: &tauri::ipc::Channel<EngineInfoDto>,
     fen: &str,

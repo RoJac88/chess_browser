@@ -166,7 +166,7 @@ fn report_from_static(
     message: String,
 ) {
     if shared.set_progress(current, total, message) {
-        emit_task(app, &shared);
+        emit_task(app, shared);
     }
 }
 
@@ -184,7 +184,7 @@ enum TaskJob {
     },
     GameTransfer(GameTransferParams),
     Maintenance(MaintenanceKind, String),
-    BulkEdit(BulkEditKind, String, GameSelectorDto),
+    BulkEdit(BulkEditKind, String, Box<GameSelectorDto>),
 }
 
 #[derive(Clone)]
@@ -354,6 +354,9 @@ impl TaskManager {
 
     /// Registers a new task in the given initial status. `Queued` tasks are
     /// placed on their lane; `AwaitingConfirmation` tasks are not.
+    // 17 call sites (incl. tests) pass display metadata positionally; a param
+    // struct would add construction noise without reducing complexity.
+    #[allow(clippy::too_many_arguments)]
     fn register(
         &self,
         job: TaskJob,
@@ -653,7 +656,7 @@ fn build_worker(job: TaskJob) -> Worker {
         }),
         TaskJob::Maintenance(kind, path) => Box::new(move |ctx| run_maintenance(kind, &path, ctx)),
         TaskJob::BulkEdit(kind, path, selector) => {
-            Box::new(move |ctx| run_bulk_edit(kind, &path, selector, ctx))
+            Box::new(move |ctx| run_bulk_edit(kind, &path, *selector, ctx))
         }
     }
 }
@@ -884,6 +887,9 @@ pub async fn create_import_task(
     Ok(dto)
 }
 
+// Tauri commands keep flat parameters: each maps 1:1 to a frontend invoke()
+// argument, so grouping them into a struct would change the IPC payload shape.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn create_game_transfer_task(
     app: tauri::AppHandle,
@@ -994,7 +1000,7 @@ pub async fn create_maintenance_task(
             return Ok(register_and_start(
                 &state.tasks,
                 &app,
-                TaskJob::BulkEdit(bulk, path.clone(), selector),
+                TaskJob::BulkEdit(bulk, path.clone(), Box::new(selector)),
                 kind_id,
                 title,
                 path,

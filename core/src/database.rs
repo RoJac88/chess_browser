@@ -287,6 +287,23 @@ enum RebuildBatch {
     WorkerFailed(String),
 }
 
+/// Tuning and scope knobs shared by the index-rebuild entry points.
+#[derive(Clone, Copy)]
+struct RebuildOptions {
+    exact_flush_postings: usize,
+    mask_flush_postings: usize,
+    rebuild_exact: bool,
+    rebuild_mask: bool,
+}
+
+/// Mutable state threaded through a rebuild: progress reporting plus the
+/// running segment count.
+struct RebuildState<'a> {
+    observer: &'a mut Option<RebuildObserver>,
+    progress: &'a mut ProgressEmitter,
+    segments_flushed: &'a mut u32,
+}
+
 /// Worker body for parallel index rebuilds: replays a contiguous id range
 /// into local posting buffers and streams sorted batches to the coordinator.
 /// Exits quietly when the coordinator drops the channel (fatal error or
@@ -294,16 +311,19 @@ enum RebuildBatch {
 /// WorkerFailed`].
 fn rebuild_worker(
     games: StoredGameRangeIter,
-    exact_flush: usize,
-    mask_flush: usize,
-    rebuild_exact: bool,
-    rebuild_mask: bool,
+    opts: RebuildOptions,
     cancel: Arc<AtomicBool>,
     games_done: Arc<AtomicU64>,
     tx: std::sync::mpsc::SyncSender<RebuildBatch>,
 ) {
-    let exact_flush = exact_flush.max(1);
-    let mask_flush = mask_flush.max(1);
+    let RebuildOptions {
+        exact_flush_postings,
+        mask_flush_postings,
+        rebuild_exact,
+        rebuild_mask,
+    } = opts;
+    let exact_flush = exact_flush_postings.max(1);
+    let mask_flush = mask_flush_postings.max(1);
     let mut exact: Vec<ExactPosting> = Vec::new();
     let mut mask: Vec<MaskPosting> = Vec::new();
 
@@ -340,13 +360,11 @@ fn rebuild_worker(
                 return;
             }
         }
-        if rebuild_mask && mask.len() >= mask_flush {
-            if tx
-                .send(RebuildBatch::Mask(std::mem::take(&mut mask)))
-                .is_err()
-            {
-                return;
-            }
+        if rebuild_mask
+            && mask.len() >= mask_flush
+            && tx.send(RebuildBatch::Mask(std::mem::take(&mut mask))).is_err()
+        {
+            return;
         }
     }
 
@@ -398,7 +416,7 @@ impl ProgressEmitter {
         let now = std::time::Instant::now();
         let due = self
             .last_emit
-            .map_or(true, |last| now.duration_since(last) >= Self::INTERVAL);
+            .is_none_or(|last| now.duration_since(last) >= Self::INTERVAL);
         if !due {
             return Ok(());
         }
@@ -877,7 +895,7 @@ impl Database {
                         batch.push(game);
                     }
 
-                    if section % PROGRESS_INTERVAL == 0 || section == 1 {
+                    if section.is_multiple_of(PROGRESS_INTERVAL) || section == 1 {
                         on_progress(ImportProgress {
                             file: file.clone(),
                             phase: ImportPhase::Parsing,
@@ -896,7 +914,7 @@ impl Database {
                         .take()
                         .unwrap_or_else(|| "unknown error".to_string());
                     batch_errors.push((section, err_msg));
-                    if section % PROGRESS_INTERVAL == 0 {
+                    if section.is_multiple_of(PROGRESS_INTERVAL) {
                         on_progress(ImportProgress {
                             file: file.clone(),
                             phase: ImportPhase::Parsing,
@@ -1211,7 +1229,7 @@ impl Database {
                         new_games.push(game);
                     }
 
-                    if section % PROGRESS_INTERVAL == 0 || section == estimated_total as usize {
+                    if section.is_multiple_of(PROGRESS_INTERVAL) || section == estimated_total as usize {
                         on_progress(ImportProgress {
                             file: file.clone(),
                             phase: ImportPhase::Parsing,
@@ -2013,28 +2031,22 @@ impl Database {
 
         let mut progress = ProgressEmitter::new(games_total);
         let mut segments_flushed: u32 = 0;
+        let opts = RebuildOptions {
+            exact_flush_postings,
+            mask_flush_postings,
+            rebuild_exact,
+            rebuild_mask,
+        };
+        let mut st = RebuildState {
+            observer,
+            progress: &mut progress,
+            segments_flushed: &mut segments_flushed,
+        };
 
         let outcome = if Self::rebuild_worker_count(games_total) > 1 {
-            self.rebuild_indexes_parallel(
-                games_total,
-                exact_flush_postings,
-                mask_flush_postings,
-                rebuild_exact,
-                rebuild_mask,
-                observer,
-                &mut progress,
-                &mut segments_flushed,
-            )
+            self.rebuild_indexes_parallel(games_total, &opts, &mut st)
         } else {
-            self.rebuild_indexes_sequential(
-                exact_flush_postings,
-                mask_flush_postings,
-                rebuild_exact,
-                rebuild_mask,
-                observer,
-                &mut progress,
-                &mut segments_flushed,
-            )
+            self.rebuild_indexes_sequential(&opts, &mut st)
         };
         outcome?;
 
@@ -2085,15 +2097,19 @@ impl Database {
     /// flushing postings at the buffer caps.
     fn rebuild_indexes_sequential(
         &mut self,
-        exact_flush_postings: usize,
-        mask_flush_postings: usize,
-        rebuild_exact: bool,
-        rebuild_mask: bool,
-        observer: &mut Option<RebuildObserver>,
-        progress: &mut ProgressEmitter,
-        segments_flushed: &mut u32,
+        opts: &RebuildOptions,
+        st: &mut RebuildState<'_>,
     ) -> Result<()> {
+        let RebuildOptions {
+            exact_flush_postings,
+            mask_flush_postings,
+            rebuild_exact,
+            rebuild_mask,
+        } = *opts;
         let cancel = self.rebuild_cancel.clone();
+        let observer = &mut *st.observer;
+        let progress = &mut *st.progress;
+        let segments_flushed = &mut *st.segments_flushed;
         let mut exact_postings: Vec<ExactPosting> = Vec::new();
         let mut mask_postings: Vec<MaskPosting> = Vec::new();
 
@@ -2146,14 +2162,14 @@ impl Database {
     fn rebuild_indexes_parallel(
         &mut self,
         games_total: u64,
-        exact_flush_postings: usize,
-        mask_flush_postings: usize,
-        rebuild_exact: bool,
-        rebuild_mask: bool,
-        observer: &mut Option<RebuildObserver>,
-        progress: &mut ProgressEmitter,
-        segments_flushed: &mut u32,
+        opts: &RebuildOptions,
+        st: &mut RebuildState<'_>,
     ) -> Result<()> {
+        let observer = &mut *st.observer;
+        let progress = &mut *st.progress;
+        let segments_flushed = &mut *st.segments_flushed;
+        // Own a copy so worker threads can capture it without borrowing.
+        let opts = *opts;
         let workers = Self::rebuild_worker_count(games_total);
         let cancel = self.rebuild_cancel.clone().unwrap_or_default();
         let games_done = Arc::new(AtomicU64::new(0));
@@ -2184,16 +2200,12 @@ impl Database {
                             // segments and turns final compaction into the
                             // bottleneck; these caps still bound total worker
                             // buffers to roughly 1 GiB at eight workers.
-                            exact_flush_postings,
-                            mask_flush_postings,
-                            rebuild_exact,
-                            rebuild_mask,
+                            opts,
                             cancel,
                             games_done,
                             tx,
                         )
-                    })?,
-            );
+                    })?,            );
         }
         drop(tx);
 
@@ -2346,6 +2358,7 @@ impl Database {
     fn lock_for_rebuild(&self) -> Result<File> {
         let lock = OpenOptions::new()
             .create(true)
+            .truncate(false)
             .read(true)
             .write(true)
             .open(self.path.join("indexes.lock"))?;
@@ -2492,14 +2505,14 @@ impl Database {
                 segments_flushed += 1;
             }
 
-            if done % PROGRESS_INTERVAL as u64 == 0 || done == ids.len() as u64 {
-                if let Some(observer) = observer {
-                    observer(RebuildProgress {
-                        games_done: done,
-                        games_total,
-                        segments_flushed,
-                    })?;
-                }
+            if (done.is_multiple_of(PROGRESS_INTERVAL as u64) || done == ids.len() as u64)
+                && let Some(observer) = observer
+            {
+                observer(RebuildProgress {
+                    games_done: done,
+                    games_total,
+                    segments_flushed,
+                })?;
             }
         }
 
@@ -2909,9 +2922,9 @@ impl Database {
 
     fn imported_files_on_disk(db_path: &Path) -> Result<Vec<ImportedFileInfo>> {
         let mut files: Vec<ImportedFileInfo> = Self::load_file_registry(db_path)?
-            .into_iter()
-            .map(|(_, path)| {
-                let exists = path.as_ref().map_or(false, |p| p.is_file());
+            .into_values()
+            .map(|path| {
+                let exists = path.as_ref().is_some_and(|p| p.is_file());
                 let size_bytes = path
                     .as_ref()
                     .and_then(|p| std::fs::metadata(p).ok().map(|m| m.len()));
@@ -2933,14 +2946,9 @@ impl Database {
     pub fn list_games_page(
         &self,
         metadata: &MetadataQuery,
-        sort: &str,
-        descending: bool,
-        offset: u64,
-        limit: u32,
-        include_total: bool,
+        params: ListParams<'_>,
     ) -> Result<(u64, Vec<ListedGame>)> {
-        self.metadata_db
-            .list_page_full(metadata, sort, descending, offset, limit, include_total)
+        self.metadata_db.list_page_full(metadata, params)
     }
 
     pub fn mark_matching(&mut self, metadata: &MetadataQuery, deleted: bool) -> Result<u32> {
@@ -2964,21 +2972,9 @@ impl Database {
         &self,
         metadata: &MetadataQuery,
         candidates: &[CbdbGameId],
-        sort: &str,
-        descending: bool,
-        offset: u64,
-        limit: u32,
-        include_total: bool,
+        params: ListParams<'_>,
     ) -> Result<(u64, Vec<ListedGame>)> {
-        self.metadata_db.page_rows(
-            metadata,
-            Some(candidates),
-            sort,
-            descending,
-            offset,
-            limit,
-            include_total,
-        )
+        self.metadata_db.page_rows(metadata, Some(candidates), params)
     }
 
     /// Paged game-id slices over the same ordering used by [`Self::list_games_page`].

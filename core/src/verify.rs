@@ -405,6 +405,20 @@ fn check_segment(path: &Path, kind: IndexKind, hash_payload: bool) -> Result<()>
     }
 }
 
+/// Cheap structure-only pass returning `(file, problem)` pairs; used by the
+/// maintenance report and `status`. Missing required components are reported
+/// as problems instead of hard errors.
+pub(crate) fn structural_problems(db_path: &Path) -> Vec<(String, String)> {
+    match verify_with(db_path, VerifyDepth::Structure) {
+        Ok(report) => report
+            .failures()
+            .into_iter()
+            .map(|(f, m)| (f.to_string(), m.to_string()))
+            .collect(),
+        Err(e) => vec![("<database>".to_string(), e.to_string())],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,19 +481,5 @@ mod tests {
         assert!(failures[0].1.contains("checksum"), "{}", failures[0].1);
 
         let _ = std::fs::remove_dir_all(&db_path);
-    }
-}
-
-/// Cheap structure-only pass returning `(file, problem)` pairs; used by the
-/// maintenance report and `status`. Missing required components are reported
-/// as problems instead of hard errors.
-pub(crate) fn structural_problems(db_path: &Path) -> Vec<(String, String)> {
-    match verify_with(db_path, VerifyDepth::Structure) {
-        Ok(report) => report
-            .failures()
-            .into_iter()
-            .map(|(f, m)| (f.to_string(), m.to_string()))
-            .collect(),
-        Err(e) => vec![("<database>".to_string(), e.to_string())],
     }
 }

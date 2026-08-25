@@ -303,7 +303,7 @@ mod tests {
             ));
         }
         std::fs::write(&pgn, all).unwrap();
-        let report = db.ingest_pgn(&pgn).unwrap();
+        let _report = db.ingest_pgn(&pgn).unwrap();
         db.close().unwrap();
         db_path
     }
