@@ -41,6 +41,8 @@ interface FilterDialogProps {
 	onClose: () => void;
 	onApply: (filter: GameFilter) => void;
 	initialFilter?: GameFilter;
+	/** False for PGN sources, which have no position index to filter on. */
+	showBoard?: boolean;
 }
 
 function emptyState(): FilterFormState {
@@ -193,10 +195,14 @@ export function FilterDialog(props: FilterDialogProps) {
 			<TabsBar
 				value={activeTab()}
 				onChange={setActiveTab}
-				tabs={[
-					{ id: "metadata", label: "Metadata" },
-					{ id: "board", label: "Board" },
-				]}
+				tabs={
+					props.showBoard === false
+						? [{ id: "metadata", label: "Metadata" }]
+						: [
+								{ id: "metadata", label: "Metadata" },
+								{ id: "board", label: "Board" },
+							]
+				}
 			/>
 			<Show when={activeTab() === "metadata"}>
 				<div class="dialog__body">

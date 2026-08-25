@@ -199,7 +199,9 @@ pub fn apply_paste(req: PasteRequest<'_>) -> Result<PasteOutcome> {
                 moves,
             },
         )
-        .map(|data| PasteOutcome::Applied { data: Box::new(data) });
+        .map(|data| PasteOutcome::Applied {
+            data: Box::new(data),
+        });
     }
 
     match req.mode {
@@ -253,7 +255,9 @@ pub fn apply_paste(req: PasteRequest<'_>) -> Result<PasteOutcome> {
                     moves,
                 },
             )
-            .map(|data| PasteOutcome::Applied { data: Box::new(data) })
+            .map(|data| PasteOutcome::Applied {
+                data: Box::new(data),
+            })
         }
         PasteMode::Variation => {
             let mut pasted_branch: Vec<AnnotatedMove> = pasted_moves[i..].to_vec();
@@ -281,7 +285,9 @@ pub fn apply_paste(req: PasteRequest<'_>) -> Result<PasteOutcome> {
                     moves,
                 },
             )
-            .map(|data| PasteOutcome::Applied { data: Box::new(data) })
+            .map(|data| PasteOutcome::Applied {
+                data: Box::new(data),
+            })
         }
     }
 }
@@ -333,8 +339,9 @@ fn apply_different_position(
         annotations.initial_tags = buffer.initial_tags.clone();
     }
     let tags = overwrite_tags(buffer_tags, &pasted.tags);
-    build_view(game_id, pasted.initial_fen, tags, annotations)
-        .map(|data| PasteOutcome::Applied { data: Box::new(data) })
+    build_view(game_id, pasted.initial_fen, tags, annotations).map(|data| PasteOutcome::Applied {
+        data: Box::new(data),
+    })
 }
 
 fn divergence_index(buffer_moves: &[AnnotatedMove], pasted_moves: &[AnnotatedMove]) -> usize {

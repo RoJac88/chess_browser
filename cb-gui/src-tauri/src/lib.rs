@@ -23,6 +23,7 @@ mod import;
 mod maintenance;
 mod paste;
 mod pgn;
+mod pgn_session;
 mod tasks;
 
 /// Single-slot cache for expensive position-candidate scans, so paging a
@@ -52,6 +53,9 @@ pub struct AppState {
     /// [`entity_cache`]); cleared by [`AppState::bump_generation`] so any
     /// mutation forces a fresh aggregation.
     pub entity_cache: entity_cache::EntityCache,
+    /// Pool of open PGN databases keyed by file path (see [`pgn_session`]),
+    /// so repeated PGN commands skip the whole-file re-read and re-parse.
+    pub pgn_sessions: pgn_session::PgnSessionCache,
     /// Registry of long-running background operations.
     pub tasks: TaskManager,
     /// Set once the user confirms quitting despite active tasks.
@@ -91,16 +95,15 @@ pub fn run() {
                 }
                 // Block closing the main window while background tasks are
                 // running; the frontend confirms and calls `request_exit`.
-                tauri::WindowEvent::CloseRequested { api, .. }
-                    if window.label() == "main" => {
-                        let state = window.state::<AppState>();
-                        if !state.force_exit.load(std::sync::atomic::Ordering::Relaxed)
-                            && state.tasks.has_active()
-                        {
-                            api.prevent_close();
-                            let _ = window.emit(tasks::APP_CLOSE_REQUESTED_EVENT, ());
-                        }
+                tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
+                    let state = window.state::<AppState>();
+                    if !state.force_exit.load(std::sync::atomic::Ordering::Relaxed)
+                        && state.tasks.has_active()
+                    {
+                        api.prevent_close();
+                        let _ = window.emit(tasks::APP_CLOSE_REQUESTED_EVENT, ());
                     }
+                }
                 _ => {}
             }
         })
@@ -113,6 +116,7 @@ pub fn run() {
             generation: AtomicU64::new(0),
             candidate_cache: Mutex::new(None),
             entity_cache: entity_cache::EntityCache::new(),
+            pgn_sessions: pgn_session::PgnSessionCache::new(),
             tasks: TaskManager::new(),
             force_exit: AtomicBool::new(false),
         })
@@ -157,7 +161,9 @@ pub fn run() {
             paste::inspect_game_transfer,
             game_crud::create_game,
             game_crud::delete_game,
-            pgn::pgn_list_games,
+            pgn::pgn_query_games,
+            pgn::pgn_parse_errors,
+            pgn::pgn_matching_ids,
             pgn::pgn_load_game,
             pgn::pgn_save_game,
             pgn::pgn_create_game,

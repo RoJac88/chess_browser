@@ -835,81 +835,19 @@ pub(crate) fn hash_file(path: &Path) -> Result<u64> {
 }
 
 pub(crate) fn count_game_sections_reader<R: Read>(mut reader: R) -> Result<u64> {
-    #[derive(Clone, Copy)]
-    enum State {
-        Free,
-        Comment,
-        PctComment,
-        TagValue,
-    }
-
-    let mut state = State::Free;
-    let mut escaped = false;
-    let mut after_tag_section = false;
-    let mut tag_closed = false;
-    let mut has_non_whitespace = false;
+    let mut scanner = SectionScanner::new();
     let mut count = 0u64;
     let mut buffer = [0u8; 64 * 1024];
+    let mut base = 0usize;
     loop {
         let bytes = reader.read(&mut buffer)?;
         if bytes == 0 {
             break;
         }
-        for &byte in &buffer[..bytes] {
-            has_non_whitespace |= !byte.is_ascii_whitespace();
-            match state {
-                State::Comment => {
-                    if byte == b'}' {
-                        state = State::Free;
-                    }
-                }
-                State::PctComment => {
-                    if byte == b'\n' {
-                        state = State::Free;
-                    }
-                }
-                State::TagValue => {
-                    if escaped {
-                        escaped = false;
-                    } else if byte == b'\\' {
-                        escaped = true;
-                    } else if byte == b'"' {
-                        state = State::Free;
-                    }
-                }
-                State::Free => match byte {
-                    b'{' => {
-                        state = State::Comment;
-                        after_tag_section = false;
-                        tag_closed = false;
-                    }
-                    b'%' => {
-                        state = State::PctComment;
-                        after_tag_section = false;
-                        tag_closed = false;
-                    }
-                    b'"' => state = State::TagValue,
-                    b'[' => {
-                        if !after_tag_section {
-                            count += 1;
-                        }
-                        after_tag_section = true;
-                        tag_closed = false;
-                    }
-                    b' ' | b'\t' | b'\r' | b'\n' if after_tag_section => {}
-                    b']' if after_tag_section => tag_closed = true,
-                    _ if tag_closed => {
-                        after_tag_section = false;
-                        tag_closed = false;
-                    }
-                    _ => {}
-                },
-            }
-        }
+        scanner.feed(&buffer[..bytes], base, &mut |_| count += 1);
+        base += bytes;
     }
-    if count == 0 && has_non_whitespace {
-        count = 1;
-    }
+    scanner.finish(&mut |_| count += 1);
     Ok(count)
 }
 
@@ -918,170 +856,206 @@ pub fn estimate_game_count(path: &Path) -> Result<u64> {
     count_game_sections_reader(File::open(path)?)
 }
 
-/// Finds the byte offset of the first tag of every game in a PGN file.
+/// Finds the byte offset of the start of every game in a PGN file.
 ///
-/// The scan mirrors the `pgn-reader` game detection: a game begins at a `[`
-/// which is not inside a `{...}` comment, a `%` line comment, or a quoted
-/// tag value. Each tag section (`[Key "value"]` pairs separated by
-/// whitespace) yields exactly one start offset, at its first `[`.
+/// The offsets partition the file into per-game sections whose boundaries
+/// mirror the `pgn-reader` parser exactly (verified by parity tests): a game
+/// begins at a top-level `[` tag section, or at the first content byte after
+/// a blank line (`\n\n`, allowing `\r`), or — for files with no tag sections
+/// at all — at the first non-whitespace byte.
 pub(crate) fn game_starts(bytes: &[u8]) -> Vec<usize> {
-    #[derive(Clone, Copy)]
-    enum State {
-        Free,
-        Comment,
-        PctComment,
-        TagValue,
-    }
-
+    let mut scanner = SectionScanner::new();
     let mut starts = Vec::new();
-    let mut state = State::Free;
-    let mut is_new_line = true;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        match state {
-            State::Comment => {
-                if b == b'}' {
-                    state = State::Free;
-                }
-            }
-            State::PctComment => {
-                if b == b'\n' {
-                    state = State::Free;
-                }
-            }
-            State::TagValue => {
-                if b == b'"' {
-                    state = State::Free;
-                }
-            }
-            State::Free => match b {
-                b'{' => state = State::Comment,
-                b'%' if is_new_line => state = State::PctComment,
-                b'"' => state = State::TagValue,
-                b'[' => {
-                    starts.push(i);
-                    let (next, nl) = skip_tag_section(bytes, i);
-                    i = next;
-                    is_new_line = nl;
-                    continue;
-                }
-                _ => {}
-            },
-        }
-        is_new_line = b == b'\n';
-        i += 1;
-    }
-    if starts.is_empty()
-        && let Some(start) = bytes.iter().position(|b| !b.is_ascii_whitespace())
-    {
-        starts.push(start);
-    }
+    scanner.feed(bytes, 0, &mut |offset| starts.push(offset));
+    // `finish` may anchor a tagless head that precedes every other boundary.
+    scanner.finish(&mut |offset| starts.push(offset));
+    starts.sort_unstable();
     starts
 }
 
 /// Counts the number of game sections in `bytes` without allocating a Vec.
 pub(crate) fn count_game_sections(bytes: &[u8]) -> usize {
-    #[derive(Clone, Copy)]
-    enum State {
-        Free,
-        Comment,
-        PctComment,
-        TagValue,
-    }
-
+    let mut scanner = SectionScanner::new();
     let mut count = 0usize;
-    let mut state = State::Free;
-    let mut is_new_line = true;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        match state {
-            State::Comment => {
-                if b == b'}' {
-                    state = State::Free;
-                }
-            }
-            State::PctComment => {
-                if b == b'\n' {
-                    state = State::Free;
-                }
-            }
-            State::TagValue => {
-                if b == b'"' {
-                    state = State::Free;
-                }
-            }
-            State::Free => match b {
-                b'{' => state = State::Comment,
-                b'%' if is_new_line => state = State::PctComment,
-                b'"' => state = State::TagValue,
-                b'[' => {
-                    count += 1;
-                    let (next, nl) = skip_tag_section(bytes, i);
-                    i = next;
-                    is_new_line = nl;
-                    continue;
-                }
-                _ => {}
-            },
-        }
-        is_new_line = b == b'\n';
-        i += 1;
-    }
-    if count == 0 && bytes.iter().any(|b| !b.is_ascii_whitespace()) {
-        count = 1;
-    }
+    scanner.feed(bytes, 0, &mut |_| count += 1);
+    scanner.finish(&mut |_| count += 1);
     count
 }
 
-/// Skips a full tag section starting at `i` (pointing at `[`), returning the
-/// offset of the first byte after the section and whether that byte starts a
-/// new line. Mirrors the reader's `skip_ket`/`skip_whitespace` semantics.
-fn skip_tag_section(bytes: &[u8], i: usize) -> (usize, bool) {
-    let mut i = i;
-    loop {
-        debug_assert!(bytes[i] == b'[');
-        i += 1;
-        let mut in_value = false;
-        let mut escaped = false;
-        while i < bytes.len() {
-            let b = bytes[i];
-            if escaped {
-                escaped = false;
-            } else if b == b'\\' {
-                escaped = true;
-            } else if b == b'"' {
-                in_value = !in_value;
-            } else if b == b']' && !in_value {
-                break;
+/// Single-pass PGN section scanner shared by [`game_starts`],
+/// [`count_game_sections`], and [`count_game_sections_reader`].
+///
+/// Sectioning rules (mirroring the `pgn-reader` parser):
+/// - A top-level `[` (outside `{...}` comments, `%` line comments, and quoted
+///   values) starts a new section. Consecutive tag pairs — possibly separated
+///   by whitespace or `%` comments — belong to one section.
+/// - A blank line (`\n\n` with only optional `\r` between) arms a separator;
+///   the next byte that is neither `\n` nor `\r` starts a new section there.
+///   Blank lines have no effect inside tag sections or comments, but they do
+///   split inside parenthesized variations (matching the parser).
+/// - Movetext before the first `[` (the fully or partially tagless head of a
+///   file) is its own first section, anchored at its first move-like byte.
+#[derive(Default)]
+struct SectionScanner {
+    state: ScanState,
+    /// Backslash escape inside a quoted tag value.
+    escaped: bool,
+    /// Consuming consecutive tag pairs started by an emitted `[`.
+    in_tag_section: bool,
+    /// The current tag pair saw its closing `]`.
+    tag_closed: bool,
+    /// The previous byte was `\n` (or a `\r` directly following one).
+    prev_newline: bool,
+    /// Any byte has been fed; keeps the line-start initialization above from
+    /// fabricating a blank-line separator before the first byte.
+    consumed_any: bool,
+    /// A blank-line separator was seen; the next content byte starts a game.
+    pending_start: bool,
+    /// Offset of the first emitted section boundary.
+    first_emission: Option<usize>,
+    /// Move-like byte seen before any section boundary: a tagless game heads
+    /// the file and needs its own anchor.
+    leading_movetext: Option<usize>,
+}
+
+#[derive(Clone, Copy, Default)]
+enum ScanState {
+    #[default]
+    Free,
+    Comment,
+    PctComment,
+    TagValue,
+}
+
+fn is_move_like(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'*' | b'(' | b')' | b'$' | b'-' | b'.')
+}
+
+impl SectionScanner {
+    fn new() -> Self {
+        Self {
+            // The start of the file counts as a line start so that a leading
+            // `%` comment is recognized.
+            prev_newline: true,
+            ..Self::default()
+        }
+    }
+
+    fn record_emission(&mut self, offset: usize, emit: &mut impl FnMut(usize)) {
+        if self.first_emission.is_none() {
+            self.first_emission = Some(offset);
+        }
+        emit(offset);
+    }
+
+    /// Feeds a chunk; `base` is the absolute offset of `chunk[0]`, so callers
+    /// can stream arbitrarily large inputs. `emit` receives section start
+    /// offsets in ascending file order.
+    fn feed(&mut self, chunk: &[u8], base: usize, emit: &mut impl FnMut(usize)) {
+        for (i, &byte) in chunk.iter().enumerate() {
+            let offset = base + i;
+
+            // A pending blank-line separator resolves at the first byte that
+            // is not part of the newline run itself (including indentation
+            // and `%` comments that follow the blank line).
+            let mut emitted_here = false;
+            if self.pending_start && byte != b'\n' && byte != b'\r' {
+                self.pending_start = false;
+                self.record_emission(offset, emit);
+                emitted_here = true;
             }
-            i += 1;
-        }
-        if i >= bytes.len() {
-            return (i, false);
-        }
-        i += 1;
-        let mut is_new_line = false;
-        while i < bytes.len() {
-            match bytes[i] {
-                b' ' | b'\t' | b'\r' => i += 1,
-                b'\n' => {
-                    is_new_line = true;
-                    i += 1;
-                }
-                b'%' if is_new_line => {
-                    while i < bytes.len() && bytes[i] != b'\n' {
-                        i += 1;
+
+            let was_newline = self.prev_newline;
+            match self.state {
+                ScanState::Comment => {
+                    if byte == b'}' {
+                        self.state = ScanState::Free;
                     }
                 }
-                _ => break,
+                ScanState::PctComment => {
+                    if byte == b'\n' {
+                        self.state = ScanState::Free;
+                    }
+                }
+                ScanState::TagValue => {
+                    if self.escaped {
+                        self.escaped = false;
+                    } else if byte == b'\\' {
+                        self.escaped = true;
+                    } else if byte == b'"' {
+                        self.state = ScanState::Free;
+                    }
+                }
+                ScanState::Free => {
+                    // Once a tag pair closed, the first byte that cannot be
+                    // part of the tag section's whitespace/comment gap ends
+                    // the section. `%` comments continue the gap (pinned by
+                    // the tag-after-%-comment test); `[` extends it with the
+                    // next pair; whitespace keeps it open.
+                    if self.in_tag_section
+                        && self.tag_closed
+                        && !matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | b'[' | b']')
+                        && !(byte == b'%' && was_newline)
+                    {
+                        self.in_tag_section = false;
+                        self.tag_closed = false;
+                    }
+
+                    if self.first_emission.is_none()
+                        && !self.in_tag_section
+                        && is_move_like(byte)
+                        && self.leading_movetext.is_none()
+                    {
+                        self.leading_movetext = Some(offset);
+                    }
+
+                    match byte {
+                        b'{' => self.state = ScanState::Comment,
+                        b'%' if was_newline => self.state = ScanState::PctComment,
+                        b'"' => self.state = ScanState::TagValue,
+                        b'[' => {
+                            if !self.in_tag_section {
+                                if !emitted_here {
+                                    self.record_emission(offset, emit);
+                                }
+                                self.in_tag_section = true;
+                                self.tag_closed = false;
+                            } else if self.tag_closed {
+                                self.tag_closed = false;
+                            }
+                        }
+                        b']' if self.in_tag_section => self.tag_closed = true,
+                        b'\n' if self.consumed_any && !self.in_tag_section && was_newline => {
+                            self.pending_start = true;
+                        }
+                        b' ' | b'\t' | b'\r' | b'\n' => {}
+                        _ => {}
+                    }
+                }
+            }
+
+            self.prev_newline = match byte {
+                b'\n' => true,
+                b'\r' => was_newline,
+                _ => false,
+            };
+            self.consumed_any = true;
+        }
+    }
+
+    /// Applies end-of-input rules: movetext heading a file with no earlier
+    /// boundary forms the first section.
+    fn finish(&mut self, emit: &mut impl FnMut(usize)) {
+        if let Some(offset) = self.leading_movetext {
+            match self.first_emission {
+                None => {
+                    self.first_emission = Some(offset);
+                    emit(offset);
+                }
+                Some(first) if offset < first => emit(offset),
+                Some(_) => {}
             }
         }
-        if i < bytes.len() && bytes[i] == b'[' {
-            continue;
-        }
-        return (i, is_new_line);
     }
 }
 
@@ -1782,6 +1756,11 @@ mod tests {
     }
 
     #[test]
+    fn test_game_starts_empty() {
+        assert!(game_starts(b"").is_empty());
+    }
+
+    #[test]
     fn test_game_starts_basic() {
         let pgn = r#"[Event "A"]
 [White "A"]
@@ -1803,9 +1782,142 @@ mod tests {
         assert_eq!(starts[1], pgn.find("[Event \"B\"]").unwrap());
     }
 
+    /// The scanner must agree with the `pgn-reader` parser on where games
+    /// begin, including the ambiguous tagless cases: a game ends at a blank
+    /// line (`\n\n`, `\r` tolerated), at a top-level `[`, or at EOF — never
+    /// merely because an outcome token appeared, and even inside variations.
     #[test]
-    fn test_game_starts_empty() {
-        assert!(game_starts(b"").is_empty());
+    fn test_section_scan_matches_parser_on_ambiguous_fixtures() {
+        let fixtures: &[(&str, &str, usize)] = &[
+            (
+                "tagged/tagless/tagged",
+                "[Event \"A\"]\n\n1. e4 e5 *\n\n1. d4 d5 *\n\n[Event \"B\"]\n\n1. c4 c5 *\n",
+                3,
+            ),
+            (
+                "tagless without outcome at EOF",
+                "[Event \"A\"]\n\n1. e4 e5 *\n\n1. d4 d5\n",
+                2,
+            ),
+            (
+                "tagless without outcome before tags",
+                "[Event \"A\"]\n\n1. e4 e5 *\n\n1. d4 d5\n\n[Event \"B\"]\n\n1. c4 c5 *\n",
+                3,
+            ),
+            (
+                "tagless first",
+                "1. e4 e5 *\n\n[Event \"B\"]\n\n1. d4 d5 *\n",
+                2,
+            ),
+            (
+                "outcome inside variation does not split",
+                "[Event \"A\"]\n\n(1. f3 1-0) 1. e4 e5 *\n\n[Event \"B\"]\n\n1. d4 d5 *\n",
+                2,
+            ),
+            (
+                "outcome inside comment does not split",
+                "[Event \"A\"]\n\n{1-0} 1. e4 e5 *\n\n[Event \"B\"]\n\n1. d4 d5 *\n",
+                2,
+            ),
+            (
+                "single newline does not split",
+                "1. e4 e5 *\n1. d4 d5 *\n",
+                1,
+            ),
+            ("blank line splits", "1. e4 e5 *\n\n1. d4 d5 *\n", 2),
+            (
+                "crlf blank line splits",
+                "1. e4 e5 *\r\n\r\n1. d4 d5 *\n",
+                2,
+            ),
+            ("cr between newlines splits", "1. e4 *\n\r\n1. d4 *\n", 2),
+            (
+                "spaces-only line does not split",
+                "1. e4 *\n   \n1. d4 *\n",
+                1,
+            ),
+            (
+                "tab-only line does not split",
+                "1. e4 *\n\t\t\n1. d4 *\n",
+                1,
+            ),
+            (
+                "space between newlines does not split",
+                "1. e4 *\n \n 1. d4 *\n",
+                1,
+            ),
+            (
+                "comment line does not split",
+                "1. e4 e5 *\n{c}\n1. d4 d5 *\n",
+                1,
+            ),
+            ("triple newline splits once", "1. e4 *\n\n\n\n1. d4 *\n", 2),
+            (
+                "blank line after outcome then indentation",
+                "1. e4 *\n\n   1. d4 *\n",
+                2,
+            ),
+            (
+                "blank lines split inside variations",
+                "1. e4 (\n\nf4 f5\n\n) e5 *\n\n[White \"z\"]\n1. d4 *\n",
+                4,
+            ),
+            (
+                "blank inside tag section does not split",
+                "[Event \"A\"]\n\n[White \"x\"]\n[Black \"y\"]\n\n1. e4 *\n",
+                1,
+            ),
+            (
+                "tags without moves stay one section",
+                "[Event \"A\"]\n\n[White \"x\"]\n",
+                1,
+            ),
+            ("trailing blank adds no section", "1. e4 *\n\n", 1),
+            (
+                "blank then pct comment starts new section",
+                "1. e4 *\n\n% note\n1. d4 *\n",
+                2,
+            ),
+        ];
+        for (name, pgn, expected) in fixtures {
+            let bytes = pgn.as_bytes();
+            let summaries = collect_game_summaries_bytes(bytes).unwrap();
+            let parsed = summaries.0.len() + summaries.1.len();
+            assert_eq!(
+                parsed, *expected,
+                "{name}: parser sections ({parsed}) diverge from pinned count"
+            );
+            let starts = game_starts(bytes);
+            assert_eq!(
+                starts.len(),
+                parsed,
+                "{name}: scanned {}/{} offsets {:?}",
+                starts.len(),
+                parsed,
+                starts
+            );
+            assert_eq!(
+                count_game_sections(bytes),
+                parsed,
+                "{name}: byte counter diverges"
+            );
+            assert_eq!(
+                count_game_sections_reader(std::io::Cursor::new(bytes)).unwrap(),
+                parsed as u64,
+                "{name}: streaming counter diverges"
+            );
+        }
+    }
+
+    #[test]
+    fn test_game_starts_blank_line_offsets() {
+        let pgn = "1. e4 e5 *\n\n1. d4 d5 *\n";
+        let starts = game_starts(pgn.as_bytes());
+        assert_eq!(starts, vec![0, pgn.find("1. d4").unwrap()]);
+
+        let pct = "1. e4 *\n\n% note\n1. d4 *\n";
+        let starts = game_starts(pct.as_bytes());
+        assert_eq!(starts, vec![0, pct.find("% note").unwrap()]);
     }
 
     #[test]

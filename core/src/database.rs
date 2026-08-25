@@ -362,7 +362,9 @@ fn rebuild_worker(
         }
         if rebuild_mask
             && mask.len() >= mask_flush
-            && tx.send(RebuildBatch::Mask(std::mem::take(&mut mask))).is_err()
+            && tx
+                .send(RebuildBatch::Mask(std::mem::take(&mut mask)))
+                .is_err()
         {
             return;
         }
@@ -1229,7 +1231,9 @@ impl Database {
                         new_games.push(game);
                     }
 
-                    if section.is_multiple_of(PROGRESS_INTERVAL) || section == estimated_total as usize {
+                    if section.is_multiple_of(PROGRESS_INTERVAL)
+                        || section == estimated_total as usize
+                    {
                         on_progress(ImportProgress {
                             file: file.clone(),
                             phase: ImportPhase::Parsing,
@@ -2200,12 +2204,10 @@ impl Database {
                             // segments and turns final compaction into the
                             // bottleneck; these caps still bound total worker
                             // buffers to roughly 1 GiB at eight workers.
-                            opts,
-                            cancel,
-                            games_done,
-                            tx,
+                            opts, cancel, games_done, tx,
                         )
-                    })?,            );
+                    })?,
+            );
         }
         drop(tx);
 
@@ -2974,7 +2976,8 @@ impl Database {
         candidates: &[CbdbGameId],
         params: ListParams<'_>,
     ) -> Result<(u64, Vec<ListedGame>)> {
-        self.metadata_db.page_rows(metadata, Some(candidates), params)
+        self.metadata_db
+            .page_rows(metadata, Some(candidates), params)
     }
 
     /// Paged game-id slices over the same ordering used by [`Self::list_games_page`].
@@ -3220,23 +3223,19 @@ impl Database {
                 let mut mapper = |keys_done: u64, keys_total: u64| {
                     if let Some(sink) = progress.as_deref_mut() {
                         sink(
-                            OperationProgress::new(
-                                "merge",
-                                format!("Merging {}", name),
-                            )
-                            .with_counts(keys_done, Some(keys_total)),
+                            OperationProgress::new("merge", format!("Merging {}", name))
+                                .with_counts(keys_done, Some(keys_total)),
                         );
                     }
                 };
-                let merged =
-                    match $index.compact_with_progress(cancel, skip, Some(&mut mapper)) {
-                        Ok(merged) => merged,
-                        Err(error) => {
-                            Self::write_index_dirty_marker(&db_path, IndexKind::Exact)?;
-                            Self::write_index_dirty_marker(&db_path, IndexKind::Mask)?;
-                            return Err(error);
-                        }
-                    };
+                let merged = match $index.compact_with_progress(cancel, skip, Some(&mut mapper)) {
+                    Ok(merged) => merged,
+                    Err(error) => {
+                        Self::write_index_dirty_marker(&db_path, IndexKind::Exact)?;
+                        Self::write_index_dirty_marker(&db_path, IndexKind::Mask)?;
+                        return Err(error);
+                    }
+                };
                 IndexCompactionReport {
                     name,
                     segments_before,
@@ -3248,10 +3247,7 @@ impl Database {
             }};
         }
 
-        indexes.push(compact_one!(
-            self.position_index,
-            DbIndex::Positions
-        ));
+        indexes.push(compact_one!(self.position_index, DbIndex::Positions));
         merged_any |= indexes[0].merged;
         indexes.push(compact_one!(self.mask_index, DbIndex::Mask));
         merged_any |= indexes[1].merged;

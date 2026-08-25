@@ -133,12 +133,17 @@ fn resolve_transfer_ids(
                 .map(|g| g.id.0)
                 .collect())
         }
-        "pgn" => Ok(PgnDatabase::open_existing(Path::new(&source.source_path))
-            .map_err(cmd_error)?
-            .list_games()
-            .into_iter()
-            .map(|g| g.id.0)
-            .collect()),
+        "pgn" => {
+            let db =
+                PgnDatabase::open_existing(Path::new(&source.source_path)).map_err(cmd_error)?;
+            match (&source.selector, source.all_games) {
+                (Some(selector), _) => {
+                    crate::pgn::resolve_pgn_selector(&db, selector).map_err(cmd_error)
+                }
+                (None, true) => Ok((0..db.game_count()).collect()),
+                (None, false) => Ok(source.source_ids.clone()),
+            }
+        }
         "clipboard" => {
             if source.source_pane.as_deref() == Some(crate::clipboard::PANE_SCRATCH) {
                 Ok(crate::clipboard::open_scratch_pane(app)?
@@ -190,7 +195,13 @@ fn resolve_transfer_ids_cached(
         "pgn" => {
             let db =
                 PgnDatabase::open_existing(Path::new(&source.source_path)).map_err(cmd_error)?;
-            let ids = db.list_games().into_iter().map(|g| g.id.0).collect();
+            let ids = match (&source.selector, source.all_games) {
+                (Some(selector), _) => {
+                    crate::pgn::resolve_pgn_selector(&db, selector).map_err(cmd_error)?
+                }
+                (None, true) => (0..db.game_count()).collect(),
+                (None, false) => source.source_ids.clone(),
+            };
             pgn_cache.insert(source.source_path.clone(), db);
             Ok(ids)
         }
@@ -388,9 +399,7 @@ pub async fn apply_paste_game(
         })
         .map_err(cmd_error)?;
         Ok(match outcome {
-            chess_browser_core::PasteOutcome::Applied { data } => {
-                PasteOutcomeDto::Applied { data }
-            }
+            chess_browser_core::PasteOutcome::Applied { data } => PasteOutcomeDto::Applied { data },
             chess_browser_core::PasteOutcome::Conflict {
                 ply,
                 buffer_san,
@@ -417,7 +426,15 @@ pub async fn copy_games_pgn(
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<CopyGamesPgnDto, CommandError> {
     let resolve_path = path.clone();
+    let resolve_sessions = state.pgn_sessions.clone();
     let ids = tauri::async_runtime::spawn_blocking(move || {
+        if crate::pgn::is_pgn_path(&resolve_path) {
+            return resolve_sessions
+                .with(&resolve_path, |db| {
+                    crate::pgn::resolve_pgn_selector(db, &selector)
+                })
+                .map_err(cmd_error);
+        }
         let mut db =
             Database::open_reader(Path::new(&resolve_path).to_path_buf()).map_err(cmd_error)?;
         selector
@@ -704,7 +721,15 @@ pub async fn append_games_to_scratchpad(
 ) -> Result<usize, CommandError> {
     state.bump_generation();
     let resolve_path = path.clone();
+    let resolve_sessions = state.pgn_sessions.clone();
     let ids = tauri::async_runtime::spawn_blocking(move || {
+        if crate::pgn::is_pgn_path(&resolve_path) {
+            return resolve_sessions
+                .with(&resolve_path, |db| {
+                    crate::pgn::resolve_pgn_selector(db, &selector)
+                })
+                .map_err(cmd_error);
+        }
         let mut db =
             Database::open_reader(Path::new(&resolve_path).to_path_buf()).map_err(cmd_error)?;
         selector
@@ -806,8 +831,7 @@ pub fn run_game_transfer_job(
         .collect::<Result<Vec<Vec<u32>>, CommandError>>()?;
 
     let source_games: Vec<u64> = source_id_lists.iter().map(|ids| ids.len() as u64).collect();
-    let source_work_totals: Vec<u64> =
-        source_games.iter().map(|games| games * 2 + 1).collect();
+    let source_work_totals: Vec<u64> = source_games.iter().map(|games| games * 2 + 1).collect();
     let operation_total: u64 = source_work_totals.iter().sum();
     let source_work_offsets: Vec<u64> = source_work_totals
         .iter()

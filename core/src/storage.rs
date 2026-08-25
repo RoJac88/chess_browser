@@ -436,16 +436,8 @@ impl Storage {
     }
 
     pub fn begin_append(&mut self) -> Result<StorageAppender<'_>> {
-        let data_file = BufWriter::new(
-            OpenOptions::new()
-                .append(true)
-                .open(&self.data_path)?,
-        );
-        let idx_file = BufWriter::new(
-            OpenOptions::new()
-                .append(true)
-                .open(&self.idx_path)?,
-        );
+        let data_file = BufWriter::new(OpenOptions::new().append(true).open(&self.data_path)?);
+        let idx_file = BufWriter::new(OpenOptions::new().append(true).open(&self.idx_path)?);
         let start_data_len = data_file.get_ref().metadata()?.len();
         let start_idx_len = idx_file.get_ref().metadata()?.len();
         Ok(StorageAppender {

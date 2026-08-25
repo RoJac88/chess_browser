@@ -167,9 +167,7 @@ fn open_backend(path: &Path) -> DataBackend {
         let len = file.metadata()?.len();
         // Tiny files gain nothing from mapping overhead.
         if len < 64 * 1024 {
-            return Err(std::io::Error::other(
-                "too small to map",
-            ));
+            return Err(std::io::Error::other("too small to map"));
         }
         let mmap = unsafe { memmap2::Mmap::map(&file) }?;
         Ok(std::sync::Arc::new(mmap))
@@ -890,7 +888,14 @@ impl PositionIndex {
         let seg_id = self.next_segment_id();
         let idx_path = self.segment_idx_path(seg_id);
         let dat_path = self.segment_dat_path(seg_id);
-        let result = self.merge_segments_to(seg_id, &idx_path, &dat_path, cancel, skip_game_ids, progress);
+        let result = self.merge_segments_to(
+            seg_id,
+            &idx_path,
+            &dat_path,
+            cancel,
+            skip_game_ids,
+            progress,
+        );
         if let Err(error) = result {
             let _ = fs::remove_file(&idx_path);
             let _ = fs::remove_file(&dat_path);
@@ -1007,7 +1012,9 @@ impl PositionIndex {
                 if postings_written.is_multiple_of(200_000)
                     && cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
                 {
-                    return Err(crate::ChessBrowserError::Other("Operation cancelled".into()));
+                    return Err(crate::ChessBrowserError::Other(
+                        "Operation cancelled".into(),
+                    ));
                 }
                 let written = match skip_game_ids {
                     None => cursor.copy_exact_group_to(dat)?,
@@ -1048,7 +1055,9 @@ impl PositionIndex {
             if postings_written.is_multiple_of(200_000)
                 && cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
             {
-                return Err(crate::ChessBrowserError::Other("Operation cancelled".into()));
+                return Err(crate::ChessBrowserError::Other(
+                    "Operation cancelled".into(),
+                ));
             }
 
             ids.clear();

@@ -133,7 +133,7 @@ pub fn apply_pgn_save(
     game_id: u32,
     req: crate::dto::SaveGameRequest,
 ) -> Result<(), CommandError> {
-    crate::pgn::apply_pgn_save(db, game_id, req)
+    crate::pgn::apply_pgn_save(db, game_id, req).map_err(crate::error::cmd_error)
 }
 
 pub fn append_to_scratch(

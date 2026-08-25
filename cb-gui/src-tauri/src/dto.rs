@@ -1891,12 +1891,6 @@ pub struct PgnErrorDto {
 }
 
 #[derive(Serialize)]
-pub struct PgnListGamesDto {
-    pub games: Vec<GameRecordDto>,
-    pub errors: Vec<PgnErrorDto>,
-}
-
-#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClipboardSourceDto {
     pub status: String,
@@ -2210,7 +2204,9 @@ pub struct TaskTransferSourceDto {
 #[derive(Serialize, Clone)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum TaskPayloadDto {
-    ImportPgn { files: Vec<String> },
+    ImportPgn {
+        files: Vec<String>,
+    },
     #[serde(rename_all = "camelCase")]
     GameTransfer {
         sources: Vec<TaskTransferSourceDto>,

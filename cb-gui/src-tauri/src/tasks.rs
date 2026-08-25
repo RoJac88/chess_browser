@@ -629,11 +629,8 @@ fn build_worker(job: TaskJob) -> Worker {
         TaskJob::ImportPgn { db_path, pgn_paths } => Box::new(move |ctx| {
             let file_total = pgn_paths.len();
             let cancel = ctx.cancel_flag();
-            let reports = crate::import::run_import(
-                db_path.clone(),
-                pgn_paths,
-                Some(&cancel),
-                |progress| {
+            let reports =
+                crate::import::run_import(db_path.clone(), pgn_paths, Some(&cancel), |progress| {
                     let file_index = progress.file_index + 1;
                     let name = tail_name(&progress.file);
                     let message = format!(
@@ -644,14 +641,14 @@ fn build_worker(job: TaskJob) -> Worker {
                     );
                     ctx.report(progress.completed_work, Some(progress.total_work), message);
                     ctx.ensure_active()
-                },
-            )?;
+                })?;
             ctx.bump_generation();
             ctx.emit_changed(&db_path);
             serde_json::to_value(reports).map_err(|e| format!("Serialization failed: {e}"))
         }),
         TaskJob::GameTransfer(params) => Box::new(move |ctx| {
-            let reports = crate::paste::run_game_transfer_job(&params, ctx).map_err(|e| e.to_string())?;
+            let reports =
+                crate::paste::run_game_transfer_job(&params, ctx).map_err(|e| e.to_string())?;
             serde_json::to_value(reports).map_err(|e| format!("Serialization failed: {e}"))
         }),
         TaskJob::Maintenance(kind, path) => Box::new(move |ctx| run_maintenance(kind, &path, ctx)),
@@ -670,7 +667,13 @@ fn operation_observer(
     let app = ctx.app_handle();
     let shared = ctx.shared();
     move |p: chess_browser_core::OperationProgress| {
-        report_from_static(&app, &shared, p.current, p.total, format!("{prefix} · {}", p.message));
+        report_from_static(
+            &app,
+            &shared,
+            p.current,
+            p.total,
+            format!("{prefix} · {}", p.message),
+        );
     }
 }
 
@@ -815,12 +818,15 @@ fn run_reindex_task(path: &str, ctx: &TaskContext) -> Result<Vec<String>, String
         );
         Ok(())
     })));
-    let outcome = db.reindex_dirty().map_err(|e| e.to_string()).map(|targets| {
-        targets
-            .iter()
-            .map(|t| t.directory_name().to_string())
-            .collect::<Vec<_>>()
-    });
+    let outcome = db
+        .reindex_dirty()
+        .map_err(|e| e.to_string())
+        .map(|targets| {
+            targets
+                .iter()
+                .map(|t| t.directory_name().to_string())
+                .collect::<Vec<_>>()
+        });
     db.set_rebuild_observer(None);
     let rebuilt = outcome?;
     ctx.bump_generation();
@@ -841,8 +847,7 @@ fn run_bulk_edit(
         BulkEditKind::RestoreGames => "Restoring games…",
     });
     let mut db = crate::maintenance::open_writer(path).map_err(|e| e.to_string())?;
-    let count =
-        apply_selection_deleted(&mut db, &selector, deleted).map_err(|e| e.to_string())?;
+    let count = apply_selection_deleted(&mut db, &selector, deleted).map_err(|e| e.to_string())?;
     ctx.bump_generation();
     ctx.emit_changed(path);
     serde_json::to_value(count).map_err(|e| format!("Serialization failed: {e}"))
@@ -989,8 +994,7 @@ pub async fn create_maintenance_task(
         "reindex" => MaintenanceKind::Reindex,
         "purge" => MaintenanceKind::Purge,
         "delete-games" | "restore-games" => {
-            let selector =
-                selector.ok_or_else(|| "A game selection is required".to_string())?;
+            let selector = selector.ok_or_else(|| "A game selection is required".to_string())?;
             let bulk = if kind == "delete-games" {
                 BulkEditKind::DeleteGames
             } else {
@@ -1140,10 +1144,7 @@ mod tests {
         let launches = TaskManager::dequeue_launchable(&mut st);
         assert_eq!(launches.len(), 1);
         assert_eq!(launches[0].0, first.id);
-        assert_eq!(
-            st.lanes.get("/db/A").map(|q| q.len()),
-            Some(1)
-        );
+        assert_eq!(st.lanes.get("/db/A").map(|q| q.len()), Some(1));
     }
 
     #[test]

@@ -143,8 +143,7 @@ pub fn migrate_with_observer(
     check_newer_build(db_path)?;
     let _lock = lock_db(db_path)?;
 
-    let cancelled =
-        || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
+    let cancelled = || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
 
     let plan = scan(db_path)?;
     if plan.files_to_rewrite == 0 {
@@ -172,8 +171,7 @@ pub fn migrate_with_observer(
         );
     }
     let records_total = legacy_or_current_game_count(db_path)?;
-    let outcome =
-        migrate_games_pair(db_path, cancel, records_total, &mut progress);
+    let outcome = migrate_games_pair(db_path, cancel, records_total, &mut progress);
     let (records, bytes) = outcome?;
     report.game_records_rewritten += records;
     report.bytes_written += bytes;
@@ -194,11 +192,8 @@ pub fn migrate_with_observer(
         }
         if let Some(progress) = progress.as_deref_mut() {
             progress(
-                crate::OperationProgress::new(
-                    "segments",
-                    "Reheading index segments",
-                )
-                .with_counts(seen as u64, Some(segment_total)),
+                crate::OperationProgress::new("segments", "Reheading index segments")
+                    .with_counts(seen as u64, Some(segment_total)),
             );
         }
         if rehead_segment(path)? {
@@ -908,10 +903,7 @@ mod tests {
         )
         .unwrap();
 
-        V3Fixture {
-            path,
-            exact_hash,
-        }
+        V3Fixture { path, exact_hash }
     }
 
     #[test]

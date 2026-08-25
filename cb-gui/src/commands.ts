@@ -30,7 +30,7 @@ import type {
 	MoveResultDto,
 	PasteMode,
 	PasteOutcome,
-	PgnListResult,
+	PgnParseError,
 	StyleCatalog,
 } from "./types";
 
@@ -409,8 +409,48 @@ export function pgnDeleteGames(
 	);
 }
 
-export function pgnListGames(path: string): Promise<PgnListResult> {
-	return request<PgnListResult>("pgn_list_games", { path }, { silent: true });
+/**
+ * Server-side sorted, filtered, paged listing for PGN files. Mirrors
+ * `queryGames`; the backend evaluates filters over the in-memory catalog.
+ */
+export function pgnQueryGames(
+	path: string,
+	filter: GameFilter,
+	offset: number,
+	limit: number,
+	sortColumn: keyof GameRecord,
+	descending: boolean,
+	includeTotal = true,
+): Promise<GamesPage> {
+	return request<GamesPage>(
+		"pgn_query_games",
+		{
+			path,
+			query: { filter, offset, limit, sortColumn, descending, includeTotal },
+		},
+		{ silent: true },
+	);
+}
+
+/** Sections of a PGN file that failed to parse (lazy status-banner data). */
+export function pgnParseErrors(path: string): Promise<PgnParseError[]> {
+	return request<PgnParseError[]>(
+		"pgn_parse_errors",
+		{ path },
+		{ silent: true },
+	);
+}
+
+/** Resolves an ids/all-matching selection into PGN file ordinals. */
+export function pgnMatchingIds(
+	path: string,
+	selector: GameSelector,
+): Promise<number[]> {
+	return request<number[]>(
+		"pgn_matching_ids",
+		{ path, selector },
+		{ silent: true },
+	);
 }
 
 export function pgnLoadGame(

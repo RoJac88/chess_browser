@@ -159,11 +159,6 @@ export interface PgnParseError {
 	message: string;
 }
 
-export interface PgnListResult {
-	games: GameRecord[];
-	errors: PgnParseError[];
-}
-
 export interface IndexInfo {
 	name: string;
 	sizeBytes: number;

@@ -24,6 +24,16 @@ pub struct PgnListedGame {
     pub moves: u32,
 }
 
+/// One server-side page over the game catalog.
+#[derive(Debug, Clone)]
+pub struct PgnGamePage {
+    /// Total matching games; `0` when the query ran with `include_total =
+    /// false` (mirrors the CBDB listing, where only the first page pays for
+    /// the count).
+    pub total: u32,
+    pub games: Vec<PgnListedGame>,
+}
+
 #[derive(Debug, Clone)]
 pub struct PgnGameInfo {
     pub id: PgnGameIndex,
@@ -62,6 +72,53 @@ pub struct GameEdit {
     pub annotations: AnnotatedGame,
 }
 
+/// Backing storage for a PGN file's bytes.
+///
+/// Files at or below [`FileBytes::OWNED_MAX_BYTES`] are held as an owned copy:
+/// cheap at that scale, immune to concurrent truncation, and free of any
+/// interaction with the atomic rename used for writes. Larger files are
+/// exposed through a read-only `mmap` so the kernel can evict pages under
+/// memory pressure instead of pinning the whole file in the process heap.
+/// Writes never mutate the map in place: every change rewrites the file
+/// atomically via temp file + rename and then reloads from the new inode.
+enum FileBytes {
+    Owned(Vec<u8>),
+    Mapped(memmap2::Mmap),
+}
+
+impl FileBytes {
+    /// Largest file size kept as an owned copy. Covers virtually all real PGN
+    /// collections; above it, mapping avoids holding the file in RSS.
+    const OWNED_MAX_BYTES: u64 = 16 * 1024 * 1024;
+
+    fn open(path: &Path) -> std::io::Result<Self> {
+        let file = std::fs::File::open(path)?;
+        if file.metadata()?.len() <= Self::OWNED_MAX_BYTES {
+            return Ok(Self::Owned(std::fs::read(path)?));
+        }
+        // SAFETY: the mapping is read-only and this process never mutates the
+        // file in place — every write goes through temp file + rename and the
+        // database reloads from the replacement inode afterwards. An external
+        // truncation of the mapped file would fault on access (inherent to
+        // `mmap`); callers mitigate this by re-statting before each use.
+        match unsafe { memmap2::Mmap::map(&file) } {
+            Ok(map) => Ok(Self::Mapped(map)),
+            Err(_) => Ok(Self::Owned(std::fs::read(path)?)),
+        }
+    }
+}
+
+impl std::ops::Deref for FileBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::Mapped(map) => map,
+        }
+    }
+}
+
 /// An in-memory, PGN-backed game collection.
 ///
 /// Opening builds a lightweight metadata catalog. Full move trees are parsed
@@ -70,7 +127,7 @@ pub struct GameEdit {
 /// rewrites the file atomically, leaving every other game's bytes untouched.
 pub struct PgnDatabase {
     path: PathBuf,
-    file_bytes: Vec<u8>,
+    file_bytes: FileBytes,
     /// Start offsets of every `[`-tag section; used by the tests to verify the
     /// `starts.len() == games + errors` invariant.
     #[allow(dead_code)]
@@ -82,8 +139,8 @@ pub struct PgnDatabase {
 impl PgnDatabase {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
-        let file_bytes = std::fs::read(&path)?;
-        Self::from_bytes(path, file_bytes)
+        let file_bytes = FileBytes::open(&path)?;
+        Self::from_source(path, file_bytes)
     }
 
     pub fn open_existing(path: impl AsRef<Path>) -> Result<Self> {
@@ -113,7 +170,7 @@ impl PgnDatabase {
         })
     }
 
-    fn from_bytes(path: PathBuf, file_bytes: Vec<u8>) -> Result<Self> {
+    fn from_source(path: PathBuf, file_bytes: FileBytes) -> Result<Self> {
         let starts = crate::pgn::game_starts(&file_bytes);
         let (collected, errors) = crate::pgn::collect_game_summaries_bytes(&file_bytes)?;
 
@@ -188,20 +245,137 @@ impl PgnDatabase {
         self.games
             .iter()
             .enumerate()
-            .map(|(i, g)| PgnListedGame {
-                id: PgnGameIndex(i as u32),
-                white: g.tags.white.clone(),
-                black: g.tags.black.clone(),
-                white_elo: g.tags.white_elo,
-                black_elo: g.tags.black_elo,
-                event: g.tags.event.clone(),
-                site: g.tags.site.clone(),
-                date: g.tags.date,
-                round: g.tags.round.clone(),
-                result: g.tags.result,
-                moves: g.moves,
-            })
+            .map(|(i, g)| listed_game(PgnGameIndex(i as u32), g))
             .collect()
+    }
+
+    /// One sorted, paged slice of the catalog, restricted to games matching
+    /// `query`. Sort semantics mirror the CBDB listing
+    /// (`metadata_db::qualified_sort_expression`): unknown columns fall back
+    /// to date, text compares case-insensitively, and a missing value orders
+    /// like SQL `NULL` (first ascending, last descending). Ties break by
+    /// ascending ordinal so pagination is stable. Filter semantics mirror
+    /// `metadata_db::build_where_clause` via [`crate::pgn_filter::PgnFilter`].
+    pub fn page_games(
+        &self,
+        query: &crate::types::MetadataQuery,
+        params: &crate::types::ListParams<'_>,
+    ) -> PgnGamePage {
+        use crate::types::ListParams;
+        let ListParams {
+            sort,
+            descending,
+            offset,
+            limit,
+            include_total,
+        } = *params;
+
+        let filter = crate::pgn_filter::PgnFilter::from_query(query);
+        let mut matched = 0u32;
+        let mut keyed: Vec<(SortKey, u32)> = Vec::new();
+        for (i, game) in self.games.iter().enumerate() {
+            if !filter.matches(&game.tags, game.moves) {
+                continue;
+            }
+            matched += 1;
+            keyed.push((sort_key(sort, i as u32, game), i as u32));
+        }
+        keyed.sort_unstable_by(|(ka, ia), (kb, ib)| {
+            let ordering = ka.cmp(kb);
+            let ordering = if descending {
+                ordering.reverse()
+            } else {
+                ordering
+            };
+            ordering.then_with(|| ia.cmp(ib))
+        });
+
+        let start = (offset as usize).min(keyed.len());
+        let end = start.saturating_add(limit as usize).min(keyed.len());
+        let games = keyed[start..end]
+            .iter()
+            .map(|&(_, i)| listed_game(PgnGameIndex(i), &self.games[i as usize]))
+            .collect();
+
+        PgnGamePage {
+            total: if include_total { matched } else { 0 },
+            games,
+        }
+    }
+
+    /// Distinct player names with game counts, mirroring the CBDB
+    /// aggregation (`metadata_db::list_players`): a name is counted once per
+    /// game even when it appears on both sides, empty names are skipped, and
+    /// ordering is case-insensitive by name.
+    pub fn list_players(&self) -> Vec<crate::types::PlayerEntry> {
+        use std::collections::HashMap;
+        let mut counts: HashMap<String, u32> = HashMap::new();
+        for game in &self.games {
+            for side in [&game.tags.white, &game.tags.black] {
+                let Some(name) = side else { continue };
+                if name.is_empty() {
+                    continue;
+                }
+                *counts.entry(name.clone()).or_insert(0) += 1;
+            }
+        }
+        let mut entries: Vec<_> = counts
+            .into_iter()
+            .map(|(name, games)| crate::types::PlayerEntry { name, games })
+            .collect();
+        entries.sort_by(|a, b| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+        });
+        entries
+    }
+
+    /// Distinct event names with game counts and year ranges, mirroring the
+    /// CBDB aggregation (`metadata_db::list_events`). Empty event names are
+    /// skipped; the year range spans games whose date carries a year.
+    pub fn list_events(&self) -> Vec<crate::types::EventEntry> {
+        use std::collections::HashMap;
+        struct Agg {
+            games: u32,
+            year_from: Option<u16>,
+            year_to: Option<u16>,
+        }
+        let mut aggs: HashMap<String, Agg> = HashMap::new();
+        for game in &self.games {
+            let Some(name) = &game.tags.event else {
+                continue;
+            };
+            if name.is_empty() {
+                continue;
+            }
+            let year = game.tags.date.and_then(|d| d.year);
+            let agg = aggs.entry(name.clone()).or_insert(Agg {
+                games: 0,
+                year_from: None,
+                year_to: None,
+            });
+            agg.games += 1;
+            if let Some(year) = year {
+                agg.year_from = Some(agg.year_from.map_or(year, |y: u16| y.min(year)));
+                agg.year_to = Some(agg.year_to.map_or(year, |y: u16| y.max(year)));
+            }
+        }
+        let mut entries: Vec<_> = aggs
+            .into_iter()
+            .map(|(name, agg)| crate::types::EventEntry {
+                name,
+                games: agg.games,
+                year_from: agg.year_from,
+                year_to: agg.year_to,
+            })
+            .collect();
+        entries.sort_by(|a, b| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+        });
+        entries
     }
 
     pub fn get_game(&self, index: u32) -> Option<PgnGameInfo> {
@@ -320,7 +494,7 @@ impl PgnDatabase {
         // whole-bytes comparison (not just game starts) also catches edits
         // that keep the start offsets identical, e.g. comment changes.
         let current = std::fs::read(&self.path)?;
-        if current != self.file_bytes {
+        if current != *self.file_bytes {
             return Err(ChessBrowserError::Other(
                 "Refusing to save: the file changed on disk since it was opened; reopen and retry"
                     .into(),
@@ -534,7 +708,7 @@ impl PgnDatabase {
     /// which the database is re-parsed from the new file.
     fn splice_and_reload(&mut self, start: usize, end: usize, replacement: &[u8]) -> Result<()> {
         let current = std::fs::read(&self.path)?;
-        if current != self.file_bytes {
+        if current != *self.file_bytes {
             return Err(ChessBrowserError::Other(
                 "Refusing to write: the file changed on disk since it was opened; reopen and retry"
                     .into(),
@@ -554,6 +728,87 @@ impl PgnDatabase {
 
 fn game_not_found(index: u32) -> ChessBrowserError {
     ChessBrowserError::Other(format!("Game {index} not found"))
+}
+
+/// Sort key for one catalog row. Ordering is always "ascending with missing
+/// values first" (SQLite treats `NULL` as smallest); descending queries
+/// reverse the whole comparison in [`PgnDatabase::page_games`], which also
+/// moves missing values last — exactly like SQL `ORDER BY ... DESC`.
+enum SortKey {
+    Id(u32),
+    Text(Option<String>),
+    Num(Option<u32>),
+    Date(crate::types::GameDate),
+}
+
+impl Ord for SortKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        match (self, other) {
+            (Self::Id(a), Self::Id(b)) => a.cmp(b),
+            // Same column ⇒ same variant on both sides; a mismatch can only
+            // come from a bug, so any deterministic order is fine.
+            _ => match (self, other) {
+                (Self::Text(a), Self::Text(b)) => a.cmp(b),
+                (Self::Num(a), Self::Num(b)) => a.cmp(b),
+                (Self::Date(a), Self::Date(b)) => a.cmp(b),
+                _ => Ordering::Equal,
+            },
+        }
+    }
+}
+
+impl PartialOrd for SortKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Eq for SortKey {}
+
+impl PartialEq for SortKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == std::cmp::Ordering::Equal
+    }
+}
+
+fn sort_key(sort: &str, index: u32, game: &PgnGame) -> SortKey {
+    let tags = &game.tags;
+    match sort {
+        "id" => SortKey::Id(index),
+        "white" => SortKey::Text(tags.white.as_deref().map(str::to_ascii_lowercase)),
+        "black" => SortKey::Text(tags.black.as_deref().map(str::to_ascii_lowercase)),
+        "event" => SortKey::Text(tags.event.as_deref().map(str::to_ascii_lowercase)),
+        "site" => SortKey::Text(tags.site.as_deref().map(str::to_ascii_lowercase)),
+        "round" => SortKey::Text(tags.round.as_deref().map(str::to_ascii_lowercase)),
+        "white_elo" => SortKey::Num(tags.white_elo.map(u32::from)),
+        "black_elo" => SortKey::Num(tags.black_elo.map(u32::from)),
+        "moves" => SortKey::Num(Some(game.moves)),
+        "result" => SortKey::Text(tags.result.map(|r| r.as_pgn_str().to_string())),
+        // Unknown columns fall back to the date ordering, matching the CBDB
+        // listing. A missing date sorts like an all-NULL tuple.
+        _ => SortKey::Date(tags.date.unwrap_or(crate::types::GameDate {
+            year: None,
+            month: None,
+            day: None,
+        })),
+    }
+}
+
+fn listed_game(id: PgnGameIndex, g: &PgnGame) -> PgnListedGame {
+    PgnListedGame {
+        id,
+        white: g.tags.white.clone(),
+        black: g.tags.black.clone(),
+        white_elo: g.tags.white_elo,
+        black_elo: g.tags.black_elo,
+        event: g.tags.event.clone(),
+        site: g.tags.site.clone(),
+        date: g.tags.date,
+        round: g.tags.round.clone(),
+        result: g.tags.result,
+        moves: g.moves,
+    }
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -663,6 +918,87 @@ mod tests {
         assert!(db.errors().is_empty(), "{:?}", db.errors());
         assert_eq!(db.game_count(), 1);
         assert_eq!(db.get_game(0).unwrap().moves.len(), 3);
+    }
+
+    /// A tagless game between tagged games must get its own section (blank
+    /// line separated), be loadable, and keep section/parse pairing aligned.
+    #[test]
+    fn test_open_mixed_tagged_and_tagless_games() {
+        let path = write_pgn(
+            "[Event \"First\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"*\"]\n\n1. e4 e5 *\n\n1. d4 d5 *\n\n[Event \"Third\"]\n[White \"C\"]\n[Black \"D\"]\n[Result \"*\"]\n\n1. c4 c5 *\n",
+        );
+        let db = PgnDatabase::open(&path).unwrap();
+
+        assert!(db.errors().is_empty(), "{:?}", db.errors());
+        assert_eq!(db.game_count(), 3);
+        assert_eq!(db.starts.len(), db.game_count() as usize);
+
+        let tagless = db.get_game(1).unwrap();
+        assert_eq!(tagless.moves, vec!["d2d4", "d7d5"]);
+        assert_eq!(tagless.tags.white, None);
+        assert_eq!(db.get_game(0).unwrap().tags.event.as_deref(), Some("First"));
+        assert_eq!(db.get_game(2).unwrap().tags.event.as_deref(), Some("Third"));
+    }
+
+    /// Deleting a tagged game must not swallow the movetext of an adjacent
+    /// tagless game.
+    #[test]
+    fn test_delete_preserves_adjacent_tagless_game() {
+        let path = write_pgn(
+            "[Event \"First\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"*\"]\n\n1. e4 e5 *\n\n1. d4 d5 *\n\n[Event \"Third\"]\n[White \"C\"]\n[Black \"D\"]\n[Result \"*\"]\n\n1. c4 c5 *\n",
+        );
+        let mut db = PgnDatabase::open(&path).unwrap();
+        let tagless_before = db.raw_game_text(1).unwrap().to_string();
+
+        db.delete_game(2).unwrap();
+
+        assert_eq!(db.game_count(), 2);
+        assert_eq!(db.raw_game_text(1).unwrap(), tagless_before);
+        assert!(tagless_before.contains("1. d4 d5 *"));
+
+        let reopened = PgnDatabase::open(&path).unwrap();
+        assert_eq!(reopened.game_count(), 2);
+        assert!(reopened.errors().is_empty(), "{:?}", reopened.errors());
+        assert_eq!(reopened.get_game(1).unwrap().moves, vec!["d2d4", "d7d5"]);
+        assert_eq!(
+            reopened.get_game(0).unwrap().tags.event.as_deref(),
+            Some("First")
+        );
+    }
+
+    /// Saving a game that sits after a tagless game must splice exactly its
+    /// own range and leave the neighbor's bytes untouched.
+    #[test]
+    fn test_save_game_after_tagless_neighbor_splices_own_range() {
+        let path = write_pgn(
+            "[Event \"First\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"*\"]\n\n1. e4 e5 *\n\n1. d4 d5 *\n\n[Event \"Third\"]\n[White \"C\"]\n[Black \"D\"]\n[Result \"*\"]\n\n1. c4 c5 *\n",
+        );
+        let mut db = PgnDatabase::open(&path).unwrap();
+        let tagless_before = db.raw_game_text(1).unwrap().to_string();
+        let tags = db.games[2].tags.clone();
+        let raw_tags = db.get_game_edit(2).unwrap().raw_tags;
+
+        let mut e4 = mv("e4", "e2e4");
+        e4.nags.push(1);
+        db.save_game(
+            2,
+            &GameEdit {
+                raw_tags,
+                tags,
+                annotations: crate::AnnotatedGame {
+                    initial_comment: None,
+                    initial_tags: Vec::new(),
+                    moves: vec![e4, mv("c5", "c7c5")],
+                },
+            },
+        )
+        .unwrap();
+
+        assert_eq!(db.raw_game_text(1).unwrap(), tagless_before);
+        assert_eq!(db.game_count(), 3);
+        let saved = db.get_game(2).unwrap();
+        assert_eq!(saved.moves, vec!["e2e4", "c7c5"]);
+        assert_eq!(saved.moves.len(), 2);
     }
 
     #[test]
@@ -1752,5 +2088,269 @@ mod tests {
         assert_eq!(db.game_count(), 4);
         assert!(!errors.is_empty());
         assert!(errors.iter().any(|(n, _)| *n == 2), "{errors:?}");
+    }
+
+    #[test]
+    fn test_mapped_file_matches_owned_behavior() {
+        // A file above `OWNED_MAX_BYTES` takes the mmap branch on open; every
+        // read/splice operation must behave exactly like the owned path.
+        let one_game = "[Event \"Big\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"*\"]\n\n1. e4 e5 2. Nf3 Nc6 *\n\n";
+        // Stay well above the owned/mapped boundary so deleting one game
+        // cannot drop the file back into owned-copy territory.
+        let repeats = FileBytes::OWNED_MAX_BYTES as usize / one_game.len() + 1000;
+        let path = write_pgn(&one_game.repeat(repeats));
+
+        let mut db = PgnDatabase::open(&path).unwrap();
+        assert!(
+            matches!(db.file_bytes, FileBytes::Mapped(_)),
+            "expected the mmap backing store"
+        );
+        assert!(db.errors().is_empty(), "{:?}", db.errors());
+        assert_eq!(db.game_count() as usize, repeats);
+
+        // Catalog summaries and lazy per-game parses both come from the map.
+        assert_eq!(db.list_games()[0].white.as_deref(), Some("A"));
+        let last = db.game_count() - 1;
+        assert_eq!(
+            db.get_game(last).unwrap().moves,
+            vec!["e2e4", "e7e5", "g1f3", "b8c6"]
+        );
+        assert!(db.raw_game_text(0).unwrap().starts_with("[Event \"Big\"]"));
+
+        // A splice rewrites the file atomically and must re-map the new
+        // inode, keeping the database usable afterwards.
+        let edit = db.get_game_edit(last).unwrap();
+        db.save_game(last, &edit).unwrap();
+        assert!(matches!(db.file_bytes, FileBytes::Mapped(_)));
+        assert_eq!(db.game_count() as usize, repeats);
+        assert_eq!(
+            db.get_game(last).unwrap().moves,
+            vec!["e2e4", "e7e5", "g1f3", "b8c6"]
+        );
+
+        db.delete_game(0).unwrap();
+        assert_eq!(db.game_count() as usize, repeats - 1);
+        assert!(matches!(db.file_bytes, FileBytes::Mapped(_)));
+
+        let reopened = PgnDatabase::open(&path).unwrap();
+        assert_eq!(reopened.game_count() as usize, repeats - 1);
+    }
+
+    #[test]
+    fn test_list_players_and_events_mirror_cbdb_semantics() {
+        let path = write_pgn(THREE_GAMES);
+        let mut db = PgnDatabase::open(&path).unwrap();
+
+        let players = db.list_players();
+        assert_eq!(
+            players.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            [
+                "Player A", "Player B", "Player C", "Player D", "Player E", "Player F"
+            ]
+        );
+        assert!(players.iter().all(|p| p.games == 1));
+
+        let events = db.list_events();
+        assert_eq!(
+            events.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            ["Queen's Gambit", "Ruy Lopez", "Scholar's Mate"]
+        );
+        assert_eq!(events[1].games, 1);
+        assert_eq!(
+            (events[1].year_from, events[1].year_to),
+            (Some(2026), Some(2026))
+        );
+
+        // A second "Ruy Lopez" game by an existing player widens the year
+        // range and the player's count without adding rows.
+        db.create_game(
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            &GameTags {
+                white: Some("Player A".into()),
+                black: Some("Player B".into()),
+                event: Some("Ruy Lopez".into()),
+                date: Some(GameDate {
+                    year: Some(2027),
+                    month: None,
+                    day: None,
+                }),
+                result: Some(GameResult::Unknown),
+                ..Default::default()
+            },
+            &crate::AnnotatedGame {
+                initial_comment: None,
+                initial_tags: Vec::new(),
+                moves: vec![mv("e4", "e2e4")],
+            },
+        )
+        .unwrap();
+
+        let players = db.list_players();
+        let a = players.iter().find(|p| p.name == "Player A").unwrap();
+        assert_eq!(a.games, 2);
+
+        let events = db.list_events();
+        let ruy = events.iter().find(|e| e.name == "Ruy Lopez").unwrap();
+        assert_eq!(ruy.games, 2);
+        assert_eq!((ruy.year_from, ruy.year_to), (Some(2026), Some(2027)));
+    }
+
+    /// Four games with varied tags for paging/sort tests: dates missing on
+    /// one, mixed-case names, and differing elos/move counts.
+    const SORT_GAMES: &str = r#"[Event "Alpha"]
+[Site "Zurich"]
+[Date "2026.03.02"]
+[White "bob"]
+[Black "Alice"]
+[WhiteElo "2700"]
+[BlackElo "2600"]
+[Result "1-0"]
+
+1. e4 e5 *
+
+[Event "beta"]
+[Site "London"]
+[Date "2025.12.31"]
+[White "Alice"]
+[Black "Bob"]
+[Result "0-1"]
+
+1. d4 d5 *
+
+[Event "Gamma"]
+[Date "2026.01.15"]
+[White "Carol"]
+[Black "Dave"]
+[WhiteElo "2800"]
+[Result "*"]
+
+1. c4 *
+
+[Event "delta"]
+[White "Eve"]
+[Black "Frank"]
+[Result "1/2-1/2"]
+
+1. f4 *
+"#;
+
+    fn sort_fixture() -> std::path::PathBuf {
+        write_pgn(SORT_GAMES)
+    }
+
+    #[allow(clippy::needless_lifetimes)]
+    fn full_page<'a>(sort: &'a str, descending: bool) -> crate::types::ListParams<'a> {
+        crate::types::ListParams {
+            sort,
+            descending,
+            offset: 0,
+            limit: 100,
+            include_total: true,
+        }
+    }
+
+    #[test]
+    fn test_page_games_sorts_by_column() {
+        let path = sort_fixture();
+        let db = PgnDatabase::open(&path).unwrap();
+
+        // Date ascending: the dateless game sorts first, then by date.
+        let by_date = db.page_games(
+            &crate::types::MetadataQuery::default(),
+            &full_page("date", false),
+        );
+        assert_eq!(by_date.total, 4);
+        assert_eq!(by_date.games[0].id.0, 3, "missing date first");
+        assert_eq!(by_date.games[1].id.0, 1);
+
+        // Descending flips everything, so the dateless game moves last.
+        let by_date_desc = db.page_games(
+            &crate::types::MetadataQuery::default(),
+            &full_page("date", true),
+        );
+        assert_eq!(by_date_desc.games[3].id.0, 3);
+        assert_eq!(by_date_desc.games[0].id.0, 0);
+
+        // Text sorting is case-insensitive.
+        let by_white = db.page_games(
+            &crate::types::MetadataQuery::default(),
+            &full_page("white", false),
+        );
+        let whites: Vec<_> = by_white
+            .games
+            .iter()
+            .map(|g| g.white.as_deref().unwrap())
+            .collect();
+        assert_eq!(whites, ["Alice", "bob", "Carol", "Eve"], "{whites:?}");
+
+        // Numeric Elo ordering ignores games without an elo (first asc).
+        let by_elo = db.page_games(
+            &crate::types::MetadataQuery::default(),
+            &full_page("white_elo", false),
+        );
+        assert_eq!(by_elo.games[0].white_elo, None);
+        assert_eq!(by_elo.games.last().unwrap().white_elo, Some(2800));
+
+        // Unknown column falls back to date semantics.
+        let fallback = db.page_games(
+            &crate::types::MetadataQuery::default(),
+            &full_page("nonsense", false),
+        );
+        assert_eq!(fallback.games[0].id.0, 3);
+    }
+
+    #[test]
+    fn test_page_games_pagination_covers_all_rows_exactly_once() {
+        let path = sort_fixture();
+        let db = PgnDatabase::open(&path).unwrap();
+        let params = crate::types::ListParams {
+            sort: "moves",
+            descending: false,
+            offset: 0,
+            limit: 100,
+            include_total: true,
+        };
+        let full: Vec<u32> = db
+            .page_games(&crate::types::MetadataQuery::default(), &params)
+            .games
+            .iter()
+            .map(|g| g.id.0)
+            .collect();
+
+        let mut paged = Vec::new();
+        let mut offset = 0u64;
+        loop {
+            let page = db.page_games(
+                &crate::types::MetadataQuery::default(),
+                &crate::types::ListParams {
+                    sort: "moves",
+                    descending: false,
+                    offset,
+                    limit: 3,
+                    include_total: offset == 0,
+                },
+            );
+            if page.games.is_empty() {
+                break;
+            }
+            assert_eq!(page.total, if offset == 0 { 4 } else { 0 });
+            paged.extend(page.games.iter().map(|g| g.id.0));
+            offset += 3;
+        }
+        assert_eq!(paged, full);
+
+        // Offset past the end yields an empty page, not a panic.
+        let tail = db.page_games(
+            &crate::types::MetadataQuery::default(),
+            &crate::types::ListParams {
+                sort: "moves",
+                descending: false,
+                offset: 99,
+                limit: 3,
+                include_total: false,
+            },
+        );
+        assert!(tail.games.is_empty());
+        assert_eq!(tail.total, 0);
     }
 }

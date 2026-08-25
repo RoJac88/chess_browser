@@ -371,6 +371,10 @@ export const actionRegistry = {
 		label: "Append to app scratch",
 	},
 	"db.delete-games": { id: "db.delete-games", label: "Delete selected games" },
+	"db.open-properties": {
+		id: "db.open-properties",
+		label: "Open database properties",
+	},
 	"clipboard.move-games": {
 		id: "clipboard.move-games",
 		label: "Move to other clipboard",

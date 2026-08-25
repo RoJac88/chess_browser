@@ -105,10 +105,12 @@ export function CacheSection(props: CacheSectionProps) {
 			<Show when={!props.isDatabase}>
 				<div class="properties-dialog__table">
 					<div class="properties-dialog__table-row">
-						<span class="properties-dialog__table-name">Parsed file</span>
+						<span class="properties-dialog__table-name">Game pages</span>
 						<span class="properties-dialog__table-size">
-							{stats().pgnGames > 0
-								? `${stats().pgnGames.toLocaleString()} games`
+							{stats().pages > 0
+								? `${stats().pages} ${
+										stats().pages === 1 ? "page" : "pages"
+									} · ${stats().rows.toLocaleString()} rows`
 								: ""}
 							<CachedBadge cached={stats().present} />
 						</span>

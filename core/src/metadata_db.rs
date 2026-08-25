@@ -2114,21 +2114,51 @@ mod tests {
         let query = MetadataQuery::default();
         // Same-year rows tie-break by game_id ascending.
         let (total, rows_asc) = db
-            .page_rows(&query, None, ListParams { sort: "date", descending: false, offset: 0, limit: 100, include_total: true })
+            .page_rows(
+                &query,
+                None,
+                ListParams {
+                    sort: "date",
+                    descending: false,
+                    offset: 0,
+                    limit: 100,
+                    include_total: true,
+                },
+            )
             .unwrap();
         assert_eq!(total, 7);
         let ids_asc: Vec<u32> = rows_asc.iter().map(|g| g.id.0).collect();
         assert_eq!(ids_asc, vec![0, 1, 2, 3, 4, 5, 6]);
 
         let (_, rows_desc) = db
-            .page_rows(&query, None, ListParams { sort: "date", descending: true, offset: 0, limit: 100, include_total: true })
+            .page_rows(
+                &query,
+                None,
+                ListParams {
+                    sort: "date",
+                    descending: true,
+                    offset: 0,
+                    limit: 100,
+                    include_total: true,
+                },
+            )
             .unwrap();
         let ids_desc: Vec<u32> = rows_desc.iter().map(|g| g.id.0).collect();
         assert_eq!(ids_desc, vec![6, 5, 4, 3, 2, 1, 0]);
 
         // Unknown sort column falls back to the date ordering.
         let (_, fallback) = db
-            .page_rows(&query, None, ListParams { sort: "nonsense", descending: false, offset: 0, limit: 100, include_total: true })
+            .page_rows(
+                &query,
+                None,
+                ListParams {
+                    sort: "nonsense",
+                    descending: false,
+                    offset: 0,
+                    limit: 100,
+                    include_total: true,
+                },
+            )
             .unwrap();
         let ids_fallback: Vec<u32> = fallback.iter().map(|g| g.id.0).collect();
         assert_eq!(ids_fallback, ids_asc);
@@ -2140,30 +2170,84 @@ mod tests {
         seed_paged(&mut db);
         let query = MetadataQuery::default();
 
-        let (total, page1) = db.page_rows(&query, None, ListParams { sort: "id", descending: false, offset: 0, limit: 3, include_total: true }).unwrap();
+        let (total, page1) = db
+            .page_rows(
+                &query,
+                None,
+                ListParams {
+                    sort: "id",
+                    descending: false,
+                    offset: 0,
+                    limit: 3,
+                    include_total: true,
+                },
+            )
+            .unwrap();
         assert_eq!(total, 7);
         let page1_ids: Vec<u32> = page1.iter().map(|g| g.id.0).collect();
         assert_eq!(page1_ids, vec![0, 1, 2]);
 
-        let (_, page_last) = db.page_rows(&query, None, ListParams { sort: "id", descending: false, offset: 6, limit: 3, include_total: true }).unwrap();
+        let (_, page_last) = db
+            .page_rows(
+                &query,
+                None,
+                ListParams {
+                    sort: "id",
+                    descending: false,
+                    offset: 6,
+                    limit: 3,
+                    include_total: true,
+                },
+            )
+            .unwrap();
         assert_eq!(page_last.len(), 1);
 
         // Offset past the end yields no rows but keeps the total.
         let (total, empty) = db
-            .page_rows(&query, None, ListParams { sort: "id", descending: false, offset: 50, limit: 3, include_total: true })
+            .page_rows(
+                &query,
+                None,
+                ListParams {
+                    sort: "id",
+                    descending: false,
+                    offset: 50,
+                    limit: 3,
+                    include_total: true,
+                },
+            )
             .unwrap();
         assert_eq!(total, 7);
         assert!(empty.is_empty());
 
         // Zero candidates short-circuits to an empty page set.
         let (total_c, rows_c) = db
-            .page_rows(&query, Some(&[]), ListParams { sort: "id", descending: false, offset: 0, limit: 10, include_total: true })
+            .page_rows(
+                &query,
+                Some(&[]),
+                ListParams {
+                    sort: "id",
+                    descending: false,
+                    offset: 0,
+                    limit: 10,
+                    include_total: true,
+                },
+            )
             .unwrap();
         assert_eq!((total_c, rows_c.len()), (0, 0));
 
         // Skipping the total still returns the correct rows.
         let (skipped, rows_no_total) = db
-            .page_rows(&query, None, ListParams { sort: "id", descending: false, offset: 3, limit: 2, include_total: false })
+            .page_rows(
+                &query,
+                None,
+                ListParams {
+                    sort: "id",
+                    descending: false,
+                    offset: 3,
+                    limit: 2,
+                    include_total: false,
+                },
+            )
             .unwrap();
         assert_eq!(skipped, 0);
         let skipped_ids: Vec<u32> = rows_no_total.iter().map(|g| g.id.0).collect();
@@ -2178,7 +2262,17 @@ mod tests {
 
         let candidates: Vec<CbdbGameId> = [1u32, 6, 3].iter().copied().map(CbdbGameId).collect();
         let (total, rows) = db
-            .page_rows(&query, Some(&candidates), ListParams { sort: "date", descending: false, offset: 0, limit: 10, include_total: true })
+            .page_rows(
+                &query,
+                Some(&candidates),
+                ListParams {
+                    sort: "date",
+                    descending: false,
+                    offset: 0,
+                    limit: 10,
+                    include_total: true,
+                },
+            )
             .unwrap();
         assert_eq!(total, 3);
         let ids: Vec<u32> = rows.iter().map(|g| g.id.0).collect();
@@ -2186,7 +2280,17 @@ mod tests {
 
         // Candidate paging respects offset/limit under the join too.
         let (total, rows_mid) = db
-            .page_rows(&query, Some(&candidates), ListParams { sort: "date", descending: false, offset: 1, limit: 1, include_total: true })
+            .page_rows(
+                &query,
+                Some(&candidates),
+                ListParams {
+                    sort: "date",
+                    descending: false,
+                    offset: 1,
+                    limit: 1,
+                    include_total: true,
+                },
+            )
             .unwrap();
         assert_eq!(total, 3);
         assert_eq!(rows_mid[0].id.0, 3);

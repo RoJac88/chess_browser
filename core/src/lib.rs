@@ -16,6 +16,7 @@ pub(crate) mod journal;
 pub(crate) mod lock;
 pub(crate) mod metadata_db;
 pub(crate) mod pgn;
+pub(crate) mod pgn_filter;
 pub(crate) mod pgn_writer;
 pub(crate) mod position_index;
 pub(crate) mod storage;
@@ -90,6 +91,5 @@ pub use types::{
 };
 pub use verify::{
     FileReport, VerificationReport, VerifyDepth, verify as verify_database,
-    verify_with as verify_database_with,
-    verify_with_observer as verify_database_with_observer,
+    verify_with as verify_database_with, verify_with_observer as verify_database_with_observer,
 };

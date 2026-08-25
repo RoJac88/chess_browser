@@ -299,7 +299,12 @@ pub async fn rename_entry(
     let result = run_blocking(move || rename_entry_sync(&path, &new_name)).await;
     // The old path (and anything below it) is gone either way; a failed
     // rename merely costs one re-aggregation later.
-    state.entity_cache.drop_paths(std::slice::from_ref(&original));
+    state
+        .entity_cache
+        .drop_paths(std::slice::from_ref(&original));
+    state
+        .pgn_sessions
+        .drop_paths(std::slice::from_ref(&original));
     result
 }
 
@@ -356,6 +361,7 @@ pub async fn trash_entries(
     // Drop requested paths rather than succeeded ones: a failed trash leaves
     // the database in place and only costs one re-aggregation later.
     state.entity_cache.drop_paths(&paths);
+    state.pgn_sessions.drop_paths(&paths);
     Ok(report)
 }
 fn trash_paths_sync(paths: &[String]) -> Result<EntryOperationReport, String> {
@@ -387,6 +393,7 @@ pub async fn delete_entries(
     let owned_paths = paths.clone();
     let report = run_blocking(move || delete_paths_sync(owned_paths)).await?;
     state.entity_cache.drop_paths(&paths);
+    state.pgn_sessions.drop_paths(&paths);
     Ok(report)
 }
 
@@ -420,6 +427,7 @@ pub async fn move_entries(
     // Source paths stop being valid once moved; dropping them even when the
     // move failed is harmless (one re-aggregation later).
     state.entity_cache.drop_paths(&paths);
+    state.pgn_sessions.drop_paths(&paths);
     Ok(report)
 }
 

@@ -24,7 +24,9 @@ import {
 	openDatabase,
 	pasteFromClipboard,
 	pgnDeleteGames,
-	pgnListGames,
+	pgnMatchingIds,
+	pgnParseErrors,
+	pgnQueryGames,
 	queryGames,
 	readClipboardText,
 	type SelectionStats,
@@ -50,9 +52,7 @@ import {
 	dropSnapshot,
 	gamesFingerprint,
 	type PaneSnapshot,
-	PGN_FINGERPRINT,
 	peekSnapshot,
-	replacePgnSnapshot,
 } from "../../stores/dbPaneCache";
 import { openTasksTab } from "../../stores/tasksStore";
 import type {
@@ -71,7 +71,6 @@ import {
 	pluralize,
 	saveActiveTab,
 	saveColumnOrder,
-	sortGames,
 } from "../../utils";
 import { openGameWindow } from "../../webview";
 import { getWindowKind } from "../../windowKind";
@@ -128,7 +127,6 @@ function sameGameIds(a: GameRecord[], b: GameRecord[]): boolean {
 
 export function DatabasePane(props: DatabasePaneProps) {
 	let gamesTableAreaRef: HTMLDivElement | undefined;
-	const [allGames, setAllGames] = createSignal<GameRecord[]>([]);
 	const [totalCount, setTotalCount] = createSignal(0);
 	/**
 	 * Live page cache. On switch-back this becomes the shared snapshot's
@@ -253,8 +251,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 
 	const isPgn = () => props.database.kind === "pgn";
 
-	const availableTabs = (): DatabaseTab[] =>
-		isPgn() ? ["games"] : ["games", "players", "events"];
+	const availableTabs = (): DatabaseTab[] => ["games", "players", "events"];
 
 	let loadGeneration = 0;
 	let queryGeneration = 0;
@@ -274,42 +271,23 @@ export function DatabasePane(props: DatabasePaneProps) {
 		setLoadError(null);
 		setAllMatching(null);
 		clearSelection();
-		setAllGames([]);
 		setTotalCount(0);
 		setPgnErrors([]);
 		setPlayers([]);
 		setEvents([]);
+		pageCache = new Map<number, GameRecord[]>();
+		paneSnapshot = null;
 		entitiesFresh = false;
 		entitiesInflight = false;
 
-		let warm = false;
-		if (isPgn()) {
-			pageCache = new Map<number, GameRecord[]>();
-			paneSnapshot = null;
-			setPlayersLoading(false);
-			setEventsLoading(false);
-			const cached = peekSnapshot(path, PGN_FINGERPRINT);
-			if (cached?.allGames) {
-				// Render the remembered file immediately; the fetch below
-				// quietly revalidates it against the file on disk.
-				warm = true;
-				paneSnapshot = cached;
-				batch(() => {
-					setAllGames(cached.allGames ?? []);
-					setTotalCount(cached.totalCount);
-					setPgnErrors(cached.pgnErrors ?? []);
-				});
-			}
-		} else {
-			// Read without registering dependencies: this effect also writes
-			// activeFilter below, and a fresh {} is never ===-equal to the
-			// old value, so a tracked read here would re-trigger this very
-			// effect recursively until the stack overflows. Only the query
-			// effect may track filter/sort.
-			warm = !!untrack(() =>
-				peekSnapshot(path, gamesFingerprint(activeFilter(), sortState())),
-			);
-		}
+		// Read without registering dependencies: this effect also writes
+		// activeFilter below, and a fresh {} is never ===-equal to the old
+		// value, so a tracked read here would re-trigger this very effect
+		// recursively until the stack overflows. Only the query effect may
+		// track filter/sort.
+		const warm = !!untrack(() =>
+			peekSnapshot(path, gamesFingerprint(activeFilter(), sortState())),
+		);
 		setActiveFilter({});
 		setActiveTab("games");
 		setLoading(!warm);
@@ -323,17 +301,8 @@ export function DatabasePane(props: DatabasePaneProps) {
 					// before queries start hitting it.
 					await openDatabase(path);
 					if (gen !== loadGeneration) return;
-				}
-
-				const result = isPgn() ? await pgnListGames(path) : undefined;
-				if (gen !== loadGeneration) return;
-				if (isPgn() && result && "errors" in result) {
-					paneSnapshot = replacePgnSnapshot(path, result.games, result.errors);
-					batch(() => {
-						setAllGames(result.games);
-						setTotalCount(result.games.length);
-						setPgnErrors(result.errors);
-					});
+				} else {
+					refreshPgnErrors(path, gen);
 				}
 			} catch (err) {
 				if (gen === loadGeneration) reportOpenError(err);
@@ -343,36 +312,28 @@ export function DatabasePane(props: DatabasePaneProps) {
 		})();
 	});
 
+	/** Lazy status-banner data: which PGN sections failed to parse. */
+	const refreshPgnErrors = (path: string, gen: number) => {
+		pgnParseErrors(path)
+			.then((errors) => {
+				if (gen === loadGeneration) setPgnErrors(errors);
+			})
+			.catch(() => {});
+	};
+
 	const refreshGames = async () => {
 		const gen = loadGeneration;
 		try {
-			const result = isPgn()
-				? await pgnListGames(props.database.path)
-				: undefined;
-			if (gen !== loadGeneration) return;
-			if (isPgn() && result && "errors" in result) {
-				paneSnapshot = replacePgnSnapshot(
-					props.database.path,
-					result.games,
-					result.errors,
-				);
-				batch(() => {
-					setAllGames(result.games);
-					setTotalCount(result.games.length);
-					setPgnErrors(result.errors);
-				});
+			if (isPgn()) refreshPgnErrors(props.database.path, gen);
+			pageCache.clear();
+			if (paneSnapshot) {
+				// Refill happens when the page-0 fetch below commits.
+				paneSnapshot.totalCount = 0;
+				paneSnapshot.filled = false;
 			}
-			if (!isPgn()) {
-				pageCache.clear();
-				if (paneSnapshot) {
-					// Refill happens when the page-0 fetch below commits.
-					paneSnapshot.totalCount = 0;
-					paneSnapshot.filled = false;
-				}
-				setCacheVersion((v) => v + 1);
-				pageLoader.markWanted(0);
-				await pageLoader.fetchPage(0);
-			}
+			setCacheVersion((v) => v + 1);
+			pageLoader.markWanted(0);
+			await pageLoader.fetchPage(0);
 			setLoadError(null);
 		} catch (err) {
 			if (gen === loadGeneration) reportOpenError(err);
@@ -495,7 +456,6 @@ export function DatabasePane(props: DatabasePaneProps) {
 		};
 
 		const fetchPage = (page: number): Promise<void> => {
-			if (isPgn()) return Promise.resolve();
 			const cached = pageCache.get(page);
 			if (cached) {
 				markWanted(page);
@@ -523,7 +483,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 				) {
 					return Promise.resolve();
 				}
-				return queryGames(
+				return (isPgn() ? pgnQueryGames : queryGames)(
 					props.database.path,
 					activeFilter(),
 					page * PAGE_SIZE,
@@ -544,7 +504,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 						if (page === 0) {
 							if (result.total === 0 && result.games.length > 0) {
 								console.warn(
-									"[cbdb] page 0 returned no total despite rows; check queryGames includeTotal wiring",
+									"[db-pane] page 0 returned no total despite rows; check queryGames includeTotal wiring",
 								);
 							}
 							setTotalCount(result.total);
@@ -589,7 +549,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 	 */
 	const validateSnapshot = (snapshot: PaneSnapshot, queryGen: number) => {
 		const gen = ++validationGeneration;
-		queryGames(
+		(isPgn() ? pgnQueryGames : queryGames)(
 			props.database.path,
 			activeFilter(),
 			0,
@@ -646,7 +606,6 @@ export function DatabasePane(props: DatabasePaneProps) {
 		const path = props.database.path;
 		activeFilter();
 		sortState();
-		if (isPgn()) return;
 		const queryGen = ++queryGeneration;
 		const snapshot = adoptSnapshot(
 			path,
@@ -682,12 +641,8 @@ export function DatabasePane(props: DatabasePaneProps) {
 
 	const derived = createMemo(() => {
 		cacheVersion();
-		const games = allGames();
-		const sorted = isPgn() ? sortGames(games, sortState()) : games;
 		return {
-			filtered: isPgn() ? games : [],
-			sorted,
-			displayIds: sorted.map((g) => g.id),
+			displayIds: [] as number[],
 			filterActive: hasFilter(activeFilter()),
 		};
 	});
@@ -702,7 +657,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 	 * load together to keep their tabs consistent.
 	 */
 	const loadEntities = async () => {
-		if (isPgn() || entitiesFresh || entitiesInflight) return;
+		if (entitiesFresh || entitiesInflight) return;
 		entitiesInflight = true;
 		const gen = loadGeneration;
 		batch(() => {
@@ -739,20 +694,10 @@ export function DatabasePane(props: DatabasePaneProps) {
 		if (tab === "players" || tab === "events") void loadEntities();
 	});
 
-	const sortedFilteredIds = () => derived().displayIds;
 	const filterActive = () => derived().filterActive;
-
-	const selectedGames = createMemo(() => {
-		const loaded = isPgn() ? allGames() : [...pageCache.values()].flat();
-		return loaded.filter((g) => selection().has(g.id));
-	});
 
 	/** The selection as a backend selector, or null when nothing is selected. */
 	const currentSelector = (): GameSelector | null => {
-		if (isPgn()) {
-			if (selection().size === 0) return null;
-			return { kind: "ids", ids: [...selection()] };
-		}
 		const all = allMatching();
 		if (all) {
 			return {
@@ -801,9 +746,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 	});
 
 	const handleActivate = (id: number) => {
-		const game = (isPgn() ? allGames() : [...pageCache.values()].flat()).find(
-			(g) => g.id === id,
-		);
+		const game = [...pageCache.values()].flat().find((g) => g.id === id);
 		if (game?.deleted) return;
 		const dbPath = encodeURIComponent(props.database.path);
 		const format = isPgn() ? "&format=pgn" : "";
@@ -825,11 +768,30 @@ export function DatabasePane(props: DatabasePaneProps) {
 		setActiveFilter({ event: event.name });
 	};
 
-	const handleDelete = () => {
+	const handleDelete = async () => {
 		if (isPgn()) {
-			const selected = selectedGames();
-			if (selected.length === 0) return;
-			setDeleteTarget(selected.map((g) => g.id));
+			const all = allMatching();
+			if (all) {
+				// Resolve the filtered set server-side; `selection` holds
+				// exclusions while all-matching mode is active.
+				try {
+					const ids = await pgnMatchingIds(props.database.path, {
+						kind: "allMatching",
+						filter: all.filterSnapshot,
+						excludeIds: [...selection()],
+					});
+					if (ids.length === 0) return;
+					setDeleteTarget(ids);
+				} catch (e) {
+					showError("Operation failed", extractError(e).message);
+				}
+				return;
+			}
+			// PGN ids are dense file ordinals, so the selection itself is the
+			// full delete set — no need to resolve it against cached rows.
+			const ids = [...selection()];
+			if (ids.length === 0) return;
+			setDeleteTarget(ids);
 			return;
 		}
 
@@ -1130,30 +1092,20 @@ export function DatabasePane(props: DatabasePaneProps) {
 			);
 			if (!scroll) return;
 			scroll.focus();
-			if (!isPgn()) {
-				const total = totalCount();
-				if (total === 0) return;
-				const index = Math.min(
-					Math.max(Math.floor(scroll.scrollTop / ROW_HEIGHT), 0),
-					total - 1,
-				);
-				cacheVersion();
-				const page = Math.floor(index / PAGE_SIZE);
-				pageLoader.markWanted(page);
-				pageLoader.fetchPage(page).catch(() => {});
-				const game = pageCache.get(page)?.[index % PAGE_SIZE];
-				if (game && !game.deleted) {
-					handleSelectionChange(new Set([game.id]), index);
-				}
-				return;
-			}
-			const ids = sortedFilteredIds();
-			if (ids.length === 0) return;
+			const total = totalCount();
+			if (total === 0) return;
 			const index = Math.min(
 				Math.max(Math.floor(scroll.scrollTop / ROW_HEIGHT), 0),
-				ids.length - 1,
+				total - 1,
 			);
-			handleSelectionChange(new Set([ids[index]]), index);
+			cacheVersion();
+			const page = Math.floor(index / PAGE_SIZE);
+			pageLoader.markWanted(page);
+			pageLoader.fetchPage(page).catch(() => {});
+			const game = pageCache.get(page)?.[index % PAGE_SIZE];
+			if (game && !game.deleted) {
+				handleSelectionChange(new Set([game.id]), index);
+			}
 		});
 	};
 
@@ -1171,6 +1123,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 	});
 	useAction({ id: "db.append-to-scratch", run: handleAppendToScratch });
 	useAction({ id: "db.delete-games", run: handleDelete });
+	useAction({ id: "db.open-properties", run: () => setPropertiesOpen(true) });
 
 	const columns = () => {
 		const withDefaults = applyColumnDefaults(DEFAULT_COLUMNS, columnDefaults());
@@ -1251,7 +1204,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 						selectionCount={selectedCount()}
 						restoreMode={restoreMode()}
 						deleting={deleting()}
-						showFilter={!isPgn()}
+						showFilter={true}
 						showCreateGame={true}
 						showDelete={true}
 					/>
@@ -1260,6 +1213,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 							initialFilter={activeFilter()}
 							onClose={() => setFilterOpen(false)}
 							onApply={(filter) => setActiveFilter(filter)}
+							showBoard={!isPgn()}
 						/>
 					</Show>
 					<div
@@ -1275,11 +1229,10 @@ export function DatabasePane(props: DatabasePaneProps) {
 						</Show>
 						<Show when={!loading() && !filterLoading()}>
 							<GamesTable
-								allGames={allGames()}
-								displayIds={sortedFilteredIds()}
-								rowCount={isPgn() ? allGames().length : totalCount()}
+								allGames={[]}
+								displayIds={[]}
+								rowCount={totalCount()}
 								getGameAt={(index) => {
-									if (isPgn()) return allGames()[index];
 									cacheVersion();
 									const page = Math.floor(index / PAGE_SIZE);
 									pageLoader.markWanted(page);
@@ -1303,18 +1256,11 @@ export function DatabasePane(props: DatabasePaneProps) {
 									handleSelectionChange(next, lastClickedIndex());
 								}}
 								onSelectAll={() => {
-									if (!isPgn()) {
-										setAllMatching({
-											filterSnapshot: activeFilter(),
-											snapshotTotal: totalCount(),
-										});
-										handleSelectionChange(new Set(), null);
-									} else {
-										handleSelectionChange(
-											new Set(allGames().map((g) => g.id)),
-											null,
-										);
-									}
+									setAllMatching({
+										filterSnapshot: activeFilter(),
+										snapshotTotal: totalCount(),
+									});
+									handleSelectionChange(new Set(), null);
 								}}
 								onColumnResize={handleColumnResize}
 								onColumnReorder={handleColumnReorder}
@@ -1440,8 +1386,8 @@ export function DatabasePane(props: DatabasePaneProps) {
 						</Show>
 					</div>
 					<StatusBar
-						totalCount={isPgn() ? allGames().length : totalCount()}
-						filteredCount={isPgn() ? derived().filtered.length : totalCount()}
+						totalCount={totalCount()}
+						filteredCount={totalCount()}
 						selectedCount={selectedCount()}
 						filterActive={filterActive()}
 						loading={loading()}

@@ -147,9 +147,7 @@ pub async fn query_games(
                     include_total: query.include_total,
                 };
                 let (total, games) = match candidates.as_ref().map(|v| v.as_slice()) {
-                    None => db
-                        .list_games_page(&metadata, params)
-                        .map_err(cmd_error)?,
+                    None => db.list_games_page(&metadata, params).map_err(cmd_error)?,
                     Some(candidates) => db
                         .list_games_page_candidates(&metadata, candidates, params)
                         .map_err(cmd_error)?,
@@ -273,10 +271,27 @@ pub async fn cancel_index_rebuild(
 #[tauri::command]
 pub async fn selection_stats(
     app: tauri::AppHandle,
-    _state: tauri::State<'_, crate::AppState>,
+    state: tauri::State<'_, crate::AppState>,
     path: String,
     selector: GameSelectorDto,
 ) -> Result<SelectionStatsDto, CommandError> {
+    if crate::pgn::is_pgn_path(&path) {
+        // PGN has no soft delete: every matched game counts as deletable.
+        let sessions = state.pgn_sessions.clone();
+        return tauri::async_runtime::spawn_blocking(move || {
+            sessions
+                .with(&path, |db| {
+                    crate::pgn::resolve_pgn_selector(db, &selector).map(|ids| SelectionStatsDto {
+                        total: ids.len() as u64,
+                        deletable: ids.len() as u64,
+                        restorable: 0,
+                    })
+                })
+                .map_err(cmd_error)
+        })
+        .await
+        .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?;
+    }
     let hook_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = hook_app.state::<AppState>();
@@ -327,7 +342,10 @@ pub(crate) fn compute_selection_stats(
                 .map(filter_to_metadata_query)
                 .unwrap_or_default();
             let excluded: Vec<CbdbGameId> = exclude_ids.iter().copied().map(CbdbGameId).collect();
-            match filter.as_deref().and_then(crate::dto::filter_to_board_filter) {
+            match filter
+                .as_deref()
+                .and_then(crate::dto::filter_to_board_filter)
+            {
                 None => {
                     let total = db
                         .count_matching_games(&metadata, None, &excluded)
@@ -399,7 +417,10 @@ pub(crate) fn apply_selection_deleted(
                 .map(filter_to_metadata_query)
                 .unwrap_or_default();
             let excluded: Vec<CbdbGameId> = exclude_ids.iter().copied().map(CbdbGameId).collect();
-            match filter.as_deref().and_then(crate::dto::filter_to_board_filter) {
+            match filter
+                .as_deref()
+                .and_then(crate::dto::filter_to_board_filter)
+            {
                 None => db
                     .mark_matching_excluding(&metadata, deleted, &excluded)
                     .map_err(cmd_error),
@@ -446,16 +467,33 @@ pub async fn list_players(
     if let Some(cached) = state.entity_cache.cached_players(&path) {
         return entities_response(&cached);
     }
-    let open_path = Path::new(&path).to_path_buf();
-    let entries =
-        tauri::async_runtime::spawn_blocking(move || {
-            let db = Database::open_reader(open_path).map_err(cmd_error)?;
-            db.list_players().map_err(cmd_error)
+    if crate::pgn::is_pgn_path(&path) {
+        let sessions = state.pgn_sessions.clone();
+        let cache_key = path.clone();
+        let entries = tauri::async_runtime::spawn_blocking(move || {
+            sessions
+                .with(&path, |db| Ok(db.list_players()))
+                .map_err(cmd_error)
         })
         .await
         .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+        let entries = Arc::new(entries);
+        state
+            .entity_cache
+            .store_players(&cache_key, Arc::clone(&entries));
+        return entities_response(&entries);
+    }
+    let open_path = Path::new(&path).to_path_buf();
+    let entries = tauri::async_runtime::spawn_blocking(move || {
+        let db = Database::open_reader(open_path).map_err(cmd_error)?;
+        db.list_players().map_err(cmd_error)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
     let entries = Arc::new(entries);
-    state.entity_cache.store_players(&path, Arc::clone(&entries));
+    state
+        .entity_cache
+        .store_players(&path, Arc::clone(&entries));
     entities_response(&entries)
 }
 
@@ -467,14 +505,29 @@ pub async fn list_events(
     if let Some(cached) = state.entity_cache.cached_events(&path) {
         return entities_response(&cached);
     }
-    let open_path = Path::new(&path).to_path_buf();
-    let entries =
-        tauri::async_runtime::spawn_blocking(move || {
-            let db = Database::open_reader(open_path).map_err(cmd_error)?;
-            db.list_events().map_err(cmd_error)
+    if crate::pgn::is_pgn_path(&path) {
+        let sessions = state.pgn_sessions.clone();
+        let cache_key = path.clone();
+        let entries = tauri::async_runtime::spawn_blocking(move || {
+            sessions
+                .with(&path, |db| Ok(db.list_events()))
+                .map_err(cmd_error)
         })
         .await
         .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+        let entries = Arc::new(entries);
+        state
+            .entity_cache
+            .store_events(&cache_key, Arc::clone(&entries));
+        return entities_response(&entries);
+    }
+    let open_path = Path::new(&path).to_path_buf();
+    let entries = tauri::async_runtime::spawn_blocking(move || {
+        let db = Database::open_reader(open_path).map_err(cmd_error)?;
+        db.list_events().map_err(cmd_error)
+    })
+    .await
+    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
     let entries = Arc::new(entries);
     state.entity_cache.store_events(&path, Arc::clone(&entries));
     entities_response(&entries)
@@ -483,10 +536,7 @@ pub async fn list_events(
 /// Reports what the shared entity cache currently stores for `path`. Pure
 /// state read, so no blocking task is needed.
 #[tauri::command]
-pub fn db_cache_info(
-    state: tauri::State<'_, crate::AppState>,
-    path: String,
-) -> DbCacheInfoDto {
+pub fn db_cache_info(state: tauri::State<'_, crate::AppState>, path: String) -> DbCacheInfoDto {
     match state.entity_cache.info(&path) {
         Some(info) => DbCacheInfoDto {
             players_cached: info.players_cached,
@@ -515,6 +565,7 @@ pub fn clear_db_cache(
     path: String,
 ) -> Result<(), CommandError> {
     state.entity_cache.drop_paths(std::slice::from_ref(&path));
+    state.pgn_sessions.drop_paths(std::slice::from_ref(&path));
     app.emit("db-cache-cleared", serde_json::json!({ "path": path }))
         .map_err(|e| {
             CommandError::new(

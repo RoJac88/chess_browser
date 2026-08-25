@@ -7,6 +7,7 @@ import {
 	CopyIcon,
 	DeleteIcon,
 	FilterIcon,
+	InfoIcon,
 	NewGameIcon,
 	OpenGameIcon,
 	PasteIcon,
@@ -115,6 +116,13 @@ export function GamesToolbar(props: GamesToolbarProps) {
 						</Show>
 					</IconButton>
 				</Show>
+				<IconButton
+					onClick={() => props.dispatch("db.open-properties")}
+					title="Database properties"
+					aria-label="Database properties"
+				>
+					<InfoIcon size={toolbarIconSize(20)} />
+				</IconButton>
 			</div>
 		</Toolbar>
 	);

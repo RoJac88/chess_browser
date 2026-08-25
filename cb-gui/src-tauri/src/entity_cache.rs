@@ -79,9 +79,7 @@ fn metadata_mtime(path: &str) -> Option<SystemTime> {
 /// True when `key` is `root` itself or lives underneath it. Database paths
 /// are normalized to forward slashes before they reach this cache.
 fn is_within(key: &str, root: &str) -> bool {
-    key == root
-        || key.starts_with(&format!("{root}/"))
-        || key.starts_with(&format!("{root}\\"))
+    key == root || key.starts_with(&format!("{root}/")) || key.starts_with(&format!("{root}\\"))
 }
 
 impl EntityCache {
@@ -215,10 +213,7 @@ mod tests {
     #[test]
     fn stores_and_drops_by_path_subtree() {
         let cache = EntityCache::new();
-        cache.store_players(
-            "/data/openings.cbdb",
-            Arc::new(vec![entry("Alice")]),
-        );
+        cache.store_players("/data/openings.cbdb", Arc::new(vec![entry("Alice")]));
         assert!(cache.cached_players("/data/openings.cbdb").is_some());
 
         // Dropping a parent folder also drops databases underneath it.
@@ -230,10 +225,7 @@ mod tests {
     fn evicts_least_recently_used_paths() {
         let cache = EntityCache::new();
         for index in 0..MAX_CACHED_DATABASES {
-            cache.store_players(
-                &format!("/db/{index}.cbdb"),
-                Arc::new(vec![entry("A")]),
-            );
+            cache.store_players(&format!("/db/{index}.cbdb"), Arc::new(vec![entry("A")]));
         }
         // Touch the oldest entry so the newest becomes the victim.
         assert!(cache.cached_players("/db/0.cbdb").is_some());

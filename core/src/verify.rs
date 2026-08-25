@@ -182,12 +182,7 @@ pub fn verify_with_observer(
                     .with_counts(0, Some(idx_entries_checked)),
             );
         }
-        let outcome = verify_game_records(
-            &dat_path,
-            idx_entries_checked,
-            cancel,
-            &mut progress,
-        );
+        let outcome = verify_game_records(&dat_path, idx_entries_checked, cancel, &mut progress);
         match outcome {
             Ok(count) => records_checked += count,
             Err(e) => files.push(FileReport::bad("games.dat", e.to_string())),
@@ -235,11 +230,8 @@ pub fn verify_with_observer(
             let rel = format!("{label}/{name}");
             if let Some(progress) = progress.as_deref_mut() {
                 progress(
-                    crate::OperationProgress::new(
-                        "verify",
-                        format!("Checking {rel}"),
-                    )
-                    .with_counts(seen as u64, Some(segment_total)),
+                    crate::OperationProgress::new("verify", format!("Checking {rel}"))
+                        .with_counts(seen as u64, Some(segment_total)),
                 );
             }
             files.push(

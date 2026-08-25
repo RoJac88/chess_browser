@@ -19,9 +19,8 @@ pub fn run_import(
     cancel: Option<&AtomicBool>,
     mut on_progress: impl FnMut(ImportProgressDto) -> Result<(), String>,
 ) -> Result<Vec<IngestReportDto>, String> {
-    let cancelled = |cancel: Option<&AtomicBool>| {
-        cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
-    };
+    let cancelled =
+        |cancel: Option<&AtomicBool>| cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
     if cancelled(cancel) {
         return Err(TASK_CANCELLED.to_string());
     }

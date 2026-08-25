@@ -1,4 +1,4 @@
-import type { GameRecord, PgnParseError } from "../types";
+import type { GameRecord } from "../types";
 
 /**
  * Per-database snapshots of the pane data that survives switching between
@@ -8,10 +8,9 @@ import type { GameRecord, PgnParseError } from "../types";
  * aggregations).
  *
  * A snapshot holds only cheap-to-keep data: fetched game pages (bounded by
- * the pane's own page eviction), the total count, and — for PGN files, which
- * have no server-side paging at all — the fully parsed game list. Player and
- * event lists are deliberately NOT cached here; they are memoized on the
- * Rust side (`entity_cache`), which every window shares.
+ * the pane's own page eviction) and the total count. Player and event lists
+ * are deliberately NOT cached here; they are memoized on the Rust side
+ * (`entity_cache`), which every window shares.
  *
  * Snapshots live per webview window: standalone database windows do not
  * share memory with the main window.
@@ -28,25 +27,12 @@ export interface PaneSnapshot {
 	 * ordinary loading spinner instead of an empty instant table.
 	 */
 	filled: boolean;
-	/** PGN databases only: every game in file order. */
-	allGames?: GameRecord[];
-	pgnErrors?: PgnParseError[];
 }
 
 /** How many recently used databases keep a snapshot. */
 const MAX_CACHED_DATABASES = 4;
 
-/**
- * PGN files are parsed wholesale, so their snapshot scales with file size.
- * Skip caching beyond this many games to bound worst-case memory; huge files
- * simply reload from scratch as before.
- */
-const MAX_PGN_CACHE_GAMES = 20_000;
-
 const snapshots = new Map<string, PaneSnapshot>();
-
-/** Fingerprint under which PGN snapshots are stored (client-side sorting). */
-export const PGN_FINGERPRINT = "pgn";
 
 function touch(path: string): void {
 	const snapshot = snapshots.get(path);
@@ -118,36 +104,6 @@ export function adoptSnapshot(path: string, fingerprint: string): PaneSnapshot {
 	return fresh;
 }
 
-/**
- * Replaces (or skips) the whole-file PGN snapshot after a parse. Returns the
- * stored snapshot, or null when the file is too large to cache.
- */
-export function replacePgnSnapshot(
-	path: string,
-	allGames: GameRecord[],
-	pgnErrors: PgnParseError[],
-): PaneSnapshot | null {
-	if (allGames.length > MAX_PGN_CACHE_GAMES) {
-		snapshots.delete(path);
-		return null;
-	}
-	const snapshot: PaneSnapshot = {
-		fingerprint: PGN_FINGERPRINT,
-		totalCount: allGames.length,
-		pages: new Map<number, GameRecord[]>(),
-		filled: true,
-		allGames,
-		pgnErrors,
-	};
-	snapshots.set(path, snapshot);
-	while (snapshots.size > MAX_CACHED_DATABASES) {
-		const oldest = snapshots.keys().next();
-		if (oldest.done || oldest.value === path) break;
-		snapshots.delete(oldest.value);
-	}
-	return snapshot;
-}
-
 /** Forgets everything known about `path` (deleted, renamed, or moved). */
 export function dropSnapshot(path: string): void {
 	snapshots.delete(path);
@@ -158,7 +114,6 @@ export interface PaneCacheStats {
 	present: boolean;
 	pages: number;
 	rows: number;
-	pgnGames: number;
 	estimatedBytes: number;
 }
 
@@ -188,13 +143,7 @@ function estimateRecordBytes(record: GameRecord): number {
 export function peekCacheStats(path: string): PaneCacheStats {
 	const snapshot = snapshots.get(path);
 	if (!snapshot) {
-		return {
-			present: false,
-			pages: 0,
-			rows: 0,
-			pgnGames: 0,
-			estimatedBytes: 0,
-		};
+		return { present: false, pages: 0, rows: 0, estimatedBytes: 0 };
 	}
 	let rows = 0;
 	let estimatedBytes = 0;
@@ -202,15 +151,10 @@ export function peekCacheStats(path: string): PaneCacheStats {
 		rows += page.length;
 		for (const record of page) estimatedBytes += estimateRecordBytes(record);
 	}
-	const allGames = snapshot.allGames ?? [];
-	for (const record of allGames) {
-		estimatedBytes += estimateRecordBytes(record);
-	}
 	return {
-		present: rows > 0 || allGames.length > 0 || snapshot.totalCount > 0,
+		present: rows > 0 || snapshot.totalCount > 0,
 		pages: snapshot.pages.size,
 		rows,
-		pgnGames: allGames.length,
 		estimatedBytes,
 	};
 }
