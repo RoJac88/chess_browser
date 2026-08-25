@@ -7,13 +7,18 @@ import { DatabaseHeader } from "./components/DatabasePane/DatabaseHeader";
 import { DatabasePane } from "./components/DatabasePane/DatabasePane";
 import { FileExplorer } from "./components/FileExplorer";
 import { GameViewer } from "./components/GameViewer/GameViewer";
-import { ChessIcon, NewGameIcon } from "./components/icons";
+import {
+	ChessIcon,
+	DatabaseIcon,
+	NewGameIcon,
+	TasksIcon,
+} from "./components/icons";
 import { TasksPane } from "./components/TasksPane/TasksPane";
 import { Button } from "./components/ui/Button";
 import { ConfirmDialog } from "./components/ui/ConfirmDialog";
 import { GlobalConfirmDialog } from "./components/ui/GlobalConfirmDialog";
 import { KeybindingsDialog } from "./components/ui/KeybindingsDialog";
-import { TabsBar } from "./components/ui/TabsBar";
+import { SectionSwitcher } from "./components/ui/SectionSwitcher";
 import {
 	DATABASES_CHANGED_EVENT,
 	type DatabasesChangedPayload,
@@ -422,17 +427,23 @@ function AppContent() {
 			<div class="app-layout__divider" onMouseDown={handleDividerMouseDown} />
 			<main class="app-layout__main">
 				<div class="app-layout__main-tabs">
-					<TabsBar
+					<SectionSwitcher
 						value={mainTab()}
 						onChange={handleMainTabChange}
-						tabs={[
-							{ id: "databases", label: "Databases" },
+						ariaLabel="Main sections"
+						sections={[
+							{
+								id: "databases",
+								label: "Databases",
+								icon: <DatabaseIcon size={15} />,
+							},
 							{
 								id: "tasks",
 								label:
 									tasks.activeCount() > 0
 										? `Tasks (${tasks.activeCount()})`
 										: "Tasks",
+								icon: <TasksIcon size={15} />,
 							},
 						]}
 					/>
