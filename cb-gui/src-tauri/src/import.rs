@@ -1,9 +1,17 @@
+//! Tauri-side adapter over [`chess_browser_core::import_pipeline`]: maps
+//! core progress/reports onto the IPC DTOs. The multi-file loop, cancellation
+//! policy, and progress weighting live in core so every frontend behaves
+//! identically.
+
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
-use chess_browser_core::{ChessBrowserError, Database, ImportPhase, ImportProgress};
+use chess_browser_core::{
+    import_pipeline::{is_cancelled, MultiFileImport},
+    Database, ImportProgress,
+};
 
-use crate::dto::{ImportProgressDto, IngestReportDto};
+use crate::dto::{IngestReportDto, ImportProgressDto};
 use crate::tasks::TASK_CANCELLED;
 
 /// Imports `pgn_paths` into the database at `db_path`, reporting per-file
@@ -17,94 +25,100 @@ pub fn run_import(
     db_path: String,
     pgn_paths: Vec<String>,
     cancel: Option<&AtomicBool>,
-    mut on_progress: impl FnMut(ImportProgressDto) -> Result<(), String>,
+    on_progress: impl FnMut(ImportProgressDto) -> Result<(), String>,
 ) -> Result<Vec<IngestReportDto>, String> {
-    let cancelled =
-        |cancel: Option<&AtomicBool>| cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
-    if cancelled(cancel) {
+    if is_cancelled(cancel) {
         return Err(TASK_CANCELLED.to_string());
     }
     let path = Path::new(&db_path).to_path_buf();
     let mut db =
         Database::open_writer(path).map_err(|e| format!("Failed to open database: {}", e))?;
-    let total = pgn_paths.len();
-    let operation_total = total as u64;
+    let operation_total = pgn_paths.len() as u64;
+    let total_files = pgn_paths.len();
+
     let mut reports = Vec::new();
-    let deleted = db
-        .deleted_ids()
-        .map_err(|e| format!("Failed to load deleted IDs: {}", e))?;
-    for (index, pgn_path) in pgn_paths.iter().enumerate() {
-        if cancelled(cancel) {
-            return Err(TASK_CANCELLED.to_string());
-        }
-        let result =
-            db.ingest_pgn_with_progress_cancel(Path::new(pgn_path), cancel, &deleted, |progress| {
-                let file_work = match progress.phase {
-                    ImportPhase::Opening => 0,
-                    ImportPhase::Parsing | ImportPhase::Persisting => {
-                        let total = progress.total.unwrap_or(1).max(1);
-                        let ratio = progress.completed.min(total) as f64 / total as f64;
-                        match progress.phase {
-                            ImportPhase::Parsing => (ratio * 50.0) as u64,
-                            ImportPhase::Persisting => 50 + (ratio * 50.0) as u64,
-                            _ => 0,
-                        }
-                    }
-                    ImportPhase::Completed => 100,
-                };
-                on_progress(progress_dto(
-                    index,
-                    total,
-                    progress,
-                    operation_total,
-                    Vec::new(),
-                    None,
-                    file_work,
-                ))
-                .map_err(ChessBrowserError::Other)
-            });
-        let dto = match result {
-            Ok(report) => IngestReportDto {
-                file: report.file.to_string_lossy().to_string(),
-                games_added: report.games_added,
-                games_restored: report.games_restored,
-                games_skipped: report.games_skipped,
-                errors: report.errors,
-                error: None,
-            },
-            Err(e) => IngestReportDto {
-                file: pgn_path.clone(),
-                games_added: 0,
-                games_restored: 0,
-                games_skipped: 0,
-                errors: Vec::new(),
-                error: Some(format!("Failed to import {}: {}", pgn_path, e)),
-            },
-        };
-        on_progress(progress_dto(
-            index,
-            total,
-            ImportProgress {
-                file: Path::new(pgn_path).to_path_buf(),
-                phase: ImportPhase::Completed,
-                completed: 1,
-                total: Some(1),
-                games_added: dto.games_added,
-                games_restored: dto.games_restored,
-                games_skipped: dto.games_skipped,
-                errors: dto.errors.len(),
-            },
-            operation_total,
-            dto.errors.clone(),
-            dto.error.clone(),
-            100,
-        ))?;
-        reports.push(dto);
+    // Both callbacks emit through the same channel; `run` invokes them
+    // sequentially on one thread, so a `RefCell` suffices.
+    let sink = std::cell::RefCell::new(on_progress);
+    let outcome = MultiFileImport {
+        db: &mut db,
+        paths: &pgn_paths,
+        cancel,
     }
+    .run(
+        |fp| {
+            (*sink.borrow_mut())(progress_dto(
+                fp.index,
+                fp.total_files,
+                fp.progress.clone(),
+                operation_total,
+                Vec::new(),
+                None,
+                fp.percent,
+            ))
+            .map_err(chess_browser_core::ChessBrowserError::Other)
+        },
+        // Emitted right after each file so completion events stay
+        // interleaved with the run's progress ticks. A channel failure here
+        // aborts the run, exactly like a failure during the ticks above.
+        |outcome| {
+            let dto = file_report_dto(outcome);
+            let result = (*sink.borrow_mut())(progress_dto(
+                reports.len(),
+                total_files,
+                completed_progress(&dto),
+                operation_total,
+                dto.errors.clone(),
+                dto.error.clone(),
+                100,
+            ));
+            reports.push(dto);
+            result.map_err(chess_browser_core::ChessBrowserError::Other)
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    if outcome.aborted {
+        return Err(TASK_CANCELLED.to_string());
+    }
+
     // Compaction is best-effort. A failed compaction leaves the indexes marked
     // dirty; the next search rebuilds them without discarding import results.
     let _ = db.finish_import(cancel);
     Ok(reports)
+}
+
+fn file_report_dto(outcome: &chess_browser_core::import_pipeline::FileOutcome) -> IngestReportDto {
+    match &outcome.report {
+        Some(report) => IngestReportDto {
+            file: report.file.to_string_lossy().to_string(),
+            games_added: report.games_added,
+            games_restored: report.games_restored,
+            games_skipped: report.games_skipped,
+            errors: report.errors.clone(),
+            error: None,
+        },
+        None => IngestReportDto {
+            file: outcome.path.to_string_lossy().to_string(),
+            games_added: 0,
+            games_restored: 0,
+            games_skipped: 0,
+            errors: Vec::new(),
+            error: outcome.error.clone(),
+        },
+    }
+}
+
+fn completed_progress(dto: &IngestReportDto) -> ImportProgress {
+    ImportProgress {
+        file: std::path::PathBuf::from(&dto.file),
+        phase: chess_browser_core::ImportPhase::Completed,
+        completed: 1,
+        total: Some(1),
+        games_added: dto.games_added,
+        games_restored: dto.games_restored,
+        games_skipped: dto.games_skipped,
+        errors: dto.errors.len(),
+    }
 }
 
 fn progress_dto(

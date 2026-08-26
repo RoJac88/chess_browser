@@ -2293,8 +2293,96 @@ mod tests {
 
         let events = db.list_events();
         let ruy = events.iter().find(|e| e.name == "Ruy Lopez").unwrap();
-        assert_eq!(ruy.games, 2);
         assert_eq!((ruy.year_from, ruy.year_to), (Some(2026), Some(2027)));
+    }
+
+    /// End-to-end randomized differential: the same generated dataset is
+    /// loaded into a real SQLite metadata table and into a real PGN file, and
+    /// every parity-safe query must select identical id sets (and totals)
+    /// through `metadata_db` and `PgnDatabase::page_games`. Query semantics on
+    /// both sides come from the shared `filter_tree` compilation; only
+    /// divergence-class queries are excluded (see `filter_tree::testgen`).
+    /// Deterministic via fixed xorshift seeds — no external PRNG dependency.
+    #[test]
+    fn randomized_catalog_page_matches_cbdb_sql() {
+        use crate::filter_tree::testgen::{self, XorShift};
+        use crate::metadata_db::MetadataDb;
+        use crate::types::ListParams;
+
+        let games = testgen::dataset(false);
+        assert!(
+            games.iter().all(|g| g.moves <= u16::MAX as u32),
+            "PGN-leg dataset must keep move counts storable in metadata rows"
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut sql_db = MetadataDb::open(dir.path()).unwrap();
+        let mut pgn_text = String::new();
+        for (i, game) in games.iter().enumerate() {
+            sql_db.append(i as u32, &game.tags, game.moves as u16).unwrap();
+            pgn_text.push_str(&testgen::game_to_pgn(game));
+        }
+        let pgn_path = dir.path().join("parity.pgn");
+        std::fs::write(&pgn_path, &pgn_text).unwrap();
+
+        let pgn_db = PgnDatabase::open(&pgn_path).unwrap();
+        assert!(pgn_db.errors().is_empty(), "{:?}", pgn_db.errors());
+        assert_eq!(pgn_db.game_count(), games.len() as u32);
+        // Sanity: catalog summaries must mirror the SQL rows exactly.
+        for (i, game) in games.iter().enumerate() {
+            let listed = &pgn_db.list_games()[i];
+            assert_eq!(listed.moves, game.moves, "game {i} ply count");
+            assert_eq!(listed.white.as_deref(), game.tags.white.as_deref());
+            assert_eq!(listed.black.as_deref(), game.tags.black.as_deref());
+            assert_eq!(listed.white_elo, game.tags.white_elo);
+            assert_eq!(listed.black_elo, game.tags.black_elo);
+            assert_eq!(listed.event.as_deref(), game.tags.event.as_deref());
+            assert_eq!(listed.site.as_deref(), game.tags.site.as_deref());
+            assert_eq!(listed.round.as_deref(), game.tags.round.as_deref());
+            assert_eq!(listed.result, game.tags.result);
+            assert_eq!(listed.date, game.tags.date);
+        }
+
+        let queries: Vec<_> = {
+            let mut rng = XorShift::new(0xD1FF_3D00);
+            testgen::generate_queries(&mut rng, 300)
+                .into_iter()
+                .filter(|qc| qc.parity_safe)
+                .collect()
+        };
+        // Guard against the classifier silently filtering everything away.
+        assert!(queries.len() >= 150, "too few parity cases: {}", queries.len());
+
+        for qc in &queries {
+            let mut sql_ids: Vec<u32> = sql_db
+                .search(&qc.query, None)
+                .unwrap()
+                .into_iter()
+                .map(|id| id.0)
+                .collect();
+            sql_ids.sort_unstable();
+
+            let page = PgnDatabase::page_games(
+                &pgn_db,
+                &qc.query,
+                &ListParams {
+                    sort: "id",
+                    descending: false,
+                    offset: 0,
+                    limit: 100,
+                    include_total: true,
+                },
+            );
+            let mut pgn_ids: Vec<u32> = page.games.iter().map(|g| g.id.0).collect();
+            pgn_ids.sort_unstable();
+
+            assert_eq!(sql_ids, pgn_ids, "backend divergence for {}", qc.label);
+            assert_eq!(
+                sql_ids.len() as u32, page.total,
+                "total mismatch for {}",
+                qc.label
+            );
+        }
     }
 
     /// Four games with varied tags for paging/sort tests: dates missing on

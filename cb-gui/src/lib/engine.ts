@@ -5,6 +5,7 @@ import {
 	engineSetPosition,
 	engineStart,
 	engineStop,
+	extractError,
 } from "../commands";
 import type { EngineConfig, EngineInfo } from "../types";
 
@@ -43,7 +44,7 @@ export function useEngineAnalysis(options: UseEngineAnalysisOptions) {
 		};
 		engineStart(label, config, fen, maxDepth, stopAtMaxDepth, handleInfo).catch(
 			(e) => {
-				setStartError(extractEngineError(e));
+				setStartError(extractError(e).message);
 				setEnabled(false);
 			},
 		);
@@ -94,12 +95,4 @@ export function useEngineAnalysis(options: UseEngineAnalysisOptions) {
 		pauseAnalysis,
 		continueAnalysis,
 	};
-}
-
-function extractEngineError(e: unknown): string | null {
-	if (e != null && typeof e === "object") {
-		const obj = e as Record<string, unknown>;
-		if (typeof obj.message === "string") return obj.message;
-	}
-	return String(e);
 }

@@ -219,6 +219,17 @@ impl Database {
 
     /// Opens an existing database with the exclusive writer lock, allowing
     /// every operation including imports, edits and reindexes.
+    /// Opens an existing database for writing, creating it first when the
+    /// directory does not exist yet. Callers wanting a friendly error for a
+    /// missing *parent* directory should check that before calling.
+    pub fn open_or_create(path: PathBuf) -> Result<Self> {
+        if path.exists() {
+            Self::open_writer(path)
+        } else {
+            Self::create(path)
+        }
+    }
+
     pub fn open_writer(path: PathBuf) -> Result<Self> {
         Self::open_with_mode(path, true)
     }

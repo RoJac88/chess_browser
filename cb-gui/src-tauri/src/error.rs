@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandError {
     code: String,
@@ -13,6 +13,29 @@ impl CommandError {
             code: code.to_string(),
             message: message.into(),
         }
+    }
+}
+
+impl From<chess_browser_core::ChessBrowserError> for CommandError {
+    fn from(e: chess_browser_core::ChessBrowserError) -> Self {
+        cmd_error(e)
+    }
+}
+
+impl From<String> for CommandError {
+    fn from(message: String) -> Self {
+        Self::new("error", message)
+    }
+}
+
+/// Picks the code [`cmd_error`] assigns to an I/O problem of this kind, so
+/// ad-hoc error sites can keep their own context text while still emitting
+/// machine-readable codes consistent with the typed classifier.
+pub fn io_error_code(kind: std::io::ErrorKind) -> &'static str {
+    match kind {
+        std::io::ErrorKind::NotFound => "file_not_found",
+        std::io::ErrorKind::PermissionDenied => "database_access_denied",
+        _ => "io_error",
     }
 }
 

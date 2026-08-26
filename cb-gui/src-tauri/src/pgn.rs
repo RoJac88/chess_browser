@@ -2,7 +2,7 @@ use chess_browser_core::{ChessBrowserError, ListParams, PgnDatabase};
 use tauri::Emitter;
 
 use crate::dto::{pgn_to_dto, GamesPageDto, GamesQueryDto, PgnErrorDto};
-use crate::error::{cmd_error, CommandError, task_panicked};
+use crate::error::{cmd_error, task_panicked, CommandError};
 
 #[tauri::command]
 pub async fn pgn_query_games(
@@ -11,41 +11,42 @@ pub async fn pgn_query_games(
     query: GamesQueryDto,
 ) -> Result<tauri::ipc::Response, CommandError> {
     let sessions = state.pgn_sessions.clone();
-    let dto = tauri::async_runtime::spawn_blocking(move || {
-        let GamesQueryDto {
-            filter,
-            limit,
-            offset,
-            sort_column,
-            descending,
-            include_total,
-        } = query;
-        // Board (position) filters have no PGN counterpart — there is no
-        // position index over a raw file — so only the metadata part of the
-        // filter applies.
-        let metadata = crate::dto::filter_to_metadata_query(&filter);
-        let page = sessions
-            .with(&path, |db| {
-                Ok(db.page_games(
-                    &metadata,
-                    &ListParams {
-                        sort: &sort_column,
-                        descending,
-                        offset,
-                        limit,
-                        include_total,
-                    },
-                ))
+    let dto =
+        tauri::async_runtime::spawn_blocking(move || -> Result<GamesPageDto, CommandError> {
+            let GamesQueryDto {
+                filter,
+                limit,
+                offset,
+                sort_column,
+                descending,
+                include_total,
+            } = query;
+            // Board (position) filters have no PGN counterpart — there is no
+            // position index over a raw file — so only the metadata part of the
+            // filter applies.
+            let metadata = crate::dto::filter_to_metadata_query(&filter);
+            let page = sessions
+                .with(&path, |db| {
+                    Ok(db.page_games(
+                        &metadata,
+                        &ListParams {
+                            sort: &sort_column,
+                            descending,
+                            offset,
+                            limit,
+                            include_total,
+                        },
+                    ))
+                })
+                .map_err(cmd_error)?;
+            Ok(GamesPageDto {
+                total: u64::from(page.total),
+                offset,
+                games: page.games.into_iter().map(pgn_to_dto).collect(),
             })
-            .map_err(cmd_error)?;
-        Ok(GamesPageDto {
-            total: u64::from(page.total),
-            offset,
-            games: page.games.into_iter().map(pgn_to_dto).collect(),
         })
-    })
-    .await
-    .map_err(task_panicked)??;
+        .await
+        .map_err(task_panicked)??;
 
     let json = serde_json::to_string(&dto).map_err(|e| {
         CommandError::new(
@@ -62,21 +63,22 @@ pub async fn pgn_parse_errors(
     path: String,
 ) -> Result<tauri::ipc::Response, CommandError> {
     let sessions = state.pgn_sessions.clone();
-    let dto = tauri::async_runtime::spawn_blocking(move || {
-        let raw_errors = sessions
-            .with(&path, |db| Ok(db.errors().to_vec()))
-            .map_err(cmd_error)?;
-        let dto: Vec<PgnErrorDto> = raw_errors
-            .iter()
-            .map(|(section, message)| PgnErrorDto {
-                section: *section,
-                message: message.clone(),
-            })
-            .collect();
-        Ok(dto)
-    })
-    .await
-    .map_err(task_panicked)??;
+    let dto =
+        tauri::async_runtime::spawn_blocking(move || -> Result<Vec<PgnErrorDto>, CommandError> {
+            let raw_errors = sessions
+                .with(&path, |db| Ok(db.errors().to_vec()))
+                .map_err(cmd_error)?;
+            let dto: Vec<PgnErrorDto> = raw_errors
+                .iter()
+                .map(|(section, message)| PgnErrorDto {
+                    section: *section,
+                    message: message.clone(),
+                })
+                .collect();
+            Ok(dto)
+        })
+        .await
+        .map_err(task_panicked)??;
 
     let json = serde_json::to_string(&dto).map_err(|e| {
         CommandError::new(

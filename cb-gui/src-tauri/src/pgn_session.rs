@@ -14,12 +14,13 @@
 //! changes. Bulk transfer paths (`paste.rs`) deliberately keep their own
 //! per-operation opens: they are already amortized over hundreds of games.
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use chess_browser_core::{ChessBrowserError, PgnDatabase, Result};
+
+use crate::lru_cache::LruPathCache;
 
 /// How many PGN files may retain an open session. Each slot holds the parsed
 /// catalog; file bytes beyond the owned-copy threshold are mmap-backed and
@@ -48,62 +49,35 @@ struct PgnSessionSlot {
     db: Arc<Mutex<PgnDatabase>>,
 }
 
-#[derive(Default)]
-struct Inner {
-    slots: HashMap<String, PgnSessionSlot>,
-    /// Recency order for eviction; least recently used first.
-    order: Vec<String>,
-}
-
 /// Shared, LRU-bounded pool of open PGN databases (see module docs).
 ///
 /// Cloning is cheap: handles share one inner store, so commands can move a
 /// clone into `spawn_blocking` closures.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct PgnSessionCache {
-    inner: Arc<Mutex<Inner>>,
+    inner: Arc<LruPathCache<PgnSessionSlot>>,
 }
 
 fn poisoned() -> ChessBrowserError {
     ChessBrowserError::Other("Internal error: PGN session cache poisoned".into())
 }
 
-fn touch(inner: &mut Inner, path: &str) {
-    if let Some(position) = inner.order.iter().position(|key| key == path) {
-        inner.order.remove(position);
-    }
-    inner.order.push(path.to_string());
-}
-
 impl PgnSessionCache {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            inner: Arc::new(LruPathCache::new(MAX_PGN_SESSIONS)),
+        }
     }
 
     /// Drops every session; called when database paths disappear wholesale.
     pub fn clear(&self) {
-        if let Ok(mut inner) = self.inner.lock() {
-            inner.slots.clear();
-            inner.order.clear();
-        }
+        self.inner.clear();
     }
 
     /// Drops entries for `roots` including anything nested underneath them
     /// (a moved or renamed folder changes every database path below it).
     pub fn drop_paths(&self, roots: &[String]) {
-        let Ok(mut inner) = self.inner.lock() else {
-            return;
-        };
-        let stale: Vec<String> = inner
-            .slots
-            .keys()
-            .filter(|key| roots.iter().any(|root| is_within(key, root)))
-            .cloned()
-            .collect();
-        for key in &stale {
-            inner.slots.remove(key);
-        }
-        inner.order.retain(|key| !stale.contains(key));
+        self.inner.drop_paths(roots);
     }
 
     /// Runs `op` with exclusive access to the open database for `path`,
@@ -127,7 +101,7 @@ impl PgnSessionCache {
         let Some(stamp) = file_stamp(path) else {
             return;
         };
-        if let Ok(mut inner) = self.inner.lock() {
+        if let Some(mut inner) = self.inner.lock() {
             if let Some(slot) = inner.slots.get_mut(path) {
                 slot.stamp = Some(stamp);
             }
@@ -141,8 +115,7 @@ impl PgnSessionCache {
     /// guard on writes.
     fn checkout(&self, path: &str) -> Result<Arc<Mutex<PgnDatabase>>> {
         let now = file_stamp(path);
-        {
-            let mut inner = self.inner.lock().map_err(|_| poisoned())?;
+        if let Some(mut inner) = self.inner.lock() {
             let hit = inner.slots.get(path).and_then(|slot| {
                 if now.is_some() && slot.stamp == now {
                     Some(slot.db.clone())
@@ -151,7 +124,7 @@ impl PgnSessionCache {
                 }
             });
             if let Some(db) = hit {
-                touch(&mut inner, path);
+                inner.touch(path);
                 return Ok(db);
             }
         }
@@ -164,31 +137,9 @@ impl PgnSessionCache {
             db: Arc::new(Mutex::new(db)),
         };
         let handle = slot.db.clone();
-        let mut inner = self.inner.lock().map_err(|_| poisoned())?;
-        inner.slots.insert(path.to_string(), slot);
-        touch(&mut inner, path);
-        while inner.slots.len() > MAX_PGN_SESSIONS {
-            let Some(victim) = inner.order.first() else {
-                break;
-            };
-            let victim = victim.clone();
-            inner.order.remove(0);
-            // The victim can only be the freshly stored path when every
-            // other entry vanished already; removing it anyway would make
-            // the cache thrash, so keep it in that case.
-            if victim != path {
-                inner.slots.remove(&victim);
-            }
-        }
+        self.inner.insert_fresh(path, slot);
         Ok(handle)
     }
-}
-
-/// True when `key` is `root` itself or lives underneath it. Mirrors the
-/// normalization used by the entity cache: database paths reach both caches
-/// exactly as the frontend passed them.
-fn is_within(key: &str, root: &str) -> bool {
-    key == root || key.starts_with(&format!("{root}/")) || key.starts_with(&format!("{root}\\"))
 }
 
 #[cfg(test)]

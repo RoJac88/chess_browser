@@ -1,4 +1,4 @@
-import { resolveConfigAsset } from "./commands";
+import { extractError, resolveConfigAsset } from "./commands";
 import { showError } from "./notify";
 import type { BoardStyleConfig, Config, PieceSetConfig } from "./types";
 
@@ -202,7 +202,7 @@ async function resolvePieceSet(
 			await loadImage(source);
 			sources[key] = source;
 		} catch (error) {
-			const reason = error instanceof Error ? error.message : String(error);
+			const reason = extractError(error).message;
 			return {
 				sources: null,
 				error: `piece asset '${key}' could not be loaded: ${reason}`,
@@ -234,7 +234,7 @@ async function validateBoard(board: BoardStyleConfig): Promise<{
 			background = await resolveAsset(board.background);
 			await loadImage(background);
 		} catch (error) {
-			const reason = error instanceof Error ? error.message : String(error);
+			const reason = extractError(error).message;
 			return {
 				background: null,
 				squares: null,
@@ -256,7 +256,7 @@ async function validateBoard(board: BoardStyleConfig): Promise<{
 			await loadImage(source);
 			squares[square] = source;
 		} catch (error) {
-			const reason = error instanceof Error ? error.message : String(error);
+			const reason = extractError(error).message;
 			return {
 				background: null,
 				squares: null,

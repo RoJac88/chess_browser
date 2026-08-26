@@ -4,13 +4,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chess_browser_core::config::EngineConfig;
-use chess_browser_core::uci::{
-    AnalysisCommand, AnalysisLimits, AnalysisSink, UciEngine, UciInfo,
-};
+use chess_browser_core::uci::{AnalysisCommand, AnalysisLimits, AnalysisSink, UciEngine, UciInfo};
 use tokio::sync::mpsc;
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::dto::{EngineHandshakeDto, EngineInfoDto, EngineLineDto, UciOptionDto};
+use crate::error::CommandError;
 
 pub fn engine_name_from_path(path: &str) -> String {
     Path::new(path)
@@ -20,7 +19,7 @@ pub fn engine_name_from_path(path: &str) -> String {
 }
 
 #[tauri::command]
-pub async fn engine_handshake(path: String) -> Result<EngineHandshakeDto, String> {
+pub async fn engine_handshake(path: String) -> Result<EngineHandshakeDto, CommandError> {
     let mut process = UciEngine::spawn(&path)?;
     let result = process.handshake().await;
     process.quit().await;
@@ -152,7 +151,7 @@ pub async fn engine_start(
     stop_at_max_depth: bool,
     on_info: tauri::ipc::Channel<EngineInfoDto>,
     state: tauri::State<'_, crate::AppState>,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     if let Some(entry) = state.engine_tasks.lock().unwrap().remove(&label) {
         let _ = entry.tx.try_send(AnalysisCommand::Quit);
         kill_child(&entry.child);
@@ -190,14 +189,11 @@ pub async fn engine_start(
         rx,
     ));
 
-    state.engine_tasks.lock().unwrap().insert(
-        label,
-        EngineEntry {
-            task_id,
-            tx,
-            child,
-        },
-    );
+    state
+        .engine_tasks
+        .lock()
+        .unwrap()
+        .insert(label, EngineEntry { task_id, tx, child });
     Ok(())
 }
 
@@ -206,7 +202,7 @@ pub async fn engine_set_position(
     label: String,
     fen: String,
     state: tauri::State<'_, crate::AppState>,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     let tx = state
         .engine_tasks
         .lock()
@@ -216,7 +212,7 @@ pub async fn engine_set_position(
     if let Some(tx) = tx {
         tx.send(AnalysisCommand::SetPosition { fen })
             .await
-            .map_err(|e| format!("Engine is not running: {}", e))?;
+            .map_err(|e| CommandError::new("error", format!("Engine is not running: {e}")))?;
     }
     Ok(())
 }
@@ -225,7 +221,7 @@ pub async fn engine_set_position(
 pub async fn engine_pause(
     label: String,
     state: tauri::State<'_, crate::AppState>,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     let tx = state
         .engine_tasks
         .lock()
@@ -235,7 +231,7 @@ pub async fn engine_pause(
     if let Some(tx) = tx {
         tx.send(AnalysisCommand::Pause)
             .await
-            .map_err(|e| format!("Engine is not running: {}", e))?;
+            .map_err(|e| CommandError::new("error", format!("Engine is not running: {e}")))?;
     }
     Ok(())
 }
@@ -244,7 +240,7 @@ pub async fn engine_pause(
 pub async fn engine_continue(
     label: String,
     state: tauri::State<'_, crate::AppState>,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     let tx = state
         .engine_tasks
         .lock()
@@ -254,13 +250,16 @@ pub async fn engine_continue(
     if let Some(tx) = tx {
         tx.send(AnalysisCommand::Continue)
             .await
-            .map_err(|e| format!("Engine is not running: {}", e))?;
+            .map_err(|e| CommandError::new("error", format!("Engine is not running: {e}")))?;
     }
     Ok(())
 }
 
 #[tauri::command]
-pub fn engine_stop(label: String, state: tauri::State<'_, crate::AppState>) -> Result<(), String> {
+pub fn engine_stop(
+    label: String,
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<(), CommandError> {
     kill_engine(&state.engine_tasks, &label);
     Ok(())
 }

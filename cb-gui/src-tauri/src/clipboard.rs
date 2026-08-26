@@ -9,7 +9,7 @@ use crate::dto::{
     ClipboardChangedDto, ClipboardDbDto, ClipboardMoveDto, ClipboardSourceDto,
     ClipboardWriteBackDto, GameRecordDto, GamesChangedDto, PgnErrorDto,
 };
-use crate::error::{cmd_error, CommandError, task_panicked};
+use crate::error::{cmd_error, task_panicked, CommandError};
 
 pub const PANE_SYSTEM: &str = "system";
 pub const PANE_SCRATCH: &str = "scratch";
@@ -215,16 +215,11 @@ pub async fn system_write_back(
     let verify_text = text.to_string();
     let verified_fut =
         tauri::async_runtime::spawn_blocking(move || system_clipboard_write_verified(&verify_text));
-    let verified = match tokio::time::timeout(std::time::Duration::from_secs(3), verified_fut).await
-    {
+    let verified = match tokio::time::timeout(WRITE_BACK_DEADLINE, verified_fut).await {
         Ok(Ok(v)) => v,
         _ => false,
     };
-    if verified {
-        return Ok(false);
-    }
-    append_to_scratch(state, app, text)?;
-    Ok(true)
+    write_back_result(state, app, text, verified)
 }
 
 /// Blocking variant of [`system_write_back`] for background-task workers that
@@ -242,7 +237,7 @@ pub fn system_write_back_sync(
     let verified = std::thread::scope(|scope| {
         let handle = scope.spawn(|| system_clipboard_write_verified(text));
         // Bound the (rare) hang case like the async variant does.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let deadline = std::time::Instant::now() + WRITE_BACK_DEADLINE;
         loop {
             if handle.is_finished() {
                 break handle.join().unwrap_or(false);
@@ -253,6 +248,22 @@ pub fn system_write_back_sync(
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     });
+    write_back_result(state, app, text, verified)
+}
+
+/// Deadline shared by both OS-clipboard write-back variants: after three
+/// seconds the platform API is assumed hung and the scratch fallback wins.
+const WRITE_BACK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Shared tail of [`system_write_back`] / [`system_write_back_sync`]: a
+/// verified OS write needs no fallback; anything else appends the text to
+/// the app scratch pane and reports the fallback (`true`).
+fn write_back_result(
+    state: &tauri::State<'_, crate::AppState>,
+    app: &tauri::AppHandle,
+    text: &str,
+    verified: bool,
+) -> Result<bool, CommandError> {
     if verified {
         return Ok(false);
     }
@@ -293,40 +304,41 @@ pub fn read_scratch(state: &tauri::State<'_, crate::AppState>) -> Option<String>
 #[tauri::command]
 pub async fn clipboard_list(app: tauri::AppHandle) -> Result<tauri::ipc::Response, CommandError> {
     let scratch_path = ensure_scratch_path(&app)?;
-    let dto: ClipboardDbDto = tauri::async_runtime::spawn_blocking(move || {
-        let system_text = read_os_clipboard_blocking();
-        // Read-only inspection: parse the clipboard text in memory instead of
-        // round-tripping it through a snapshot file.
-        let system_db = PgnDatabase::from_text(&system_text).map_err(cmd_error)?;
-        let system = build_source(&system_text, &system_db);
-        drop(system_db);
+    let dto: ClipboardDbDto =
+        tauri::async_runtime::spawn_blocking(move || -> Result<ClipboardDbDto, CommandError> {
+            let system_text = read_os_clipboard_blocking();
+            // Read-only inspection: parse the clipboard text in memory instead of
+            // round-tripping it through a snapshot file.
+            let system_db = PgnDatabase::from_text(&system_text).map_err(cmd_error)?;
+            let system = build_source(&system_text, &system_db);
+            drop(system_db);
 
-        let scratch = if scratch_path.exists() {
-            match PgnDatabase::open(&scratch_path) {
-                Ok(db) => {
-                    let text = std::fs::read_to_string(&scratch_path).unwrap_or_default();
-                    build_source(&text, &db)
+            let scratch = if scratch_path.exists() {
+                match PgnDatabase::open(&scratch_path) {
+                    Ok(db) => {
+                        let text = std::fs::read_to_string(&scratch_path).unwrap_or_default();
+                        build_source(&text, &db)
+                    }
+                    Err(e) => ClipboardSourceDto {
+                        status: "parse_error".into(),
+                        games: Vec::new(),
+                        errors: Vec::new(),
+                        error: Some(e.to_string()),
+                    },
                 }
-                Err(e) => ClipboardSourceDto {
-                    status: "parse_error".into(),
+            } else {
+                ClipboardSourceDto {
+                    status: "empty".into(),
                     games: Vec::new(),
                     errors: Vec::new(),
-                    error: Some(e.to_string()),
-                },
-            }
-        } else {
-            ClipboardSourceDto {
-                status: "empty".into(),
-                games: Vec::new(),
-                errors: Vec::new(),
-                error: None,
-            }
-        };
+                    error: None,
+                }
+            };
 
-        Ok(ClipboardDbDto { system, scratch })
-    })
-    .await
-    .map_err(task_panicked)??;
+            Ok(ClipboardDbDto { system, scratch })
+        })
+        .await
+        .map_err(task_panicked)??;
 
     let json = serde_json::to_string(&dto).map_err(|e| {
         CommandError::new(
@@ -493,7 +505,7 @@ pub async fn clipboard_delete_games(
     if pane == PANE_SCRATCH {
         let count = tauri::async_runtime::spawn_blocking({
             let app = app.clone();
-            move || {
+            move || -> Result<u32, CommandError> {
                 let mut db = open_scratch_pane(&app)?;
                 let total = ids.len() as u32;
                 delete_descending(&mut db, &ids).map_err(cmd_error)?;

@@ -20,6 +20,7 @@ mod game_crud;
 mod game_viewer;
 mod games;
 mod import;
+mod lru_cache;
 mod maintenance;
 mod paste;
 mod pgn;
@@ -238,7 +239,7 @@ mod tests {
             result: None,
             error: None,
         };
-        let json = serde_json::to_value(&dto).unwrap();
+        let json = serde_json::to_value(dto).unwrap();
         assert_eq!(json["id"], 7);
         assert_eq!(json["kind"], "import-pgn");
         assert_eq!(json["targetPath"], "/db/A.cbdb");
@@ -493,14 +494,14 @@ mod tests {
 
     #[test]
     fn db_cache_info_dto_serializes_camel_case() {
-        let dto = DbCacheInfoDto {
+        let dto = crate::entity_cache::EntityCacheInfo {
             players_cached: true,
             events_cached: false,
             player_entries: 3,
             event_entries: 0,
             estimated_bytes: 4096,
         };
-        let json = serde_json::to_value(&dto).unwrap();
+        let json = serde_json::to_value(dto).unwrap();
         assert_eq!(json["playersCached"], true);
         assert_eq!(json["eventsCached"], false);
         assert_eq!(json["playerEntries"], 3);

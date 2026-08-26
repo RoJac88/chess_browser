@@ -6,8 +6,8 @@ use chess_browser_core::{CbdbGameId, Database};
 use tauri::{Emitter, Manager};
 
 use crate::dto::{
-    filter_to_metadata_query, to_dto, DbCacheInfoDto, FilterDto, GameIdsPageDto, GameRecordDto,
-    GameSelectorDto, GamesPageDto, GamesQueryDto, SelectionStatsDto,
+    filter_to_metadata_query, to_dto, FilterDto, GameIdsPageDto, GameRecordDto, GameSelectorDto,
+    GamesPageDto, GamesQueryDto, SelectionStatsDto,
 };
 use crate::error::{cmd_error, CommandError, task_panicked};
 use crate::{AppState, CandidateCacheEntry};
@@ -422,24 +422,15 @@ pub async fn list_events(
 
 /// Reports what the shared entity cache currently stores for `path`. Pure
 /// state read, so no blocking task is needed.
+/// Reports what the shared entity cache currently stores for `path`. Pure
+/// state read, so no blocking task is needed. A missing slot reports the
+/// documented all-zeros "nothing cached" value.
 #[tauri::command]
-pub fn db_cache_info(state: tauri::State<'_, crate::AppState>, path: String) -> DbCacheInfoDto {
-    match state.entity_cache.info(&path) {
-        Some(info) => DbCacheInfoDto {
-            players_cached: info.players_cached,
-            events_cached: info.events_cached,
-            player_entries: info.player_entries as u64,
-            event_entries: info.event_entries as u64,
-            estimated_bytes: info.estimated_bytes,
-        },
-        None => DbCacheInfoDto {
-            players_cached: false,
-            events_cached: false,
-            player_entries: 0,
-            event_entries: 0,
-            estimated_bytes: 0,
-        },
-    }
+pub fn db_cache_info(
+    state: tauri::State<'_, crate::AppState>,
+    path: String,
+) -> crate::entity_cache::EntityCacheInfo {
+    state.entity_cache.info(&path).unwrap_or_default()
 }
 
 /// Drops the entity cache for `path` and broadcasts `db-cache-cleared` so

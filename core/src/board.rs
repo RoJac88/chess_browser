@@ -154,6 +154,7 @@ impl BoardState {
     }
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct MoveResult {
     pub fen: String,
     pub turn_color: Color,

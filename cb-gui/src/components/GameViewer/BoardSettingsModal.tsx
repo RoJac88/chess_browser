@@ -1,6 +1,6 @@
 import { createSignal, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
-import { getStyleCatalog } from "../../commands";
+import { extractError, getStyleCatalog } from "../../commands";
 import { useConfig } from "../../stores/configStore";
 import type { StyleCatalog } from "../../types";
 import { BoardStylesSection } from "../BoardStylesSection";
@@ -30,7 +30,7 @@ export function BoardSettingsModal(props: BoardSettingsModalProps) {
 			const nextCatalog = await getStyleCatalog();
 			setCatalog(nextCatalog);
 		} catch (reason) {
-			setError(reason instanceof Error ? reason.message : String(reason));
+			setError(extractError(reason).message);
 		} finally {
 			setLoading(false);
 		}

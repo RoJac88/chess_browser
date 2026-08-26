@@ -2,21 +2,19 @@ use std::path::Path;
 
 use chess_browser_core::{BoardState, CbdbGameId, Database};
 
-use crate::dto::MoveResultDto;
-use crate::error::{cmd_error, CommandError, task_panicked};
+use crate::error::{cmd_error, task_panicked, CommandError};
 
 #[tauri::command]
 pub async fn load_game(
     path: String,
     game_id: u32,
-) -> Result<chess_browser_core::GameViewData, String> {
+) -> Result<chess_browser_core::GameViewData, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
-        let db =
-            Database::open_reader(Path::new(&path).to_path_buf()).map_err(|e| e.to_string())?;
-        chess_browser_core::load_game_view(&db, CbdbGameId(game_id)).map_err(|e| e.to_string())
+        let db = Database::open_reader(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+        chess_browser_core::load_game_view(&db, CbdbGameId(game_id)).map_err(cmd_error)
     })
     .await
-    .map_err(|e| format!("Task panicked: {e}"))?
+    .map_err(task_panicked)?
 }
 
 #[tauri::command]
@@ -30,11 +28,11 @@ pub async fn save_game(
     let result = tauri::async_runtime::spawn_blocking(move || {
         let mut db =
             Database::open_writer(Path::new(&save_path).to_path_buf()).map_err(cmd_error)?;
-        let annotations = chess_browser_core::AnnotatedGame {
-            initial_comment: req.initial_comment,
-            initial_tags: req.initial_tags,
-            moves: req.annotations,
-        };
+        let annotations = crate::dto::assemble_annotations(
+            req.initial_comment,
+            req.initial_tags,
+            req.annotations,
+        );
         let custom_tags = req.tags.custom_tags.clone();
         db.save_game(
             CbdbGameId(req.game_id),
@@ -65,17 +63,10 @@ pub fn new_game_view() -> Result<chess_browser_core::GameViewData, CommandError>
 }
 
 #[tauri::command]
-pub fn validate_move(fen: String, uci: String) -> Result<MoveResultDto, String> {
-    let mut board = BoardState::new(Some(&fen)).map_err(|e| e.to_string())?;
-    let result = board.try_move(&uci).map_err(|e| e.to_string())?;
-    Ok(MoveResultDto {
-        fen: result.fen,
-        turn_color: match result.turn_color {
-            chess_browser_core::Color::White => "white".to_string(),
-            chess_browser_core::Color::Black => "black".to_string(),
-        },
-        is_check: result.is_check,
-        legal_moves: result.legal_moves,
-        san: result.san,
-    })
+pub fn validate_move(
+    fen: String,
+    uci: String,
+) -> Result<chess_browser_core::MoveResult, CommandError> {
+    let mut board = BoardState::new(Some(&fen)).map_err(cmd_error)?;
+    board.try_move(&uci).map_err(cmd_error)
 }

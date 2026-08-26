@@ -116,19 +116,6 @@ pub struct GamesPageDto {
     pub games: Vec<GameRecordDto>,
 }
 
-/// Snapshot of the shared entity cache for one database path, shown in the
-/// properties dialog's Cache section. `estimated_bytes` is a heap
-/// approximation and is surfaced with a "~" in the UI.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DbCacheInfoDto {
-    pub players_cached: bool,
-    pub events_cached: bool,
-    pub player_entries: u64,
-    pub event_entries: u64,
-    pub estimated_bytes: u64,
-}
-
 /// Selects a set of games either by explicit ids (user clicks, bounded) or as
 /// "all games matching a filter" with optional exclusions, resolved entirely
 /// on the backend so huge selections never cross the IPC boundary.
@@ -197,39 +184,65 @@ pub fn format_date(d: &Option<GameDate>) -> String {
     }
 }
 
-pub fn to_dto(g: ListedGame) -> GameRecordDto {
-    let date_str = format_date(&g.date);
-    let (date_year, date_month, date_day) = match &g.date {
-        Some(gd) => (
-            gd.year.map(|v| v as i32),
-            gd.month.map(|v| v as i32),
-            gd.day.map(|v| v as i32),
-        ),
-        None => (None, None, None),
-    };
+/// Field view shared by [`to_dto`] and [`pgn_to_dto`]: both listing types
+/// differ only in their id/moves/deleted representation, so the mapping
+/// logic (defaults, casts, date decomposition) exists exactly once.
+struct GameRow<'a> {
+    id: u32,
+    white: Option<&'a str>,
+    black: Option<&'a str>,
+    white_elo: Option<u16>,
+    black_elo: Option<u16>,
+    event: Option<&'a str>,
+    site: Option<&'a str>,
+    date: &'a Option<GameDate>,
+    round: Option<&'a str>,
+    result: &'a Option<GameResult>,
+    moves: u32,
+    deleted: bool,
+}
 
-    GameRecordDto {
-        id: g.id.0,
-        white: g.white.unwrap_or_default(),
-        black: g.black.unwrap_or_default(),
-        white_elo: g.white_elo.map(|v| v as i32),
-        black_elo: g.black_elo.map(|v| v as i32),
-        event: g.event.unwrap_or_default(),
-        site: g.site.unwrap_or_default(),
-        date: date_str,
-        date_year,
-        date_month,
-        date_day,
-        round: g.round.unwrap_or_default(),
-        result: game_result_str(&g.result).to_string(),
-        moves: g.moves as u32,
-        deleted: g.deleted,
+impl<'a> From<&'a ListedGame> for GameRow<'a> {
+    fn from(g: &'a ListedGame) -> Self {
+        Self {
+            id: g.id.0,
+            white: g.white.as_deref(),
+            black: g.black.as_deref(),
+            white_elo: g.white_elo,
+            black_elo: g.black_elo,
+            event: g.event.as_deref(),
+            site: g.site.as_deref(),
+            date: &g.date,
+            round: g.round.as_deref(),
+            result: &g.result,
+            moves: g.moves as u32,
+            deleted: g.deleted,
+        }
     }
 }
 
-pub fn pgn_to_dto(g: PgnListedGame) -> GameRecordDto {
-    let date_str = format_date(&g.date);
-    let (date_year, date_month, date_day) = match &g.date {
+impl<'a> From<&'a PgnListedGame> for GameRow<'a> {
+    fn from(g: &'a PgnListedGame) -> Self {
+        Self {
+            id: g.id.0,
+            white: g.white.as_deref(),
+            black: g.black.as_deref(),
+            white_elo: g.white_elo,
+            black_elo: g.black_elo,
+            event: g.event.as_deref(),
+            site: g.site.as_deref(),
+            date: &g.date,
+            round: g.round.as_deref(),
+            result: &g.result,
+            moves: g.moves,
+            deleted: false,
+        }
+    }
+}
+
+fn record_from_row(row: GameRow<'_>) -> GameRecordDto {
+    let date_str = format_date(row.date);
+    let (date_year, date_month, date_day) = match row.date {
         Some(gd) => (
             gd.year.map(|v| v as i32),
             gd.month.map(|v| v as i32),
@@ -239,22 +252,30 @@ pub fn pgn_to_dto(g: PgnListedGame) -> GameRecordDto {
     };
 
     GameRecordDto {
-        id: g.id.0,
-        white: g.white.unwrap_or_default(),
-        black: g.black.unwrap_or_default(),
-        white_elo: g.white_elo.map(|v| v as i32),
-        black_elo: g.black_elo.map(|v| v as i32),
-        event: g.event.unwrap_or_default(),
-        site: g.site.unwrap_or_default(),
+        id: row.id,
+        white: row.white.unwrap_or_default().to_string(),
+        black: row.black.unwrap_or_default().to_string(),
+        white_elo: row.white_elo.map(|v| v as i32),
+        black_elo: row.black_elo.map(|v| v as i32),
+        event: row.event.unwrap_or_default().to_string(),
+        site: row.site.unwrap_or_default().to_string(),
         date: date_str,
         date_year,
         date_month,
         date_day,
-        round: g.round.unwrap_or_default(),
-        result: game_result_str(&g.result).to_string(),
-        moves: g.moves,
-        deleted: false,
+        round: row.round.unwrap_or_default().to_string(),
+        result: game_result_str(row.result).to_string(),
+        moves: row.moves,
+        deleted: row.deleted,
     }
+}
+
+pub fn to_dto(g: ListedGame) -> GameRecordDto {
+    record_from_row(GameRow::from(&g))
+}
+
+pub fn pgn_to_dto(g: PgnListedGame) -> GameRecordDto {
+    record_from_row(GameRow::from(&g))
 }
 
 pub fn parse_result(s: &str) -> GameResult {
@@ -478,15 +499,6 @@ pub struct IngestReportDto {
     pub error: Option<String>,
 }
 
-#[derive(Serialize)]
-pub struct MoveResultDto {
-    pub fen: String,
-    pub turn_color: String,
-    pub is_check: bool,
-    pub legal_moves: std::collections::HashMap<String, Vec<String>>,
-    pub san: String,
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveGameTagsDto {
@@ -582,6 +594,21 @@ pub struct CreateGameRequest {
     pub initial_tags: Vec<chess_browser_core::CommentTag>,
     pub annotations: Vec<chess_browser_core::AnnotatedMove>,
     pub tags: SaveGameTagsDto,
+}
+
+/// Bundles a request's initial comment, header tags and move annotations
+/// into the core [`chess_browser_core::AnnotatedGame`] shape shared by the
+/// save, copy and paste flows.
+pub fn assemble_annotations(
+    initial_comment: Option<String>,
+    initial_tags: Vec<chess_browser_core::CommentTag>,
+    annotations: Vec<chess_browser_core::AnnotatedMove>,
+) -> chess_browser_core::AnnotatedGame {
+    chess_browser_core::AnnotatedGame {
+        initial_comment,
+        initial_tags,
+        moves: annotations,
+    }
 }
 
 #[derive(Clone, Serialize)]

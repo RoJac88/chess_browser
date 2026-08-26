@@ -23,6 +23,7 @@ use crate::dto::{
     TaskPayloadDto, TaskProgressDto, TaskStatusDto, TaskTransferSourceDto, TransferSourceDto,
     VerifyFileDto, VerifyReportDto,
 };
+use crate::error::CommandError;
 use crate::AppState;
 
 /// Broadcast whenever any task's snapshot changes (state or progress).
@@ -858,7 +859,7 @@ fn run_bulk_edit(
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-pub async fn list_tasks(state: tauri::State<'_, AppState>) -> Result<Vec<TaskDto>, String> {
+pub async fn list_tasks(state: tauri::State<'_, AppState>) -> Result<Vec<TaskDto>, CommandError> {
     Ok(state.tasks.list())
 }
 
@@ -868,9 +869,9 @@ pub async fn create_import_task(
     db_path: String,
     pgn_paths: Vec<String>,
     state: tauri::State<'_, AppState>,
-) -> Result<TaskDto, String> {
+) -> Result<TaskDto, CommandError> {
     if pgn_paths.is_empty() {
-        return Err("No PGN files were selected".to_string());
+        return Err(CommandError::new("error", "No PGN files were selected"));
     }
     let files = pgn_paths.iter().map(|p| tail_name(p)).collect::<Vec<_>>();
     let shared = state.tasks.register(
@@ -905,9 +906,9 @@ pub async fn create_game_transfer_task(
     destination_name: String,
     auto_confirm_ms: Option<u64>,
     state: tauri::State<'_, AppState>,
-) -> Result<TaskDto, String> {
+) -> Result<TaskDto, CommandError> {
     if sources.is_empty() {
-        return Err("No games were selected".to_string());
+        return Err(CommandError::new("error", "No games were selected"));
     }
     let summary = sources
         .iter()
@@ -984,7 +985,7 @@ pub async fn create_maintenance_task(
     path: String,
     selector: Option<GameSelectorDto>,
     state: tauri::State<'_, AppState>,
-) -> Result<TaskDto, String> {
+) -> Result<TaskDto, CommandError> {
     let job = match kind.as_str() {
         "verify" => MaintenanceKind::Verify { deep: false },
         "verify-deep" => MaintenanceKind::Verify { deep: true },
@@ -994,7 +995,8 @@ pub async fn create_maintenance_task(
         "reindex" => MaintenanceKind::Reindex,
         "purge" => MaintenanceKind::Purge,
         "delete-games" | "restore-games" => {
-            let selector = selector.ok_or_else(|| "A game selection is required".to_string())?;
+            let selector = selector
+                .ok_or_else(|| CommandError::new("error", "A game selection is required"))?;
             let bulk = if kind == "delete-games" {
                 BulkEditKind::DeleteGames
             } else {
@@ -1011,7 +1013,12 @@ pub async fn create_maintenance_task(
                 false,
             ));
         }
-        other => return Err(format!("Unknown maintenance operation: {other}")),
+        other => {
+            return Err(CommandError::new(
+                "error",
+                format!("Unknown maintenance operation: {other}"),
+            ))
+        }
     };
     let (kind_id, title, cancellable) = job.spec();
     Ok(register_and_start(
@@ -1030,7 +1037,7 @@ pub async fn start_task(
     app: tauri::AppHandle,
     id: u64,
     state: tauri::State<'_, AppState>,
-) -> Result<TaskDto, String> {
+) -> Result<TaskDto, CommandError> {
     let shared = state.tasks.begin_start(id)?;
     let dto = snapshot(&shared);
     let _ = app.emit(TASK_UPDATED_EVENT, &dto);
@@ -1043,7 +1050,7 @@ pub async fn cancel_task(
     app: tauri::AppHandle,
     id: u64,
     state: tauri::State<'_, AppState>,
-) -> Result<TaskDto, String> {
+) -> Result<TaskDto, CommandError> {
     let shared = state.tasks.cancel(id)?;
     let dto = snapshot(&shared);
     let _ = app.emit(TASK_UPDATED_EVENT, &dto);
@@ -1055,14 +1062,14 @@ pub async fn remove_task(
     app: tauri::AppHandle,
     id: u64,
     state: tauri::State<'_, AppState>,
-) -> Result<TaskDto, String> {
+) -> Result<TaskDto, CommandError> {
     let dto = state.tasks.remove(id)?;
     let _ = app.emit(TASK_UPDATED_EVENT, &dto);
     Ok(dto)
 }
 
 #[tauri::command]
-pub async fn clear_finished_tasks(state: tauri::State<'_, AppState>) -> Result<u32, String> {
+pub async fn clear_finished_tasks(state: tauri::State<'_, AppState>) -> Result<u32, CommandError> {
     Ok(state.tasks.clear_finished() as u32)
 }
 
@@ -1072,9 +1079,10 @@ pub async fn clear_finished_tasks(state: tauri::State<'_, AppState>) -> Result<u
 pub async fn request_exit(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     state.force_exit.store(true, Ordering::Relaxed);
-    window.close().map_err(|e| e.to_string())
+    window.close().map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[cfg(test)]

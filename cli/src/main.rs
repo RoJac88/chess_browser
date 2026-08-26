@@ -29,11 +29,7 @@ fn run_import(db_path: &Path, pgn_file: PathBuf) -> Result<()> {
         )));
     }
 
-    let mut db = if db_path.exists() {
-        Database::open_writer(db_path.to_path_buf())?
-    } else {
-        Database::create(db_path.to_path_buf())?
-    };
+    let mut db = Database::open_or_create(db_path.to_path_buf())?;
     let report = db.ingest_pgn(&pgn_file)?;
 
     if report.errors.is_empty() {

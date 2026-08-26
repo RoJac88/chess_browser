@@ -1,13 +1,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chess_browser_core::{Database, is_database_dir};
+use chess_browser_core::{is_database_dir, Database};
 
 use crate::dto::{
     EntryMoveReport, EntryOperationFailure, EntryOperationReport, FavoriteEntry, FavoriteStatus,
     FilePropertiesDto, FsEntry, FsEntryType, ImportedFileDto, IndexDto,
 };
-use crate::error::cmd_error;
+use crate::error::{cmd_error, io_error_code, task_panicked, CommandError};
 
 fn directory_size(path: &Path) -> u64 {
     let Ok(entries) = fs::read_dir(path) else {
@@ -131,28 +131,43 @@ fn is_dir_empty(path: &Path) -> Result<bool, String> {
     Ok(entries.next().is_none())
 }
 
-async fn run_blocking<T, F>(operation: F) -> Result<T, String>
+async fn run_blocking<T, F>(operation: F) -> Result<T, CommandError>
 where
     F: FnOnce() -> Result<T, String> + Send + 'static,
     T: Send + 'static,
 {
-    tauri::async_runtime::spawn_blocking(operation)
+    // Worker layers keep `String` plumbing; `From<String>` converts here at
+    // the command boundary.
+    Ok(tauri::async_runtime::spawn_blocking(operation)
         .await
-        .map_err(|e| format!("Task panicked: {e}"))?
+        .map_err(task_panicked)??)
 }
 
 #[tauri::command]
-pub fn list_directory(path: String) -> Result<Vec<FsEntry>, String> {
+pub fn list_directory(path: String) -> Result<Vec<FsEntry>, CommandError> {
     let dir = Path::new(&path);
     if !dir.is_dir() {
-        return Err(format!("Not a directory: {}", path));
+        return Err(CommandError::new(
+            "error",
+            format!("Not a directory: {}", path),
+        ));
     }
 
     let mut entries = Vec::new();
-    let read_dir = fs::read_dir(dir).map_err(|e| format!("Failed to read directory: {}", e))?;
+    let read_dir = fs::read_dir(dir).map_err(|e| {
+        CommandError::new(
+            io_error_code(e.kind()),
+            format!("Failed to read directory: {e}"),
+        )
+    })?;
 
     for entry in read_dir {
-        let entry = entry.map_err(|e| format!("Failed to read entry: {}", e))?;
+        let entry = entry.map_err(|e| {
+            CommandError::new(
+                io_error_code(e.kind()),
+                format!("Failed to read entry: {e}"),
+            )
+        })?;
         let name = entry.file_name();
         let name = name.to_string_lossy().to_string();
 
@@ -209,10 +224,10 @@ pub fn list_directory(path: String) -> Result<Vec<FsEntry>, String> {
 }
 
 #[tauri::command]
-pub fn get_default_directory() -> Result<String, String> {
+pub fn get_default_directory() -> Result<String, CommandError> {
     dirs::home_dir()
         .map(|p| display_path(&p))
-        .ok_or_else(|| "Could not determine home directory".to_string())
+        .ok_or_else(|| CommandError::new("error", "Could not determine home directory"))
 }
 
 #[tauri::command]
@@ -228,16 +243,28 @@ pub async fn open_database(path: String) -> Result<(), crate::error::CommandErro
 }
 
 #[tauri::command]
-pub fn create_database(parent_path: String, name: String) -> Result<FsEntry, String> {
+pub fn create_database(parent_path: String, name: String) -> Result<FsEntry, CommandError> {
     let name = validate_entry_name("Database", &name)?;
 
     let (name, dir) = database_path(&parent_path, &name);
     if dir.exists() {
-        return Err(format!("{} already exists", name));
+        return Err(CommandError::new(
+            "error",
+            format!("{} already exists", name),
+        ));
     }
 
-    chess_browser_core::Database::create(dir.clone())
-        .map_err(|e| format!("Failed to create database: {}", e))?;
+    chess_browser_core::Database::create(dir.clone()).map_err(|e| {
+        // Preserve the legacy display text while classifying the failure the
+        // way `cmd_error` would for a plain I/O problem.
+        let message = format!("Failed to create database: {e}");
+        match &e {
+            chess_browser_core::ChessBrowserError::Io(io) => {
+                CommandError::new(io_error_code(io.kind()), message)
+            }
+            _ => CommandError::new("error", message),
+        }
+    })?;
 
     Ok(FsEntry {
         name: database_display_name(name),
@@ -248,14 +275,22 @@ pub fn create_database(parent_path: String, name: String) -> Result<FsEntry, Str
 }
 
 #[tauri::command]
-pub fn create_pgn_database(parent_path: String, name: String) -> Result<FsEntry, String> {
+pub fn create_pgn_database(parent_path: String, name: String) -> Result<FsEntry, CommandError> {
     let name = with_extension_suffix(&validate_entry_name("PGN database", &name)?, "pgn");
     let path = Path::new(&parent_path).join(&name);
     if path.exists() {
-        return Err(format!("{} already exists", name));
+        return Err(CommandError::new(
+            "error",
+            format!("{} already exists", name),
+        ));
     }
 
-    fs::File::create(&path).map_err(|e| format!("Failed to create PGN database: {}", e))?;
+    fs::File::create(&path).map_err(|e| {
+        CommandError::new(
+            io_error_code(e.kind()),
+            format!("Failed to create PGN database: {e}"),
+        )
+    })?;
 
     Ok(FsEntry {
         name,
@@ -266,15 +301,23 @@ pub fn create_pgn_database(parent_path: String, name: String) -> Result<FsEntry,
 }
 
 #[tauri::command]
-pub fn create_folder(parent_path: String, name: String) -> Result<FsEntry, String> {
+pub fn create_folder(parent_path: String, name: String) -> Result<FsEntry, CommandError> {
     let name = validate_entry_name("Folder", &name)?;
 
     let dir = Path::new(&parent_path).join(&name);
     if dir.exists() {
-        return Err(format!("{} already exists", name));
+        return Err(CommandError::new(
+            "error",
+            format!("{} already exists", name),
+        ));
     }
 
-    fs::create_dir(&dir).map_err(|e| format!("Failed to create folder: {}", e))?;
+    fs::create_dir(&dir).map_err(|e| {
+        CommandError::new(
+            io_error_code(e.kind()),
+            format!("Failed to create folder: {e}"),
+        )
+    })?;
 
     Ok(FsEntry {
         name,
@@ -289,7 +332,7 @@ pub async fn rename_entry(
     state: tauri::State<'_, crate::AppState>,
     path: String,
     new_name: String,
-) -> Result<FsEntry, String> {
+) -> Result<FsEntry, CommandError> {
     let original = path.clone();
     let result = run_blocking(move || rename_entry_sync(&path, &new_name)).await;
     // The old path (and anything below it) is gone either way; a failed
@@ -350,7 +393,7 @@ fn remove_entry(path: &Path) -> Result<(), String> {
 pub async fn trash_entries(
     state: tauri::State<'_, crate::AppState>,
     paths: Vec<String>,
-) -> Result<EntryOperationReport, String> {
+) -> Result<EntryOperationReport, CommandError> {
     let owned_paths = paths.clone();
     let report = run_blocking(move || trash_paths_sync(&owned_paths)).await?;
     // Drop requested paths rather than succeeded ones: a failed trash leaves
@@ -384,7 +427,7 @@ fn trash_paths_sync(paths: &[String]) -> Result<EntryOperationReport, String> {
 pub async fn delete_entries(
     state: tauri::State<'_, crate::AppState>,
     paths: Vec<String>,
-) -> Result<EntryOperationReport, String> {
+) -> Result<EntryOperationReport, CommandError> {
     let owned_paths = paths.clone();
     let report = run_blocking(move || delete_paths_sync(owned_paths)).await?;
     state.entity_cache.drop_paths(&paths);
@@ -416,7 +459,7 @@ pub async fn move_entries(
     state: tauri::State<'_, crate::AppState>,
     paths: Vec<String>,
     destination_dir: String,
-) -> Result<EntryMoveReport, String> {
+) -> Result<EntryMoveReport, CommandError> {
     let owned_paths = paths.clone();
     let report = run_blocking(move || move_paths_sync(&owned_paths, &destination_dir)).await?;
     // Source paths stop being valid once moved; dropping them even when the
@@ -544,16 +587,20 @@ fn favorite_status(message: String) -> (FavoriteStatus, Option<String>) {
 }
 
 #[tauri::command]
-pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<FilePropertiesDto, CommandError> {
         let path_buf = Path::new(&path).to_path_buf();
         let raw_name = path_buf
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| path.clone());
 
-        let meta =
-            std::fs::metadata(&path_buf).map_err(|e| format!("Failed to read metadata: {}", e))?;
+        let meta = std::fs::metadata(&path_buf).map_err(|e| {
+            CommandError::new(
+                io_error_code(e.kind()),
+                format!("Failed to read metadata: {e}"),
+            )
+        })?;
         let size_bytes = if meta.is_dir() {
             directory_size(&path_buf)
         } else {
@@ -578,7 +625,7 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
             // format/component versions, storage breakdown, compression,
             // journal and incremental-maintenance state, quick integrity.
             let mut report =
-                chess_browser_core::maintenance_report(&path_buf).map_err(|e| e.to_string())?;
+                chess_browser_core::maintenance_report(&path_buf).map_err(cmd_error)?;
             let format_version = report.status.format_version;
             let format_current = report.status.format_is_current();
             let game_count = report.status.game_count;
@@ -680,8 +727,7 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
         }
 
         if path_buf.is_file() && raw_name.to_lowercase().ends_with(".pgn") {
-            let game_count =
-                chess_browser_core::count_games(&path_buf).map_err(|e| e.to_string())?;
+            let game_count = chess_browser_core::count_games(&path_buf).map_err(cmd_error)?;
             return Ok(FilePropertiesDto {
                 name: raw_name,
                 path,
@@ -705,10 +751,13 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
             });
         }
 
-        Err("Path is not a PGN file or chess browser database".to_string())
+        Err(CommandError::new(
+            "error",
+            "Path is not a PGN file or chess browser database",
+        ))
     })
     .await
-    .map_err(|e| format!("Task panicked: {e}"))?
+    .map_err(task_panicked)?
 }
 
 #[cfg(test)]

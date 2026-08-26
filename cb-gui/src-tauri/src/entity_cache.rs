@@ -11,12 +11,13 @@
 //! commands. The cache is bounded: at most [`MAX_CACHED_DATABASES`] paths
 //! retain entity lists (least recently used are evicted).
 
-use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use chess_browser_core::{EventEntry, PlayerEntry};
+
+use crate::lru_cache::LruPathCache;
 
 /// How many database paths may retain memoized entity lists.
 const MAX_CACHED_DATABASES: usize = 8;
@@ -24,7 +25,11 @@ const MAX_CACHED_DATABASES: usize = 8;
 /// What is currently memoized for one database path. `estimated_bytes` is a
 /// heap approximation (string bytes plus a per-entry allowance for headers,
 /// counts, and allocator overhead), surfaced with a "~" in the UI.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Serialized directly over IPC for the properties dialog's Cache section;
+/// the all-zeros value is the documented "nothing cached" report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EntityCacheInfo {
     pub players_cached: bool,
     pub events_cached: bool,
@@ -57,17 +62,10 @@ struct EntityCacheSlot {
     events: Option<Arc<Vec<EventEntry>>>,
 }
 
-#[derive(Default)]
-struct Inner {
-    slots: HashMap<String, EntityCacheSlot>,
-    /// Recency order for eviction; least recently used first.
-    order: Vec<String>,
-}
-
 /// Shared, LRU-bounded store of per-database player/event lists.
 #[derive(Default)]
 pub struct EntityCache {
-    inner: Mutex<Inner>,
+    inner: LruPathCache<EntityCacheSlot>,
 }
 
 fn metadata_mtime(path: &str) -> Option<SystemTime> {
@@ -76,31 +74,24 @@ fn metadata_mtime(path: &str) -> Option<SystemTime> {
         .ok()
 }
 
-/// True when `key` is `root` itself or lives underneath it. Database paths
-/// are normalized to forward slashes before they reach this cache.
-fn is_within(key: &str, root: &str) -> bool {
-    key == root || key.starts_with(&format!("{root}/")) || key.starts_with(&format!("{root}\\"))
-}
-
 impl EntityCache {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            inner: LruPathCache::new(MAX_CACHED_DATABASES),
+        }
     }
 
     /// Drops every entry; called whenever any mutating command bumps the app
     /// generation. Mutations are rare relative to reads, so clearing all
     /// paths keeps invalidation simple and airtight.
     pub fn clear(&self) {
-        if let Ok(mut inner) = self.inner.lock() {
-            inner.slots.clear();
-            inner.order.clear();
-        }
+        self.inner.clear();
     }
 
     /// Reports what is stored for `path`. Stale slots (mtime mismatch) are
     /// included: they still occupy memory until refilled or dropped.
     pub fn info(&self, path: &str) -> Option<EntityCacheInfo> {
-        let inner = self.inner.lock().ok()?;
+        let inner = self.inner.lock()?;
         let slot = inner.slots.get(path)?;
         let player_entries = slot.players.as_ref().map_or(0, |v| v.len());
         let event_entries = slot.events.as_ref().map_or(0, |v| v.len());
@@ -123,19 +114,7 @@ impl EntityCache {
     /// Drops entries for `roots` including anything nested underneath them
     /// (a moved or renamed folder changes every database path below it).
     pub fn drop_paths(&self, roots: &[String]) {
-        let Ok(mut inner) = self.inner.lock() else {
-            return;
-        };
-        let stale: Vec<String> = inner
-            .slots
-            .keys()
-            .filter(|key| roots.iter().any(|root| is_within(key, root)))
-            .cloned()
-            .collect();
-        for key in &stale {
-            inner.slots.remove(key);
-        }
-        inner.order.retain(|key| !stale.contains(key));
+        self.inner.drop_paths(roots);
     }
 
     pub fn cached_players(&self, path: &str) -> Option<Arc<Vec<PlayerEntry>>> {
@@ -157,45 +136,26 @@ impl EntityCache {
     /// Returns the slot for `path` when its `metadata.db` mtime still matches
     /// what was recorded at fill time, refreshing recency on the way out.
     fn lookup(&self, path: &str) -> Option<EntityCacheSlot> {
-        let mut inner = self.inner.lock().ok()?;
+        let mut inner = self.inner.lock()?;
         // Clone before the recency bookkeeping below so the slots map is not
         // borrowed across the `order` mutation.
         let slot = inner.slots.get(path)?.clone();
         if slot.metadata_mtime != metadata_mtime(path) {
             return None;
         }
-        if let Some(position) = inner.order.iter().position(|key| key == path) {
-            inner.order.remove(position);
-        }
-        inner.order.push(path.to_string());
+        inner.touch(path);
         Some(slot)
     }
 
     fn store(&self, path: &str, fill: impl FnOnce(&mut EntityCacheSlot)) {
-        let Ok(mut inner) = self.inner.lock() else {
+        let Some(mut inner) = self.inner.lock() else {
             return;
         };
-        let path = path.to_string();
-        let slot = inner.slots.entry(path.clone()).or_default();
+        let slot = inner.slots.entry(path.to_string()).or_default();
         fill(slot);
-        slot.metadata_mtime = metadata_mtime(&path);
-        if let Some(position) = inner.order.iter().position(|key| key == &path) {
-            inner.order.remove(position);
-        }
-        inner.order.push(path.clone());
-        while inner.slots.len() > MAX_CACHED_DATABASES {
-            let Some(victim) = inner.order.first() else {
-                break;
-            };
-            let victim = victim.clone();
-            inner.order.remove(0);
-            // The victim can only be the freshly stored path when every
-            // other entry vanished already; removing it anyway would make
-            // the cache thrash, so keep it in that case.
-            if victim != path {
-                inner.slots.remove(&victim);
-            }
-        }
+        slot.metadata_mtime = metadata_mtime(path);
+        inner.touch(path);
+        inner.evict_overflow(path, MAX_CACHED_DATABASES);
     }
 }
 

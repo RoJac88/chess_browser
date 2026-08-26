@@ -78,133 +78,15 @@ fn row_to_listed_game(row: &rusqlite::Row) -> rusqlite::Result<ListedGame> {
     })
 }
 
-fn push_like(
-    sql: &mut String,
-    params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
-    column: &str,
-    value: &str,
-) {
-    sql.push_str(&format!(" AND {} LIKE '%' || ? || '%'", column));
-    params.push(Box::new(value.to_string()));
-}
-
-fn push_eq(
-    sql: &mut String,
-    params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
-    column: &str,
-    value: &str,
-) {
-    sql.push_str(&format!(" AND {} = ?", column));
-    params.push(Box::new(value.to_string()));
-}
-
+/// Compiles `query` into the WHERE clause via the shared predicate tree
+/// (`filter_tree`), which is the single semantic source for both this store
+/// and the in-memory PGN filter. The SQL backend encoding is selected here.
 fn build_where_clause(query: &MetadataQuery) -> (String, Vec<Box<dyn rusqlite::types::ToSql>>) {
-    let mut sql = String::from("WHERE 1=1");
-    let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-
-    if let Some(ref player) = query.player {
-        match player.color {
-            Some(Color::White) => push_eq(&mut sql, &mut param_values, "white", &player.name),
-            Some(Color::Black) => push_eq(&mut sql, &mut param_values, "black", &player.name),
-            None => {
-                sql.push_str(" AND (white = ? OR black = ?)");
-                param_values.push(Box::new(player.name.clone()));
-                param_values.push(Box::new(player.name.clone()));
-            }
-        }
-    }
-
-    if let Some(ref white) = query.white {
-        if query.ignore_colors {
-            sql.push_str(" AND (white LIKE '%' || ? || '%' OR black LIKE '%' || ? || '%')");
-            param_values.push(Box::new(white.clone()));
-            param_values.push(Box::new(white.clone()));
-        } else {
-            push_like(&mut sql, &mut param_values, "white", white);
-        }
-    }
-
-    if let Some(ref black) = query.black {
-        if query.ignore_colors {
-            sql.push_str(" AND (white LIKE '%' || ? || '%' OR black LIKE '%' || ? || '%')");
-            param_values.push(Box::new(black.clone()));
-            param_values.push(Box::new(black.clone()));
-        } else {
-            push_like(&mut sql, &mut param_values, "black", black);
-        }
-    }
-
-    if let Some(ref range) = query.white_elo {
-        if let Some(min) = range.min {
-            sql.push_str(" AND white_elo >= ?");
-            param_values.push(Box::new(min as i64));
-        }
-        if let Some(max) = range.max {
-            sql.push_str(" AND white_elo <= ?");
-            param_values.push(Box::new(max as i64));
-        }
-    }
-
-    if let Some(ref range) = query.black_elo {
-        if let Some(min) = range.min {
-            sql.push_str(" AND black_elo >= ?");
-            param_values.push(Box::new(min as i64));
-        }
-        if let Some(max) = range.max {
-            sql.push_str(" AND black_elo <= ?");
-            param_values.push(Box::new(max as i64));
-        }
-    }
-
-    if let Some(ref range) = query.rating_diff
-        && (range.min.is_some() || range.max.is_some())
-    {
-        sql.push_str(" AND white_elo IS NOT NULL AND black_elo IS NOT NULL");
-        if let Some(min) = range.min {
-            sql.push_str(" AND ABS(white_elo - black_elo) >= ?");
-            param_values.push(Box::new(min as i64));
-        }
-        if let Some(max) = range.max {
-            sql.push_str(" AND ABS(white_elo - black_elo) <= ?");
-            param_values.push(Box::new(max as i64));
-        }
-    }
-
-    if let Some(ref event) = query.event {
-        push_like(&mut sql, &mut param_values, "event", event);
-    }
-
-    if let Some(ref site) = query.site {
-        push_like(&mut sql, &mut param_values, "site", site);
-    }
-
-    if let Some(ref range) = query.date {
-        add_date_min_constraint(&range.min, &mut sql, &mut param_values);
-        add_date_max_constraint(&range.max, &mut sql, &mut param_values);
-    }
-
-    if let Some(ref result) = query.result {
-        let encoded = encode_result(&Some(*result));
-        sql.push_str(" AND result = ?");
-        param_values.push(Box::new(encoded.unwrap()));
-    }
-
-    if let Some(ref round) = query.round {
-        push_like(&mut sql, &mut param_values, "round", round);
-    }
-
-    if let Some(ref range) = query.moves {
-        if let Some(min) = range.min {
-            sql.push_str(" AND moves >= ?");
-            param_values.push(Box::new(min as i64));
-        }
-        if let Some(max) = range.max {
-            sql.push_str(" AND moves <= ?");
-            param_values.push(Box::new(max as i64));
-        }
-    }
-
-    (sql, param_values)
+    let filter = crate::filter_tree::GameFilter::from_metadata_query(
+        query,
+        crate::filter_tree::FilterBackend::Sql,
+    );
+    crate::filter_tree::sql_where_clause(&filter)
 }
 
 impl MetadataDb {
@@ -1309,77 +1191,7 @@ fn count_rows(
     Ok(conn.query_row(full_count_sql, refs.as_slice(), |row| row.get::<_, i64>(0))?)
 }
 
-fn add_date_min_constraint(
-    min: &Option<GameDate>,
-    sql: &mut String,
-    params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
-) {
-    let date = match min {
-        Some(d) => d,
-        None => return,
-    };
-    match (date.year, date.month, date.day) {
-        (Some(y), None, None) => {
-            sql.push_str(" AND date_year >= ?");
-            params.push(Box::new(y as i64));
-        }
-        (Some(y), Some(m), None) => {
-            sql.push_str(" AND (date_year > ? OR (date_year = ? AND date_month >= ?))");
-            params.push(Box::new(y as i64));
-            params.push(Box::new(y as i64));
-            params.push(Box::new(m as i64));
-        }
-        (Some(y), Some(m), Some(d)) => {
-            sql.push_str(
-                " AND (date_year > ? OR (date_year = ? AND date_month > ?) OR (date_year = ? AND date_month = ? AND date_day >= ?))",
-            );
-            params.push(Box::new(y as i64));
-            params.push(Box::new(y as i64));
-            params.push(Box::new(m as i64));
-            params.push(Box::new(y as i64));
-            params.push(Box::new(m as i64));
-            params.push(Box::new(d as i64));
-        }
-        _ => {}
-    }
-}
-
-fn add_date_max_constraint(
-    max: &Option<GameDate>,
-    sql: &mut String,
-    params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
-) {
-    let date = match max {
-        Some(d) => d,
-        None => return,
-    };
-    match (date.year, date.month, date.day) {
-        (Some(y), None, None) => {
-            sql.push_str(" AND date_year <= ?");
-            params.push(Box::new(y as i64));
-        }
-        (Some(y), Some(m), None) => {
-            sql.push_str(" AND (date_year < ? OR (date_year = ? AND date_month <= ?))");
-            params.push(Box::new(y as i64));
-            params.push(Box::new(y as i64));
-            params.push(Box::new(m as i64));
-        }
-        (Some(y), Some(m), Some(d)) => {
-            sql.push_str(
-                " AND (date_year < ? OR (date_year = ? AND date_month < ?) OR (date_year = ? AND date_month = ? AND date_day <= ?))",
-            );
-            params.push(Box::new(y as i64));
-            params.push(Box::new(y as i64));
-            params.push(Box::new(m as i64));
-            params.push(Box::new(y as i64));
-            params.push(Box::new(m as i64));
-            params.push(Box::new(d as i64));
-        }
-        _ => {}
-    }
-}
-
-fn encode_result(result: &Option<GameResult>) -> Option<i64> {
+pub(crate) fn encode_result(result: &Option<GameResult>) -> Option<i64> {
     match result {
         None => None,
         Some(GameResult::WhiteWins) => Some(1),

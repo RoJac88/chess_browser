@@ -10,19 +10,11 @@ use crate::dto::{
     CopyGamesPgnDto, GamesChangedDto, IngestReportDto, PasteOutcomeDto, PasteResolveDto,
     PasteSourceDto, PasteSourcesDto, TransferInspectionDto, TransferSourceDto,
 };
-use crate::error::{cmd_error, paste_error, CommandError, task_panicked};
+use crate::error::{cmd_error, paste_error, task_panicked, CommandError};
 use crate::tasks::GameTransferParams;
 
 pub(crate) fn phase_work(phase: ImportPhase, completed: u64, file_games: u64) -> u64 {
-    let file_total = file_games.saturating_mul(2).saturating_add(1);
-    match phase {
-        ImportPhase::Opening => 0,
-        ImportPhase::Parsing => completed.min(file_games),
-        ImportPhase::Persisting => file_games
-            .saturating_add(completed.min(file_games.saturating_add(1)))
-            .min(file_total),
-        ImportPhase::Completed => file_total,
-    }
+    chess_browser_core::import_pipeline::transfer_units(phase, completed, file_games)
 }
 
 fn extract_game_texts(path: &str, format: &str, ids: &[u32]) -> Result<Vec<String>, CommandError> {
@@ -356,11 +348,11 @@ pub async fn copy_game_pgn(
         };
         let tags = req.tags.into_tags();
         let initial_comment = req.initial_comment.clone();
-        let annotations = chess_browser_core::AnnotatedGame {
-            initial_comment: initial_comment.clone(),
-            initial_tags: req.initial_tags,
-            moves: req.annotations,
-        };
+        let annotations = crate::dto::assemble_annotations(
+            initial_comment.clone(),
+            req.initial_tags,
+            req.annotations,
+        );
         chess_browser_core::serialize_buffer_to_pgn(
             &raw_tags,
             &tags,
@@ -381,11 +373,11 @@ pub async fn apply_paste_game(
 ) -> Result<PasteOutcomeDto, CommandError> {
     state.bump_generation();
     tauri::async_runtime::spawn_blocking(move || {
-        let buffer = chess_browser_core::AnnotatedGame {
-            initial_comment: req.initial_comment,
-            initial_tags: req.initial_tags,
-            moves: req.annotations,
-        };
+        let buffer = crate::dto::assemble_annotations(
+            req.initial_comment,
+            req.initial_tags,
+            req.annotations,
+        );
         let tags = req.tags.into_tags();
         let pasted = chess_browser_core::parse_pgn_text(&req.pgn).map_err(paste_error)?;
         let outcome = chess_browser_core::apply_paste(chess_browser_core::PasteRequest {
@@ -519,44 +511,45 @@ pub async fn copy_games_pgn(
     // Streaming path: write batches to the app clipboard file.
     let stream_path = path.clone();
     let stream_app = app.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        let mut bytes = 0usize;
-        let mut first = true;
-        let scratch_path = crate::clipboard::scratch_file_path(&stream_app)?;
-        if let Some(parent) = scratch_path.parent() {
-            fs::create_dir_all(parent).map_err(|e| {
-                CommandError::new("io_error", format!("Failed to create app data dir: {e}"))
-            })?;
-        }
-        use std::io::Write;
-        let file = fs::File::create(&scratch_path).map_err(|e| {
-            CommandError::new("io_error", format!("Failed to open app clipboard: {e}"))
-        })?;
-        let mut writer = std::io::BufWriter::with_capacity(1 << 20, file);
-        let count = for_each_game_text(&stream_path, &format, &ids, |text| {
-            if !first {
-                writer
-                    .write_all(b"\n\n")
-                    .map_err(|e| CommandError::new("io_error", e.to_string()))?;
+    let result =
+        tauri::async_runtime::spawn_blocking(move || -> Result<CopyGamesPgnDto, CommandError> {
+            let mut bytes = 0usize;
+            let mut first = true;
+            let scratch_path = crate::clipboard::scratch_file_path(&stream_app)?;
+            if let Some(parent) = scratch_path.parent() {
+                fs::create_dir_all(parent).map_err(|e| {
+                    CommandError::new("io_error", format!("Failed to create app data dir: {e}"))
+                })?;
             }
-            first = false;
+            use std::io::Write;
+            let file = fs::File::create(&scratch_path).map_err(|e| {
+                CommandError::new("io_error", format!("Failed to open app clipboard: {e}"))
+            })?;
+            let mut writer = std::io::BufWriter::with_capacity(1 << 20, file);
+            let count = for_each_game_text(&stream_path, &format, &ids, |text| {
+                if !first {
+                    writer
+                        .write_all(b"\n\n")
+                        .map_err(|e| CommandError::new("io_error", e.to_string()))?;
+                }
+                first = false;
+                writer
+                    .write_all(text.as_bytes())
+                    .map_err(|e| CommandError::new("io_error", e.to_string()))?;
+                bytes += text.len();
+                Ok(())
+            })?;
             writer
-                .write_all(text.as_bytes())
+                .flush()
                 .map_err(|e| CommandError::new("io_error", e.to_string()))?;
-            bytes += text.len();
-            Ok(())
-        })?;
-        writer
-            .flush()
-            .map_err(|e| CommandError::new("io_error", e.to_string()))?;
-        Ok(CopyGamesPgnDto {
-            bytes,
-            count,
-            destination: "scratch".to_string(),
+            Ok(CopyGamesPgnDto {
+                bytes,
+                count,
+                destination: "scratch".to_string(),
+            })
         })
-    })
-    .await
-    .map_err(task_panicked)??;
+        .await
+        .map_err(task_panicked)??;
 
     let scratch_slot_path = crate::clipboard::scratch_file_path(&app)?;
     *state.pgn_clipboard.lock().unwrap() = Some(crate::clipboard::PgnClipboardSlot {

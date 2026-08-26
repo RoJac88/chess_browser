@@ -3,6 +3,7 @@ pub mod config;
 pub mod database;
 pub mod error;
 pub mod game_view;
+pub mod import_pipeline;
 pub mod maintenance;
 pub mod migration;
 pub mod paste;
@@ -12,6 +13,7 @@ pub mod uci;
 pub mod verify;
 
 pub(crate) mod board;
+pub(crate) mod filter_tree;
 pub(crate) mod format;
 pub(crate) mod index_maintenance;
 pub(crate) mod journal;
@@ -86,6 +88,7 @@ pub use paste::{
     pgn_identity_hashes, serialize_buffer_to_pgn,
 };
 pub use database::{GameSelector, SelectionFilter, SelectionStats};
+pub use import_pipeline::{phase_percent, transfer_units};
 pub use pgn::count_games;
 pub use pgn_db::{
     GameEdit, PgnDatabase, PgnGame, PgnGameIndex, PgnGameInfo, PgnListedGame, PgnTextStatus,

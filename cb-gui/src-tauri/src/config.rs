@@ -7,10 +7,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use chess_browser_core::config::{
-    self, Config, ConfigDiagnostic, ConfigLoadResult, StyleCatalog,
-};
+use chess_browser_core::config::{self, Config, ConfigDiagnostic, ConfigLoadResult, StyleCatalog};
 use tauri::Emitter;
+
+use crate::error::{io_error_code, CommandError};
 
 #[tauri::command]
 pub fn get_config() -> Config {
@@ -54,27 +54,41 @@ fn resolve_asset_path(config_file: &Path, configured: &Path) -> PathBuf {
 }
 
 #[tauri::command]
-pub fn resolve_config_asset(path: String) -> Result<String, String> {
+pub fn resolve_config_asset(path: String) -> Result<String, CommandError> {
     let configured = Path::new(&path);
     let candidate = resolve_asset_path(&config::config_path(), configured);
     let resolved = candidate.canonicalize().map_err(|error| {
-        format!(
-            "could not resolve '{}' to '{}': {}",
-            path,
-            candidate.display(),
-            error
+        CommandError::new(
+            io_error_code(error.kind()),
+            format!(
+                "could not resolve '{}' to '{}': {}",
+                path,
+                candidate.display(),
+                error
+            ),
         )
     })?;
     if !resolved.is_file() {
-        return Err(format!(
-            "resolved path '{}' is not a regular file",
-            resolved.display()
+        return Err(CommandError::new(
+            "error",
+            format!(
+                "resolved path '{}' is not a regular file",
+                resolved.display()
+            ),
         ));
     }
-    let mime = image_mime_type(&resolved)
-        .ok_or_else(|| format!("unsupported image type for '{}'", resolved.display()))?;
-    let bytes = fs::read(&resolved)
-        .map_err(|error| format!("could not read '{}': {}", resolved.display(), error))?;
+    let mime = image_mime_type(&resolved).ok_or_else(|| {
+        CommandError::new(
+            "error",
+            format!("unsupported image type for '{}'", resolved.display()),
+        )
+    })?;
+    let bytes = fs::read(&resolved).map_err(|error| {
+        CommandError::new(
+            io_error_code(error.kind()),
+            format!("could not read '{}': {}", resolved.display(), error),
+        )
+    })?;
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
@@ -101,7 +115,9 @@ pub fn get_config_diagnostics() -> Vec<ConfigDiagnostic> {
 }
 
 #[tauri::command]
-pub fn save_config(config: Config, app: tauri::AppHandle) -> Result<(), String> {
+pub fn save_config(config: Config, app: tauri::AppHandle) -> Result<(), CommandError> {
+    // Core config APIs return `String` errors; `From<String>` keeps their
+    // display text intact while wrapping them in the shared contract.
     config::validate_style_structure(&config)?;
     config::write_config_file(&config)?;
     let _ = app.emit("config-changed", ());
@@ -112,7 +128,7 @@ pub fn save_config(config: Config, app: tauri::AppHandle) -> Result<(), String> 
 pub fn save_keybindings(
     keybindings: HashMap<String, Vec<String>>,
     app: tauri::AppHandle,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
     config::write_keybindings_preserving_comments(&config::config_path(), keybindings)?;
     let _ = app.emit("config-changed", ());
     Ok(())
@@ -135,7 +151,10 @@ mod tests {
     #[test]
     fn image_mime_type_accepts_supported_extensions() {
         assert_eq!(image_mime_type(Path::new("board.PNG")), Some("image/png"));
-        assert_eq!(image_mime_type(Path::new("board.svg")), Some("image/svg+xml"));
+        assert_eq!(
+            image_mime_type(Path::new("board.svg")),
+            Some("image/svg+xml")
+        );
         assert_eq!(image_mime_type(Path::new("board.bmp")), None);
     }
 }
