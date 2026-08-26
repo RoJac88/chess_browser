@@ -69,11 +69,6 @@ impl PgnSessionCache {
         }
     }
 
-    /// Drops every session; called when database paths disappear wholesale.
-    pub fn clear(&self) {
-        self.inner.clear();
-    }
-
     /// Drops entries for `roots` including anything nested underneath them
     /// (a moved or renamed folder changes every database path below it).
     pub fn drop_paths(&self, roots: &[String]) {
@@ -258,44 +253,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn evicts_least_recently_used_sessions() {
-        let cache = PgnSessionCache::new();
-        let paths: Vec<String> = (0..MAX_PGN_SESSIONS)
-            .map(|i| write_pgn(&format!("{ONE_GAME}[Custom \"{i}\"]\n\n1. d4 d5 *\n")))
-            .collect();
-        let handles: Vec<Arc<Mutex<PgnDatabase>>> =
-            paths.iter().map(|p| cache.checkout(p).unwrap()).collect();
-
-        // Touch the oldest so the newest becomes the victim.
-        let _ = cache.checkout(&paths[0]).unwrap();
-        let fresh_path = write_pgn(&format!("{ONE_GAME}[Custom \"fresh\"]\n\n1. c4 *\n"));
-        let _ = cache.checkout(&fresh_path).unwrap();
-
-        assert!(Arc::ptr_eq(
-            &handles[0],
-            &cache.checkout(&paths[0]).unwrap()
-        ));
-        assert!(!Arc::ptr_eq(
-            &handles[1],
-            &cache.checkout(&paths[1]).unwrap()
-        ));
-        let inner = cache.inner.lock().unwrap();
-        assert_eq!(inner.slots.len(), MAX_PGN_SESSIONS);
-    }
-
-    #[test]
-    fn drop_paths_removes_subtrees() {
-        let cache = PgnSessionCache::new();
-        let path = write_pgn(ONE_GAME);
-        let _ = cache.checkout(&path).unwrap();
-        let parent = Path::new(&path)
-            .parent()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        cache.drop_paths(&[parent]);
-        let inner = cache.inner.lock().unwrap();
-        assert!(inner.slots.is_empty());
-    }
 }

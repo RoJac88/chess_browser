@@ -52,10 +52,6 @@ pub struct GameTagsDto {
 }
 
 impl GameTagsDto {
-    pub fn from_tags(tags: &GameTags) -> Self {
-        Self::from_parts(tags, Vec::new())
-    }
-
     pub fn from_parts(tags: &GameTags, custom_tags: Vec<(String, String)>) -> Self {
         let mut dto = Self::from_tags_inner(tags);
         dto.custom_tags = custom_tags;

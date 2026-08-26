@@ -438,20 +438,6 @@ pub(crate) type GamesWithErrors = (Vec<GameWithMoves>, Vec<(usize, String)>);
 /// Parsed summaries plus per-game parse failures as `(section_index, message)`.
 pub(crate) type SummariesWithErrors = (Vec<GameSummary>, Vec<(usize, String)>);
 
-/// A PGN file read from disk: games, per-game parse failures, file hash.
-#[cfg(test)]
-pub(crate) type CollectedPgnFile = (Vec<GameWithMoves>, Vec<(usize, String)>, u64);
-
-/// Test-only convenience: reads a PGN file, returning games, per-game errors,
-/// and the file's identity hash.
-#[cfg(test)]
-pub(crate) fn collect_games(path: &Path) -> Result<CollectedPgnFile> {
-    let bytes = std::fs::read(path)?;
-    let file_hash = xxhash_rust::xxh3::xxh3_64(&bytes);
-    let (games, errors) = collect_games_bytes(&bytes)?;
-    Ok((games, errors, file_hash))
-}
-
 pub(crate) fn collect_games_bytes(bytes: &[u8]) -> Result<GamesWithErrors> {
     collect_games_bytes_with_progress(bytes, |_completed, _total, _errors| Ok(()))
 }
@@ -747,25 +733,6 @@ impl Visitor for HashCollector {
             &game_moves,
         ))
     }
-}
-
-/// Test-only convenience: identity hashes from PGN bytes in memory.
-#[cfg(test)]
-pub(crate) fn collect_hashes_only_bytes(bytes: &[u8]) -> Result<HashSet<u64>> {
-    let mut reader = Reader::new(bytes);
-    let mut visitor = HashCollector::new();
-    let mut hashes = HashSet::new();
-    loop {
-        match reader.read_game(&mut visitor) {
-            Ok(None) => break,
-            Ok(Some(Ok(hash))) => {
-                hashes.insert(hash);
-            }
-            Ok(Some(Err(_))) => {}
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Ok(hashes)
 }
 
 pub(crate) fn collect_hashes_only_reader<R: Read>(reader: R) -> Result<HashSet<u64>> {
@@ -1111,7 +1078,6 @@ pub(crate) fn replay_game(initial_fen: &str, ucis: &[GameMove]) -> Result<Replay
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::annotation::nag_symbol;
     use crate::types::GameDate;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -1153,19 +1119,6 @@ mod tests {
     }
 
     #[test]
-    fn test_streaming_count_and_hash_match_bytes() {
-        let pgn = b"[Event \"One\"]\n[White \"A\"]\n[Black \"B\"]\n\n1. e4 *\n\n[Event \"Two\"]\n[White \"C\"]\n[Black \"D\"]\n\n1. d4 *\n";
-        assert_eq!(
-            count_game_sections_reader(std::io::Cursor::new(pgn)).unwrap(),
-            count_game_sections(pgn) as u64
-        );
-        assert_eq!(
-            collect_hashes_only_reader(std::io::Cursor::new(pgn)).unwrap(),
-            collect_hashes_only_bytes(pgn).unwrap()
-        );
-    }
-
-    #[test]
     fn test_round_trip_all_tags() {
         let pgn = r#"[Event "Test Event"]
 [Site "Test Site"]
@@ -1180,7 +1133,7 @@ mod tests {
 1. e4 e5 2. Nf3 Nc6 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(errors.len(), 0);
         assert_eq!(games.len(), 1);
 
@@ -1213,7 +1166,7 @@ mod tests {
 1. d4 d5 1/2-1/2
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(errors.len(), 0);
         assert_eq!(games.len(), 1);
 
@@ -1246,7 +1199,7 @@ mod tests {
 1. e4 e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(errors.len(), 0);
         assert_eq!(games.len(), 1);
 
@@ -1267,7 +1220,7 @@ mod tests {
 1. e4 e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         assert!(g.annotations.is_none());
@@ -1283,15 +1236,13 @@ mod tests {
 1. e4! e5? 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
         assert_eq!(ann.moves.len(), 2);
         assert_eq!(ann.moves[0].nags, vec![1]);
         assert_eq!(ann.moves[1].nags, vec![2]);
-        assert_eq!(nag_symbol(ann.moves[0].nags[0]), Some("!"));
-        assert_eq!(nag_symbol(ann.moves[1].nags[0]), Some("?"));
     }
 
     #[test]
@@ -1304,7 +1255,7 @@ mod tests {
 1. e4! $42 e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
@@ -1324,7 +1275,7 @@ mod tests {
 1. e4 $2 $3 e5 $2 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
@@ -1350,7 +1301,7 @@ mod tests {
 1. e4! $2 e5 1-0
 "#;
         let path2 = write_pgn(pgn2);
-        let (games2, errors2, _file_hash2) = collect_games(&path2).unwrap();
+        let (games2, errors2) = collect_games_bytes(&std::fs::read(&path2).unwrap()).unwrap();
         assert_eq!(errors2.len(), 0);
         let ann2 = games2[0].annotations.as_ref().unwrap();
         assert_eq!(ann2.moves[0].nags, vec![1, 2]);
@@ -1364,7 +1315,7 @@ mod tests {
 1. e4 $2 $2 e5 1-0
 "#;
         let path3 = write_pgn(pgn3);
-        let (games3, errors3, _file_hash3) = collect_games(&path3).unwrap();
+        let (games3, errors3) = collect_games_bytes(&std::fs::read(&path3).unwrap()).unwrap();
         assert_eq!(errors3.len(), 0);
         let ann3 = games3[0].annotations.as_ref().unwrap();
         assert_eq!(ann3.moves[0].nags, vec![2]);
@@ -1378,7 +1329,7 @@ mod tests {
 1. e4 $3 $1 e5 1-0
 "#;
         let path4 = write_pgn(pgn4);
-        let (games4, errors4, _file_hash4) = collect_games(&path4).unwrap();
+        let (games4, errors4) = collect_games_bytes(&std::fs::read(&path4).unwrap()).unwrap();
         assert_eq!(errors4.len(), 0);
         let ann4 = games4[0].annotations.as_ref().unwrap();
         assert_eq!(ann4.moves[0].nags, vec![1, 3]);
@@ -1394,7 +1345,7 @@ mod tests {
 1. e4 {good move} e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
@@ -1412,7 +1363,7 @@ mod tests {
 1. e4 {human text [%eval #-9] [%clk 0:05:03.3] [%csl Ra3,Ga4] [%cal Gc2c3] [%clkc 1:02:03.45] [%timestamp 23]} e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert!(errors.is_empty(), "{errors:?}");
         let comment = games[0].annotations.as_ref().unwrap().moves[0]
             .comment
@@ -1436,7 +1387,7 @@ mod tests {
 {An interesting game} 1. e4 e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
@@ -1453,7 +1404,7 @@ mod tests {
 {opening [%eval 0.32,18]} 1. e4 e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert!(errors.is_empty(), "{errors:?}");
         let annotations = games[0].annotations.as_ref().unwrap();
         assert_eq!(annotations.initial_comment.as_deref(), Some("opening"));
@@ -1473,7 +1424,7 @@ mod tests {
 1. e4 (1.d4 d5) e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
@@ -1494,7 +1445,7 @@ mod tests {
 1. e4 (1.d4 d5) e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         assert_eq!(g.moves.len(), 2);
@@ -1514,7 +1465,7 @@ mod tests {
 1. e4 (1.d4! {solid} d5) e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
@@ -1533,7 +1484,7 @@ mod tests {
 1. e4 (1.d4 (1.c4!)) e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
@@ -1556,7 +1507,7 @@ mod tests {
 1. e4! {great move} e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
@@ -1574,7 +1525,7 @@ mod tests {
 (1.d4) 1. e4 e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(errors.len(), 0);
         assert_eq!(games.len(), 1);
         let g = &games[0];
@@ -1593,7 +1544,7 @@ mod tests {
 1. e4 (1.d4) (1.Nf3) e5 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(errors.len(), 0);
         let g = &games[0];
         let ann = g.annotations.as_ref().unwrap();
@@ -1606,7 +1557,7 @@ mod tests {
     fn test_sibling_variations_restore_parent_context() {
         let pgn = r#"1. d4 (1. e4 e5 2. Nf3 (2. Nc3 Nc6) 2... g6) (1. c4 e6 2. Nf3 d5) 1... Nf6 2. Nf3 *"#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(games.len(), 1);
         assert_eq!(games[0].moves.len(), 3);
@@ -1628,7 +1579,7 @@ mod tests {
 1. c4 c5 2. Nf3 *
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(errors.len(), 0);
         assert_eq!(games.len(), 1);
 
@@ -1654,7 +1605,7 @@ mod tests {
 1. O-O 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(errors.len(), 0);
         assert_eq!(games.len(), 1);
 
@@ -1947,7 +1898,7 @@ mod tests {
 1. e4 e5 2. Nf3 Nc6 1-0
 "#;
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert!(errors.is_empty());
         assert_eq!(games.len(), 1);
         let g = &games[0];
@@ -1969,7 +1920,7 @@ mod tests {
     fn test_outcome_unknown_maps_to_unknown_result() {
         let pgn = "[Event \"A\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"*\"]\n1. e4 e5 *\n";
         let path = write_pgn(pgn);
-        let (games, errors, _file_hash) = collect_games(&path).unwrap();
+        let (games, errors) = collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert!(errors.is_empty());
         assert_eq!(games[0].outcome, Some(GameResult::Unknown));
     }

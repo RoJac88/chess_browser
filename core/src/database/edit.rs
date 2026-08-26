@@ -65,46 +65,6 @@ impl Database {
             .map(|games| games.into_iter().flatten().collect())
     }
 
-    /// Test-oracle variant of the annotation-write half of [`Self::save_game`]
-    /// (same validation, no metadata/journal side effects). Production callers
-    /// go through `save_game`; kept private for in-crate tests of the
-    /// validation rules it shares with `save_game`.
-    #[cfg(test)]
-    pub(crate) fn save_game_annotations(&self, id: CbdbGameId, annotations: &AnnotatedGame) -> Result<()> {
-        self.ensure_writable()?;
-        if self.metadata_db.is_deleted(id.0)? {
-            return Err(game_deleted_error(id));
-        }
-        let annotations = annotations.normalized();
-        let stored = self
-            .storage
-            .read_game(id)?
-            .ok_or_else(|| crate::ChessBrowserError::Other(format!("Game {} not found", id.0)))?;
-
-        if annotations.is_empty() {
-            self.metadata_db.delete_annotations(id.0)?;
-            return Ok(());
-        }
-
-        let mut board = BoardState::new(Some(&stored.initial_fen))?;
-        let mut replayed = Vec::with_capacity(annotations.moves.len());
-        for mv in &annotations.moves {
-            Self::validate_annotated_move(&mut board, mv, 0)?;
-            replayed.push(mv.uci.clone());
-        }
-
-        if replayed != stored.moves {
-            return Err(crate::ChessBrowserError::Other(
-                "Cannot save annotations: the mainline differs from the stored game; \
-                 mainline edits (insert/promote) are not supported yet"
-                    .to_string(),
-            ));
-        }
-
-        self.metadata_db.write_annotations(id.0, &annotations)?;
-        Ok(())
-    }
-
     /// Persists a fully edited game: metadata tags and the annotation tree
     /// (mainline, variations, NAGs, comments).
     ///

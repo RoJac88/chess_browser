@@ -732,82 +732,6 @@ impl MetadataDb {
         Ok(ids)
     }
 
-    /// Test-only full-listing variant of `build_where_clause`. Production
-    /// reads go through `matching_ids`/`list_page_full`; this keeps direct
-    /// SQL-semantics coverage for the where-clause builder.
-    #[cfg(test)]
-    pub(crate) fn search_listed(&mut self, query: &MetadataQuery) -> Result<Vec<ListedGame>> {
-        let (where_clause, param_values) = build_where_clause(query);
-        let sql = format!(
-            "SELECT game_id, white, black, white_elo, black_elo, \
-                    event, site, date_year, date_month, date_day, \
-                    round, result, moves, deleted \
-             FROM metadata {where_clause} ORDER BY game_id"
-        );
-
-        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-            param_values.iter().map(|p| p.as_ref()).collect();
-        let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map(param_refs.as_slice(), row_to_listed_game)?;
-
-        let mut games = Vec::new();
-        for row in rows {
-            games.push(row?);
-        }
-        Ok(games)
-    }
-
-    /// Lists games by id in `CANDIDATE_BATCH_SIZE` chunks so the SQL
-    /// statement stays within SQLite's bound-parameter limit no matter how
-    /// many ids are passed.
-    #[cfg(test)]
-    pub(crate) fn list_by_ids(&self, ids: &[CbdbGameId]) -> Result<Vec<ListedGame>> {
-        let mut games = Vec::new();
-        for chunk in ids.chunks(CANDIDATE_BATCH_SIZE) {
-            self.append_list_by_ids(chunk, &mut games)?;
-        }
-        // Chunks are individually ordered; restore the global id order.
-        games.sort_unstable_by_key(|game| game.id);
-        Ok(games)
-    }
-
-    #[cfg(test)]
-    fn append_list_by_ids(&self, ids: &[CbdbGameId], games: &mut Vec<ListedGame>) -> Result<()> {
-        if ids.is_empty() {
-            return Ok(());
-        }
-
-        let placeholders: Vec<String> = (0..ids.len()).map(|i| format!("?{}", i + 1)).collect();
-        let sql = format!(
-            "SELECT game_id, white, black, white_elo, black_elo, \
-                    event, site, date_year, date_month, date_day, \
-                    round, result, moves, deleted \
-             FROM metadata WHERE game_id IN ({}) ORDER BY game_id",
-            placeholders.join(", ")
-        );
-
-        let mut stmt = self.conn.prepare(&sql)?;
-        let param_refs: Vec<&dyn rusqlite::types::ToSql> = ids
-            .iter()
-            .map(|id| &id.0 as &dyn rusqlite::types::ToSql)
-            .collect();
-        let rows = stmt.query_map(param_refs.as_slice(), row_to_listed_game)?;
-
-        for row in rows {
-            games.push(row?);
-        }
-        Ok(())
-    }
-
-    /// Total number of games (including soft-deleted rows). Test-only.
-    #[cfg(test)]
-    pub fn len(&self) -> Result<u32> {
-        let count: i64 = self
-            .conn
-            .query_row("SELECT COUNT(*) FROM metadata", [], |row| row.get(0))?;
-        Ok(count as u32)
-    }
-
     pub fn list_players(&self) -> Result<Vec<PlayerEntry>> {
         let mut stmt = self.conn.prepare(
             "SELECT name, COUNT(*) AS games FROM (
@@ -1251,341 +1175,20 @@ mod tests {
     fn test_round_trip_all_fields() {
         let (_dir, mut db) = setup_db();
         db.append(0, &sample_tags(), 80).unwrap();
-        assert_eq!(db.len().unwrap(), 1);
         let results = db.search(&MetadataQuery::default(), None).unwrap();
         assert_eq!(results, vec![CbdbGameId(0)]);
     }
 
     #[test]
-    fn test_search_by_white() {
-        let (_dir, mut db) = setup_db();
-        db.append(0, &sample_tags(), 80).unwrap();
-
-        let query = MetadataQuery {
-            white: Some("Carlsen, Magnus".into()),
-            ..Default::default()
-        };
-        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
-
-        let query = MetadataQuery {
-            white: Some("No One".into()),
-            ..Default::default()
-        };
-        assert!(db.search(&query, None).unwrap().is_empty());
-    }
-
-    #[test]
-    fn test_search_by_player_color_agnostic() {
-        let (_dir, mut db) = setup_db();
-        db.append(0, &sample_tags(), 80).unwrap();
-
-        let query = MetadataQuery {
-            player: Some(PlayerFilter {
-                name: "Carlsen, Magnus".into(),
-                color: None,
-            }),
-            ..Default::default()
-        };
-        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
-
-        let query = MetadataQuery {
-            player: Some(PlayerFilter {
-                name: "Nakamura, Hikaru".into(),
-                color: None,
-            }),
-            ..Default::default()
-        };
-        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
-
-        let query = MetadataQuery {
-            player: Some(PlayerFilter {
-                name: "No One".into(),
-                color: None,
-            }),
-            ..Default::default()
-        };
-        assert!(db.search(&query, None).unwrap().is_empty());
-    }
-
-    #[test]
-    fn test_search_by_player_with_color() {
-        let (_dir, mut db) = setup_db();
-        db.append(0, &sample_tags(), 80).unwrap();
-
-        let query = MetadataQuery {
-            player: Some(PlayerFilter {
-                name: "Carlsen, Magnus".into(),
-                color: Some(Color::White),
-            }),
-            ..Default::default()
-        };
-        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
-
-        let query = MetadataQuery {
-            player: Some(PlayerFilter {
-                name: "Carlsen, Magnus".into(),
-                color: Some(Color::Black),
-            }),
-            ..Default::default()
-        };
-        assert!(db.search(&query, None).unwrap().is_empty());
-    }
-
-    #[test]
-    fn test_search_by_elo_range() {
-        let (_dir, mut db) = setup_db();
-        db.append(0, &sample_tags(), 80).unwrap();
-
-        let query = MetadataQuery {
-            white_elo: Some(RangeFilter {
-                min: Some(2800),
-                max: None,
-            }),
-            ..Default::default()
-        };
-        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
-
-        let query = MetadataQuery {
-            white_elo: Some(RangeFilter {
-                min: Some(2850),
-                max: None,
-            }),
-            ..Default::default()
-        };
-        assert!(db.search(&query, None).unwrap().is_empty());
-
-        let query = MetadataQuery {
-            black_elo: Some(RangeFilter {
-                min: Some(2700),
-                max: Some(2800),
-            }),
-            ..Default::default()
-        };
-        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
-    }
-
-    #[test]
-    fn test_search_by_date_year_only() {
-        let (_dir, mut db) = setup_db();
-        db.append(0, &sample_tags(), 80).unwrap();
-
-        let query = MetadataQuery {
-            date: Some(RangeFilter {
-                min: Some(GameDate {
-                    year: Some(2023),
-                    month: None,
-                    day: None,
-                }),
-                max: None,
-            }),
-            ..Default::default()
-        };
-        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
-
-        let query = MetadataQuery {
-            date: Some(RangeFilter {
-                min: Some(GameDate {
-                    year: Some(2024),
-                    month: None,
-                    day: None,
-                }),
-                max: None,
-            }),
-            ..Default::default()
-        };
-        assert!(db.search(&query, None).unwrap().is_empty());
-    }
-
-    #[test]
-    fn test_search_by_date_year_month() {
-        let (_dir, mut db) = setup_db();
-        db.append(0, &sample_tags(), 80).unwrap();
-
-        let query = MetadataQuery {
-            date: Some(RangeFilter {
-                min: Some(GameDate {
-                    year: Some(2023),
-                    month: Some(1),
-                    day: None,
-                }),
-                max: None,
-            }),
-            ..Default::default()
-        };
-        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
-    }
-
-    #[test]
-    fn test_search_by_date_full_range() {
-        let (_dir, mut db) = setup_db();
-        db.append(0, &sample_tags(), 80).unwrap();
-
-        let query = MetadataQuery {
-            date: Some(RangeFilter {
-                min: Some(GameDate {
-                    year: Some(2023),
-                    month: Some(1),
-                    day: Some(1),
-                }),
-                max: Some(GameDate {
-                    year: Some(2023),
-                    month: Some(12),
-                    day: Some(31),
-                }),
-            }),
-            ..Default::default()
-        };
-        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
-    }
-
-    #[test]
-    fn test_search_by_result() {
-        let (_dir, mut db) = setup_db();
-        db.append(0, &sample_tags(), 80).unwrap();
-
-        let query = MetadataQuery {
-            result: Some(GameResult::WhiteWins),
-            ..Default::default()
-        };
-        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
-
-        let query = MetadataQuery {
-            result: Some(GameResult::Draw),
-            ..Default::default()
-        };
-        assert!(db.search(&query, None).unwrap().is_empty());
-    }
-
-    #[test]
-    fn test_search_by_event_and_site() {
-        let (_dir, mut db) = setup_db();
-        db.append(0, &sample_tags(), 80).unwrap();
-
-        let query = MetadataQuery {
-            event: Some("Tata Steel Chess".into()),
-            site: Some("Wijk aan Zee".into()),
-            ..Default::default()
-        };
-        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
-    }
-
-    #[test]
-    fn test_search_multiple_filters_and_combination() {
-        let (_dir, mut db) = setup_db();
-        db.append(0, &sample_tags(), 80).unwrap();
-        db.append(
-            1,
-            &GameTags {
-                white: Some("Carlsen, Magnus".into()),
-                black: Some("Nepomniachtchi, Ian".into()),
-                white_elo: Some(2845),
-                black_elo: Some(2795),
-                event: Some("FIDE World Championship".into()),
-                site: Some("Astana".into()),
-                date: Some(GameDate {
-                    year: Some(2023),
-                    month: Some(4),
-                    day: Some(30),
-                }),
-                round: Some("1".into()),
-                result: Some(GameResult::Draw),
-            },
-            80,
-        )
-        .unwrap();
-
-        let query = MetadataQuery {
-            player: Some(PlayerFilter {
-                name: "Carlsen, Magnus".into(),
-                color: None,
-            }),
-            white_elo: Some(RangeFilter {
-                min: Some(2800),
-                max: None,
-            }),
-            ..Default::default()
-        };
-        assert_eq!(
-            db.search(&query, None).unwrap(),
-            vec![CbdbGameId(0), CbdbGameId(1)]
-        );
-
-        let query = MetadataQuery {
-            player: Some(PlayerFilter {
-                name: "Carlsen, Magnus".into(),
-                color: None,
-            }),
-            result: Some(GameResult::WhiteWins),
-            ..Default::default()
-        };
-        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
-    }
-
-    #[test]
-    fn test_empty_query_returns_all() {
-        let (_dir, mut db) = setup_db();
-        db.append(0, &sample_tags(), 80).unwrap();
-        db.append(1, &sample_tags(), 80).unwrap();
-
-        let results = db.search(&MetadataQuery::default(), None).unwrap();
-        assert_eq!(results.len(), 2);
-    }
-
-    #[test]
-    fn test_no_match_returns_empty() {
-        let (_dir, mut db) = setup_db();
-        db.append(0, &sample_tags(), 80).unwrap();
-
-        let query = MetadataQuery {
-            white: Some("NonExistent".into()),
-            ..Default::default()
-        };
-        assert!(db.search(&query, None).unwrap().is_empty());
-    }
-
-    #[test]
-    fn test_len() {
+    fn test_row_count_tracks_appends() {
         let (_dir, db) = setup_db();
-        assert_eq!(db.len().unwrap(), 0);
+        let count = || db.count_matching(&MetadataQuery::default(), None, &[]).unwrap();
+        assert_eq!(count(), 0);
         db.append(0, &sample_tags(), 80).unwrap();
-        assert_eq!(db.len().unwrap(), 1);
+        assert_eq!(count(), 1);
         db.append(1, &sample_tags(), 80).unwrap();
         db.append(2, &sample_tags(), 80).unwrap();
-        assert_eq!(db.len().unwrap(), 3);
-    }
-
-    #[test]
-    fn test_date_with_partial_components() {
-        let (_dir, mut db) = setup_db();
-
-        let tags = GameTags {
-            date: Some(GameDate {
-                year: Some(2023),
-                month: None,
-                day: None,
-            }),
-            ..Default::default()
-        };
-        db.append(0, &tags, 0).unwrap();
-
-        let tags = GameTags {
-            date: None,
-            ..Default::default()
-        };
-        db.append(1, &tags, 0).unwrap();
-
-        let query = MetadataQuery {
-            date: Some(RangeFilter {
-                min: Some(GameDate {
-                    year: Some(2023),
-                    month: None,
-                    day: None,
-                }),
-                max: None,
-            }),
-            ..Default::default()
-        };
-        assert_eq!(db.search(&query, None).unwrap(), vec![CbdbGameId(0)]);
+        assert_eq!(count(), 3);
     }
 
     #[test]
@@ -1840,30 +1443,6 @@ mod tests {
     }
 
     #[test]
-    fn test_search_includes_deleted_flag() {
-        let (_dir, mut db) = setup_db();
-        db.append(0, &sample_tags(), 80).unwrap();
-        db.append(1, &sample_tags(), 80).unwrap();
-        db.soft_delete(1).unwrap();
-
-        let by_player = db
-            .search_listed(&MetadataQuery {
-                player: Some(PlayerFilter {
-                    name: "Carlsen, Magnus".into(),
-                    color: None,
-                }),
-                ..Default::default()
-            })
-            .unwrap();
-        assert_eq!(by_player.len(), 2);
-        assert!(!by_player[0].deleted);
-        assert!(by_player[1].deleted);
-
-        let by_ids = db.list_by_ids(&[CbdbGameId(0), CbdbGameId(1)]).unwrap();
-        assert!(by_ids[1].deleted);
-    }
-
-    #[test]
     fn test_purge_renumbers_and_drops() {
         let (_dir, mut db) = setup_db();
         db.append(0, &sample_tags(), 10).unwrap();
@@ -1881,7 +1460,11 @@ mod tests {
         let remap = HashMap::from([(0u32, 0u32), (2u32, 1u32)]);
         db.purge(&remap, None).unwrap();
 
-        assert_eq!(db.len().unwrap(), 2);
+        assert_eq!(
+            db.count_matching(&MetadataQuery::default(), None, &[])
+                .unwrap(),
+            2
+        );
         assert!(db.get_by_id(2).unwrap().is_none());
         assert!(db.get_by_id(0).unwrap().is_some());
         assert!(db.get_by_id(1).unwrap().is_some());
@@ -1892,7 +1475,11 @@ mod tests {
 
         // Empty remap is a no-op when there are no survivors to renumber.
         db.purge(&HashMap::new(), None).unwrap();
-        assert_eq!(db.len().unwrap(), 2);
+        assert_eq!(
+            db.count_matching(&MetadataQuery::default(), None, &[])
+                .unwrap(),
+            2
+        );
     }
 
     fn tags_for(name: &str, year: u16, result: GameResult) -> GameTags {

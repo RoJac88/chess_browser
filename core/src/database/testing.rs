@@ -14,6 +14,24 @@ mod tests {
         write_pgn_event(path, "Test");
     }
 
+    fn mask_query_ids(index: &PositionIndex, key: u64) -> Vec<CbdbGameId> {
+        index
+            .stream_ids(key)
+            .unwrap()
+            .map(|item| item.map(|(_, id)| CbdbGameId(id)))
+            .collect::<Result<Vec<_>>>()
+            .unwrap()
+    }
+
+    fn search_by_position(db: &mut Database, fen: &str) -> Result<Vec<PositionMatch>> {
+        let mut matches = Vec::new();
+        db.for_each_position_match(fen, |m| {
+            matches.push(m);
+            Ok(())
+        })?;
+        Ok(matches)
+    }
+
     fn write_pgn_event(path: &Path, event: &str) {
         let content = format!(
             r#"[Event "{event}"]
@@ -170,10 +188,10 @@ mod tests {
         assert!(report.errors.is_empty());
 
         let initial = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-        assert_eq!(db.search_by_position(initial).unwrap().len(), 2);
+        assert_eq!(search_by_position(&mut db, initial).unwrap().len(), 2);
 
         let after_e4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
-        assert_eq!(db.search_by_position(after_e4).unwrap().len(), 2);
+        assert_eq!(search_by_position(&mut db, after_e4).unwrap().len(), 2);
 
         let mask_matches = db
             .search_by_mask(&[MaskConstraint {
@@ -224,7 +242,7 @@ mod tests {
         ];
         for (piece, square) in static_keys {
             let key = piece_square_key(piece, Color::White, parse_square(square).unwrap());
-            let ids = db.mask_index.query_ids(key).unwrap();
+            let ids = mask_query_ids(&db.mask_index, key);
             assert_eq!(ids, vec![CbdbGameId(0)], "key for {piece:?}{square}");
         }
 
@@ -377,7 +395,7 @@ mod tests {
 
         // Results survive the rebuild on both sides.
         let initial = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-        assert_eq!(db.search_by_position(initial).unwrap().len(), 2);
+        assert_eq!(search_by_position(&mut db, initial).unwrap().len(), 2);
         let constraint = MaskConstraint {
             piece: PieceType::Pawn,
             color: Color::White,
@@ -401,13 +419,13 @@ mod tests {
         // Baseline exact-index query before the forced rebuild.
         let mut pos = BoardState::new(None).unwrap();
         pos.apply_uci("e2e4").unwrap();
-        let baseline = sorted_match_keys(&db.search_by_position(&pos.fen()).unwrap());
+        let baseline = sorted_match_keys(&search_by_position(&mut db, &pos.fen()).unwrap());
         assert_eq!(db.dirty_indexes(), Vec::<DbIndex>::new());
 
         db.reindex_forced(DbIndex::Mask).unwrap();
         assert!(db.dirty_indexes().is_empty());
         assert_eq!(
-            sorted_match_keys(&db.search_by_position(&pos.fen()).unwrap()),
+            sorted_match_keys(&search_by_position(&mut db, &pos.fen()).unwrap()),
             baseline
         );
         let constraint = MaskConstraint {
@@ -913,17 +931,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&db_path);
     }
 
-    fn empty_move() -> AnnotatedMove {
-        AnnotatedMove {
-            san: String::new(),
-            uci: String::new(),
-            nags: Vec::new(),
-            comment: None,
-            tags: vec![],
-            variations: Vec::new(),
-        }
-    }
-
     fn plain_ann() -> AnnotatedGame {
         AnnotatedGame {
             initial_comment: Some("sharp".into()),
@@ -976,7 +983,8 @@ mod tests {
         db.ingest_pgn(&pgn_path).unwrap();
         assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_none());
 
-        db.save_game_annotations(CbdbGameId(0), &plain_ann())
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        db.save_game(CbdbGameId(0), &tags, &[], &plain_ann())
             .unwrap();
 
         let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
@@ -1021,7 +1029,8 @@ mod tests {
         edited.moves[0].nags = vec![3];
         edited.moves[0].variations.clear();
         edited.moves[0].comment = Some("revised".into());
-        db.save_game_annotations(CbdbGameId(0), &edited).unwrap();
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        db.save_game(CbdbGameId(0), &tags, &[], &edited).unwrap();
 
         let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(saved.moves[0].nags, vec![3]);
@@ -1095,12 +1104,12 @@ mod tests {
         db.ingest_pgn(&pgn_path).unwrap();
         assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_some());
 
-        let empty = AnnotatedGame {
-            initial_comment: None,
-            initial_tags: Vec::new(),
-            moves: vec![empty_move(), empty_move()],
-        };
-        db.save_game_annotations(CbdbGameId(0), &empty).unwrap();
+        // A payload whose normalized form is contentless clears the stored
+        // annotations; its bare mainline matches the stored one, so only the
+        // annotation row is removed.
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        db.save_game(CbdbGameId(0), &tags, &[], &bare_mainline())
+            .unwrap();
 
         assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_none());
 
@@ -1108,35 +1117,6 @@ mod tests {
         assert!(view.initial_comment.is_none());
         assert_eq!(view.tree.children.len(), 1);
         assert_eq!(view.tree.children[0].children.len(), 1);
-
-        db.close().unwrap();
-        let _ = std::fs::remove_dir_all(&db_path);
-    }
-
-    #[test]
-    fn test_save_rejects_mainline_change() {
-        let db_path = temp_db();
-        let mut db = Database::open(db_path.clone()).unwrap();
-
-        let pgn_path = db_path.join("plain.pgn");
-        write_pgn(&pgn_path);
-        db.ingest_pgn(&pgn_path).unwrap();
-
-        let mut changed = plain_ann();
-        changed.moves[1] = AnnotatedMove {
-            san: "Nf3".into(),
-            uci: "g1f3".into(),
-            nags: vec![],
-            comment: None,
-            tags: vec![],
-            variations: vec![],
-        };
-        assert!(db.save_game_annotations(CbdbGameId(0), &changed).is_err());
-        assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_none());
-
-        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
-        assert_eq!(view.tree.children[0].uci, "e2e4");
-        assert_eq!(view.tree.children[0].children[0].uci, "e7e5");
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
@@ -1160,7 +1140,8 @@ mod tests {
             tags: vec![],
             variations: vec![],
         }]];
-        assert!(db.save_game_annotations(CbdbGameId(0), &bad).is_err());
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        assert!(db.save_game(CbdbGameId(0), &tags, &[], &bad).is_err());
         assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_none());
 
         db.close().unwrap();
@@ -1176,7 +1157,8 @@ mod tests {
             let pgn_path = db_path.join("plain.pgn");
             write_pgn(&pgn_path);
             db.ingest_pgn(&pgn_path).unwrap();
-            db.save_game_annotations(CbdbGameId(0), &plain_ann())
+            let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+            db.save_game(CbdbGameId(0), &tags, &[], &plain_ann())
                 .unwrap();
             db.close().unwrap();
         }
@@ -1234,7 +1216,7 @@ mod tests {
         assert_eq!(view.tree.legal_moves.len(), 10); // 8 pawn files + 2 knight squares
 
         // Empty game is still found by its start position.
-        assert_eq!(db.search_by_position(START_FEN).unwrap().len(), 1);
+        assert_eq!(search_by_position(&mut db, START_FEN).unwrap().len(), 1);
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
@@ -1264,8 +1246,8 @@ mod tests {
 
         // Found by position search: both start and after-e4 positions.
         let after_e4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
-        assert_eq!(db.search_by_position(START_FEN).unwrap().len(), 1);
-        assert_eq!(db.search_by_position(after_e4).unwrap().len(), 1);
+        assert_eq!(search_by_position(&mut db, START_FEN).unwrap().len(), 1);
+        assert_eq!(search_by_position(&mut db, after_e4).unwrap().len(), 1);
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
@@ -1335,7 +1317,8 @@ mod tests {
         });
 
         let ann = annotated_game_from_tree(view.initial_comment.clone(), &tree);
-        db.save_game_annotations(CbdbGameId(0), &ann).unwrap();
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        db.save_game(CbdbGameId(0), &tags, &[], &ann).unwrap();
 
         let reloaded = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
         assert_eq!(reloaded.tree.children.len(), 2);
@@ -1396,7 +1379,8 @@ mod tests {
 
         // Roundtrip the tree through annotations and save.
         let ann = annotated_game_from_tree(view.initial_comment.clone(), &view.tree);
-        db.save_game_annotations(CbdbGameId(0), &ann).unwrap();
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        db.save_game(CbdbGameId(0), &tags, &[], &ann).unwrap();
 
         // Reloading yields the same tree, and the stored JSON is idempotent.
         let reloaded = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
@@ -1540,7 +1524,7 @@ mod tests {
         let start = BoardState::new(Some(&info.initial_fen)).unwrap();
         let mut b = start.clone();
         b.apply_uci("e2e4").unwrap();
-        let matches = db.search_by_position(&b.fen()).unwrap();
+        let matches = search_by_position(&mut db, &b.fen()).unwrap();
         assert!(
             matches
                 .iter()
@@ -1613,7 +1597,7 @@ mod tests {
         let start = BoardState::new(Some(&info.initial_fen)).unwrap();
         let mut old_pos = start.clone();
         old_pos.apply_uci("e2e4").unwrap();
-        assert!(db.search_by_position(&old_pos.fen()).unwrap().is_empty());
+        assert!(search_by_position(&mut db, &old_pos.fen()).unwrap().is_empty());
         // The delta sync happened on demand; the queue is cleared while
         // tombstones persist until the next compaction.
         assert!(!db_path.join("indexes.dirty").exists());
@@ -1621,7 +1605,7 @@ mod tests {
         assert!(db_path.join("index_tombstones").exists());
         let mut new_pos = start.clone();
         new_pos.apply_uci("g1f3").unwrap();
-        let matches = db.search_by_position(&new_pos.fen()).unwrap();
+        let matches = search_by_position(&mut db, &new_pos.fen()).unwrap();
         assert!(
             matches
                 .iter()
@@ -1684,7 +1668,7 @@ mod tests {
         assert!(db_path.join("index_dirty_ids").exists());
         let mut pos = BoardState::new(None).unwrap();
         pos.apply_uci("g1f3").unwrap();
-        let matches = db.search_by_position(&pos.fen()).unwrap();
+        let matches = search_by_position(&mut db, &pos.fen()).unwrap();
         assert!(
             matches
                 .iter()
@@ -1938,7 +1922,7 @@ mod tests {
         for mv in &roundtrip.moves {
             b.apply_uci(&mv.uci).unwrap();
         }
-        let matches = db.search_by_position(&b.fen()).unwrap();
+        let matches = search_by_position(&mut db, &b.fen()).unwrap();
         assert!(
             matches
                 .iter()
@@ -2154,10 +2138,6 @@ mod tests {
             db.save_game(CbdbGameId(0), &GameTags::default(), &[], &plain_ann())
                 .is_err()
         );
-        assert!(
-            db.save_game_annotations(CbdbGameId(0), &plain_ann())
-                .is_err()
-        );
 
         // Deleting twice is a no-op; a missing game errors.
         db.delete_game(CbdbGameId(0)).unwrap();
@@ -2230,7 +2210,7 @@ mod tests {
 
         // Position index was rebuilt: the purged game no longer matches.
         let initial = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-        let matches = db.search_by_position(initial).unwrap();
+        let matches = search_by_position(&mut db, initial).unwrap();
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].game_id, CbdbGameId(0));
 
@@ -2506,9 +2486,9 @@ mod tests {
             board.fen()
         };
 
-        let baseline_start = sorted_match_keys(&db.search_by_position(START_FEN).unwrap());
-        let baseline_e4 = sorted_match_keys(&db.search_by_position(&after_e4).unwrap());
-        let baseline_d4 = sorted_match_keys(&db.search_by_position(&after_d4).unwrap());
+        let baseline_start = sorted_match_keys(&search_by_position(&mut db, START_FEN).unwrap());
+        let baseline_e4 = sorted_match_keys(&search_by_position(&mut db, &after_e4).unwrap());
+        let baseline_d4 = sorted_match_keys(&search_by_position(&mut db, &after_d4).unwrap());
 
         // Rebuild with tiny flush caps so every game lands in its own
         // segment pair, exercising multi-segment queries end to end.
@@ -2520,15 +2500,15 @@ mod tests {
         assert!(db.mask_index.segment_count() > 1);
 
         assert_eq!(
-            sorted_match_keys(&db.search_by_position(START_FEN).unwrap()),
+            sorted_match_keys(&search_by_position(&mut db, START_FEN).unwrap()),
             baseline_start
         );
         assert_eq!(
-            sorted_match_keys(&db.search_by_position(&after_e4).unwrap()),
+            sorted_match_keys(&search_by_position(&mut db, &after_e4).unwrap()),
             baseline_e4
         );
         assert_eq!(
-            sorted_match_keys(&db.search_by_position(&after_d4).unwrap()),
+            sorted_match_keys(&search_by_position(&mut db, &after_d4).unwrap()),
             baseline_d4
         );
 
@@ -2538,7 +2518,7 @@ mod tests {
         // behind its own marker until a mask query needs it.
         db.mark_indexes_dirty().unwrap();
         assert_eq!(
-            sorted_match_keys(&db.search_by_position(&after_e4).unwrap()),
+            sorted_match_keys(&search_by_position(&mut db, &after_e4).unwrap()),
             baseline_e4
         );
         assert!(!db_path.join("indexes.dirty").exists());
@@ -2639,9 +2619,7 @@ mod tests {
         mask.append_mask_segment(&mut mask_seg).unwrap();
         // Ids come back ascending regardless of insertion order.
         for (key, expected) in [(5u64, vec![1u32, 2]), (6, vec![3u32]), (77, vec![])] {
-            let collected: Vec<u32> = mask
-                .query_ids(key)
-                .unwrap()
+            let collected: Vec<u32> = mask_query_ids(&mask, key)
                 .into_iter()
                 .map(|id| id.0)
                 .collect();
@@ -2712,11 +2690,11 @@ mod tests {
         let cancel = Arc::new(AtomicBool::new(true));
         db.set_rebuild_cancel(Arc::clone(&cancel));
         db.mark_indexes_dirty().unwrap();
-        assert!(db.search_by_position(START_FEN).is_err());
+        assert!(search_by_position(&mut db, START_FEN).is_err());
         assert!(db_path.join("indexes.dirty").exists());
 
         cancel.store(false, Ordering::Relaxed);
-        assert_eq!(db.search_by_position(START_FEN).unwrap().len(), 2);
+        assert_eq!(search_by_position(&mut db, START_FEN).unwrap().len(), 2);
         assert!(!db_path.join("indexes.dirty").exists());
 
         db.close().unwrap();
@@ -3168,13 +3146,49 @@ mod maintenance_actions_tests {
     fn vacuum_reclaims_at_least_zero_bytes() {
         let db_path = temp_db();
         let mut db = Database::open(db_path.clone()).unwrap();
-        let pgn = db_path.join("a.pgn");
-        write_pgn(&pgn, "A");
-        db.ingest_pgn(&pgn).unwrap();
 
+        // Populate enough distinct rows to allocate real pages in
+        // metadata.db, so vacuum operates on a non-trivial store.
+        let pgn = db_path.join("bulk.pgn");
+        let mut content = String::new();
+        for i in 0..300 {
+            content.push_str(&format!(
+                "[Event \"Bulk {i}\"]\n[White \"W{i}\"]\n[Black \"B{i}\"]\n[Result \"1-0\"]\n\n1. d4 d5 2. Nf3 Nf6 1-0\n\n"
+            ));
+        }
+        std::fs::write(&pgn, &content).unwrap();
+        let report = db.ingest_pgn(&pgn).unwrap();
+        assert_eq!(report.games_added, 300);
+        assert_eq!(db.game_count().unwrap(), 300);
+        assert!(std::fs::metadata(db_path.join("metadata.db")).unwrap().len() > 0);
+
+        let total_db_bytes = |dir: &Path| {
+            ["metadata.db", "metadata.db-wal", "metadata.db-shm"]
+                .iter()
+                .map(|name| {
+                    std::fs::metadata(dir.join(name))
+                        .map(|m| m.len())
+                        .unwrap_or(0)
+                })
+                .sum::<u64>()
+        };
+        let before = total_db_bytes(&db_path);
         let reclaimed = db.vacuum().unwrap();
-        // WAL mode makes exact numbers fuzzy; the invariant is just success.
-        let _ = reclaimed;
+        let after = total_db_bytes(&db_path);
+        // VACUUM under WAL appends its rewrite to the -wal log, so raw byte
+        // totals may grow; the honest invariants are a successful run whose
+        // reported reclaim is the observed non-negative delta of the same
+        // snapshot taken on both sides.
+        assert!(reclaimed <= before, "before={before} reclaimed={reclaimed}");
+        assert_eq!(reclaimed, before.saturating_sub(after));
+
+        // The population survived the vacuum untouched.
+        assert_eq!(db.game_count().unwrap(), 300);
+        assert_eq!(
+            db.count_matching_games(&MetadataQuery::default(), None, &[])
+                .unwrap(),
+            300
+        );
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);

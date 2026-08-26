@@ -827,6 +827,15 @@ mod tests {
     const GAME1_MOVES: [&str; 2] = ["e2e4", "e7e5"];
     const GAME2_MOVES: [&str; 4] = ["d2d4", "d7d5", "c2c4", "e7e6"];
 
+    fn mask_query_ids(index: &crate::position_index::PositionIndex, key: u64) -> Vec<CbdbGameId> {
+        index
+            .stream_ids(key)
+            .unwrap()
+            .map(|item| item.map(|(_, id)| CbdbGameId(id)))
+            .collect::<crate::Result<Vec<_>>>()
+            .unwrap()
+    }
+
     struct V3Fixture {
         path: PathBuf,
         /// (hash, offset-in-dat-of-record) pairs the exact index maps.
@@ -988,7 +997,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(mask.segment_count(), 1);
-        let ids = mask.query_ids(42).unwrap();
+        let ids = mask_query_ids(&mask, 42);
         assert_eq!(ids, vec![CbdbGameId(0), CbdbGameId(1)]);
 
         let _ = fs::remove_dir_all(&fx.path);

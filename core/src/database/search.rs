@@ -6,21 +6,6 @@ use super::*;
 const MATCH_CHUNK_SIZE: usize = 50_000;
 
 impl Database {
-    /// Collects every match for `fen` into a `Vec`. Production callers should
-    /// prefer [`Self::for_each_position_match`] / [`Self::search_position_ids`],
-    /// which stream instead of materializing headers; this variant is kept as
-    /// an in-crate test oracle for the streaming paths.
-    #[cfg(test)]
-    pub(crate) fn search_by_position(&mut self, fen: &str) -> Result<Vec<PositionMatch>> {
-        self.ensure_indexes_current(IndexKind::Exact)?;
-        let board = BoardState::new(Some(fen))?;
-        let hash = board.hash();
-        let tombstones = self.tombstone_filter()?;
-        let postings = self.position_index.query_streaming(hash)?;
-        let postings = crate::index_maintenance::FilteredPostings::new(postings, tombstones);
-        self.postings_to_matches(postings)
-    }
-
     /// Streams every match for `fen` through `on_match`, returning the
     /// occurrence count. Memory is bounded by [`MATCH_CHUNK_SIZE`] headers
     /// plus one streamed posting, never by the size of the result set.
@@ -214,31 +199,6 @@ impl Database {
         constraints
             .iter()
             .all(|c| board.has_piece(c.piece, c.color, c.square))
-    }
-
-    /// Converts postings to matches, fetching game headers in bounded chunks
-    /// so the transient header map never grows with the full match count.
-    #[cfg(test)]
-    fn postings_to_matches<I>(&self, postings: I) -> Result<Vec<PositionMatch>>
-    where
-        I: IntoIterator<Item = Result<crate::position_index::PositionPosting>>,
-    {
-        let mut results = Vec::new();
-        let mut chunk: Vec<crate::position_index::PositionPosting> =
-            Vec::with_capacity(MATCH_CHUNK_SIZE);
-
-        for posting in postings {
-            chunk.push(posting?);
-            if chunk.len() == MATCH_CHUNK_SIZE {
-                self.append_chunk_matches(&chunk, &mut results)?;
-                chunk.clear();
-            }
-        }
-        if !chunk.is_empty() {
-            self.append_chunk_matches(&chunk, &mut results)?;
-        }
-
-        Ok(results)
     }
 
     fn append_chunk_matches(

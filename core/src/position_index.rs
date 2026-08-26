@@ -1123,19 +1123,6 @@ impl PositionIndex {
         })
     }
 
-    /// Test-only convenience: mask-index lookup collecting every game id
-    /// whose mainline ever contains the piece-square configuration `key`,
-    /// ascending and deduplicated.
-    #[cfg(test)]
-    pub fn query_ids(&self, key: u64) -> Result<Vec<CbdbGameId>> {
-        debug_assert_eq!(self.kind, IndexKind::Mask);
-        let mut ids = Vec::new();
-        for id in self.stream_ids(key)? {
-            ids.push(CbdbGameId(id?.1));
-        }
-        Ok(ids)
-    }
-
     /// Streams the deduplicated game ids stored under a mask key without
     /// collecting them; peak memory is one varint at a time plus the run
     /// descriptors.
@@ -1407,6 +1394,15 @@ mod tests {
         path
     }
 
+    fn query_ids(index: &PositionIndex, key: u64) -> Vec<CbdbGameId> {
+        index
+            .stream_ids(key)
+            .unwrap()
+            .map(|item| item.map(|(_, id)| CbdbGameId(id)))
+            .collect::<Result<Vec<_>>>()
+            .unwrap()
+    }
+
     #[test]
     fn streaming_compaction_preserves_exact_postings() {
         let path = temp_path();
@@ -1471,18 +1467,18 @@ mod tests {
         }
 
         assert_eq!(
-            index.query_ids(7).unwrap(),
+            query_ids(&index, 7),
             vec![CbdbGameId(0), CbdbGameId(1), CbdbGameId(2)]
         );
         index.compact(None, None).unwrap();
 
         assert_eq!(index.segment_count(), 1);
         assert_eq!(
-            index.query_ids(7).unwrap(),
+            query_ids(&index, 7),
             vec![CbdbGameId(0), CbdbGameId(1), CbdbGameId(2)]
         );
         assert_eq!(
-            index.query_ids(9).unwrap(),
+            query_ids(&index, 9),
             vec![CbdbGameId(0), CbdbGameId(1), CbdbGameId(2)]
         );
 
@@ -1504,7 +1500,7 @@ mod tests {
         index.append_mask_segment(&mut postings).unwrap();
 
         assert_eq!(
-            index.query_ids(5).unwrap(),
+            query_ids(&index, 5),
             vec![
                 CbdbGameId(1),
                 CbdbGameId(127),
@@ -1545,7 +1541,7 @@ mod tests {
         index.compact(None, None).unwrap();
         assert_eq!(index.segment_count(), 1);
         assert_eq!(
-            index.query_ids(42).unwrap(),
+            query_ids(&index, 42),
             vec![
                 CbdbGameId(10),
                 CbdbGameId(11),

@@ -421,8 +421,6 @@ pub async fn list_events(
 }
 
 /// Reports what the shared entity cache currently stores for `path`. Pure
-/// state read, so no blocking task is needed.
-/// Reports what the shared entity cache currently stores for `path`. Pure
 /// state read, so no blocking task is needed. A missing slot reports the
 /// documented all-zeros "nothing cached" value.
 #[tauri::command]

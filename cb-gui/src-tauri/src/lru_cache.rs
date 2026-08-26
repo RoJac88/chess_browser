@@ -133,3 +133,79 @@ impl<Slot> LruPathCache<Slot> {
         inner.evict_overflow(path, self.max);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn filled(max: usize) -> LruPathCache<u32> {
+        let cache = LruPathCache::new(max);
+        for i in 0..max as u32 {
+            cache.insert_fresh(&format!("/db/{i}"), i);
+        }
+        cache
+    }
+
+    #[test]
+    fn evicts_least_recently_used_but_never_the_fresh_path() {
+        let cache = filled(3);
+        cache.lock().unwrap().touch("/db/0");
+        cache.insert_fresh("/db/new", 9);
+
+        let inner = cache.lock().unwrap();
+        assert!(inner.slots.contains_key("/db/0"), "touched entry survives");
+        assert!(!inner.slots.contains_key("/db/1"), "LRU entry is the victim");
+        assert_eq!(inner.slots.len(), 3);
+    }
+
+    #[test]
+    fn fresh_path_survives_when_it_is_the_only_eviction_candidate() {
+        let cache = LruPathCache::new(1);
+        cache.insert_fresh("/only", 1);
+        cache.insert_fresh("/only", 2);
+
+        let inner = cache.lock().unwrap();
+        assert_eq!(inner.slots.get("/only"), Some(&2));
+        assert_eq!(inner.order, vec!["/only".to_string()]);
+    }
+
+    #[test]
+    fn touch_moves_a_path_to_most_recently_used() {
+        let cache = filled(3);
+        cache.lock().unwrap().touch("/db/0");
+
+        let inner = cache.lock().unwrap();
+        assert_eq!(
+            inner.order,
+            vec![
+                "/db/1".to_string(),
+                "/db/2".to_string(),
+                "/db/0".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn drop_paths_removes_roots_and_everything_underneath() {
+        let cache = LruPathCache::new(8);
+        for path in ["/data/a.cbdb", "/data/sub/b.cbdb", "/other/c.cbdb"] {
+            cache.insert_fresh(path, 1);
+        }
+        cache.drop_paths(&["/data".to_string()]);
+
+        let inner = cache.lock().unwrap();
+        assert_eq!(inner.slots.len(), 1);
+        assert!(inner.slots.contains_key("/other/c.cbdb"));
+        assert_eq!(inner.order, vec!["/other/c.cbdb".to_string()]);
+    }
+
+    #[test]
+    fn clear_drops_every_slot_and_the_recency_order() {
+        let cache = filled(3);
+        cache.clear();
+
+        let inner = cache.lock().unwrap();
+        assert!(inner.slots.is_empty());
+        assert!(inner.order.is_empty());
+    }
+}

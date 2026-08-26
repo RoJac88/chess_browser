@@ -29,7 +29,7 @@ pub(crate) mod testutil;
 
 pub use annotation::{
     AnnotatedGame, AnnotatedMove, CommentTag, MAX_VARIATION_DEPTH, TRANSPORT_DEPTH_LIMIT,
-    nag_symbol, normalize_nags,
+    normalize_nags,
 };
 pub use board::{BoardState, MoveResult};
 pub use database::{

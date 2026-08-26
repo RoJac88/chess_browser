@@ -9,27 +9,6 @@ pub(crate) const STANDARD_TAGS: [&str; 9] = [
     "Event", "Site", "Date", "Round", "White", "Black", "Result", "WhiteElo", "BlackElo",
 ];
 
-/// Test-only convenience wrapper without extra initial tags.
-#[cfg(test)]
-pub fn serialize_game(
-    raw_tags: &[(String, String)],
-    tags: &GameTags,
-    outcome: Option<GameResult>,
-    initial_fen: &str,
-    initial_comment: Option<&str>,
-    moves: &[AnnotatedMove],
-) -> Result<String> {
-    serialize_game_with_initial_tags(
-        raw_tags,
-        tags,
-        outcome,
-        initial_fen,
-        initial_comment,
-        &[],
-        moves,
-    )
-}
-
 /// Serializes an edited game into canonical PGN text.
 ///
 /// Standard tags are emitted from the edited [`GameTags`] in seven-tag-roster
@@ -125,7 +104,7 @@ fn build_tags(raw_tags: &[(String, String)], tags: &GameTags) -> Vec<(String, St
 
     let standard_names: HashSet<&str> = STANDARD_TAGS.into_iter().collect();
     for (name, value) in raw_tags {
-        // `FEN` is emitted by `serialize_game` itself, never duplicated here.
+        // `FEN` is emitted by the serializer itself, never duplicated here.
         if name != "FEN"
             && !standard_names.contains(name.as_str())
             && !result.iter().any(|(n, _)| n == name)
@@ -311,12 +290,13 @@ mod tests {
             mv("Nf3", "g1f3"),
             mv("Nc6", "b8c6"),
         ];
-        let out = serialize_game(
+        let out = serialize_game_with_initial_tags(
             &[],
             &tags,
             None,
             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
             None,
+            &[],
             &moves,
         )
         .unwrap();
@@ -337,12 +317,13 @@ mod tests {
         ];
         let tags = standard();
         let moves = vec![mv("e4", "e2e4"), mv("e5", "e7e5")];
-        let out = serialize_game(
+        let out = serialize_game_with_initial_tags(
             &raw_tags,
             &tags,
             None,
             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
             None,
+            &[],
             &moves,
         )
         .unwrap();
@@ -355,12 +336,13 @@ mod tests {
         let mut tags = standard();
         tags.white = Some("A\"\\B".into());
         let moves = vec![mv("e4", "e2e4"), mv("e5", "e7e5")];
-        let out = serialize_game(
+        let out = serialize_game_with_initial_tags(
             &[],
             &tags,
             None,
             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
             None,
+            &[],
             &moves,
         )
         .unwrap();
@@ -372,12 +354,14 @@ mod tests {
         let fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
         let tags = standard();
         let moves = vec![mv("e4", "e2e4"), mv("e5", "e7e5")];
-        let out = serialize_game(&[], &tags, None, fen, None, &moves).unwrap();
+        let out =
+            serialize_game_with_initial_tags(&[], &tags, None, fen, None, &[], &moves).unwrap();
         assert!(!out.contains("[FEN"), "{out}");
 
         let fen960 = "rk1r3b/pppppppp/8/8/8/8/PPPPPPPP/RK1R3B w KQkq - 0 1";
         let moves2 = vec![mv("O-O", "b1d1")];
-        let out2 = serialize_game(&[], &tags, None, fen960, None, &moves2).unwrap();
+        let out2 = serialize_game_with_initial_tags(&[], &tags, None, fen960, None, &[], &moves2)
+            .unwrap();
         assert!(
             out2.contains("[FEN \"rk1r3b/pppppppp/8/8/8/8/PPPPPPPP/RK1R3B w KQkq - 0 1\"]\n"),
             "{out2}"
@@ -395,7 +379,8 @@ mod tests {
         ];
         let tags = standard();
         let moves = vec![mv("O-O", "b1d1")];
-        let out = serialize_game(&raw_tags, &tags, None, fen960, None, &moves).unwrap();
+        let out = serialize_game_with_initial_tags(&raw_tags, &tags, None, fen960, None, &[], &moves)
+            .unwrap();
         let fen_lines = out.matches("[FEN").count();
         assert_eq!(fen_lines, 1, "{out}");
         assert!(out.contains("[Custom \"keep me\"]\n"), "{out}");
@@ -411,12 +396,13 @@ mod tests {
         let mut d4 = mv("d4", "d2d4");
         d4.nags = vec![2, 42];
         let moves = vec![e4, e5, d4];
-        let out = serialize_game(
+        let out = serialize_game_with_initial_tags(
             &[],
             &tags,
             None,
             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
             None,
+            &[],
             &moves,
         )
         .unwrap();
@@ -434,12 +420,13 @@ mod tests {
         d5.comment = Some("reply".into());
         e4.variations.push(vec![d4, d5]);
         let moves = vec![e4, mv("e5", "e7e5")];
-        let out = serialize_game(
+        let out = serialize_game_with_initial_tags(
             &[],
             &tags,
             None,
             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
             None,
+            &[],
             &moves,
         )
         .unwrap();
@@ -458,12 +445,13 @@ mod tests {
             crate::CommentTag::new("%eval", "0.42"),
             crate::CommentTag::new("%clk", "0:05:03.3"),
         ];
-        let out = serialize_game(
+        let out = serialize_game_with_initial_tags(
             &[],
             &tags,
             None,
             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
             None,
+            &[],
             &[e4, mv("e5", "e7e5")],
         )
         .unwrap();
@@ -499,12 +487,13 @@ mod tests {
         e5.variations
             .push(vec![mv("c5", "c7c5"), mv("Nc3", "b1c3")]);
         let moves = vec![e4, e5, mv("Nf3", "g1f3")];
-        let out = serialize_game(
+        let out = serialize_game_with_initial_tags(
             &[],
             &tags,
             None,
             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
             None,
+            &[],
             &moves,
         )
         .unwrap();
@@ -526,12 +515,13 @@ mod tests {
         let d5 = mv("d5", "d7d5");
         e4.variations.push(vec![d4, d5]);
         let moves = vec![e4, mv("e5", "e7e5")];
-        let out = serialize_game(
+        let out = serialize_game_with_initial_tags(
             &[],
             &tags,
             None,
             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
             None,
+            &[],
             &moves,
         )
         .unwrap();
@@ -541,7 +531,8 @@ mod tests {
             .join(format!("writer_{}.pgn", std::process::id()));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, &out).unwrap();
-        let (games, errors, _file_hash) = crate::pgn::collect_games(&path).unwrap();
+        let (games, errors) =
+            crate::pgn::collect_games_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(games.len(), 1);
         let ann = games[0].annotations.as_ref().unwrap();

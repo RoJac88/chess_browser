@@ -182,24 +182,6 @@ mod tests {
     }
 
     #[test]
-    fn evicts_least_recently_used_paths() {
-        let cache = EntityCache::new();
-        for index in 0..MAX_CACHED_DATABASES {
-            cache.store_players(&format!("/db/{index}.cbdb"), Arc::new(vec![entry("A")]));
-        }
-        // Touch the oldest entry so the newest becomes the victim.
-        assert!(cache.cached_players("/db/0.cbdb").is_some());
-        cache.store_players("/db/new.cbdb", Arc::new(vec![entry("B")]));
-
-        assert!(cache.cached_players("/db/0.cbdb").is_some());
-        assert!(cache.cached_players("/db/1.cbdb").is_none());
-        assert_eq!(
-            cache.inner.lock().unwrap().slots.len(),
-            MAX_CACHED_DATABASES
-        );
-    }
-
-    #[test]
     fn missing_metadata_file_never_serves_stale_entries() {
         let cache = EntityCache::new();
         let path = std::env::temp_dir().join("chess-browser-entity-cache-missing");
@@ -214,24 +196,6 @@ mod tests {
         std::fs::write(dir.join("metadata.db"), b"x").unwrap();
         assert!(cache.cached_players(&path).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn clear_removes_everything() {
-        let cache = EntityCache::new();
-        cache.store_players("/a.cbdb", Arc::new(vec![entry("A")]));
-        cache.store_events(
-            "/b.cbdb",
-            Arc::new(vec![EventEntry {
-                name: "Zürich".into(),
-                games: 2,
-                year_from: None,
-                year_to: None,
-            }]),
-        );
-        cache.clear();
-        assert!(cache.cached_players("/a.cbdb").is_none());
-        assert!(cache.cached_events("/b.cbdb").is_none());
     }
 
     #[test]

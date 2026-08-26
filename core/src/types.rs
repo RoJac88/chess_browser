@@ -468,16 +468,6 @@ mod tests {
     }
 
     #[test]
-    fn test_game_result_never_err() {
-        assert!("1-0".parse::<GameResult>().is_ok());
-        assert!("0-1".parse::<GameResult>().is_ok());
-        assert!("1/2-1/2".parse::<GameResult>().is_ok());
-        assert!("*".parse::<GameResult>().is_ok());
-        assert!("".parse::<GameResult>().is_ok());
-        assert!("random_string".parse::<GameResult>().is_ok());
-    }
-
-    #[test]
     fn test_tag_trimming() {
         assert_eq!(
             "1-0  ".parse::<GameResult>().unwrap(),

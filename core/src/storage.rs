@@ -1341,34 +1341,3 @@ mod tests {
         let _ = std::fs::remove_dir_all(&path);
     }
 }
-
-#[cfg(test)]
-mod debug_tests {
-    use super::*;
-    #[test]
-    fn appender_bytes_debug() {
-        let dir = std::env::temp_dir().join(format!("cbdb_dbg_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let mut storage = Storage::open(&dir).unwrap();
-        {
-            let mut appender = storage.begin_append().unwrap();
-            appender
-                .write_game(
-                    CbdbGameId(0),
-                    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-                    &[],
-                    0x1234,
-                )
-                .unwrap();
-            appender.finish().unwrap();
-        }
-        let bytes = std::fs::read(dir.join("games.dat")).unwrap();
-        println!("total len {}", bytes.len());
-        println!("prefix {:?}", &bytes[32..32 + 25]);
-        let mut cursor: &[u8] = &bytes[32..];
-        let r = decode_record(&mut cursor, "dbg");
-        println!("decode: {r:?}");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
