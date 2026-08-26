@@ -9,7 +9,7 @@ use crate::dto::{
     filter_to_metadata_query, to_dto, DbCacheInfoDto, FilterDto, GameIdsPageDto, GameRecordDto,
     GameSelectorDto, GamesPageDto, GamesQueryDto, SelectionStatsDto,
 };
-use crate::error::{cmd_error, CommandError};
+use crate::error::{cmd_error, CommandError, task_panicked};
 use crate::{AppState, CandidateCacheEntry};
 
 /// Installs a shared cancel flag plus a progress observer on `db`, registering
@@ -167,7 +167,7 @@ pub async fn query_games(
         result
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    .map_err(task_panicked)??;
 
     let json = serde_json::to_string(&dto).map_err(|e| {
         CommandError::new(
@@ -235,7 +235,7 @@ pub async fn query_game_ids(
         result
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    .map_err(task_panicked)??;
 
     let json = serde_json::to_string(&dto).map_err(|e| {
         CommandError::new(
@@ -290,7 +290,7 @@ pub async fn selection_stats(
                 .map_err(cmd_error)
         })
         .await
-        .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?;
+        .map_err(task_panicked)?;
     }
     let hook_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -306,90 +306,19 @@ pub async fn selection_stats(
         result
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+    .map_err(task_panicked)?
 }
 
 pub(crate) fn compute_selection_stats(
     db: &mut Database,
     selector: &GameSelectorDto,
 ) -> Result<SelectionStatsDto, CommandError> {
-    match selector {
-        GameSelectorDto::Ids { .. } => {
-            let ids = selector.resolve_ids(db).map_err(cmd_error)?;
-            if ids.is_empty() {
-                return Ok(SelectionStatsDto {
-                    total: 0,
-                    deletable: 0,
-                    restorable: 0,
-                });
-            }
-            // Chunked COUNTs keep this bounded even for large manual spans.
-            let total = db.count_game_ids(&ids, None).map_err(cmd_error)?;
-            let deletable = db.count_game_ids(&ids, Some(false)).map_err(cmd_error)?;
-            let restorable = total - deletable;
-            Ok(SelectionStatsDto {
-                total,
-                deletable,
-                restorable,
-            })
-        }
-        GameSelectorDto::AllMatching {
-            filter,
-            exclude_ids,
-        } => {
-            let metadata = filter
-                .as_deref()
-                .map(filter_to_metadata_query)
-                .unwrap_or_default();
-            let excluded: Vec<CbdbGameId> = exclude_ids.iter().copied().map(CbdbGameId).collect();
-            match filter
-                .as_deref()
-                .and_then(crate::dto::filter_to_board_filter)
-            {
-                None => {
-                    let total = db
-                        .count_matching_games(&metadata, None, &excluded)
-                        .map_err(cmd_error)?;
-                    let deletable = db
-                        .count_matching_games(&metadata, Some(false), &excluded)
-                        .map_err(cmd_error)?;
-                    let restorable = total - deletable;
-                    Ok(SelectionStatsDto {
-                        total,
-                        deletable,
-                        restorable,
-                    })
-                }
-                Some(board) => {
-                    // Candidates are already filtered by the metadata query.
-                    let mut ids = db
-                        .position_candidate_ids(&board, &metadata)
-                        .map_err(cmd_error)?;
-                    if !excluded.is_empty() {
-                        use std::collections::HashSet;
-                        let set: HashSet<u32> = excluded.iter().map(|id| id.0).collect();
-                        ids.retain(|id| !set.contains(&id.0));
-                    }
-                    let total = ids.len() as u64;
-                    if total == 0 {
-                        return Ok(SelectionStatsDto {
-                            total: 0,
-                            deletable: 0,
-                            restorable: 0,
-                        });
-                    }
-                    let active = db
-                        .count_candidate_games(&ids, Some(false))
-                        .map_err(cmd_error)?;
-                    Ok(SelectionStatsDto {
-                        total,
-                        deletable: active,
-                        restorable: total - active,
-                    })
-                }
-            }
-        }
-    }
+    let stats = selector.to_core().stats(db).map_err(cmd_error)?;
+    Ok(SelectionStatsDto {
+        total: stats.total,
+        deletable: stats.deletable,
+        restorable: stats.restorable,
+    })
 }
 
 /// Applies delete/restore for any selection shape. All-matching selectors are
@@ -399,49 +328,7 @@ pub(crate) fn apply_selection_deleted(
     selector: &GameSelectorDto,
     deleted: bool,
 ) -> Result<u32, CommandError> {
-    match selector {
-        GameSelectorDto::Ids { .. } => {
-            let ids = selector.resolve_ids(db).map_err(cmd_error)?;
-            if deleted {
-                db.delete_games(&ids).map_err(cmd_error)
-            } else {
-                db.restore_games(&ids).map_err(cmd_error)
-            }
-        }
-        GameSelectorDto::AllMatching {
-            filter,
-            exclude_ids,
-        } => {
-            let metadata = filter
-                .as_deref()
-                .map(filter_to_metadata_query)
-                .unwrap_or_default();
-            let excluded: Vec<CbdbGameId> = exclude_ids.iter().copied().map(CbdbGameId).collect();
-            match filter
-                .as_deref()
-                .and_then(crate::dto::filter_to_board_filter)
-            {
-                None => db
-                    .mark_matching_excluding(&metadata, deleted, &excluded)
-                    .map_err(cmd_error),
-                Some(board) => {
-                    let mut ids = db
-                        .position_candidate_ids(&board, &metadata)
-                        .map_err(cmd_error)?;
-                    if !excluded.is_empty() {
-                        use std::collections::HashSet;
-                        let set: HashSet<u32> = excluded.iter().map(|id| id.0).collect();
-                        ids.retain(|id| !set.contains(&id.0));
-                    }
-                    if deleted {
-                        db.delete_games(&ids).map_err(cmd_error)
-                    } else {
-                        db.restore_games(&ids).map_err(cmd_error)
-                    }
-                }
-            }
-        }
-    }
+    selector.to_core().set_deleted(db, deleted).map_err(cmd_error)
 }
 
 /// Serializes an entity list straight into an IPC response. Returning the
@@ -476,7 +363,7 @@ pub async fn list_players(
                 .map_err(cmd_error)
         })
         .await
-        .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+        .map_err(task_panicked)??;
         let entries = Arc::new(entries);
         state
             .entity_cache
@@ -489,7 +376,7 @@ pub async fn list_players(
         db.list_players().map_err(cmd_error)
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    .map_err(task_panicked)??;
     let entries = Arc::new(entries);
     state
         .entity_cache
@@ -514,7 +401,7 @@ pub async fn list_events(
                 .map_err(cmd_error)
         })
         .await
-        .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+        .map_err(task_panicked)??;
         let entries = Arc::new(entries);
         state
             .entity_cache
@@ -527,7 +414,7 @@ pub async fn list_events(
         db.list_events().map_err(cmd_error)
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    .map_err(task_panicked)??;
     let entries = Arc::new(entries);
     state.entity_cache.store_events(&path, Arc::clone(&entries));
     entities_response(&entries)

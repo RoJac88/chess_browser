@@ -3,7 +3,7 @@ use std::path::Path;
 use chess_browser_core::{BoardState, CbdbGameId, Database};
 
 use crate::dto::MoveResultDto;
-use crate::error::{cmd_error, CommandError};
+use crate::error::{cmd_error, CommandError, task_panicked};
 
 #[tauri::command]
 pub async fn load_game(
@@ -45,7 +45,7 @@ pub async fn save_game(
         .map_err(cmd_error)
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+    .map_err(task_panicked)?
     .map(|()| {});
     result
 }

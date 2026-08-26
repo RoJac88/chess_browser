@@ -2,7 +2,7 @@ use chess_browser_core::{ChessBrowserError, ListParams, PgnDatabase};
 use tauri::Emitter;
 
 use crate::dto::{pgn_to_dto, GamesPageDto, GamesQueryDto, PgnErrorDto};
-use crate::error::{cmd_error, CommandError};
+use crate::error::{cmd_error, CommandError, task_panicked};
 
 #[tauri::command]
 pub async fn pgn_query_games(
@@ -45,7 +45,7 @@ pub async fn pgn_query_games(
         })
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    .map_err(task_panicked)??;
 
     let json = serde_json::to_string(&dto).map_err(|e| {
         CommandError::new(
@@ -76,7 +76,7 @@ pub async fn pgn_parse_errors(
         Ok(dto)
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    .map_err(task_panicked)??;
 
     let json = serde_json::to_string(&dto).map_err(|e| {
         CommandError::new(
@@ -100,7 +100,7 @@ pub async fn pgn_load_game(
             .map_err(cmd_error)
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+    .map_err(task_panicked)?
 }
 
 #[tauri::command]
@@ -117,7 +117,7 @@ pub async fn pgn_save_game(
             .map_err(cmd_error)
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    .map_err(task_panicked)??;
     // The shared entity cache cannot detect PGN file writes by mtime (there
     // is no metadata.db), so player/event lists are dropped explicitly.
     state
@@ -148,7 +148,7 @@ pub async fn pgn_create_game(
             .map_err(cmd_error)
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+    .map_err(task_panicked)?
     .inspect(|_game_id| {
         // Tag edits can change player/event aggregations (see pgn_save_game).
         state
@@ -176,7 +176,7 @@ pub async fn pgn_delete_game(
             .map_err(cmd_error)
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    .map_err(task_panicked)??;
     state
         .entity_cache
         .drop_paths(std::slice::from_ref(&touched));
@@ -197,7 +197,7 @@ pub async fn pgn_delete_games(
             .map_err(cmd_error)
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    .map_err(task_panicked)??;
     state
         .entity_cache
         .drop_paths(std::slice::from_ref(&touched));
@@ -215,48 +215,7 @@ pub fn resolve_pgn_selector(
     db: &PgnDatabase,
     selector: &crate::dto::GameSelectorDto,
 ) -> chess_browser_core::Result<Vec<u32>> {
-    let (filter, exclude_ids) = match selector {
-        crate::dto::GameSelectorDto::Ids { ids } => return Ok(ids.clone()),
-        crate::dto::GameSelectorDto::AllMatching {
-            filter,
-            exclude_ids,
-        } => (filter, exclude_ids),
-    };
-    if filter
-        .as_deref()
-        .and_then(crate::dto::filter_to_board_filter)
-        .is_some()
-    {
-        return Err(ChessBrowserError::Other(
-            "Position filters are not supported for PGN files".into(),
-        ));
-    }
-    let metadata = filter
-        .as_deref()
-        .map(crate::dto::filter_to_metadata_query)
-        .unwrap_or_default();
-    let page = db.page_games(
-        &metadata,
-        &ListParams {
-            sort: "id",
-            descending: false,
-            offset: 0,
-            limit: u32::MAX,
-            include_total: false,
-        },
-    );
-    if exclude_ids.is_empty() {
-        Ok(page.games.into_iter().map(|g| g.id.0).collect())
-    } else {
-        use std::collections::HashSet;
-        let excluded: HashSet<u32> = exclude_ids.iter().copied().collect();
-        Ok(page
-            .games
-            .into_iter()
-            .map(|g| g.id.0)
-            .filter(|id| !excluded.contains(id))
-            .collect())
-    }
+    db.resolve_selection(&selector.to_core())
 }
 
 /// Resolves an all-matching (or explicit ids) selection into PGN ordinals,
@@ -275,7 +234,7 @@ pub async fn pgn_matching_ids(
             .map_err(cmd_error)
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+    .map_err(task_panicked)?
 }
 
 /// Applies a viewer save request to a PGN database. Runs inside a session's

@@ -10,7 +10,7 @@ use crate::dto::{
     CopyGamesPgnDto, GamesChangedDto, IngestReportDto, PasteOutcomeDto, PasteResolveDto,
     PasteSourceDto, PasteSourcesDto, TransferInspectionDto, TransferSourceDto,
 };
-use crate::error::{cmd_error, paste_error, CommandError};
+use crate::error::{cmd_error, paste_error, CommandError, task_panicked};
 use crate::tasks::GameTransferParams;
 
 pub(crate) fn phase_work(phase: ImportPhase, completed: u64, file_games: u64) -> u64 {
@@ -91,16 +91,15 @@ fn extract_transfer_texts(
 ) -> Result<Vec<String>, CommandError> {
     match source_kind {
         "clipboard" => {
-            let text = if source_pane == Some(crate::clipboard::PANE_SCRATCH) {
+            if source_pane == Some(crate::clipboard::PANE_SCRATCH) {
                 let db = crate::clipboard::open_scratch_pane(app)?;
                 return Ok(db.raw_games_text(ids));
-            } else {
-                crate::clipboard::read_os_clipboard_blocking()
-            };
-            let (db, snapshot) = crate::clipboard::open_system_pane(app, &text)?;
-            let result = db.raw_games_text(ids);
-            let _ = std::fs::remove_file(snapshot);
-            Ok(result)
+            }
+            let text = crate::clipboard::read_os_clipboard_blocking();
+            // Read-only extraction: parse the clipboard text in memory, no
+            // snapshot file.
+            let db = PgnDatabase::from_text(&text).map_err(cmd_error)?;
+            Ok(db.raw_games_text(ids))
         }
         "pgn" | "chess_browser" => extract_game_texts(source_path, source_kind, ids),
         _ => Err(CommandError::new(
@@ -122,7 +121,7 @@ fn resolve_transfer_ids(
             let mut db = Database::open_reader(Path::new(&source.source_path).to_path_buf())
                 .map_err(cmd_error)?;
             if let Some(selector) = &source.selector {
-                let ids = selector.resolve_ids(&mut db).map_err(cmd_error)?;
+                let ids = selector.to_core().resolve_ids(&mut db).map_err(cmd_error)?;
                 return Ok(ids.into_iter().map(|id| id.0).collect());
             }
             Ok(db
@@ -153,10 +152,10 @@ fn resolve_transfer_ids(
                     .collect())
             } else {
                 let text = crate::clipboard::read_os_clipboard_blocking();
-                let (db, snapshot) = crate::clipboard::open_system_pane(app, &text)?;
-                let ids = db.list_games().into_iter().map(|g| g.id.0).collect();
-                let _ = std::fs::remove_file(snapshot);
-                Ok(ids)
+                // Read-only listing: parse the clipboard text in memory, no
+                // snapshot file.
+                let db = PgnDatabase::from_text(&text).map_err(cmd_error)?;
+                Ok(db.list_games().into_iter().map(|g| g.id.0).collect())
             }
         }
         _ => Err(CommandError::new(
@@ -181,7 +180,7 @@ fn resolve_transfer_ids_cached(
             let mut db = Database::open_reader(Path::new(&source.source_path).to_path_buf())
                 .map_err(cmd_error)?;
             if let Some(selector) = &source.selector {
-                let ids = selector.resolve_ids(&mut db).map_err(cmd_error)?;
+                let ids = selector.to_core().resolve_ids(&mut db).map_err(cmd_error)?;
                 return Ok(ids.into_iter().map(|id| id.0).collect());
             }
             Ok(db
@@ -214,10 +213,10 @@ fn resolve_transfer_ids_cached(
                     .collect())
             } else {
                 let text = crate::clipboard::read_os_clipboard_blocking();
-                let (db, snapshot) = crate::clipboard::open_system_pane(app, &text)?;
-                let ids = db.list_games().into_iter().map(|g| g.id.0).collect();
-                let _ = std::fs::remove_file(snapshot);
-                Ok(ids)
+                // Read-only listing: parse the clipboard text in memory, no
+                // snapshot file.
+                let db = PgnDatabase::from_text(&text).map_err(cmd_error)?;
+                Ok(db.list_games().into_iter().map(|g| g.id.0).collect())
             }
         }
         _ => Err(CommandError::new(
@@ -372,7 +371,7 @@ pub async fn copy_game_pgn(
         .map_err(cmd_error)
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+    .map_err(task_panicked)?
 }
 
 #[tauri::command]
@@ -414,7 +413,7 @@ pub async fn apply_paste_game(
         })
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+    .map_err(task_panicked)?
 }
 
 #[tauri::command]
@@ -438,12 +437,13 @@ pub async fn copy_games_pgn(
         let mut db =
             Database::open_reader(Path::new(&resolve_path).to_path_buf()).map_err(cmd_error)?;
         selector
+            .to_core()
             .resolve_ids(&mut db)
             .map(|list| list.into_iter().map(|id| id.0).collect::<Vec<u32>>())
             .map_err(cmd_error)
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    .map_err(task_panicked)??;
 
     if ids.is_empty() {
         return Ok(CopyGamesPgnDto {
@@ -469,7 +469,7 @@ pub async fn copy_games_pgn(
             .map(|count| (joined, count))
         })
         .await
-        .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+        .map_err(task_panicked)??;
 
         let (text, count) = text;
         if count == 0 {
@@ -556,7 +556,7 @@ pub async fn copy_games_pgn(
         })
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    .map_err(task_panicked)??;
 
     let scratch_slot_path = crate::clipboard::scratch_file_path(&app)?;
     *state.pgn_clipboard.lock().unwrap() = Some(crate::clipboard::PgnClipboardSlot {
@@ -656,7 +656,7 @@ pub async fn paste_games_scratch(
         ingest_pgn_blocking(&paste_path, &format, &pgn)
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    .map_err(task_panicked)??;
     Ok(finalize_ingest(&state, &app, &path, result))
 }
 
@@ -686,7 +686,7 @@ pub async fn paste_games_both(
         ingest_pgn_blocking(&paste_path, &format, &combined)
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    .map_err(task_panicked)??;
     Ok(finalize_ingest(&state, &app, &path, result))
 }
 
@@ -707,7 +707,7 @@ pub async fn paste_games(
         ingest_pgn_blocking(&paste_path, &format, &pgn)
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    .map_err(task_panicked)??;
     Ok(finalize_ingest(&state, &app, &path, result))
 }
 
@@ -733,12 +733,13 @@ pub async fn append_games_to_scratchpad(
         let mut db =
             Database::open_reader(Path::new(&resolve_path).to_path_buf()).map_err(cmd_error)?;
         selector
+            .to_core()
             .resolve_ids(&mut db)
             .map(|list| list.into_iter().map(|id| id.0).collect::<Vec<u32>>())
             .map_err(cmd_error)
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    .map_err(task_panicked)??;
 
     if ids.is_empty() {
         return Ok(0);
@@ -757,7 +758,7 @@ pub async fn append_games_to_scratchpad(
         for_each_game_text(&append_path, &format, &ids, |text| appender.append(text))
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))??;
+    .map_err(task_panicked)??;
 
     if count > 0 {
         crate::clipboard::emit_clipboard_changed(&app, crate::clipboard::PANE_SCRATCH);
@@ -789,7 +790,7 @@ pub async fn inspect_game_transfer(
             .collect()
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+    .map_err(task_panicked)?
 }
 
 /// Synchronous worker for the game-transfer background task. Mirrors the
@@ -968,12 +969,7 @@ pub fn run_game_transfer_job(
                             TASK_CANCELLED.to_string(),
                         ));
                     }
-                    let phase = match event.phase {
-                        ImportPhase::Opening => "opening",
-                        ImportPhase::Parsing => "parsing",
-                        ImportPhase::Persisting => "persisting",
-                        ImportPhase::Completed => "completed",
-                    };
+                    let phase = event.phase.as_str();
                     let work = source_work_offsets[index]
                         + phase_work(event.phase, event.completed, source_games[index]);
                     ctx.report(

@@ -850,7 +850,11 @@ impl MetadataDb {
         Ok(ids)
     }
 
-    pub fn search_listed(&mut self, query: &MetadataQuery) -> Result<Vec<ListedGame>> {
+    /// Test-only full-listing variant of `build_where_clause`. Production
+    /// reads go through `matching_ids`/`list_page_full`; this keeps direct
+    /// SQL-semantics coverage for the where-clause builder.
+    #[cfg(test)]
+    pub(crate) fn search_listed(&mut self, query: &MetadataQuery) -> Result<Vec<ListedGame>> {
         let (where_clause, param_values) = build_where_clause(query);
         let sql = format!(
             "SELECT game_id, white, black, white_elo, black_elo, \
@@ -874,7 +878,8 @@ impl MetadataDb {
     /// Lists games by id in `CANDIDATE_BATCH_SIZE` chunks so the SQL
     /// statement stays within SQLite's bound-parameter limit no matter how
     /// many ids are passed.
-    pub fn list_by_ids(&self, ids: &[CbdbGameId]) -> Result<Vec<ListedGame>> {
+    #[cfg(test)]
+    pub(crate) fn list_by_ids(&self, ids: &[CbdbGameId]) -> Result<Vec<ListedGame>> {
         let mut games = Vec::new();
         for chunk in ids.chunks(CANDIDATE_BATCH_SIZE) {
             self.append_list_by_ids(chunk, &mut games)?;
@@ -884,6 +889,7 @@ impl MetadataDb {
         Ok(games)
     }
 
+    #[cfg(test)]
     fn append_list_by_ids(&self, ids: &[CbdbGameId], games: &mut Vec<ListedGame>) -> Result<()> {
         if ids.is_empty() {
             return Ok(());

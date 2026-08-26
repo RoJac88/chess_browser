@@ -1,6 +1,7 @@
 use crate::annotation::{AnnotatedGame, AnnotatedMove};
 use crate::board::BoardState;
 use crate::game_view;
+use crate::pgn_writer::result_str;
 use crate::types::{GameDate, GameResult, GameTags};
 use crate::{ChessBrowserError, GameViewData, Result};
 
@@ -32,7 +33,7 @@ pub fn parse_pgn_text(text: &str) -> Result<ParsedPgnGame> {
                 .first()
                 .map(|(_, e)| e.clone())
                 .unwrap_or_else(|| "No game found in pasted text".into());
-            return Err(ChessBrowserError::Other(format!(
+            return Err(ChessBrowserError::PasteParse(format!(
                 "Could not parse pasted PGN: {msg}"
             )));
         }
@@ -56,7 +57,7 @@ pub fn parse_pgn_text(text: &str) -> Result<ParsedPgnGame> {
     };
 
     if annotations.moves.is_empty() {
-        return Err(ChessBrowserError::Other(
+        return Err(ChessBrowserError::PasteParse(
             "No moves found in pasted PGN".into(),
         ));
     }
@@ -518,15 +519,6 @@ fn source_comment(tags: &GameTags) -> Option<String> {
         None
     } else {
         Some(parts.join(", "))
-    }
-}
-
-fn result_str(result: GameResult) -> &'static str {
-    match result {
-        GameResult::WhiteWins => "1-0",
-        GameResult::BlackWins => "0-1",
-        GameResult::Draw => "1/2-1/2",
-        GameResult::Unknown => "*",
     }
 }
 

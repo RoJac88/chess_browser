@@ -72,6 +72,33 @@ pub struct GameEdit {
     pub annotations: AnnotatedGame,
 }
 
+/// Coarse classification of a raw PGN text snippet, as computed by
+/// [`PgnDatabase::classify_text`] and [`PgnDatabase::text_status`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PgnTextStatus {
+    /// Whitespace-only text.
+    Empty,
+    /// Non-empty text that parses cleanly but contains no games.
+    NoGames,
+    /// At least one game and no parse errors.
+    Ok,
+    /// At least one `[`-section failed to parse.
+    ParseError,
+}
+
+impl PgnTextStatus {
+    /// Stable wire label used by the GUI (`"empty"`, `"no_games"`, `"ok"`,
+    /// `"parse_error"`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Empty => "empty",
+            Self::NoGames => "no_games",
+            Self::Ok => "ok",
+            Self::ParseError => "parse_error",
+        }
+    }
+}
+
 /// Backing storage for a PGN file's bytes.
 ///
 /// Files at or below [`FileBytes::OWNED_MAX_BYTES`] are held as an owned copy:
@@ -168,6 +195,61 @@ impl PgnDatabase {
             }
             error => error,
         })
+    }
+
+    /// Builds a read-only catalog straight from PGN text, with no backing
+    /// file. Game ordinals, listings and parse errors behave exactly like a
+    /// database opened over a file holding the same bytes, so clipboard and
+    /// preview flows can inspect text without materializing a snapshot file.
+    /// Mutating operations ([`Self::save_game`], [`Self::create_game`],
+    /// [`Self::append_pgn_text`], [`Self::delete_game`]) are rejected because
+    /// there is no file to write back to; use [`Self::open`] when edits must
+    /// persist.
+    pub fn from_text(text: &str) -> Result<Self> {
+        Self::from_source(
+            PathBuf::new(),
+            FileBytes::Owned(text.as_bytes().to_vec()),
+        )
+    }
+
+    /// Classifies raw PGN text for status display. The heuristic mirrors the
+    /// historical GUI logic exactly: whitespace-only text is
+    /// [`PgnTextStatus::Empty`]; anything else goes through the same summary
+    /// parse used by [`PgnDatabase::open`] — no games and no errors is
+    /// [`PgnTextStatus::NoGames`], any errored section is
+    /// [`PgnTextStatus::ParseError`], otherwise [`PgnTextStatus::Ok`]. A fatal
+    /// parse failure surfaces as `Err`, exactly like opening a database over
+    /// the same bytes would.
+    pub fn classify_text(text: &str) -> Result<PgnTextStatus> {
+        Ok(Self::from_text(text)?.text_status(text))
+    }
+
+    /// Status of this database's source text without re-parsing it: combines
+    /// the emptiness check on `source_text` with this catalog's game/error
+    /// state (the same data [`Self::list_games`] and [`Self::errors`] expose).
+    /// Prefer this over [`Self::classify_text`] when the database is already
+    /// open.
+    pub fn text_status(&self, source_text: &str) -> PgnTextStatus {
+        if source_text.trim().is_empty() {
+            PgnTextStatus::Empty
+        } else if self.games.is_empty() && self.errors.is_empty() {
+            PgnTextStatus::NoGames
+        } else if self.errors.is_empty() {
+            PgnTextStatus::Ok
+        } else {
+            PgnTextStatus::ParseError
+        }
+    }
+
+    /// Refuses mutations on a catalog built by [`Self::from_text`], which has
+    /// no backing file to splice into.
+    fn ensure_file_backed(&self) -> Result<()> {
+        if self.path.as_os_str().is_empty() {
+            return Err(ChessBrowserError::Other(
+                "This PGN collection has no backing file; open it from disk to modify it".into(),
+            ));
+        }
+        Ok(())
     }
 
     fn from_source(path: PathBuf, file_bytes: FileBytes) -> Result<Self> {
@@ -303,6 +385,46 @@ impl PgnDatabase {
         }
     }
 
+    /// Resolves a [`GameSelector`] against this file's catalog, returning
+    /// game ordinals. Position filters have no PGN counterpart and are
+    /// rejected.
+    pub fn resolve_selection(&self, selector: &crate::database::GameSelector) -> Result<Vec<u32>> {
+        let (filter, exclude_ids) = match selector {
+            crate::database::GameSelector::Ids { ids } => return Ok(ids.clone()),
+            crate::database::GameSelector::AllMatching { filter, exclude_ids } => {
+                (filter, exclude_ids)
+            }
+        };        let metadata = match filter {
+            Some(f) => {
+                if f.board.is_some() {
+                    return Err(ChessBrowserError::Other(
+                        "Position filters are not supported for PGN files".into(),
+                    ));
+                }
+                f.metadata.clone()
+            }
+            None => crate::types::MetadataQuery::default(),
+        };
+        let page = self.page_games(
+            &metadata,
+            &crate::types::ListParams {
+                sort: "id",
+                descending: false,
+                offset: 0,
+                limit: u32::MAX,
+                include_total: false,
+            },
+        );
+        let ids: Vec<u32> = page.games.into_iter().map(|g| g.id.0).collect();
+        if exclude_ids.is_empty() {
+            Ok(ids)
+        } else {
+            use std::collections::HashSet;
+            let excluded: HashSet<u32> = exclude_ids.iter().copied().collect();
+            Ok(ids.into_iter().filter(|id| !excluded.contains(id)).collect())
+        }
+    }
+
     /// Distinct player names with game counts, mirroring the CBDB
     /// aggregation (`metadata_db::list_players`): a name is counted once per
     /// game even when it appears on both sides, empty names are skipped, and
@@ -388,10 +510,6 @@ impl PgnDatabase {
         })
     }
 
-    pub fn get_game_annotations(&self, index: u32) -> Option<AnnotatedGame> {
-        self.load_game(index).ok()?.annotations
-    }
-
     pub fn load_game_view(&self, index: u32) -> Result<GameViewData> {
         let g = self.load_game(index)?;
         build_game_view(
@@ -402,11 +520,6 @@ impl PgnDatabase {
             &g.tags,
             Some(&g.clock_tag),
         )
-    }
-
-    /// The stored custom tags of a game, preserving file order.
-    pub fn get_game_raw_tags(&self, index: u32) -> Option<Vec<(String, String)>> {
-        self.load_game(index).ok().map(|game| game.raw_tags)
     }
 
     /// The full editable payload of a stored game: custom tags, standard
@@ -443,6 +556,7 @@ impl PgnDatabase {
     /// If the file changed on disk since this database was opened (e.g. edited
     /// by another process), saving is refused and nothing is written.
     pub fn save_game(&mut self, index: u32, edit: &GameEdit) -> Result<()> {
+        self.ensure_file_backed()?;
         let annotations = edit.annotations.normalized();
         let game = self.load_game(index)?;
 
@@ -533,6 +647,7 @@ impl PgnDatabase {
         tags: &GameTags,
         annotations: &AnnotatedGame,
     ) -> Result<u32> {
+        self.ensure_file_backed()?;
         self.append_validated_game(initial_fen, tags, None, &[], annotations)
     }
 
@@ -619,6 +734,7 @@ impl PgnDatabase {
     /// Returns the number of games appended and the `(1-based game number,
     /// message)` errors (parse errors plus per-game append failures).
     pub fn append_pgn_text(&mut self, text: &str) -> Result<(u32, Vec<(usize, String)>)> {
+        self.ensure_file_backed()?;
         let (games, mut errors) = crate::pgn::collect_games_bytes(text.as_bytes())?;
         let mut added = 0u32;
         for (i, g) in games.iter().enumerate() {
@@ -673,6 +789,7 @@ impl PgnDatabase {
     /// index down. PGN files do not support soft delete, so the game's bytes
     /// are simply spliced out via [`Self::splice_and_reload`].
     pub fn delete_game(&mut self, index: u32) -> Result<()> {
+        self.ensure_file_backed()?;
         let game = self
             .games
             .get(index as usize)
@@ -720,7 +837,7 @@ impl PgnDatabase {
         new_bytes.extend_from_slice(replacement);
         new_bytes.extend_from_slice(&self.file_bytes[end..]);
 
-        atomic_write(&self.path, &new_bytes)?;
+        crate::storage::atomic_write(&self.path, &new_bytes)?;
         *self = Self::open(&self.path)?;
         Ok(())
     }
@@ -809,20 +926,6 @@ fn listed_game(id: PgnGameIndex, g: &PgnGame) -> PgnListedGame {
         result: g.tags.result,
         moves: g.moves,
     }
-}
-
-fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
-    let tmp = path.with_file_name(format!(
-        ".{}.tmp{}",
-        path.file_name().and_then(|n| n.to_str()).unwrap_or("game"),
-        std::process::id()
-    ));
-    std::fs::write(&tmp, bytes)?;
-    if let Err(e) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e.into());
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1002,7 +1105,7 @@ mod tests {
     }
 
     #[test]
-    fn test_get_game_and_annotations() {
+    fn test_get_game() {
         let path = write_pgn(THREE_GAMES);
         let db = PgnDatabase::open(&path).unwrap();
 
@@ -1010,7 +1113,6 @@ mod tests {
         assert_eq!(g.id, PgnGameIndex(1));
         assert_eq!(g.moves, vec!["d2d4", "d7d5", "c2c4", "e7e6"]);
         assert!(db.get_game(99).is_none());
-        assert!(db.get_game_annotations(0).is_none());
     }
 
     #[test]
@@ -1847,12 +1949,12 @@ mod tests {
             reopened.get_game(0).unwrap().tags.event.as_deref(),
             Some("Renamed")
         );
-        let raw = reopened.get_game_raw_tags(0).unwrap();
+        let raw = reopened.get_game_edit(0).unwrap().raw_tags;
         assert!(
             raw.iter().any(|(k, v)| k == "Annotator" && v == "Me"),
             "{raw:?}"
         );
-        assert!(reopened.get_game_raw_tags(99).is_none());
+        assert!(reopened.get_game_edit(99).is_none());
         // Siblings untouched.
         assert_eq!(reopened.get_game(2).unwrap().moves.len(), 7);
     }
@@ -2352,5 +2454,110 @@ mod tests {
         );
         assert!(tail.games.is_empty());
         assert_eq!(tail.total, 0);
+    }
+
+    /// `from_text` must produce the same catalog as opening a file with the
+    /// same bytes — without ever touching the filesystem.
+    #[test]
+    fn test_from_text_builds_catalog_without_a_file() {
+        let db = PgnDatabase::from_text(THREE_GAMES).unwrap();
+        assert!(db.errors().is_empty());
+        assert_eq!(db.game_count(), 3);
+        assert_eq!(db.list_games()[0].white.as_deref(), Some("Player A"));
+        assert_eq!(
+            db.get_game(1).unwrap().moves,
+            vec!["d2d4", "d7d5", "c2c4", "e7e6"]
+        );
+        assert_eq!(db.raw_games_text(&[2]).len(), 1);
+        assert!(db.load_game_view(0).is_ok());
+
+        // Same parse errors as the file-backed path.
+        let broken = "[Event \"Broken\"]\n[Result \"*\"]\n\n1. e4 e5 2. Qxf7# *\n";
+        let db = PgnDatabase::from_text(broken).unwrap();
+        assert_eq!(db.errors().len(), 1);
+    }
+
+    /// Text-built catalogs are read-only: every mutating entry point must be
+    /// refused instead of failing later on a phantom file path.
+    #[test]
+    fn test_from_text_rejects_mutations() {
+        let mut db = PgnDatabase::from_text(THREE_GAMES).unwrap();
+        assert!(db.delete_game(0).is_err());
+        assert!(db.delete_games(&[0, 1]).is_err());
+        assert!(db.append_pgn_text(THREE_GAMES).is_err());
+        assert!(
+            db.save_game(
+                0,
+                &GameEdit {
+                    raw_tags: vec![],
+                    tags: GameTags::default(),
+                    annotations: crate::AnnotatedGame {
+                        initial_comment: None,
+                        initial_tags: Vec::new(),
+                        moves: vec![],
+                    },
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            db.create_game(
+                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                &GameTags::default(),
+                &crate::AnnotatedGame {
+                    initial_comment: None,
+                    initial_tags: Vec::new(),
+                    moves: vec![],
+                },
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn test_classify_text_mirrors_gui_statuses() {
+        assert_eq!(
+            PgnDatabase::classify_text("  \n\t ").unwrap(),
+            PgnTextStatus::Empty
+        );
+        assert_eq!(
+            PgnDatabase::classify_text("").unwrap(),
+            PgnTextStatus::Empty
+        );
+        // Non-empty text with no game sections parses to no games/errors.
+        assert_eq!(
+            PgnDatabase::classify_text("%just an escape comment").unwrap(),
+            PgnTextStatus::NoGames
+        );
+        // Fatal parse failures surface as Err.
+        assert!(PgnDatabase::classify_text("[unterminated").is_err());
+        assert_eq!(
+            PgnDatabase::classify_text(THREE_GAMES).unwrap(),
+            PgnTextStatus::Ok
+        );
+        let bad = "[Event \"Broken\"]\n[Result \"*\"]\n\n1. e4 e5 2. Qxf7# *\n";
+        assert_eq!(
+            PgnDatabase::classify_text(bad).unwrap(),
+            PgnTextStatus::ParseError
+        );
+
+        for text in [
+            "",
+            "  \n\t ",
+            "%just an escape comment",
+            THREE_GAMES,
+            bad,
+        ] {
+            let db = PgnDatabase::from_text(text).unwrap();
+            assert_eq!(
+                db.text_status(text),
+                PgnDatabase::classify_text(text).unwrap()
+            );
+        }
+
+        assert_eq!(PgnTextStatus::Empty.as_str(), "empty");
+        assert_eq!(PgnTextStatus::NoGames.as_str(), "no_games");
+        assert_eq!(PgnTextStatus::Ok.as_str(), "ok");
+        assert_eq!(PgnTextStatus::ParseError.as_str(), "parse_error");
     }
 }

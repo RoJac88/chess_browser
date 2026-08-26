@@ -4,7 +4,7 @@ use chess_browser_core::{CbdbGameId, Database};
 use tauri::Emitter;
 
 use crate::dto::GamesChangedDto;
-use crate::error::{cmd_error, CommandError};
+use crate::error::{cmd_error, CommandError, task_panicked};
 
 #[tauri::command]
 pub async fn create_game(
@@ -32,7 +32,7 @@ pub async fn create_game(
         .map_err(cmd_error)
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+    .map_err(task_panicked)?
     .inspect(|_game_id| {
         state.bump_generation();
         let _ = app.emit("games-changed", GamesChangedDto { path });
@@ -53,7 +53,7 @@ pub async fn delete_game(
         db.delete_game(CbdbGameId(game_id)).map_err(cmd_error)
     })
     .await
-    .map_err(|e| CommandError::new("task_failed", format!("Task panicked: {e}")))?
+    .map_err(task_panicked)?
     .map(|()| {
         state.bump_generation();
         let _ = app.emit("games-changed", GamesChangedDto { path });

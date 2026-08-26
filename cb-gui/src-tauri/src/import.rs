@@ -116,14 +116,8 @@ fn progress_dto(
     error: Option<String>,
     file_work: u64,
 ) -> ImportProgressDto {
-    let phase = match progress.phase {
-        ImportPhase::Opening => "opening",
-        ImportPhase::Parsing => "parsing",
-        ImportPhase::Persisting => "persisting",
-        ImportPhase::Completed => "completed",
-    };
     ImportProgressDto {
-        phase: phase.to_string(),
+        phase: progress.phase.as_str().to_string(),
         file_index,
         total_files,
         file: progress.file.to_string_lossy().to_string(),

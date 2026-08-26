@@ -264,9 +264,7 @@ mod segment_filter {
     }
 
     pub(crate) fn write(dir: &Path, seg_id: SegmentId, bytes: &[u8]) -> Result<()> {
-        let tmp = path_for(dir, seg_id).with_extension("flt.tmp");
-        std::fs::write(&tmp, bytes)?;
-        std::fs::rename(&tmp, path_for(dir, seg_id))?;
+        crate::storage::atomic_write(&path_for(dir, seg_id), bytes)?;
         Ok(())
     }
 }
@@ -589,7 +587,6 @@ impl PositionIndex {
 
     fn write_manifest(&self, segments: &[SegmentId]) -> Result<()> {
         let manifest_path = Self::manifest_path(&self.dir);
-        let tmp_path = self.dir.join("manifest.tmp");
 
         let mut content = String::new();
         content.push_str("# segment manifest\n");
@@ -597,8 +594,7 @@ impl PositionIndex {
             content.push_str(&format!("seg_{id:05}\n"));
         }
 
-        fs::write(&tmp_path, &content)?;
-        fs::rename(&tmp_path, &manifest_path)?;
+        crate::storage::atomic_write(&manifest_path, content.as_bytes())?;
 
         Ok(())
     }

@@ -162,7 +162,7 @@ fn storage_breakdown(db_path: &Path) -> Vec<StorageEntry> {
         if path.is_dir() {
             entries.push(StorageEntry {
                 name: dir.to_string(),
-                size_bytes: dir_size(&path),
+                size_bytes: crate::storage::dir_size(&path),
             });
         }
     }
@@ -172,19 +172,6 @@ fn storage_breakdown(db_path: &Path) -> Vec<StorageEntry> {
 fn file_size(db_path: &Path, name: &str) -> u64 {
     std::fs::metadata(db_path.join(name))
         .map(|m| m.len())
-        .unwrap_or(0)
-}
-
-fn dir_size(path: &Path) -> u64 {
-    std::fs::read_dir(path)
-        .map(|entries| {
-            entries
-                .filter_map(std::result::Result::ok)
-                .filter_map(|e| e.metadata().ok())
-                .filter(|m| m.is_file())
-                .map(|m| m.len())
-                .sum()
-        })
         .unwrap_or(0)
 }
 

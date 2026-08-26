@@ -800,18 +800,8 @@ fn mask_dir(db_path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::temp_db;
     use std::io::Write as W;
-
-    static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
-    fn temp_db() -> PathBuf {
-        let dir = std::env::temp_dir().join("chess_browser_migration_test");
-        fs::create_dir_all(&dir).unwrap();
-        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let path = dir.join(format!("db_{n}"));
-        let _ = fs::remove_dir_all(&path);
-        path
-    }
 
     fn legacy_header(version: u16) -> Vec<u8> {
         let mut buf = Vec::new();

@@ -270,6 +270,24 @@ pub struct StoredGameHeader {
     pub initial_fen: String,
 }
 
+/// What [`Storage::rewrite_pair`] should write for a stored game.
+///
+/// - `Drop` removes the game.
+/// - `KeepRenumbered` re-writes the game unchanged under the next sequential
+///   survivor id (used by compaction/purge).
+/// - `Replace` writes new content while preserving or replacing the id
+///   explicitly (used by single-game edits; clones the replacement payload).
+enum RewriteAction {
+    Drop,
+    KeepRenumbered,
+    Replace {
+        id: CbdbGameId,
+        initial_fen: String,
+        moves: Vec<String>,
+        game_hash: u64,
+    },
+}
+
 impl Storage {
     pub fn open(db_path: &Path) -> Result<Self> {
         let data_path = db_path.join("games.dat");
@@ -457,11 +475,90 @@ impl Storage {
     /// Replaces a game's record in `games.dat` and `games.idx`, keeping every
     /// other game's id and byte layout intact.
     ///
+    /// Rewrites the whole `games.dat` / `games.idx` pair through fsynced temp
+    /// files renamed over the originals, deciding each record via `plan`.
+    /// This is the shared skeleton of [`Storage::rewrite_game`] and
+    /// [`Storage::purge_games`]: variable-length records cannot be updated in
+    /// place, so any mainline change or removal rewrites both files.
+    ///
+    /// Returns the old id -> new id map for every game renumbered by
+    /// `KeepRenumbered`. The dedup hash set is reloaded from the rewritten
+    /// index afterwards.
+    fn rewrite_pair(
+        &mut self,
+        games: &[StoredGame],
+        mut plan: impl FnMut(&StoredGame) -> RewriteAction,
+    ) -> Result<HashMap<CbdbGameId, CbdbGameId>> {
+        let data_tmp = self.data_path.with_extension("dat.tmp");
+        let idx_tmp = self.idx_path.with_extension("idx.tmp");
+
+        let mut remap = HashMap::new();
+        {
+            let mut data_file = File::create(&data_tmp)?;
+            Self::write_data_header(&mut data_file)?;
+            let mut idx_file = File::create(&idx_tmp)?;
+            Self::write_idx_header(&mut idx_file)?;
+
+            let mut record = Vec::new();
+            let mut offset: u64 = format::HEADER_SIZE as u64;
+            let mut next_id: u32 = 0;
+            for g in games {
+                let action = plan(g);
+                let (id, initial_fen, moves, game_hash) = match &action {
+                    RewriteAction::Drop => continue,
+                    RewriteAction::KeepRenumbered => {
+                        let fresh = CbdbGameId(next_id);
+                        next_id += 1;
+                        remap.insert(g.id, fresh);
+                        (fresh, g.initial_fen.as_str(), g.moves.as_slice(), g.game_hash)
+                    }
+                    RewriteAction::Replace {
+                        id,
+                        initial_fen,
+                        moves,
+                        game_hash,
+                    } => {
+                        remap.insert(g.id, *id);
+                        (
+                            *id,
+                            initial_fen.as_str(),
+                            moves.as_slice(),
+                            *game_hash,
+                        )
+                    }
+                };
+
+                encode_record(&mut record, id, initial_fen, moves);
+                data_file.write_all(&record)?;
+
+                let entry = encode_idx_entry(offset, game_hash);
+                idx_file.write_all(&entry)?;
+
+                offset += record.len() as u64;
+            }
+            data_file.flush()?;
+            data_file.sync_data()?;
+            idx_file.flush()?;
+            idx_file.sync_data()?;
+        }
+
+        std::fs::rename(&data_tmp, &self.data_path)?;
+        std::fs::rename(&idx_tmp, &self.idx_path)?;
+
+        self.known_hashes = Some(Self::load_hashes(&self.idx_path)?);
+
+        Ok(remap)
+    }
+
+    /// Persists an edited game (new mainline and/or identity hash) by
+    /// rewriting the whole pair; the game's id is preserved.
+    ///
     /// Game records are variable-length, so the edited record cannot
     /// generally be rewritten in place: the whole data file and index file
     /// are rewritten through temp files (fsynced before the renames) and
-    /// renamed over the originals. The old game hash is removed from the
-    /// dedup set and the new one inserted.
+    /// renamed over the originals. The dedup set is reloaded from the
+    /// rewritten index, so the old hash disappears and the new one is
+    /// tracked.
     pub fn rewrite_game(
         &mut self,
         id: CbdbGameId,
@@ -477,49 +574,20 @@ impl Storage {
             )));
         }
 
-        let data_tmp = self.data_path.with_extension("dat.tmp");
-        let idx_tmp = self.idx_path.with_extension("idx.tmp");
-
-        let mut old_hash = None;
-        {
-            let mut data_file = File::create(&data_tmp)?;
-            Self::write_data_header(&mut data_file)?;
-            let mut idx_file = File::create(&idx_tmp)?;
-            Self::write_idx_header(&mut idx_file)?;
-
-            let mut record = Vec::new();
-            let mut offset: u64 = format::HEADER_SIZE as u64;
-            for g in &games {
-                let (fen, moves_ref, hash) = if g.id == id {
-                    old_hash = Some(g.game_hash);
-                    (initial_fen, moves, game_hash)
-                } else {
-                    (g.initial_fen.as_str(), g.moves.as_slice(), g.game_hash)
-                };
-
-                encode_record(&mut record, g.id, fen, moves_ref);
-                data_file.write_all(&record)?;
-
-                let entry = encode_idx_entry(offset, hash);
-                idx_file.write_all(&entry)?;
-
-                offset += record.len() as u64;
+        self.rewrite_pair(&games, |g| {
+            if g.id == id {
+                RewriteAction::Replace {
+                    id: g.id,
+                    initial_fen: initial_fen.to_string(),
+                    moves: moves.to_vec(),
+                    game_hash,
+                }
+            } else {
+                // Ids are already contiguous, so renumbering is a no-op that
+                // preserves every other game's id.
+                RewriteAction::KeepRenumbered
             }
-            data_file.flush()?;
-            data_file.sync_data()?;
-            idx_file.flush()?;
-            idx_file.sync_data()?;
-        }
-
-        std::fs::rename(&data_tmp, &self.data_path)?;
-        std::fs::rename(&idx_tmp, &self.idx_path)?;
-
-        self.ensure_hashes()?;
-        let hashes = self.known_hashes.as_mut().unwrap();
-        if let Some(old) = old_hash {
-            hashes.remove(&old);
-        }
-        hashes.insert(game_hash);
+        })?;
 
         Ok(())
     }
@@ -572,10 +640,9 @@ impl Storage {
     ///
     /// Because game records are variable-length, the whole `games.dat` /
     /// `games.idx` pair is rewritten through fsynced temp files renamed over
-    /// the originals (mirroring [`Storage::rewrite_game`]). Surviving games
-    /// keep their records but get new ids; the dedup hash set is reloaded
-    /// from the rewritten index, so the purged games' hashes are freed for
-    /// re-import.
+    /// the originals (see [`Storage::rewrite_pair`]). Surviving games keep
+    /// their records but get new ids; the dedup hash set is reloaded from the
+    /// rewritten index, so the purged games' hashes are freed for re-import.
     ///
     /// Returns the old id -> new id map for every surviving game.
     pub fn purge_games(
@@ -584,45 +651,13 @@ impl Storage {
     ) -> Result<HashMap<CbdbGameId, CbdbGameId>> {
         let games = self.read_all_games()?;
 
-        let data_tmp = self.data_path.with_extension("dat.tmp");
-        let idx_tmp = self.idx_path.with_extension("idx.tmp");
-
-        let mut remap = HashMap::new();
-        {
-            let mut data_file = File::create(&data_tmp)?;
-            Self::write_data_header(&mut data_file)?;
-            let mut idx_file = File::create(&idx_tmp)?;
-            Self::write_idx_header(&mut idx_file)?;
-
-            let mut record = Vec::new();
-            let mut offset: u64 = format::HEADER_SIZE as u64;
-            for g in &games {
-                if deleted.contains(&g.id) {
-                    continue;
-                }
-                let new_id = CbdbGameId(remap.len() as u32);
-                remap.insert(g.id, new_id);
-
-                encode_record(&mut record, new_id, &g.initial_fen, &g.moves);
-                data_file.write_all(&record)?;
-
-                let entry = encode_idx_entry(offset, g.game_hash);
-                idx_file.write_all(&entry)?;
-
-                offset += record.len() as u64;
+        self.rewrite_pair(&games, |g| {
+            if deleted.contains(&g.id) {
+                RewriteAction::Drop
+            } else {
+                RewriteAction::KeepRenumbered
             }
-            data_file.flush()?;
-            data_file.sync_data()?;
-            idx_file.flush()?;
-            idx_file.sync_data()?;
-        }
-
-        std::fs::rename(&data_tmp, &self.data_path)?;
-        std::fs::rename(&idx_tmp, &self.idx_path)?;
-
-        self.known_hashes = Some(Self::load_hashes(&self.idx_path)?);
-
-        Ok(remap)
+        })
     }
 
     fn ensure_hashes(&mut self) -> Result<()> {
@@ -930,6 +965,47 @@ impl Drop for StorageAppender<'_> {
             }
         }
     }
+}
+
+/// Recursively sums the size of every file under `path` (`du`-style).
+///
+/// I/O failures are tolerated and counted as zero: callers use this for
+/// reporting (property panels, compaction reports, disk-headroom checks),
+/// where a transient unreadable entry must not fail the whole operation.
+pub(crate) fn dir_size(path: &Path) -> u64 {
+    let mut total = 0;
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let entry_path = entry.path();
+        if file_type.is_dir() {
+            total += dir_size(&entry_path);
+        } else if file_type.is_file() {
+            total += entry.metadata().map(|m| m.len()).unwrap_or(0);
+        }
+    }
+    total
+}
+
+/// Writes `bytes` to a sibling temp file and atomically renames it over
+/// `path`, so readers never observe a partially written file. The temp name
+/// embeds the pid so concurrent writers cannot clobber each other's temps.
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_file_name(format!(
+        ".{}.tmp{}",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("file"),
+        std::process::id()
+    ));
+    std::fs::write(&tmp, bytes)?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

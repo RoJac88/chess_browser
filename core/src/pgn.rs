@@ -149,6 +149,38 @@ fn move_node_to_annotated(node: &MoveNode) -> AnnotatedMove {
     }
 }
 
+/// Maps one standard PGN roster tag onto [`GameTags`]. Unknown names are
+/// ignored. Shared by every [`Visitor`] implementation below so the
+/// name→field mapping exists exactly once.
+fn apply_standard_tag(game_tags: &mut GameTags, name: &[u8], value: &str) {
+    match name {
+        b"White" => game_tags.white = Some(value.to_string()),
+        b"Black" => game_tags.black = Some(value.to_string()),
+        b"WhiteElo" => game_tags.white_elo = value.parse().ok(),
+        b"BlackElo" => game_tags.black_elo = value.parse().ok(),
+        b"Event" => game_tags.event = Some(value.to_string()),
+        b"Site" => game_tags.site = Some(value.to_string()),
+        b"Date" => game_tags.date = value.parse().ok(),
+        b"Round" => game_tags.round = Some(value.to_string()),
+        b"Result" => game_tags.result = value.parse().ok(),
+        _ => {}
+    }
+}
+
+/// Accepts a `FEN` tag value only when it parses as a legal position;
+/// otherwise warns and falls back to the standard start position.
+fn validated_fen(value: &str) -> Option<String> {
+    match BoardState::new(Some(value)) {
+        Ok(_) => Some(value.to_string()),
+        Err(e) => {
+            eprintln!(
+                "Warning: invalid FEN tag '{value}': {e}, using standard start position"
+            );
+            None
+        }
+    }
+}
+
 impl Visitor for MoveCollector {
     type Tags = VisitorTags;
     type Movetext = ();
@@ -172,50 +204,13 @@ impl Visitor for MoveCollector {
 
         self.raw_tags.push((
             String::from_utf8_lossy(name).into_owned(),
-            String::from_utf8_lossy(value.as_bytes()).into_owned(),
+            value_str.clone().into_owned(),
         ));
 
-        match name {
-            b"FEN" => {
-                let fen_str = value_str.trim().to_string();
-                match BoardState::new(Some(&fen_str)) {
-                    Ok(_) => tags.fen = Some(fen_str),
-                    Err(e) => {
-                        eprintln!(
-                            "Warning: invalid FEN tag '{fen_str}': {e}, using standard start position"
-                        );
-                        tags.fen = None;
-                    }
-                }
-            }
-            b"White" => {
-                tags.game_tags.white = Some(value_str.trim().to_string());
-            }
-            b"Black" => {
-                tags.game_tags.black = Some(value_str.trim().to_string());
-            }
-            b"WhiteElo" => {
-                tags.game_tags.white_elo = value_str.trim().parse().ok();
-            }
-            b"BlackElo" => {
-                tags.game_tags.black_elo = value_str.trim().parse().ok();
-            }
-            b"Event" => {
-                tags.game_tags.event = Some(value_str.trim().to_string());
-            }
-            b"Site" => {
-                tags.game_tags.site = Some(value_str.trim().to_string());
-            }
-            b"Date" => {
-                tags.game_tags.date = value_str.trim().parse().ok();
-            }
-            b"Round" => {
-                tags.game_tags.round = Some(value_str.trim().to_string());
-            }
-            b"Result" => {
-                tags.game_tags.result = value_str.trim().parse().ok();
-            }
-            _ => {}
+        if name == b"FEN" {
+            tags.fen = validated_fen(value_str.trim());
+        } else {
+            apply_standard_tag(&mut tags.game_tags, name, value_str.trim());
         }
 
         ControlFlow::Continue(())
@@ -539,19 +534,10 @@ impl Visitor for SummaryVisitor {
         value: pgn_reader::RawTag<'_>,
     ) -> ControlFlow<Self::Output> {
         let value = String::from_utf8_lossy(value.as_bytes());
-        let value = value.trim();
-        match name {
-            b"White" => tags.game_tags.white = Some(value.to_string()),
-            b"Black" => tags.game_tags.black = Some(value.to_string()),
-            b"WhiteElo" => tags.game_tags.white_elo = value.parse().ok(),
-            b"BlackElo" => tags.game_tags.black_elo = value.parse().ok(),
-            b"Event" => tags.game_tags.event = Some(value.to_string()),
-            b"Site" => tags.game_tags.site = Some(value.to_string()),
-            b"Date" => tags.game_tags.date = value.parse().ok(),
-            b"Round" => tags.game_tags.round = Some(value.to_string()),
-            b"Result" => tags.game_tags.result = value.parse().ok(),
-            b"FEN" => tags.fen = Some(value.to_string()),
-            _ => {}
+        if name == b"FEN" {
+            tags.fen = Some(value.trim().to_string());
+        } else {
+            apply_standard_tag(&mut tags.game_tags, name, value.trim());
         }
         ControlFlow::Continue(())
     }
@@ -700,29 +686,10 @@ impl Visitor for HashCollector {
         value: pgn_reader::RawTag<'_>,
     ) -> ControlFlow<Self::Output> {
         let value_str = String::from_utf8_lossy(value.as_bytes());
-        match name {
-            b"FEN" => {
-                let fen_str = value_str.trim().to_string();
-                match BoardState::new(Some(&fen_str)) {
-                    Ok(_) => tags.fen = Some(fen_str),
-                    Err(e) => {
-                        eprintln!(
-                            "Warning: invalid FEN tag '{fen_str}': {e}, using standard start position"
-                        );
-                        tags.fen = None;
-                    }
-                }
-            }
-            b"White" => {
-                tags.game_tags.white = Some(value_str.trim().to_string());
-            }
-            b"Black" => {
-                tags.game_tags.black = Some(value_str.trim().to_string());
-            }
-            b"Date" => {
-                tags.game_tags.date = value_str.trim().parse().ok();
-            }
-            _ => {}
+        if name == b"FEN" {
+            tags.fen = validated_fen(value_str.trim());
+        } else {
+            apply_standard_tag(&mut tags.game_tags, name, value_str.trim());
         }
         ControlFlow::Continue(())
     }
@@ -849,11 +816,6 @@ pub(crate) fn count_game_sections_reader<R: Read>(mut reader: R) -> Result<u64> 
     }
     scanner.finish(&mut |_| count += 1);
     Ok(count)
-}
-
-/// Estimates the number of PGN sections without parsing moves.
-pub fn estimate_game_count(path: &Path) -> Result<u64> {
-    count_game_sections_reader(File::open(path)?)
 }
 
 /// Finds the byte offset of the start of every game in a PGN file.

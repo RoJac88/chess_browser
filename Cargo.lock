@@ -606,6 +606,7 @@ name = "chess_browser_core"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "dirs 5.0.1",
  "fs2",
  "memmap2",
  "pgn-reader",
@@ -617,6 +618,10 @@ dependencies = [
  "smallvec",
  "tempfile",
  "thiserror 2.0.18",
+ "tokio",
+ "toml 0.8.2",
+ "toml_edit 0.22.27",
+ "vampirc-uci",
  "xxhash-rust",
  "zstd",
 ]

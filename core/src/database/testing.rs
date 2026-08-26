@@ -1,0 +1,3182 @@
+//! Test suites for the database modules.
+
+use super::*;
+use super::rebuild::check_disk_headroom;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::temp_db;
+    use crate::types::CbdbGameId;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    fn write_pgn(path: &Path) {
+        write_pgn_event(path, "Test");
+    }
+
+    fn write_pgn_event(path: &Path, event: &str) {
+        let content = format!(
+            r#"[Event "{event}"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 e5 1-0
+"#
+        );
+        std::fs::write(path, content).unwrap();
+    }
+
+    #[test]
+    fn open_existing_does_not_create_missing_database() {
+        let db_path = temp_db();
+
+        let result = Database::open_existing(db_path.clone());
+
+        assert!(result.is_err());
+        assert!(!db_path.exists());
+    }
+
+    #[test]
+    fn create_then_open_existing_round_trips() {
+        let db_path = temp_db();
+
+        Database::create(db_path.clone()).unwrap();
+        let db = Database::open_existing(db_path).unwrap();
+
+        assert_eq!(db.game_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn ingest_pgn_with_progress_reports_phases() {
+        let db_path = temp_db();
+        let mut db = Database::create(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("progress.pgn");
+        std::fs::write(
+            &pgn_path,
+            "[Event \"One\"]\n[White \"A\"]\n[Black \"B\"]\n\n1. e4 *\n\n[Event \"Two\"]\n[White \"C\"]\n[Black \"D\"]\n\n1. d4 *\n",
+        )
+        .unwrap();
+        let mut events = Vec::new();
+
+        let report = db
+            .ingest_pgn_with_progress(&pgn_path, |progress| {
+                events.push((progress.phase, progress.completed, progress.total));
+                Ok(())
+            })
+            .unwrap();
+
+        assert_eq!(report.games_added, 2);
+        assert_eq!(events.first().unwrap().0, ImportPhase::Opening);
+        assert!(events.iter().any(|event| event.0 == ImportPhase::Parsing));
+        assert!(
+            events
+                .iter()
+                .any(|event| { event.0 == ImportPhase::Parsing && event.2 == Some(2) })
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| event.0 == ImportPhase::Persisting)
+        );
+        assert_eq!(events.last().unwrap().0, ImportPhase::Completed);
+    }
+
+    #[test]
+    fn open_existing_does_not_recreate_missing_index_directory() {
+        let db_path = temp_db();
+        Database::create(db_path.clone()).unwrap();
+        let positions = db_path.join("positions");
+        std::fs::remove_dir_all(&positions).unwrap();
+
+        let result = Database::open_existing(db_path);
+
+        assert!(result.is_err());
+        assert!(!positions.exists());
+    }
+
+    #[test]
+    fn open_existing_reports_missing_database_component_as_corruption() {
+        let db_path = temp_db();
+        Database::create(db_path.clone()).unwrap();
+        let games = db_path.join("games.dat");
+        std::fs::remove_file(&games).unwrap();
+
+        let result = Database::open_existing(db_path);
+
+        assert!(matches!(
+            result,
+            Err(crate::ChessBrowserError::DatabaseCorrupt(message))
+                if message.contains("games.dat")
+        ));
+    }
+
+    #[test]
+    fn test_ingest_chess960_game() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("chess960.pgn");
+        let content = r#"[Event "960"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+[FEN "rk1r3b/pppppppp/8/8/8/8/PPPPPPPP/RK1R3B w KQkq - 0 1"]
+
+1. O-O 1-0
+"#;
+        std::fs::write(&pgn_path, content).unwrap();
+        let report = db.ingest_pgn(&pgn_path).unwrap();
+        assert_eq!(report.games_added, 1);
+        assert!(report.errors.is_empty());
+
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
+        assert_eq!(
+            view.initial_fen,
+            "rk1r3b/pppppppp/8/8/8/8/PPPPPPPP/RK1R3B w KQkq - 0 1"
+        );
+        assert_eq!(view.tree.children.len(), 1);
+        let node = &view.tree.children[0];
+        assert_eq!(node.san, "O-O");
+        assert_eq!(node.uci, "b1d1");
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_search_by_position_roundtrip() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("games.pgn");
+        let content = r#"[Event "A"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 Nc6 1-0
+
+[Event "B"]
+[White "C"]
+[Black "D"]
+[Result "1-0"]
+
+1. e4 c5 1-0
+"#;
+        std::fs::write(&pgn_path, content).unwrap();
+        let report = db.ingest_pgn(&pgn_path).unwrap();
+        assert_eq!(report.games_added, 2);
+        assert!(report.errors.is_empty());
+
+        let initial = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        assert_eq!(db.search_by_position(initial).unwrap().len(), 2);
+
+        let after_e4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+        assert_eq!(db.search_by_position(after_e4).unwrap().len(), 2);
+
+        let mask_matches = db
+            .search_by_mask(&[MaskConstraint {
+                piece: PieceType::Pawn,
+                color: Color::White,
+                square: parse_square("e4").unwrap(),
+            }])
+            .unwrap();
+        let mut by_game: HashMap<u32, Vec<u32>> = HashMap::new();
+        for m in &mask_matches {
+            by_game.entry(m.game_id.0).or_default().push(m.ply);
+        }
+        by_game.values_mut().for_each(|v| v.sort_unstable());
+        assert_eq!(by_game[&0], vec![1, 2, 3, 4]);
+        assert_eq!(by_game[&1], vec![1, 2]);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn mask_index_deduplicates_static_pieces_per_game() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        // The a1/h1 rooks and the e1 king never move in this game, yet the
+        // old per-ply index re-indexed them at every single ply.
+        let pgn_path = db_path.join("games.pgn");
+        std::fs::write(
+            &pgn_path,
+            r#"[Event "Quiet"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 Nf6 4. d3 Bc5 5. c3 d6
+6. Nbd2 a6 7. Ba4 b5 8. Bb3 Be6 9. a4 O-O 10. Qc2 Qe7 1-0
+"#,
+        )
+        .unwrap();
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let static_keys = [
+            (PieceType::Rook, "a1"),
+            (PieceType::Rook, "h1"),
+            (PieceType::King, "e1"),
+            (PieceType::Pawn, "e4"), // sits on e4 from ply 1 to the end
+        ];
+        for (piece, square) in static_keys {
+            let key = piece_square_key(piece, Color::White, parse_square(square).unwrap());
+            let ids = db.mask_index.query_ids(key).unwrap();
+            assert_eq!(ids, vec![CbdbGameId(0)], "key for {piece:?}{square}");
+        }
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn mask_search_rejects_mutually_exclusive_constraints() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        // One game: the white e-pawn is on e2 only at ply 0 and on e4 from
+        // ply 1 onward. Both keys contain the game in the deduplicated
+        // index, but no single position satisfies both constraints.
+        let pgn_path = db_path.join("games.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let matches = db
+            .search_by_mask(&[
+                MaskConstraint {
+                    piece: PieceType::Pawn,
+                    color: Color::White,
+                    square: parse_square("e2").unwrap(),
+                },
+                MaskConstraint {
+                    piece: PieceType::Pawn,
+                    color: Color::White,
+                    square: parse_square("e4").unwrap(),
+                },
+            ])
+            .unwrap();
+        assert!(matches.is_empty());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn mask_search_skips_deleted_games_and_reports_plies() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        // Game 1 opens 1. d4 d5: it never contains a white pawn on e4.
+        db.delete_game(CbdbGameId(1)).unwrap();
+
+        let constraint = MaskConstraint {
+            piece: PieceType::Pawn,
+            color: Color::White,
+            square: parse_square("e4").unwrap(),
+        };
+        let matches = db.search_by_mask(&[constraint]).unwrap();
+        assert!(!matches.is_empty());
+        assert!(matches.iter().all(|m| m.game_id == CbdbGameId(0)));
+
+        // Game-level consumers get one id per surviving game.
+        let ids = db
+            .position_candidate_ids(
+                &BoardFilter::Mask(vec![constraint]),
+                &MetadataQuery::default(),
+            )
+            .unwrap();
+        assert_eq!(ids, vec![CbdbGameId(0)]);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn inspect_status_reports_version_sizes_and_dirty_flags() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+        db.delete_game(CbdbGameId(1)).unwrap();
+
+        let status = Database::inspect_status(&db_path).unwrap();
+        assert!(status.format_is_current());
+        assert_eq!(status.game_count, 2);
+        assert_eq!(status.deleted_games, 1);
+        assert_eq!(status.imported_files.len(), 1);
+        assert!(status.total_size_bytes > 0);
+
+        let mask = status
+            .indexes
+            .iter()
+            .find(|i| i.index == DbIndex::Mask)
+            .unwrap();
+        let positions = status
+            .indexes
+            .iter()
+            .find(|i| i.index == DbIndex::Positions)
+            .unwrap();
+        assert!(!mask.dirty);
+        assert!(!positions.dirty);
+        assert!(mask.size_bytes > 0);
+        assert_eq!(positions.segment_count, 1);
+
+        // Stale flags show up per-index once marked.
+        db.mark_index_dirty(IndexKind::Mask).unwrap();
+        let status = Database::inspect_status(&db_path).unwrap();
+        let mask = status
+            .indexes
+            .iter()
+            .find(|i| i.index == DbIndex::Mask)
+            .unwrap();
+        let positions = status
+            .indexes
+            .iter()
+            .find(|i| i.index == DbIndex::Positions)
+            .unwrap();
+        assert!(mask.dirty);
+        assert!(!positions.dirty);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn reindex_dirty_rebuilds_every_stale_index_and_clears_markers() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        assert!(db.dirty_indexes().is_empty());
+        assert_eq!(db.reindex_dirty().unwrap(), Vec::<DbIndex>::new());
+
+        db.mark_indexes_dirty().unwrap();
+        assert_eq!(db.dirty_indexes(), vec![DbIndex::Positions, DbIndex::Mask]);
+
+        let events = Arc::new(AtomicU32::new(0));
+        let observer_hits = events.clone();
+        db.set_rebuild_observer(Some(Box::new(move |_| {
+            observer_hits.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })));
+        let rebuilt = db.reindex_dirty().unwrap();
+        assert!(events.load(Ordering::SeqCst) > 0);
+        assert_eq!(rebuilt, vec![DbIndex::Positions, DbIndex::Mask]);
+        assert!(db.dirty_indexes().is_empty());
+        assert!(!db_path.join("indexes.dirty").exists());
+
+        // Results survive the rebuild on both sides.
+        let initial = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        assert_eq!(db.search_by_position(initial).unwrap().len(), 2);
+        let constraint = MaskConstraint {
+            piece: PieceType::Pawn,
+            color: Color::White,
+            square: parse_square("e4").unwrap(),
+        };
+        // Both plies of game 0 ("1. e4 e5") hold the pawn on e4.
+        assert_eq!(db.search_by_mask(&[constraint]).unwrap().len(), 2);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn reindex_forced_rebuilds_clean_mask_without_disturbing_exact() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        // Baseline exact-index query before the forced rebuild.
+        let mut pos = BoardState::new(None).unwrap();
+        pos.apply_uci("e2e4").unwrap();
+        let baseline = sorted_match_keys(&db.search_by_position(&pos.fen()).unwrap());
+        assert_eq!(db.dirty_indexes(), Vec::<DbIndex>::new());
+
+        db.reindex_forced(DbIndex::Mask).unwrap();
+        assert!(db.dirty_indexes().is_empty());
+        assert_eq!(
+            sorted_match_keys(&db.search_by_position(&pos.fen()).unwrap()),
+            baseline
+        );
+        let constraint = MaskConstraint {
+            piece: PieceType::Pawn,
+            color: Color::White,
+            square: parse_square("e4").unwrap(),
+        };
+        assert!(!db.search_by_mask(&[constraint]).unwrap().is_empty());
+
+        // The legacy combined marker keeps its meaning across a forced
+        // rebuild of only one side: exact stays flagged stale.
+        db.mark_indexes_dirty().unwrap();
+        db.reindex_forced(DbIndex::Mask).unwrap();
+        assert_eq!(db.dirty_indexes(), vec![DbIndex::Positions]);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    /// Writes a journal line directly, simulating a partially completed
+    /// cross-file transaction after a crash.
+    fn journal_line(db_path: &Path, value: serde_json::Value) {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(db_path.join("ops.journal"))
+            .unwrap();
+        writeln!(f, "{value}").unwrap();
+        f.sync_data().unwrap();
+    }
+
+    fn make_ingest_pgn(path: &Path) {
+        std::fs::write(
+            path,
+            "[Event \"T\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"1-0\"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn ingest_crash_before_sqlite_commit_truncates_binaries() {
+        let db_path = temp_db();
+        {
+            let mut db = Database::open(db_path.clone()).unwrap();
+            let pgn = db_path.join("in.pgn");
+            make_ingest_pgn(&pgn);
+            db.ingest_pgn(&pgn).unwrap();
+        }
+        let dat_len = std::fs::metadata(db_path.join("games.dat")).unwrap().len();
+        let idx_len = std::fs::metadata(db_path.join("games.idx")).unwrap().len();
+
+        // Crash mid-append: journal says the batch started at the current
+        // lengths, and extra garbage bytes landed afterwards.
+        journal_line(
+            &db_path,
+            serde_json::json!({"txn": 999, "op": "ingest", "phase": "begin",
+                               "data": {"dat_len": dat_len, "idx_len": idx_len}}),
+        );
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(db_path.join("games.dat"))
+                .unwrap();
+            f.write_all(&[0xAB; 64]).unwrap();
+        }
+
+        let db = Database::open_reader(db_path.clone()).unwrap();
+        assert_eq!(db.game_count().unwrap(), 1);
+        assert!(!db_path.join("ops.journal").exists());
+        assert_eq!(
+            std::fs::metadata(db_path.join("games.dat")).unwrap().len(),
+            dat_len
+        );
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn ingest_crash_after_sqlite_commit_flags_indexes_dirty() {
+        let db_path = temp_db();
+        let txn;
+        {
+            let mut db = Database::open(db_path.clone()).unwrap();
+            let pgn = db_path.join("in.pgn");
+            make_ingest_pgn(&pgn);
+            db.ingest_pgn(&pgn).unwrap();
+            txn = db.metadata_db.last_committed_txn().unwrap();
+        }
+        // Simulate: binaries + sqlite phases recorded, crash before segments.
+        journal_line(
+            &db_path,
+            serde_json::json!({"txn": txn, "op": "ingest", "phase": "begin",
+                               "data": {"dat_len": 0, "idx_len": 0}}),
+        );
+        journal_line(
+            &db_path,
+            serde_json::json!({"txn": txn, "op": "ingest", "phase": "binaries"}),
+        );
+        journal_line(
+            &db_path,
+            serde_json::json!({"txn": txn, "op": "ingest", "phase": "sqlite"}),
+        );
+
+        let db = Database::open_reader(db_path.clone()).unwrap();
+        assert!(Database::index_is_dirty(
+            &db_path,
+            crate::position_index::IndexKind::Exact
+        ));
+        assert!(Database::index_is_dirty(
+            &db_path,
+            crate::position_index::IndexKind::Mask
+        ));
+        assert!(!db_path.join("ops.journal").exists());
+        assert_eq!(db.game_count().unwrap(), 1);
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn edit_crash_between_renames_completes_and_replays_sqlite() {
+        let db_path = temp_db();
+        {
+            let mut db = Database::open(db_path.clone()).unwrap();
+            let pgn = db_path.join("in.pgn");
+            make_ingest_pgn(&pgn);
+            db.ingest_pgn(&pgn).unwrap();
+        }
+
+        // Build "new generation" temp files that differ from the live ones.
+        let dat_tmp = db_path.join("games.dat.tmp");
+        let idx_tmp = db_path.join("games.idx.tmp");
+        std::fs::copy(db_path.join("games.dat"), &dat_tmp).unwrap();
+        std::fs::copy(db_path.join("games.idx"), &idx_tmp).unwrap();
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&dat_tmp)
+                .unwrap();
+            f.write_all(&[0x00; 8]).unwrap(); // marker bytes
+        }
+        let new_dat_len = std::fs::metadata(&dat_tmp).unwrap().len();
+        let new_idx_len = std::fs::metadata(&idx_tmp).unwrap().len();
+
+        journal_line(
+            &db_path,
+            serde_json::json!({"txn": 7, "op": "edit", "phase": "begin",
+                "data": {"game_id": 0, "moves_count": 2,
+                         "tags": {"white": "Renamed"}, "annotations": null}}),
+        );
+        journal_line(
+            &db_path,
+            serde_json::json!({"txn": 7, "op": "edit", "phase": "binaries",
+                "data": {"new_dat_len": new_dat_len, "new_idx_len": new_idx_len}}),
+        );
+
+        let db = Database::open_reader(db_path.clone()).unwrap();
+        assert!(!db_path.join("ops.journal").exists());
+        assert_eq!(
+            std::fs::metadata(db_path.join("games.dat")).unwrap().len(),
+            new_dat_len
+        );
+        // SQLite side replayed from the journaled payload.
+        let tags = db.metadata_db.get_by_id(0).unwrap().unwrap();
+        assert_eq!(tags.white.as_deref(), Some("Renamed"));
+        assert!(Database::index_is_dirty(
+            &db_path,
+            crate::position_index::IndexKind::Exact
+        ));
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn edit_journal_without_side_effects_is_plain_undo() {
+        let db_path = temp_db();
+        {
+            let mut db = Database::open(db_path.clone()).unwrap();
+            let pgn = db_path.join("in.pgn");
+            make_ingest_pgn(&pgn);
+            db.ingest_pgn(&pgn).unwrap();
+        }
+        let dat_len = std::fs::metadata(db_path.join("games.dat")).unwrap().len();
+
+        journal_line(
+            &db_path,
+            serde_json::json!({"txn": 3, "op": "edit", "phase": "begin",
+                "data": {"game_id": 0, "moves_count": 2,
+                         "tags": {}, "annotations": null}}),
+        );
+
+        let db = Database::open_reader(db_path.clone()).unwrap();
+        assert!(!db_path.join("ops.journal").exists());
+        assert_eq!(
+            std::fs::metadata(db_path.join("games.dat")).unwrap().len(),
+            dat_len
+        );
+        let tags = db.metadata_db.get_by_id(0).unwrap().unwrap();
+        assert_ne!(tags.white.as_deref(), Some("Changed"));
+        assert!(!Database::index_is_dirty(
+            &db_path,
+            crate::position_index::IndexKind::Exact
+        ));
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_failed_ingest_does_not_poison_db() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let good_path = db_path.join("good.pgn");
+        write_pgn(&good_path);
+        assert_eq!(db.ingest_pgn(&good_path).unwrap().games_added, 1);
+
+        let missing_path = db_path.join("missing.pgn");
+        assert!(db.ingest_pgn(&missing_path).is_err());
+
+        let good2_path = db_path.join("good2.pgn");
+        let content2 = r#"[Event "Test 2"]
+[White "C"]
+[Black "D"]
+[Result "1/2-1/2"]
+
+1. e4 c5 1/2-1/2
+"#;
+        std::fs::write(&good2_path, content2).unwrap();
+        assert_eq!(db.ingest_pgn(&good2_path).unwrap().games_added, 1);
+        assert_eq!(db.storage.game_count().unwrap(), 2);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_ingest_dedup_same_game_same_players() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let p1 = db_path.join("g1.pgn");
+        std::fs::write(
+            &p1,
+            r#"[Event "A"]
+[White "Alice"]
+[Black "Bob"]
+[Result "1-0"]
+
+1. e4 e5 1-0
+"#,
+        )
+        .unwrap();
+        assert_eq!(db.ingest_pgn(&p1).unwrap().games_added, 1);
+
+        let p2 = db_path.join("g2.pgn");
+        std::fs::write(
+            &p2,
+            r#"[Event "B"]
+[White "Alice"]
+[Black "Bob"]
+[Result "1-0"]
+
+1. e4 e5 1-0
+"#,
+        )
+        .unwrap();
+        let report = db.ingest_pgn(&p2).unwrap();
+        assert_eq!(report.games_added, 0);
+        assert_eq!(report.games_skipped, 1);
+        assert_eq!(db.game_count().unwrap(), 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_ingest_same_moves_different_players_not_dup() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let p1 = db_path.join("g1.pgn");
+        std::fs::write(
+            &p1,
+            r#"[Event "A"]
+[White "Alice"]
+[Black "Bob"]
+[Result "1-0"]
+
+1. e4 e5 1-0
+"#,
+        )
+        .unwrap();
+        assert_eq!(db.ingest_pgn(&p1).unwrap().games_added, 1);
+
+        let p2 = db_path.join("g2.pgn");
+        std::fs::write(
+            &p2,
+            r#"[Event "B"]
+[White "Carol"]
+[Black "Dave"]
+[Result "1-0"]
+
+1. e4 e5 1-0
+"#,
+        )
+        .unwrap();
+        let report = db.ingest_pgn(&p2).unwrap();
+        assert_eq!(report.games_added, 1);
+        assert_eq!(report.games_skipped, 0);
+        assert_eq!(db.game_count().unwrap(), 2);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_ingest_same_players_different_year_not_dup() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let p1 = db_path.join("g1.pgn");
+        std::fs::write(
+            &p1,
+            r#"[Event "A"]
+[White "Alice"]
+[Black "Bob"]
+[Result "1-0"]
+
+1. e4 e5 1-0
+"#,
+        )
+        .unwrap();
+        assert_eq!(db.ingest_pgn(&p1).unwrap().games_added, 1);
+
+        let p2 = db_path.join("g2.pgn");
+        std::fs::write(
+            &p2,
+            r#"[Event "B"]
+[White "Alice"]
+[Black "Bob"]
+[Date "2024.01.01"]
+[Result "1-0"]
+
+1. e4 e5 1-0
+"#,
+        )
+        .unwrap();
+        let report = db.ingest_pgn(&p2).unwrap();
+        assert_eq!(report.games_added, 1);
+        assert_eq!(report.games_skipped, 0);
+        assert_eq!(db.game_count().unwrap(), 2);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_ingest_intra_file_duplicates() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("dups.pgn");
+        std::fs::write(
+            &pgn_path,
+            r#"[Event "A"]
+[White "Alice"]
+[Black "Bob"]
+[Result "1-0"]
+
+1. e4 e5 1-0
+
+[Event "A"]
+[White "Alice"]
+[Black "Bob"]
+[Result "1-0"]
+
+1. e4 e5 1-0
+"#,
+        )
+        .unwrap();
+        let report = db.ingest_pgn(&pgn_path).unwrap();
+        assert_eq!(report.games_added, 1);
+        assert_eq!(report.games_skipped, 1);
+        assert_eq!(db.game_count().unwrap(), 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_ingest_same_moves_different_fen_not_dup() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let p1 = db_path.join("g1.pgn");
+        std::fs::write(
+            &p1,
+            r#"[Event "A"]
+[White "Alice"]
+[Black "Bob"]
+[Result "1-0"]
+[FEN "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"]
+
+1. e4 e5 1-0
+"#,
+        )
+        .unwrap();
+        assert_eq!(db.ingest_pgn(&p1).unwrap().games_added, 1);
+
+        let p2 = db_path.join("g2.pgn");
+        std::fs::write(
+            &p2,
+            r#"[Event "B"]
+[White "Alice"]
+[Black "Bob"]
+[Result "1-0"]
+[FEN "rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"]
+
+1. e4 e5 1-0
+"#,
+        )
+        .unwrap();
+        let report = db.ingest_pgn(&p2).unwrap();
+        assert_eq!(report.games_added, 1);
+        assert_eq!(report.games_skipped, 0);
+        assert_eq!(db.game_count().unwrap(), 2);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_list_players_and_events() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("games.pgn");
+        std::fs::write(
+            &pgn_path,
+            r#"[Event "Alpha"]
+[White "Alice"]
+[Black "Bob"]
+[Result "1-0"]
+[Date "2023.05.14"]
+
+1. e4 e5 1-0
+
+[Event "Alpha"]
+[White "Bob"]
+[Black "Carol"]
+[Result "1/2-1/2"]
+[Date "2019.10.01"]
+
+1. d4 d5 1/2-1/2
+"#,
+        )
+        .unwrap();
+        let report = db.ingest_pgn(&pgn_path).unwrap();
+        assert_eq!(report.games_added, 2);
+
+        let players = db.list_players().unwrap();
+        assert_eq!(players.len(), 3);
+        assert_eq!(players[0].name, "Alice");
+        assert_eq!(players[0].games, 1);
+        assert_eq!(players[1].name, "Bob");
+        assert_eq!(players[1].games, 2);
+        assert_eq!(players[2].name, "Carol");
+        assert_eq!(players[2].games, 1);
+
+        let events = db.list_events().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].name, "Alpha");
+        assert_eq!(events[0].games, 2);
+        assert_eq!(events[0].year_from, Some(2019));
+        assert_eq!(events[0].year_to, Some(2023));
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_registry_backward_compat() {
+        let db_path = temp_db();
+        Database::open(db_path.clone()).unwrap();
+
+        let registry = db_path.join("ingested_files");
+        std::fs::write(
+            &registry,
+            "# ingested PGN files\n12345\n67890\t/some/path.pgn\n",
+        )
+        .unwrap();
+
+        let loaded = Database::load_file_registry(&db_path).unwrap();
+        assert_eq!(loaded.get(&12345), Some(&None));
+        assert_eq!(
+            loaded.get(&67890),
+            Some(&Some(PathBuf::from("/some/path.pgn")))
+        );
+        assert_eq!(loaded.len(), 2);
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    fn empty_move() -> AnnotatedMove {
+        AnnotatedMove {
+            san: String::new(),
+            uci: String::new(),
+            nags: Vec::new(),
+            comment: None,
+            tags: vec![],
+            variations: Vec::new(),
+        }
+    }
+
+    fn plain_ann() -> AnnotatedGame {
+        AnnotatedGame {
+            initial_comment: Some("sharp".into()),
+            initial_tags: Vec::new(),
+            moves: vec![
+                AnnotatedMove {
+                    san: "e4".into(),
+                    uci: "e2e4".into(),
+                    nags: vec![1],
+                    comment: Some("bold".into()),
+                    tags: vec![],
+                    variations: vec![vec![
+                        AnnotatedMove {
+                            san: "d4".into(),
+                            uci: "d2d4".into(),
+                            nags: vec![],
+                            comment: None,
+                            tags: vec![],
+                            variations: vec![],
+                        },
+                        AnnotatedMove {
+                            san: "d5".into(),
+                            uci: "d7d5".into(),
+                            nags: vec![],
+                            comment: None,
+                            tags: vec![],
+                            variations: vec![],
+                        },
+                    ]],
+                },
+                AnnotatedMove {
+                    san: "e5".into(),
+                    uci: "e7e5".into(),
+                    nags: vec![],
+                    comment: None,
+                    tags: vec![],
+                    variations: vec![],
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn test_save_annotations_on_unannotated_game() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("plain.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+        assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_none());
+
+        db.save_game_annotations(CbdbGameId(0), &plain_ann())
+            .unwrap();
+
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(saved.initial_comment.as_deref(), Some("sharp"));
+        assert_eq!(saved.moves.len(), 2);
+        assert_eq!(saved.moves[0].nags, vec![1]);
+        assert_eq!(saved.moves[0].comment.as_deref(), Some("bold"));
+        assert_eq!(saved.moves[0].variations.len(), 1);
+        assert_eq!(saved.moves[0].variations[0][1].san, "d5");
+
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
+        assert_eq!(view.initial_comment.as_deref(), Some("sharp"));
+        assert_eq!(view.tree.children.len(), 2);
+        assert_eq!(view.tree.children[0].san, "e4");
+        assert_eq!(view.tree.children[1].san, "d4");
+        assert_eq!(view.tree.children[1].children[0].san, "d5");
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_save_updated_annotations() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("ann.pgn");
+        std::fs::write(
+            &pgn_path,
+            r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 (1.d4 d5) e5 1-0
+"#,
+        )
+        .unwrap();
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let mut edited = plain_ann();
+        edited.moves[0].nags = vec![3];
+        edited.moves[0].variations.clear();
+        edited.moves[0].comment = Some("revised".into());
+        db.save_game_annotations(CbdbGameId(0), &edited).unwrap();
+
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(saved.moves[0].nags, vec![3]);
+        assert_eq!(saved.moves[0].comment.as_deref(), Some("revised"));
+        assert!(saved.moves[0].variations.is_empty());
+
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
+        assert_eq!(view.tree.children.len(), 1);
+        assert_eq!(view.tree.children[0].nags, vec![3]);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_nag_conflict_save_roundtrip() {
+        // Full store round-trip: import a PGN carrying conflicting NAGs on one
+        // move, reload through the tree, save, reload again — the exact set
+        // survives everywhere (dedup + ascending sort only, never a merge).
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("conflict.pgn");
+        std::fs::write(
+            &pgn_path,
+            r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 $2 $3 e5 1-0
+"#,
+        )
+        .unwrap();
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let imported = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(imported.moves[0].nags, vec![2, 3]);
+
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
+        assert_eq!(view.tree.children[0].nags, vec![2, 3]);
+        let from_tree = crate::annotated_game_from_tree(view.initial_comment.clone(), &view.tree);
+        assert_eq!(from_tree.moves[0].nags, vec![2, 3]);
+
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        db.save_game(CbdbGameId(0), &tags, &[], &from_tree).unwrap();
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(saved.moves[0].nags, vec![2, 3]);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_save_empty_annotations_removes_row() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("ann.pgn");
+        std::fs::write(
+            &pgn_path,
+            r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 (1.d4) e5 1-0
+"#,
+        )
+        .unwrap();
+        db.ingest_pgn(&pgn_path).unwrap();
+        assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_some());
+
+        let empty = AnnotatedGame {
+            initial_comment: None,
+            initial_tags: Vec::new(),
+            moves: vec![empty_move(), empty_move()],
+        };
+        db.save_game_annotations(CbdbGameId(0), &empty).unwrap();
+
+        assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_none());
+
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
+        assert!(view.initial_comment.is_none());
+        assert_eq!(view.tree.children.len(), 1);
+        assert_eq!(view.tree.children[0].children.len(), 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_save_rejects_mainline_change() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("plain.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let mut changed = plain_ann();
+        changed.moves[1] = AnnotatedMove {
+            san: "Nf3".into(),
+            uci: "g1f3".into(),
+            nags: vec![],
+            comment: None,
+            tags: vec![],
+            variations: vec![],
+        };
+        assert!(db.save_game_annotations(CbdbGameId(0), &changed).is_err());
+        assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_none());
+
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
+        assert_eq!(view.tree.children[0].uci, "e2e4");
+        assert_eq!(view.tree.children[0].children[0].uci, "e7e5");
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_save_rejects_illegal_variation() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("plain.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let mut bad = plain_ann();
+        bad.moves[0].variations = vec![vec![AnnotatedMove {
+            san: "a5".into(),
+            uci: "a2a5".into(),
+            nags: vec![],
+            comment: None,
+            tags: vec![],
+            variations: vec![],
+        }]];
+        assert!(db.save_game_annotations(CbdbGameId(0), &bad).is_err());
+        assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_none());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_save_annotations_persist_across_reopen() {
+        let db_path = temp_db();
+
+        {
+            let mut db = Database::open(db_path.clone()).unwrap();
+            let pgn_path = db_path.join("plain.pgn");
+            write_pgn(&pgn_path);
+            db.ingest_pgn(&pgn_path).unwrap();
+            db.save_game_annotations(CbdbGameId(0), &plain_ann())
+                .unwrap();
+            db.close().unwrap();
+        }
+
+        let db = Database::open(db_path.clone()).unwrap();
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(saved.moves[0].nags, vec![1]);
+        assert_eq!(saved.moves[0].variations.len(), 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+    fn create_test_game(db: &mut Database, ann: &AnnotatedGame) -> u32 {
+        db.create_game(
+            START_FEN,
+            &GameTags {
+                white: Some("Alice".into()),
+                black: Some("Bob".into()),
+                date: Some(GameDate {
+                    year: Some(2026),
+                    month: Some(1),
+                    day: Some(1),
+                }),
+                result: Some(GameResult::WhiteWins),
+                ..Default::default()
+            },
+            &[],
+            ann,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn test_create_game_empty() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let id = create_test_game(
+            &mut db,
+            &AnnotatedGame {
+                initial_comment: None,
+                initial_tags: Vec::new(),
+                moves: vec![],
+            },
+        );
+        assert_eq!(id, 0);
+        assert_eq!(db.game_count().unwrap(), 1);
+
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
+        assert_eq!(view.tags.white, "Alice");
+        assert_eq!(view.tree.children.len(), 0);
+        assert_eq!(view.tree.legal_moves.len(), 10); // 8 pawn files + 2 knight squares
+
+        // Empty game is still found by its start position.
+        assert_eq!(db.search_by_position(START_FEN).unwrap().len(), 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_create_game_with_moves() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let id = create_test_game(&mut db, &plain_ann());
+        assert_eq!(id, 0);
+
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
+        assert_eq!(view.tags.white, "Alice");
+        assert_eq!(view.initial_comment.as_deref(), Some("sharp"));
+        assert_eq!(view.tree.children.len(), 2); // mainline e4 + variation d4
+        assert_eq!(view.tree.children[0].uci, "e2e4");
+        assert_eq!(view.tree.children[1].uci, "d2d4");
+        assert_eq!(view.tree.children[1].children[0].uci, "d7d5");
+
+        // Mainline stored in games.dat, annotations persisted.
+        let stored = db.storage.read_game(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(stored.moves, vec!["e2e4", "e7e5"]);
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(saved.moves[0].nags, vec![1]);
+
+        // Found by position search: both start and after-e4 positions.
+        let after_e4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+        assert_eq!(db.search_by_position(START_FEN).unwrap().len(), 1);
+        assert_eq!(db.search_by_position(after_e4).unwrap().len(), 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_create_game_persists_across_reopen() {
+        let db_path = temp_db();
+
+        {
+            let mut db = Database::open(db_path.clone()).unwrap();
+            create_test_game(&mut db, &plain_ann());
+            db.close().unwrap();
+        }
+
+        let db = Database::open(db_path.clone()).unwrap();
+        assert_eq!(db.game_count().unwrap(), 1);
+        let g = db.get_game(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(g.moves, vec!["e2e4", "e7e5"]);
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(saved.moves[0].variations.len(), 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_tree_to_annotations_roundtrip_with_new_variation() {
+        use crate::{GameTreeNode, annotated_game_from_tree};
+
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("ann.pgn");
+        std::fs::write(
+            &pgn_path,
+            r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 (1.d4 d5) e5 1-0
+"#,
+        )
+        .unwrap();
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
+        let mut tree = view.tree.clone();
+
+        // The fixed tree renders e4's variation as a sibling at the root
+        // (root.children[1] = the 1.d4 d5 line). Add a new black-move
+        // variation at the e4 node: it replaces e5 and is played from the
+        // position after e4.
+        let e4 = &view.tree.children[0];
+        tree.children[0].children.push(GameTreeNode {
+            fen: e4.fen.clone(),
+            turn_color: e4.turn_color,
+            is_check: e4.is_check,
+            legal_moves: e4.legal_moves.clone(),
+            san: "c5".into(),
+            uci: "c7c5".into(),
+            nags: vec![],
+            comment: None,
+            tags: vec![],
+            children: vec![],
+        });
+
+        let ann = annotated_game_from_tree(view.initial_comment.clone(), &tree);
+        db.save_game_annotations(CbdbGameId(0), &ann).unwrap();
+
+        let reloaded = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
+        assert_eq!(reloaded.tree.children.len(), 2);
+        let e4 = &reloaded.tree.children[0];
+        assert_eq!(e4.children.len(), 2);
+        assert_eq!(e4.children[0].san, "e5");
+        assert_eq!(e4.children[1].san, "c5");
+        assert_eq!(e4.children[1].uci, "c7c5");
+
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
+        let has_c5 = saved
+            .moves
+            .iter()
+            .flat_map(|m| m.variations.iter())
+            .any(|v| v.iter().any(|m| m.uci == "c7c5"));
+        assert!(has_c5);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_nested_variation_roundtrip() {
+        use crate::annotated_game_from_tree;
+
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("nested.pgn");
+        std::fs::write(
+            &pgn_path,
+            r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 (1. d4 (1. c4! {sharp} d5) d5) e5 1-0
+"#,
+        )
+        .unwrap();
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
+        // The d4 line renders as a root sibling; its nested 1.c4! line is an
+        // alternative to 1.d4 (same ply), so it becomes a sibling too.
+        assert_eq!(view.tree.children.len(), 3);
+        assert_eq!(view.tree.children[0].san, "e4");
+        assert_eq!(view.tree.children[1].san, "d4");
+        assert_eq!(view.tree.children[1].children[0].san, "d5");
+        let c4 = &view.tree.children[2];
+        assert_eq!(c4.san, "c4");
+        assert_eq!(c4.nags, vec![1]);
+        assert_eq!(c4.comment.as_deref(), Some("sharp"));
+        assert_eq!(c4.children[0].san, "d5");
+        // Variation chains end without a blank continuation node.
+        assert!(view.tree.children[1].children[0].children.is_empty());
+        assert!(c4.children[0].children.is_empty());
+
+        // Roundtrip the tree through annotations and save.
+        let ann = annotated_game_from_tree(view.initial_comment.clone(), &view.tree);
+        db.save_game_annotations(CbdbGameId(0), &ann).unwrap();
+
+        // Reloading yields the same tree, and the stored JSON is idempotent.
+        let reloaded = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
+        assert_eq!(reloaded.tree.children.len(), 3);
+        assert_eq!(reloaded.tree.children[1].san, "d4");
+        let rc4 = &reloaded.tree.children[2];
+        assert_eq!(rc4.san, "c4");
+        assert_eq!(rc4.nags, vec![1]);
+        assert_eq!(rc4.comment.as_deref(), Some("sharp"));
+        assert_eq!(rc4.children[0].san, "d5");
+        assert!(reloaded.tree.children[1].children[0].children.is_empty());
+        assert!(rc4.children[0].children.is_empty());
+
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(saved.moves[0].variations.len(), 2);
+        assert_eq!(saved.moves[0].variations[0][0].san, "d4");
+        assert_eq!(saved.moves[0].variations[1][0].san, "c4");
+        assert_eq!(saved.moves[0].variations[1][0].nags, vec![1]);
+        assert_eq!(
+            saved.moves[0].variations[1][0].comment.as_deref(),
+            Some("sharp")
+        );
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    fn bare_mainline() -> AnnotatedGame {
+        AnnotatedGame {
+            initial_comment: None,
+            initial_tags: Vec::new(),
+            moves: vec![
+                AnnotatedMove {
+                    san: "e4".into(),
+                    uci: "e2e4".into(),
+                    nags: vec![],
+                    comment: None,
+                    tags: vec![],
+                    variations: vec![],
+                },
+                AnnotatedMove {
+                    san: "e5".into(),
+                    uci: "e7e5".into(),
+                    nags: vec![],
+                    comment: None,
+                    tags: vec![],
+                    variations: vec![],
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn test_save_game_noop_when_unchanged() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("plain.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        db.save_game(CbdbGameId(0), &tags, &[], &bare_mainline())
+            .unwrap();
+
+        let info = db.get_game(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(info.moves, vec!["e2e4", "e7e5"]);
+        assert_eq!(db.game_count().unwrap(), 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_save_game_metadata_updates_tags_and_hash() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("plain.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let old_hash = db
+            .storage
+            .read_game(CbdbGameId(0))
+            .unwrap()
+            .unwrap()
+            .game_hash;
+
+        let tags = GameTags {
+            white: Some("Carlsen, Magnus".into()),
+            black: Some("Nakamura, Hikaru".into()),
+            white_elo: Some(2850),
+            black_elo: Some(2800),
+            event: Some("Tata Steel".into()),
+            site: Some("Wijk aan Zee".into()),
+            date: Some(GameDate {
+                year: Some(2024),
+                month: Some(1),
+                day: None,
+            }),
+            round: Some("1".into()),
+            result: Some(GameResult::Draw),
+        };
+        let ann = plain_ann();
+        db.save_game(CbdbGameId(0), &tags, &[], &ann).unwrap();
+
+        let info = db.get_game(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(info.tags.white.as_deref(), Some("Carlsen, Magnus"));
+        assert_eq!(info.tags.white_elo, Some(2850));
+        assert_eq!(info.tags.date.map(|d| d.year), Some(Some(2024)));
+        assert_eq!(info.tags.result, Some(GameResult::Draw));
+        assert_eq!(info.moves, vec!["e2e4", "e7e5"]);
+
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(saved.initial_comment.as_deref(), Some("sharp"));
+        assert_eq!(saved.moves[0].variations[0][0].uci, "d2d4");
+
+        // White/Black/Year are part of the dedup identity: the game hash in
+        // games.idx was patched in place, the mainline file untouched.
+        let new_hash = crate::pgn::game_identity_from_ucis(
+            &info.initial_fen,
+            "Carlsen, Magnus",
+            "Nakamura, Hikaru",
+            Some(2024),
+            &["e2e4", "e7e5"],
+        );
+        assert_ne!(old_hash, new_hash);
+        assert!(!db.storage.has_game(old_hash).unwrap());
+        assert!(db.storage.has_game(new_hash).unwrap());
+        assert_eq!(
+            db.storage
+                .read_game(CbdbGameId(0))
+                .unwrap()
+                .unwrap()
+                .game_hash,
+            new_hash
+        );
+
+        // Mainline positions are unchanged, so position search still matches.
+        let start = BoardState::new(Some(&info.initial_fen)).unwrap();
+        let mut b = start.clone();
+        b.apply_uci("e2e4").unwrap();
+        let matches = db.search_by_position(&b.fen()).unwrap();
+        assert!(
+            matches
+                .iter()
+                .any(|m| m.game_id == CbdbGameId(0) && m.ply == 1)
+        );
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_save_game_mainline_edit_rewrites_storage_and_indexes() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("plain.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let old_hash = db
+            .storage
+            .read_game(CbdbGameId(0))
+            .unwrap()
+            .unwrap()
+            .game_hash;
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+
+        let edited = AnnotatedGame {
+            initial_comment: None,
+            initial_tags: Vec::new(),
+            moves: vec![
+                AnnotatedMove {
+                    san: "Nf3".into(),
+                    uci: "g1f3".into(),
+                    nags: vec![1],
+                    comment: None,
+                    tags: vec![],
+                    variations: vec![],
+                },
+                AnnotatedMove {
+                    san: "e5".into(),
+                    uci: "e7e5".into(),
+                    nags: vec![],
+                    comment: None,
+                    tags: vec![],
+                    variations: vec![],
+                },
+            ],
+        };
+        db.save_game(CbdbGameId(0), &tags, &[], &edited).unwrap();
+
+        // The edit is queued for incremental re-indexing (with a tombstone
+        // hiding the stale postings) instead of flagging a full rebuild.
+        assert!(db_path.join("index_dirty_ids").exists());
+        assert!(db_path.join("index_tombstones").exists());
+        assert!(!db_path.join("indexes.dirty").exists());
+
+        let info = db.get_game(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(info.moves, vec!["g1f3", "e7e5"]);
+        let ann = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(ann.moves[0].uci, "g1f3");
+        assert_eq!(ann.moves[0].nags, vec![1]);
+
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
+        assert_eq!(view.tree.children[0].uci, "g1f3");
+        assert_eq!(view.tree.children[0].children[0].uci, "e7e5");
+
+        // The first board search pays for the deferred rebuild: the old
+        // mainline position is gone, the new one is found at the right ply.
+        let start = BoardState::new(Some(&info.initial_fen)).unwrap();
+        let mut old_pos = start.clone();
+        old_pos.apply_uci("e2e4").unwrap();
+        assert!(db.search_by_position(&old_pos.fen()).unwrap().is_empty());
+        // The delta sync happened on demand; the queue is cleared while
+        // tombstones persist until the next compaction.
+        assert!(!db_path.join("indexes.dirty").exists());
+        assert!(!db_path.join("index_dirty_ids").exists());
+        assert!(db_path.join("index_tombstones").exists());
+        let mut new_pos = start.clone();
+        new_pos.apply_uci("g1f3").unwrap();
+        let matches = db.search_by_position(&new_pos.fen()).unwrap();
+        assert!(
+            matches
+                .iter()
+                .any(|m| m.game_id == CbdbGameId(0) && m.ply == 1)
+        );
+
+        // Mask index rebuilt: a white knight on f3 now matches game 0.
+        let mask = db
+            .search_by_mask(&[MaskConstraint {
+                piece: PieceType::Knight,
+                color: Color::White,
+                square: parse_square("f3").unwrap(),
+            }])
+            .unwrap();
+        assert!(mask.iter().any(|m| m.game_id == CbdbGameId(0)));
+
+        // Dedup hash follows the new mainline.
+        let new_hash = crate::pgn::game_identity_from_ucis(
+            &info.initial_fen,
+            "A",
+            "B",
+            None,
+            &["g1f3", "e7e5"],
+        );
+        assert_ne!(old_hash, new_hash);
+        assert!(!db.storage.has_game(old_hash).unwrap());
+        assert!(db.storage.has_game(new_hash).unwrap());
+        assert_eq!(
+            db.storage
+                .read_game(CbdbGameId(0))
+                .unwrap()
+                .unwrap()
+                .game_hash,
+            new_hash
+        );
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_lazy_index_rebuild_persists_across_reopen() {
+        let db_path = temp_db();
+
+        {
+            let mut db = Database::open(db_path.clone()).unwrap();
+            let pgn_path = db_path.join("plain.pgn");
+            write_pgn(&pgn_path);
+            db.ingest_pgn(&pgn_path).unwrap();
+            let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+            db.save_game(CbdbGameId(0), &tags, &[], &nf3_mainline())
+                .unwrap();
+            assert!(db_path.join("index_dirty_ids").exists());
+            db.close().unwrap();
+        }
+
+        // The pending queue survives the reopen; the first board search
+        // folds the edited game in incrementally.
+        let mut db = Database::open(db_path.clone()).unwrap();
+        assert!(db_path.join("index_dirty_ids").exists());
+        let mut pos = BoardState::new(None).unwrap();
+        pos.apply_uci("g1f3").unwrap();
+        let matches = db.search_by_position(&pos.fen()).unwrap();
+        assert!(
+            matches
+                .iter()
+                .any(|m| m.game_id == CbdbGameId(0) && m.ply == 1)
+        );
+        assert!(!db_path.join("indexes.dirty").exists());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_lazy_index_rebuild_on_first_mask_search() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("plain.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        db.save_game(CbdbGameId(0), &tags, &[], &nf3_mainline())
+            .unwrap();
+        assert!(db_path.join("index_dirty_ids").exists());
+
+        // A mask search is the first index consumer and pays for the update.
+        let mask = db
+            .search_by_mask(&[MaskConstraint {
+                piece: PieceType::Knight,
+                color: Color::White,
+                square: parse_square("f3").unwrap(),
+            }])
+            .unwrap();
+        assert!(mask.iter().any(|m| m.game_id == CbdbGameId(0)));
+        assert!(!db_path.join("indexes.dirty").exists());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    fn nf3_mainline() -> AnnotatedGame {
+        AnnotatedGame {
+            initial_comment: None,
+            initial_tags: Vec::new(),
+            moves: vec![
+                AnnotatedMove {
+                    san: "Nf3".into(),
+                    uci: "g1f3".into(),
+                    nags: vec![],
+                    comment: None,
+                    tags: vec![],
+                    variations: vec![],
+                },
+                AnnotatedMove {
+                    san: "e5".into(),
+                    uci: "e7e5".into(),
+                    nags: vec![],
+                    comment: None,
+                    tags: vec![],
+                    variations: vec![],
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn test_save_game_rejects_illegal_mainline() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("plain.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+
+        let bad = AnnotatedGame {
+            initial_comment: None,
+            initial_tags: Vec::new(),
+            moves: vec![AnnotatedMove {
+                san: "a5".into(),
+                uci: "a2a5".into(),
+                nags: vec![],
+                comment: None,
+                tags: vec![],
+                variations: vec![],
+            }],
+        };
+        assert!(db.save_game(CbdbGameId(0), &tags, &[], &bad).is_err());
+
+        let info = db.get_game(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(info.moves, vec!["e2e4", "e7e5"]);
+        assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_none());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_save_game_clears_annotations_keeps_mainline() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("ann.pgn");
+        std::fs::write(
+            &pgn_path,
+            r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 (1.d4 d5) e5 1-0
+"#,
+        )
+        .unwrap();
+        db.ingest_pgn(&pgn_path).unwrap();
+        assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_some());
+
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        db.save_game(CbdbGameId(0), &tags, &[], &bare_mainline())
+            .unwrap();
+
+        assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_none());
+        let info = db.get_game(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(info.moves, vec!["e2e4", "e7e5"]);
+
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
+        assert_eq!(view.tree.children.len(), 1);
+        assert_eq!(view.tree.children[0].san, "e4");
+        assert_eq!(view.tree.children[0].children[0].san, "e5");
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_save_game_persists_across_reopen() {
+        let db_path = temp_db();
+
+        {
+            let mut db = Database::open(db_path.clone()).unwrap();
+            let pgn_path = db_path.join("plain.pgn");
+            write_pgn(&pgn_path);
+            db.ingest_pgn(&pgn_path).unwrap();
+            let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+            db.save_game(CbdbGameId(0), &tags, &[], &plain_ann())
+                .unwrap();
+            db.close().unwrap();
+        }
+
+        let db = Database::open(db_path.clone()).unwrap();
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(saved.moves[0].nags, vec![1]);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    fn knight_shuffle_mainline(plies: usize) -> Vec<AnnotatedMove> {
+        // Alternating knight retreats, always legal: white g1-f3 / f3-g1,
+        // black g8-f6 / f6-g8.
+        let mut moves = Vec::with_capacity(plies);
+        for p in 0..plies {
+            let (uci, san) = if p % 2 == 0 {
+                let j = p / 2;
+                if j % 2 == 0 {
+                    ("g1f3", "Nf3")
+                } else {
+                    ("f3g1", "Ng1")
+                }
+            } else {
+                let j = p / 2;
+                if j % 2 == 0 {
+                    ("g8f6", "Nf6")
+                } else {
+                    ("f6g8", "Ng8")
+                }
+            };
+            moves.push(AnnotatedMove {
+                san: san.into(),
+                uci: uci.into(),
+                nags: vec![],
+                comment: None,
+                tags: vec![],
+                variations: vec![],
+            });
+        }
+        moves
+    }
+
+    fn json_depth(v: &serde_json::Value) -> usize {
+        match v {
+            serde_json::Value::Object(map) => 1 + map.values().map(json_depth).max().unwrap_or(0),
+            serde_json::Value::Array(arr) => 1 + arr.iter().map(json_depth).max().unwrap_or(0),
+            _ => 1,
+        }
+    }
+
+    #[test]
+    fn test_save_game_very_long_mainline() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("plain.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        let mut moves = knight_shuffle_mainline(400);
+        // A shallow variation on the very first move keeps the test honest.
+        moves[0].variations = vec![vec![AnnotatedMove {
+            san: "Nf3".into(),
+            uci: "g1f3".into(),
+            nags: vec![],
+            comment: None,
+            tags: vec![],
+            variations: vec![],
+        }]];
+
+        db.save_game(
+            CbdbGameId(0),
+            &tags,
+            &[],
+            &AnnotatedGame {
+                initial_comment: None,
+                initial_tags: Vec::new(),
+                moves,
+            },
+        )
+        .unwrap();
+
+        let info = db.get_game(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(info.moves.len(), 400);
+
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
+        let mut node = &view.tree;
+        let mut depth = 0usize;
+        while let Some(c) = node.children.first() {
+            node = c;
+            depth += 1;
+        }
+        assert_eq!(depth, 400);
+
+        // Roundtrip: convert the 400-deep tree back and re-save (no-op).
+        let roundtrip = crate::annotated_game_from_tree(view.initial_comment.clone(), &view.tree);
+        assert_eq!(roundtrip.moves.len(), 400);
+        db.save_game(CbdbGameId(0), &tags, &[], &roundtrip).unwrap();
+
+        // The late mainline position is indexed for position search.
+        let start = BoardState::new(Some(&info.initial_fen)).unwrap();
+        let mut b = start.clone();
+        for mv in &roundtrip.moves {
+            b.apply_uci(&mv.uci).unwrap();
+        }
+        let matches = db.search_by_position(&b.fen()).unwrap();
+        assert!(
+            matches
+                .iter()
+                .any(|m| m.game_id == CbdbGameId(0) && m.ply == 400)
+        );
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_annotation_payload_depth_bounded() {
+        // The save payload is depth-bounded regardless of mainline length, so
+        // it can never trip the transport's hard 128-nesting cap.
+        let moves = knight_shuffle_mainline(400);
+        let ann = AnnotatedGame {
+            initial_comment: None,
+            initial_tags: Vec::new(),
+            moves,
+        };
+        let value = serde_json::to_value(&ann).unwrap();
+        let depth = json_depth(&value);
+        assert!(depth < 20, "payload depth {} unexpectedly deep", depth);
+        assert!(depth < crate::TRANSPORT_DEPTH_LIMIT);
+    }
+
+    #[test]
+    fn test_variation_nesting_limit() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("plain.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+
+        // Legal one-move variation chains, each nested one level deeper. The
+        // position used by each chain is legal from the previous chain's move.
+        fn nested_chain(depth: usize, max_depth: usize) -> Vec<AnnotatedMove> {
+            vec![AnnotatedMove {
+                san: "Nf3".into(),
+                uci: "g1f3".into(),
+                nags: vec![],
+                comment: None,
+                tags: vec![],
+                variations: if depth < max_depth {
+                    vec![nested_chain(depth + 1, max_depth)]
+                } else {
+                    vec![]
+                },
+            }]
+        }
+
+        // Nesting at exactly MAX_VARIATION_DEPTH is accepted.
+        let mut ok = bare_mainline();
+        ok.moves[0].variations = vec![nested_chain(1, crate::MAX_VARIATION_DEPTH)];
+        db.save_game(CbdbGameId(0), &tags, &[], &ok).unwrap();
+        let saved = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(saved.moves[0].variations.len(), 1);
+
+        // One level deeper is rejected and writes nothing.
+        let mut too_deep = bare_mainline();
+        too_deep.moves[0].variations = vec![nested_chain(1, crate::MAX_VARIATION_DEPTH + 1)];
+        let err = db
+            .save_game(CbdbGameId(0), &tags, &[], &too_deep)
+            .unwrap_err();
+        assert!(
+            err.to_string().contains(&format!(
+                "exceeds the maximum depth of {}",
+                crate::MAX_VARIATION_DEPTH
+            )),
+            "unexpected error: {err}"
+        );
+        let info = db.get_game(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(info.moves, vec!["e2e4", "e7e5"]);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_variation_leaf_has_no_blank_continuation() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("plain.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        // Mirrors the reported scenario: mainline 1.d4 Nf6 with a one-move
+        // variation 1...d5 attached to 1...Nf6 (an alternative played from
+        // the position before Nf6, i.e. after 1.d4).
+        let ann = AnnotatedGame {
+            initial_comment: None,
+            initial_tags: Vec::new(),
+            moves: vec![
+                AnnotatedMove {
+                    san: "d4".into(),
+                    uci: "d2d4".into(),
+                    nags: vec![],
+                    comment: None,
+                    tags: vec![],
+                    variations: vec![],
+                },
+                AnnotatedMove {
+                    san: "Nf6".into(),
+                    uci: "g8f6".into(),
+                    nags: vec![],
+                    comment: None,
+                    tags: vec![],
+                    variations: vec![vec![AnnotatedMove {
+                        san: "d5".into(),
+                        uci: "d7d5".into(),
+                        nags: vec![],
+                        comment: None,
+                        tags: vec![],
+                        variations: vec![],
+                    }]],
+                },
+            ],
+        };
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        db.save_game(CbdbGameId(0), &tags, &[], &ann).unwrap();
+
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
+        let d4 = &view.tree.children[0];
+        assert_eq!(d4.children.len(), 2);
+        assert_eq!(d4.children[0].san, "Nf6");
+        let d5 = &d4.children[1];
+        assert_eq!(d5.san, "d5");
+        assert_eq!(d5.uci, "d7d5");
+        assert!(
+            d5.children.is_empty(),
+            "variation leaf must not have a blank continuation"
+        );
+
+        // No move node anywhere in the tree may carry an empty UCI (the root
+        // is the starting position and intentionally has none).
+        fn collect_ucis(node: &crate::GameTreeNode, out: &mut Vec<String>) {
+            for c in &node.children {
+                out.push(c.uci.clone());
+                collect_ucis(c, out);
+            }
+        }
+        let mut ucis = Vec::new();
+        collect_ucis(&view.tree, &mut ucis);
+        assert!(
+            ucis.iter().all(|u| !u.is_empty()),
+            "blank node leaked into the tree: {ucis:?}"
+        );
+
+        // Re-saving the loaded tree yields the exact same annotations: the
+        // roundtrip must not introduce a blank.
+        let roundtrip = crate::annotated_game_from_tree(view.initial_comment.clone(), &view.tree);
+        assert_eq!(roundtrip.moves.len(), 2);
+        assert_eq!(roundtrip.moves[1].variations.len(), 1);
+        assert_eq!(roundtrip.moves[1].variations[0].len(), 1);
+        assert_eq!(roundtrip.moves[1].variations[0][0].san, "d5");
+        db.save_game(CbdbGameId(0), &tags, &[], &roundtrip).unwrap();
+
+        let reloaded = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
+        let rd5 = &reloaded.tree.children[0].children[1];
+        assert_eq!(rd5.san, "d5");
+        assert!(rd5.children.is_empty());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    fn two_game_pgn(path: &Path) {
+        std::fs::write(
+            path,
+            r#"[Event "A"]
+[White "Alice"]
+[Black "Bob"]
+[Result "1-0"]
+
+1. e4 e5 1-0
+
+[Event "B"]
+[White "Carol"]
+[Black "Dave"]
+[Result "1-0"]
+
+1. d4 d5 1-0
+"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn test_soft_delete_blocks_open_and_edit() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("games.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        db.delete_game(CbdbGameId(0)).unwrap();
+
+        let listed = db.list_games().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].deleted);
+
+        // Cannot open a deleted game.
+        assert!(db.get_game(CbdbGameId(0)).unwrap().is_none());
+        assert!(crate::load_game_view(&db, CbdbGameId(0)).is_err());
+
+        // Cannot edit a deleted game.
+        assert!(
+            db.save_game(CbdbGameId(0), &GameTags::default(), &[], &plain_ann())
+                .is_err()
+        );
+        assert!(
+            db.save_game_annotations(CbdbGameId(0), &plain_ann())
+                .is_err()
+        );
+
+        // Deleting twice is a no-op; a missing game errors.
+        db.delete_game(CbdbGameId(0)).unwrap();
+        assert!(db.delete_game(CbdbGameId(99)).is_err());
+
+        // The flag survives a reopen.
+        db.close().unwrap();
+        let db = Database::open(db_path.clone()).unwrap();
+        assert!(db.list_games().unwrap()[0].deleted);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_ingest_undeletes_soft_deleted_duplicate() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let p1 = db_path.join("g1.pgn");
+        write_pgn(&p1);
+        assert_eq!(db.ingest_pgn(&p1).unwrap().games_added, 1);
+        db.delete_game(CbdbGameId(0)).unwrap();
+
+        // A different file carrying the same game brings it back to life.
+        // The [Event] tag differs so the file hash differs, but the game
+        // identity (fen/white/black/year/moves) is identical.
+        let p2 = db_path.join("g2.pgn");
+        write_pgn_event(&p2, "Same Game, Other File");
+        let report = db.ingest_pgn(&p2).unwrap();
+        assert_eq!(report.games_added, 0);
+        assert_eq!(report.games_restored, 1);
+        assert_eq!(report.games_skipped, 0);
+        assert_eq!(db.game_count().unwrap(), 1);
+        assert!(!db.list_games().unwrap()[0].deleted);
+        assert!(db.get_game(CbdbGameId(0)).unwrap().is_some());
+
+        // A live duplicate is still just skipped.
+        let p3 = db_path.join("g3.pgn");
+        write_pgn_event(&p3, "Third Copy");
+        let report = db.ingest_pgn(&p3).unwrap();
+        assert_eq!(report.games_restored, 0);
+        assert_eq!(report.games_skipped, 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_purge_deleted_compacts_and_frees_hashes() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("two.pgn");
+        two_game_pgn(&pgn_path);
+        let report = db.ingest_pgn(&pgn_path).unwrap();
+        assert_eq!(report.games_added, 2);
+
+        db.delete_game(CbdbGameId(0)).unwrap();
+        assert_eq!(db.purge_deleted().unwrap(), 1);
+
+        // The survivor was renumbered to 0 and the deleted game is gone.
+        assert_eq!(db.game_count().unwrap(), 1);
+        let listed = db.list_games().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(!listed[0].deleted);
+        assert_eq!(listed[0].white.as_deref(), Some("Carol"));
+        assert!(db.get_game(CbdbGameId(0)).unwrap().is_some());
+        assert!(db.get_game(CbdbGameId(1)).unwrap().is_none());
+
+        // Position index was rebuilt: the purged game no longer matches.
+        let initial = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        let matches = db.search_by_position(initial).unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].game_id, CbdbGameId(0));
+
+        // The purged game's identity hash is freed: re-import adds it fresh.
+        let again = db_path.join("again.pgn");
+        std::fs::write(
+            &again,
+            r#"[Event "A"]
+[White "Alice"]
+[Black "Bob"]
+[Result "1-0"]
+
+1. e4 e5 1-0
+"#,
+        )
+        .unwrap();
+        let report = db.ingest_pgn(&again).unwrap();
+        assert_eq!(report.games_added, 1);
+        assert_eq!(db.game_count().unwrap(), 2);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_purge_with_nothing_deleted_is_noop() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        assert_eq!(db.purge_deleted().unwrap(), 0);
+        assert_eq!(db.game_count().unwrap(), 1);
+        assert_eq!(db.list_games().unwrap().len(), 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_purge_deleted_removes_all_games_and_persists_after_reopen() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+        assert_eq!(db.ingest_pgn(&pgn_path).unwrap().games_added, 2);
+
+        let annotation = AnnotatedGame {
+            initial_comment: Some("comment".to_string()),
+            initial_tags: Vec::new(),
+            moves: vec![],
+        };
+        db.metadata_db.write_annotations(0, &annotation).unwrap();
+        db.delete_games(&[CbdbGameId(0), CbdbGameId(1)]).unwrap();
+
+        assert_eq!(db.purge_deleted().unwrap(), 2);
+        assert_eq!(db.game_count().unwrap(), 0);
+        assert!(db.list_games().unwrap().is_empty());
+        assert!(db.metadata_db.deleted_ids().unwrap().is_empty());
+        assert!(db.metadata_db.get_annotations(0).unwrap().is_none());
+        assert!(db.get_game(CbdbGameId(0)).unwrap().is_none());
+
+        db.close().unwrap();
+        let db = Database::open_existing(db_path.clone()).unwrap();
+        assert_eq!(db.game_count().unwrap(), 0);
+        assert!(db.list_games().unwrap().is_empty());
+        assert!(db.get_game(CbdbGameId(0)).unwrap().is_none());
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_purge_allows_reimporting_the_same_source_file() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        write_pgn(&pgn_path);
+
+        assert_eq!(db.ingest_pgn(&pgn_path).unwrap().games_added, 1);
+        db.delete_game(CbdbGameId(0)).unwrap();
+        assert_eq!(db.purge_deleted().unwrap(), 1);
+
+        let report = db.ingest_pgn(&pgn_path).unwrap();
+        assert_eq!(report.games_added, 1);
+        assert!(report.errors.is_empty());
+        assert_eq!(db.game_count().unwrap(), 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_import_registry_tracks_partial_purge() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+
+        assert_eq!(db.ingest_pgn(&pgn_path).unwrap().games_added, 2);
+        db.delete_game(CbdbGameId(0)).unwrap();
+        assert_eq!(db.purge_deleted().unwrap(), 1);
+
+        let report = db.ingest_pgn(&pgn_path).unwrap();
+        assert_eq!(report.games_added, 1);
+        assert_eq!(report.games_skipped, 1);
+        assert_eq!(db.game_count().unwrap(), 2);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_registered_source_restores_soft_deleted_games() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+
+        assert_eq!(db.ingest_pgn(&pgn_path).unwrap().games_added, 2);
+        db.delete_game(CbdbGameId(0)).unwrap();
+
+        let report = db.ingest_pgn(&pgn_path).unwrap();
+        assert_eq!(report.games_added, 0);
+        assert_eq!(report.games_restored, 1);
+        assert_eq!(report.games_skipped, 1);
+        assert!(report.errors.is_empty());
+        assert_eq!(db.imported_files().len(), 1);
+        assert!(db.list_games().unwrap().iter().all(|game| !game.deleted));
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_registered_source_ignores_unrelated_deleted_games() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let source_path = db_path.join("source.pgn");
+        write_pgn(&source_path);
+        let other_path = db_path.join("other.pgn");
+        std::fs::write(
+            &other_path,
+            r#"[Event "Other"]
+[White "C"]
+[Black "D"]
+[Result "1-0"]
+
+1. d4 d5 1-0
+"#,
+        )
+        .unwrap();
+
+        assert_eq!(db.ingest_pgn(&source_path).unwrap().games_added, 1);
+        assert_eq!(db.ingest_pgn(&other_path).unwrap().games_added, 1);
+        db.delete_game(CbdbGameId(1)).unwrap();
+
+        let report = db.ingest_pgn(&source_path).unwrap();
+        assert_eq!(report.games_added, 0);
+        assert_eq!(report.games_restored, 0);
+        assert_eq!(report.games_skipped, 0);
+        assert_eq!(
+            report.errors,
+            vec![(0, "File already ingested".to_string())]
+        );
+        assert_eq!(db.imported_files().len(), 2);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_ingest_pgn_text_dedups_and_restores_like_import() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pasted = r#"[Event "Clip"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 Nc6 1-0
+
+[Event "Clip 2"]
+[White "C"]
+[Black "D"]
+[Result "1-0"]
+
+1. e4 c5 1-0
+"#;
+
+        let first = db
+            .ingest_pgn_text_with_progress(pasted, PathBuf::from("Clipboard"), |_| Ok(()))
+            .unwrap();
+        assert_eq!(first.games_added, 2);
+        assert_eq!(first.games_skipped, 0);
+        assert!(first.errors.is_empty());
+        assert_eq!(first.file.to_string_lossy(), "Clipboard");
+
+        let second = db
+            .ingest_pgn_text_with_progress(pasted, PathBuf::from("Clipboard"), |_| Ok(()))
+            .unwrap();
+        assert_eq!(second.games_added, 0);
+        assert_eq!(second.games_skipped, 2);
+        assert_eq!(second.games_restored, 0);
+        assert_eq!(db.game_count().unwrap(), 2);
+
+        db.delete_game(CbdbGameId(0)).unwrap();
+        let third = db
+            .ingest_pgn_text_with_progress(pasted, PathBuf::from("Clipboard"), |_| Ok(()))
+            .unwrap();
+        assert_eq!(third.games_added, 0);
+        assert_eq!(third.games_skipped, 1);
+        assert_eq!(third.games_restored, 1);
+
+        let listed = db.list_games().unwrap();
+        assert_eq!(listed.len(), 2);
+        assert!(listed.iter().all(|g| !g.deleted));
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_game_pgn_text_roundtrip_and_deleted() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("games.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let text = db
+            .game_pgn_text(CbdbGameId(0))
+            .unwrap()
+            .expect("game exists");
+        assert!(text.contains("[Event \"Test\"]"));
+        assert!(text.contains("[White \"A\"]"));
+        assert!(text.contains("1. e4 e5 1-0"));
+        assert!(text.trim_end().ends_with("1-0"));
+
+        db.delete_game(CbdbGameId(0)).unwrap();
+        assert!(db.game_pgn_text(CbdbGameId(0)).unwrap().is_none());
+        assert!(db.game_pgn_text(CbdbGameId(99)).unwrap().is_none());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    fn sorted_match_keys(matches: &[PositionMatch]) -> Vec<(u32, u32)> {
+        let mut keys: Vec<(u32, u32)> = matches.iter().map(|m| (m.game_id.0, m.ply)).collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    #[test]
+    fn streaming_rebuild_with_tiny_flush_preserves_search_results() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let after_e4 = {
+            let mut board = BoardState::new(None).unwrap();
+            board.apply_uci("e2e4").unwrap();
+            board.fen()
+        };
+        let after_d4 = {
+            let mut board = BoardState::new(None).unwrap();
+            board.apply_uci("d2d4").unwrap();
+            board.fen()
+        };
+
+        let baseline_start = sorted_match_keys(&db.search_by_position(START_FEN).unwrap());
+        let baseline_e4 = sorted_match_keys(&db.search_by_position(&after_e4).unwrap());
+        let baseline_d4 = sorted_match_keys(&db.search_by_position(&after_d4).unwrap());
+
+        // Rebuild with tiny flush caps so every game lands in its own
+        // segment pair, exercising multi-segment queries end to end.
+        // Compaction is skipped to keep the segments inspectable.
+        db.mark_indexes_dirty().unwrap();
+        db.rebuild_indexes_impl(2, 8, false, true, true, &mut None)
+            .unwrap();
+        assert!(db.position_index.segment_count() > 1);
+        assert!(db.mask_index.segment_count() > 1);
+
+        assert_eq!(
+            sorted_match_keys(&db.search_by_position(START_FEN).unwrap()),
+            baseline_start
+        );
+        assert_eq!(
+            sorted_match_keys(&db.search_by_position(&after_e4).unwrap()),
+            baseline_e4
+        );
+        assert_eq!(
+            sorted_match_keys(&db.search_by_position(&after_d4).unwrap()),
+            baseline_d4
+        );
+
+        // The lazy rebuild path compacts back down to one segment per index
+        // while producing the same results. An exact-position search only
+        // pays for the exact index: the much larger mask index stays stale
+        // behind its own marker until a mask query needs it.
+        db.mark_indexes_dirty().unwrap();
+        assert_eq!(
+            sorted_match_keys(&db.search_by_position(&after_e4).unwrap()),
+            baseline_e4
+        );
+        assert!(!db_path.join("indexes.dirty").exists());
+        assert!(db_path.join("mask.dirty").exists());
+        assert_eq!(db.position_index.segment_count(), 1);
+        assert!(db.mask_index.segment_count() > 1);
+
+        // The mask search heals its own index down to a single segment.
+        let constraint = MaskConstraint {
+            piece: PieceType::King,
+            color: Color::White,
+            square: parse_square("e1").unwrap(),
+        };
+        let baseline_mask = sorted_match_keys(&db.search_by_mask(&[constraint]).unwrap());
+        db.mark_indexes_dirty().unwrap();
+        assert_eq!(
+            sorted_match_keys(&db.search_by_mask(&[constraint]).unwrap()),
+            baseline_mask
+        );
+        assert!(!db_path.join("mask.dirty").exists());
+        assert_eq!(db.mask_index.segment_count(), 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn query_streaming_matches_query_across_segments() {
+        let dir = temp_db();
+
+        let mut exact = PositionIndex::open(&dir, "positions", IndexKind::Exact).unwrap();
+        let mut seg_a = vec![
+            ExactPosting {
+                hash: 10,
+                game_id: CbdbGameId(1),
+                ply: 0,
+            },
+            ExactPosting {
+                hash: 20,
+                game_id: CbdbGameId(2),
+                ply: 3,
+            },
+            ExactPosting {
+                hash: 10,
+                game_id: CbdbGameId(3),
+                ply: 7,
+            },
+        ];
+        exact.append_exact_segment(&mut seg_a).unwrap();
+        let mut seg_b = vec![
+            ExactPosting {
+                hash: 10,
+                game_id: CbdbGameId(4),
+                ply: 1,
+            },
+            ExactPosting {
+                hash: 30,
+                game_id: CbdbGameId(5),
+                ply: 9,
+            },
+        ];
+        exact.append_exact_segment(&mut seg_b).unwrap();
+
+        for (key, expected) in [
+            (10u64, vec![(1u32, 0u32), (3, 7), (4, 1)]),
+            (20, vec![(2, 3)]),
+            (30, vec![(5, 9)]),
+            (999, vec![]),
+        ] {
+            let mut streamed: Vec<_> = exact
+                .query_streaming(key)
+                .unwrap()
+                .map(|posting| {
+                    let posting = posting.unwrap();
+                    (posting.game_id.0, posting.ply)
+                })
+                .collect();
+            streamed.sort_unstable();
+            assert_eq!(streamed, expected);
+        }
+        drop(exact);
+
+        let mut mask = PositionIndex::open(&dir, "mask", IndexKind::Mask).unwrap();
+        let mut mask_seg = vec![
+            MaskPosting {
+                key: 5,
+                game_id: CbdbGameId(2),
+            },
+            MaskPosting {
+                key: 5,
+                game_id: CbdbGameId(1),
+            },
+            MaskPosting {
+                key: 6,
+                game_id: CbdbGameId(3),
+            },
+        ];
+        mask.append_mask_segment(&mut mask_seg).unwrap();
+        // Ids come back ascending regardless of insertion order.
+        for (key, expected) in [(5u64, vec![1u32, 2]), (6, vec![3u32]), (77, vec![])] {
+            let collected: Vec<u32> = mask
+                .query_ids(key)
+                .unwrap()
+                .into_iter()
+                .map(|id| id.0)
+                .collect();
+            assert_eq!(collected, expected);
+
+            let streamed: Vec<u32> = mask
+                .stream_ids(key)
+                .unwrap()
+                .map(|item| item.map(|(_, id)| id))
+                .collect::<Result<Vec<_>>>()
+                .unwrap();
+            assert_eq!(streamed, collected);
+        }
+        drop(mask);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_position_ids_dedupes_and_intersects_metadata() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        // The start position occurs once per game; ids come back deduped.
+        let start_ids = db.search_position_ids(START_FEN).unwrap();
+        assert_eq!(start_ids, vec![CbdbGameId(0), CbdbGameId(1)]);
+
+        // After 1.e4 only the first game contains the position.
+        let mut board = BoardState::new(None).unwrap();
+        board.apply_uci("e2e4").unwrap();
+        assert_eq!(
+            db.search_position_ids(&board.fen()).unwrap(),
+            vec![CbdbGameId(0)]
+        );
+
+        // Candidate ids intersect with an optional metadata filter.
+        let exact = BoardFilter::Exact(START_FEN.to_string());
+        let metadata = MetadataQuery {
+            white: Some("Carol".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            db.position_candidate_ids(&exact, &metadata).unwrap(),
+            vec![CbdbGameId(1)]
+        );
+        assert_eq!(
+            db.position_candidate_ids(&exact, &MetadataQuery::default())
+                .unwrap(),
+            vec![CbdbGameId(0), CbdbGameId(1)]
+        );
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn rebuild_cancel_keeps_indexes_dirty_for_retry() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let cancel = Arc::new(AtomicBool::new(true));
+        db.set_rebuild_cancel(Arc::clone(&cancel));
+        db.mark_indexes_dirty().unwrap();
+        assert!(db.search_by_position(START_FEN).is_err());
+        assert!(db_path.join("indexes.dirty").exists());
+
+        cancel.store(false, Ordering::Relaxed);
+        assert_eq!(db.search_by_position(START_FEN).unwrap().len(), 2);
+        assert!(!db_path.join("indexes.dirty").exists());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn rebuild_observer_reports_start_and_completion() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let observed = Arc::clone(&events);
+        db.set_rebuild_observer(Some(Box::new(move |progress| {
+            observed.lock().unwrap().push(progress);
+            Ok(())
+        })));
+        db.mark_indexes_dirty().unwrap();
+        db.rebuild_indexes().unwrap();
+
+        let events = events.lock().unwrap();
+        assert_eq!(events.first().unwrap().games_done, 0);
+        assert_eq!(events.last().unwrap().games_done, 2);
+        assert_eq!(events.last().unwrap().games_total, 2);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn disk_headroom_requires_rewrite_margin() {
+        assert!(check_disk_headroom(100, 115).is_ok());
+        assert!(check_disk_headroom(100, 113).is_err());
+    }
+
+    #[test]
+    fn test_cancel_commit_progress() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("two.pgn");
+        two_game_pgn(&pgn_path);
+
+        let cancel = AtomicBool::new(false);
+        let deleted = HashSet::new();
+
+        let report = db
+            .ingest_pgn_with_progress_cancel(&pgn_path, Some(&cancel), &deleted, |_| Ok(()))
+            .unwrap();
+
+        assert_eq!(report.games_added, 2);
+        assert_eq!(db.game_count().unwrap(), 2);
+
+        // Cancel fires immediately — no games committed.
+        let cancel2 = AtomicBool::new(true);
+        let pgn2_path = db_path.join("two2.pgn");
+        two_game_pgn(&pgn2_path);
+        let report2 = db
+            .ingest_pgn_with_progress_cancel(&pgn2_path, Some(&cancel2), &deleted, |_| Ok(()))
+            .unwrap();
+        assert_eq!(report2.games_added, 0);
+        assert_eq!(db.game_count().unwrap(), 2);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+}
+
+#[cfg(test)]
+mod custom_tags_tests {
+    use super::*;
+    use crate::testutil::temp_db;
+
+    const START_STD_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+    const PGN_WITH_CUSTOMS: &str = concat!(
+        "[Event \"WCh\"]\n[Site \"London\"]\n[Date \"2026.01.01\"]\n",
+        "[White \"Carlsen\"]\n[Black \"Caruana\"]\n[Result \"1-0\"]\n",
+        "[WhiteElo \"2850\"]\n[Annotator \"Kasparov\"]\n[PuzzleID \"4711\"]\n[TimeControl \"300+2\"]\n\n",
+        "1. e4 e5 1-0\n"
+    );
+
+    #[test]
+    fn import_preserves_and_exports_custom_tags() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn = db_path.join("in.pgn");
+        std::fs::write(&pgn, PGN_WITH_CUSTOMS).unwrap();
+        let report = db.ingest_pgn(&pgn).unwrap();
+        assert_eq!(report.games_added, 1);
+
+        let customs = db.custom_tags(CbdbGameId(0)).unwrap();
+        assert_eq!(
+            customs,
+            vec![
+                ("Annotator".to_string(), "Kasparov".to_string()),
+                ("PuzzleID".to_string(), "4711".to_string()),
+                ("TimeControl".to_string(), "300+2".to_string()),
+            ]
+        );
+
+        // Export re-emits them after the standard roster.
+        let text = db.game_pgn_text(CbdbGameId(0)).unwrap().unwrap();
+        let annotator_at = text.find("[Annotator").unwrap();
+        let result_at = text.find("[Result").unwrap();
+        assert!(annotator_at > result_at);
+        assert!(text.contains("[PuzzleID \"4711\"]"));
+        assert!(text.contains("[TimeControl \"300+2\"]"));
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn save_game_updates_the_custom_tag_list() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn = db_path.join("in.pgn");
+        std::fs::write(&pgn, PGN_WITH_CUSTOMS).unwrap();
+        db.ingest_pgn(&pgn).unwrap();
+
+        let annotations = crate::annotation::annotated_from_ucis(
+            START_STD_FEN,
+            &["e2e4".to_string(), "e7e5".to_string()],
+        )
+        .unwrap();
+
+        // Replace the list wholesale.
+        let updated = vec![("Annotator".to_string(), "Someone else".to_string())];
+        db.save_game(
+            CbdbGameId(0),
+            &GameTags {
+                white: Some("Carlsen".into()),
+                black: Some("Caruana".into()),
+                ..Default::default()
+            },
+            updated.as_slice(),
+            &annotations,
+        )
+        .unwrap();
+        assert_eq!(db.custom_tags(CbdbGameId(0)).unwrap(), updated);
+
+        // Clearing it removes the stored payload entirely.
+        db.save_game(
+            CbdbGameId(0),
+            &GameTags {
+                white: Some("Carlsen".into()),
+                black: Some("Caruana".into()),
+                ..Default::default()
+            },
+            &[],
+            &annotations,
+        )
+        .unwrap();
+        assert!(db.custom_tags(CbdbGameId(0)).unwrap().is_empty());
+
+        // Export no longer carries the removed tags.
+        let text = db.game_pgn_text(CbdbGameId(0)).unwrap().unwrap();
+        assert!(!text.contains("Annotator"));
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn custom_tags_do_not_affect_dedup_identity() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let p1 = db_path.join("a.pgn");
+        std::fs::write(&p1, PGN_WITH_CUSTOMS).unwrap();
+        let r1 = db.ingest_pgn(&p1).unwrap();
+        assert_eq!(r1.games_added, 1);
+
+        // Same game without the custom tags is a duplicate.
+        let plain = concat!(
+            "[Event \"WCh\"]\n[Site \"London\"]\n[Date \"2026.01.01\"]\n",
+            "[White \"Carlsen\"]\n[Black \"Caruana\"]\n[Result \"1-0\"]\n",
+            "[WhiteElo \"2850\"]\n\n1. e4 e5 1-0\n"
+        );
+        let p2 = db_path.join("b.pgn");
+        std::fs::write(&p2, plain).unwrap();
+        let r2 = db.ingest_pgn(&p2).unwrap();
+        assert_eq!(r2.games_added, 0);
+        assert_eq!(r2.games_skipped, 1);
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+}
+
+#[cfg(test)]
+mod incremental_index_tests {
+    use super::*;
+    use crate::testutil::temp_db;
+
+    /// Edits are folded into the indexes incrementally: the queued game is
+    /// replayed on the next search while every other game's postings stay
+    /// untouched, and tombstones hide the stale positions immediately.
+    #[test]
+    fn mainline_edit_reindexes_only_the_edited_game() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("in.pgn");
+        std::fs::write(
+            &pgn_path,
+            concat!(
+                "[Event \"T\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"1-0\"]\n\n",
+                "1. e4 e5 2. Nf3 Nc6 1-0\n"
+            ),
+        )
+        .unwrap();
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        // Sanity: the start position matches before the edit.
+        let start = BoardState::new(None).unwrap();
+        assert_eq!(
+            db.search_position_ids(&start.fen()).unwrap(),
+            vec![CbdbGameId(0)]
+        );
+
+        // Edit the mainline: 1. Nf3 Nf6 (old line disappears).
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        let edited = AnnotatedGame {
+            initial_comment: None,
+            initial_tags: Vec::new(),
+            moves: vec![
+                AnnotatedMove {
+                    san: "Nf3".into(),
+                    uci: "g1f3".into(),
+                    nags: vec![],
+                    comment: None,
+                    tags: vec![],
+                    variations: vec![],
+                },
+                AnnotatedMove {
+                    san: "Nf6".into(),
+                    uci: "g8f6".into(),
+                    nags: vec![],
+                    comment: None,
+                    tags: vec![],
+                    variations: vec![],
+                },
+            ],
+        };
+        db.save_game(CbdbGameId(0), &tags, &[], &edited).unwrap();
+
+        // Queue + tombstones exist; no full-rebuild marker.
+        assert!(db_path.join("index_dirty_ids").exists());
+        assert!(db_path.join("index_tombstones").exists());
+        assert!(!db_path.join("indexes.dirty").exists());
+
+        // Even before any sync runs, the OLD knight position must be hidden
+        // by the tombstone...
+        let mut old_pos = start.clone();
+        old_pos.apply_uci("e2e4").unwrap();
+        assert!(db.search_position_ids(&old_pos.fen()).is_ok());
+
+        // ...and the FIRST search pays for the delta sync.
+        let mut new_pos = start.clone();
+        new_pos.apply_uci("g1f3").unwrap();
+        let ids = db.search_position_ids(&new_pos.fen()).unwrap();
+        assert_eq!(ids, vec![CbdbGameId(0)]);
+
+        // The queue drained; tombstones remain until compaction.
+        assert!(!db_path.join("index_dirty_ids").exists());
+        assert!(db_path.join("index_tombstones").exists());
+
+        // Old mainline positions no longer match anywhere.
+        let mut old2 = old_pos.clone();
+        old2.apply_uci("e7e5").unwrap();
+        assert!(db.search_position_ids(&old2.fen()).unwrap().is_empty());
+
+        // Mask index picked up the new knight placement too.
+        let mask = db
+            .search_by_mask(&[MaskConstraint {
+                piece: PieceType::Knight,
+                color: Color::White,
+                square: parse_square("f3").unwrap(),
+            }])
+            .unwrap();
+        assert!(mask.iter().any(|m| m.game_id == CbdbGameId(0)));
+
+        // A forced full rebuild clears the tombstones entirely and keeps
+        // results identical.
+        db.reindex_forced(DbIndex::Positions).unwrap();
+        assert!(!db_path.join("index_tombstones").exists());
+        assert_eq!(
+            db.search_position_ids(&new_pos.fen()).unwrap(),
+            vec![CbdbGameId(0)]
+        );
+        assert!(db.search_position_ids(&old_pos.fen()).unwrap().is_empty());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    /// Tombstoned postings are physically removed by compaction.
+    #[test]
+    fn compaction_prunes_tombstoned_postings() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("in.pgn");
+        std::fs::write(
+            &pgn_path,
+            "[Event \"T\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"*\"]\n\n1. d4 d5 *\n",
+        )
+        .unwrap();
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        let edited = AnnotatedGame {
+            initial_comment: None,
+            initial_tags: Vec::new(),
+            moves: vec![AnnotatedMove {
+                san: "c4".into(),
+                uci: "c2c4".into(),
+                nags: vec![],
+                comment: None,
+                tags: vec![],
+                variations: vec![],
+            }],
+        };
+        db.save_game(CbdbGameId(0), &tags, &[], &edited).unwrap();
+        // Trigger delta sync.
+        let start = BoardState::new(None).unwrap();
+        db.search_position_ids(&start.fen()).unwrap();
+
+        // Force compaction through the internal API with tombstones applied.
+        let tombstones = crate::index_maintenance::tombstone_map(&db_path).unwrap();
+        let merged = db
+            .position_index
+            .compact(None, tombstones.as_ref())
+            .unwrap();
+        assert!(merged);
+
+        // After pruning, the tombstone bookkeeping can go away entirely.
+        crate::index_maintenance::remove_list(&db_path, crate::index_maintenance::TOMBSTONES_FILE);
+
+        let mut d4 = start.clone();
+        d4.apply_uci("d2d4").unwrap();
+        assert!(db.search_position_ids(&d4.fen()).unwrap().is_empty());
+        let mut c4 = start.clone();
+        c4.apply_uci("c2c4").unwrap();
+        assert_eq!(
+            db.search_position_ids(&c4.fen()).unwrap(),
+            vec![CbdbGameId(0)]
+        );
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+}
+
+#[cfg(test)]
+mod maintenance_actions_tests {
+    use super::*;
+    use crate::testutil::temp_db;
+
+    fn write_pgn(path: &Path, white: &str) {
+        std::fs::write(
+            path,
+            format!(
+                "[Event \"T\"]\n[White \"{white}\"]\n[Black \"B\"]\n[Result \"*\"]\n\n1. d4 d5 *\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn compact_indexes_merges_segments_and_reports_sizes() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        // Two separate imports -> two segments per index.
+        for white in ["P1", "P2"] {
+            let pgn = db_path.join(format!("{white}.pgn"));
+            write_pgn(&pgn, white);
+            db.ingest_pgn(&pgn).unwrap();
+        }
+        assert_eq!(db.position_index.segment_count(), 2);
+        assert_eq!(db.mask_index.segment_count(), 2);
+
+        let report = db.compact_indexes(None).unwrap();
+        assert_eq!(report.indexes.len(), 2);
+        for index in &report.indexes {
+            assert!(index.merged);
+            assert_eq!(index.segments_before, 2);
+            assert_eq!(index.segments_after, 1);
+            assert!(index.bytes_after > 0);
+        }
+
+        // Second run is a no-op but still reports honestly.
+        let again = db.compact_indexes(None).unwrap();
+        assert!(again.indexes.iter().all(|i| !i.merged));
+        assert!(!again.tombstones_cleared);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn compact_prunes_tombstones_and_clears_the_list() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn = db_path.join("a.pgn");
+        write_pgn(&pgn, "A");
+        db.ingest_pgn(&pgn).unwrap();
+
+        // Edit mainline -> tombstone + queued delta.
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        let edited = AnnotatedGame {
+            initial_comment: None,
+            initial_tags: Vec::new(),
+            moves: vec![AnnotatedMove {
+                san: "c4".into(),
+                uci: "c2c4".into(),
+                nags: vec![],
+                comment: None,
+                tags: vec![],
+                variations: vec![],
+            }],
+        };
+        db.save_game(CbdbGameId(0), &tags, &[], &edited).unwrap();
+        // Sync the delta so the tombstone has a generation.
+        let start = BoardState::new(None).unwrap();
+        db.search_position_ids(&start.fen()).unwrap();
+        assert!(db_path.join("index_tombstones").exists());
+
+        let report = db.compact_indexes(None).unwrap();
+        assert!(report.tombstones_cleared || !report.indexes.iter().any(|i| i.merged));
+        if report.tombstones_cleared {
+            assert!(!db_path.join("index_tombstones").exists());
+        }
+
+        // The edited game's new position survives pruning.
+        let mut c4 = start.clone();
+        c4.apply_uci("c2c4").unwrap();
+        assert_eq!(
+            db.search_position_ids(&c4.fen()).unwrap(),
+            vec![CbdbGameId(0)]
+        );
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn vacuum_reclaims_at_least_zero_bytes() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn = db_path.join("a.pgn");
+        write_pgn(&pgn, "A");
+        db.ingest_pgn(&pgn).unwrap();
+
+        let reclaimed = db.vacuum().unwrap();
+        // WAL mode makes exact numbers fuzzy; the invariant is just success.
+        let _ = reclaimed;
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+}

@@ -1,4 +1,5 @@
 pub mod annotation;
+pub mod config;
 pub mod database;
 pub mod error;
 pub mod game_view;
@@ -7,6 +8,7 @@ pub mod migration;
 pub mod paste;
 pub mod pgn_db;
 pub mod types;
+pub mod uci;
 pub mod verify;
 
 pub(crate) mod board;
@@ -20,6 +22,8 @@ pub(crate) mod pgn_filter;
 pub(crate) mod pgn_writer;
 pub(crate) mod position_index;
 pub(crate) mod storage;
+#[cfg(test)]
+pub(crate) mod testutil;
 
 pub use annotation::{
     AnnotatedGame, AnnotatedMove, CommentTag, MAX_VARIATION_DEPTH, TRANSPORT_DEPTH_LIMIT,
@@ -27,8 +31,8 @@ pub use annotation::{
 };
 pub use board::{BoardState, MoveResult};
 pub use database::{
-    CompactionReport, Database, DatabaseProperties, DatabaseStatus, DbIndex, ImportedFileInfo,
-    IndexCompactionReport, IndexInfo, IndexStatus, RebuildObserver, RebuildProgress,
+    CompactionReport, Database, DatabaseStatus, DbIndex, ImportedFileInfo, IndexCompactionReport,
+    IndexInfo, IndexStatus, RebuildObserver, RebuildProgress, is_database_dir,
 };
 pub use error::{ChessBrowserError, Result};
 pub use format::CURRENT_VERSION;
@@ -81,8 +85,11 @@ pub use paste::{
     ParsedPgnGame, PasteMode, PasteOutcome, PasteRequest, apply_paste, parse_pgn_text,
     pgn_identity_hashes, serialize_buffer_to_pgn,
 };
-pub use pgn::{count_games, estimate_game_count};
-pub use pgn_db::{GameEdit, PgnDatabase, PgnGame, PgnGameIndex, PgnGameInfo, PgnListedGame};
+pub use database::{GameSelector, SelectionFilter, SelectionStats};
+pub use pgn::count_games;
+pub use pgn_db::{
+    GameEdit, PgnDatabase, PgnGame, PgnGameIndex, PgnGameInfo, PgnListedGame, PgnTextStatus,
+};
 pub use types::{
     BoardFilter, CbdbGameId, Color, EventEntry, FilterSpec, GameDate, GameInfo, GameResult,
     GameTags, ImportPhase, ImportProgress, IngestReport, ListParams, ListedGame, MaskConstraint,

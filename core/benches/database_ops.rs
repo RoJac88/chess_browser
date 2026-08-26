@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use chess_browser_core::{
-    AnnotatedGame, AnnotatedMove, CbdbGameId, Database, GameEdit, GameTags, MetadataQuery,
-    PgnDatabase,
+    AnnotatedGame, AnnotatedMove, CbdbGameId, Database, GameEdit, GameTags, ListParams,
+    MetadataQuery, PgnDatabase,
 };
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 
@@ -125,7 +125,6 @@ fn bench_cbdb_read_game(c: &mut Criterion) {
             b.iter(|| {
                 let id = CbdbGameId(count / 2);
                 let _info = db.get_game(id).unwrap();
-                let _ann = db.get_game_annotations(id).unwrap();
             });
         },
     );
@@ -145,7 +144,6 @@ fn bench_pgn_read_game(c: &mut Criterion) {
             b.iter(|| {
                 let idx = count / 2;
                 let _info = db.get_game(idx).unwrap();
-                let _ann = db.get_game_annotations(idx).unwrap();
             });
         },
     );
@@ -416,7 +414,14 @@ fn bench_cbdb_search_position(c: &mut Criterion) {
         &count,
         |b, _| {
             b.iter(|| {
-                let _results = db.search_by_position(BERLIN_FEN).unwrap();
+                let matches = std::cell::Cell::new(0u64);
+                let n = db
+                    .for_each_position_match(BERLIN_FEN, |_m| {
+                        matches.set(matches.get() + 1);
+                        Ok(())
+                    })
+                    .unwrap();
+                let _ = (n, matches.get());
             });
         },
     );
@@ -425,7 +430,7 @@ fn bench_cbdb_search_position(c: &mut Criterion) {
 // ─── CBDB: Search by Metadata ────────────────────────────────────────────────
 
 fn bench_cbdb_search_metadata(c: &mut Criterion) {
-    let (_dir, mut db) = setup_cbdb();
+    let (_dir, db) = setup_cbdb();
     let count = game_count_cbdb(&db);
     let query = MetadataQuery {
         white: Some("Magnus Carlsen".into()),
@@ -437,28 +442,36 @@ fn bench_cbdb_search_metadata(c: &mut Criterion) {
         &count,
         |b, _| {
             b.iter(|| {
-                let _results = db.search_by_metadata(&query).unwrap();
+                let _results = db.matching_game_ids(&query, true).unwrap();
             });
         },
     );
 }
 
-// ─── CBDB: Filter Games ──────────────────────────────────────────────────────
+// ─── CBDB: Paged Listing ─────────────────────────────────────────────────────
 
-fn bench_cbdb_filter_games(c: &mut Criterion) {
-    let (_dir, mut db) = setup_cbdb();
+fn bench_cbdb_list_games_page(c: &mut Criterion) {
+    let (_dir, db) = setup_cbdb();
     let count = game_count_cbdb(&db);
-    let query = MetadataQuery {
-        white: Some("Magnus Carlsen".into()),
-        ..Default::default()
-    };
+    let query = MetadataQuery::default();
 
     c.bench_with_input(
-        BenchmarkId::new("cbdb_filter_games", count),
+        BenchmarkId::new("cbdb_list_games_page", count),
         &count,
         |b, _| {
             b.iter(|| {
-                let _results = db.filter_games(&query, None).unwrap();
+                let (_total, _page) = db
+                    .list_games_page(
+                        &query,
+                        ListParams {
+                            sort: "id",
+                            descending: false,
+                            offset: 0,
+                            limit: 50,
+                            include_total: true,
+                        },
+                    )
+                    .unwrap();
             });
         },
     );
@@ -484,7 +497,7 @@ criterion_group!(
     bench_cbdb_list_events,
     bench_cbdb_search_position,
     bench_cbdb_search_metadata,
-    bench_cbdb_filter_games,
+    bench_cbdb_list_games_page,
 );
 
 criterion_main!(benches);

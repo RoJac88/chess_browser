@@ -8,6 +8,18 @@ pub enum ImportPhase {
     Completed,
 }
 
+impl ImportPhase {
+    /// Canonical lowercase wire label (also used by progress DTOs).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Opening => "opening",
+            Self::Parsing => "parsing",
+            Self::Persisting => "persisting",
+            Self::Completed => "completed",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ImportProgress {
     pub file: PathBuf,

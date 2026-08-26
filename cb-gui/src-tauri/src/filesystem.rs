@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chess_browser_core::Database;
+use chess_browser_core::{Database, is_database_dir};
 
 use crate::dto::{
     EntryMoveReport, EntryOperationFailure, EntryOperationReport, FavoriteEntry, FavoriteStatus,
@@ -80,10 +80,6 @@ fn validate_entry_name(kind: &str, name: &str) -> Result<String, String> {
         return Err(format!("Invalid {kind} name: {name}"));
     }
     Ok(name.to_string())
-}
-
-fn is_database_dir(path: &Path) -> bool {
-    path.is_dir() && path.join("games.idx").exists() && path.join("games.dat").exists()
 }
 
 fn entry_type_of(path: &Path) -> FsEntryType {
@@ -168,8 +164,7 @@ pub fn list_directory(path: String) -> Result<Vec<FsEntry>, String> {
         let full_path = display_path(&entry_path);
 
         if entry_path.is_dir() {
-            let is_db =
-                entry_path.join("games.idx").exists() && entry_path.join("games.dat").exists();
+            let is_db = is_database_dir(&entry_path);
             entries.push(FsEntry {
                 name: if is_db {
                     database_display_name(name)
@@ -229,7 +224,7 @@ pub async fn open_database(path: String) -> Result<(), crate::error::CommandErro
             .map_err(cmd_error)
     })
     .await
-    .map_err(|e| crate::error::CommandError::new("task_failed", format!("Task panicked: {e}")))?
+    .map_err(crate::error::task_panicked)?
 }
 
 #[tauri::command]
@@ -576,9 +571,7 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Stri
                     .map(|d| d.as_secs())
             });
 
-        let is_database = path_buf.is_dir()
-            && path_buf.join("games.idx").exists()
-            && path_buf.join("games.dat").exists();
+        let is_database = is_database_dir(&path_buf);
 
         if is_database {
             // Full maintenance snapshot — superset of the CLI `status` data:

@@ -38,6 +38,25 @@ pub enum ChessBrowserError {
     #[error("PGN file was not found: {0}")]
     PgnFileNotFound(String),
 
+    /// A database directory (or a required file in it) does not exist.
+    /// Classified as `database_not_found` by frontends; previously matched
+    /// against the prose prefix "Database does not exist:".
+    #[error("Database does not exist: {0}")]
+    DatabaseMissing(String),
+
+    /// The database exists but could not be opened or read. Classified as
+    /// `database_access_denied` by frontends; previously matched against
+    /// the prose prefixes "Permission denied while opening database" /
+    /// "Could not access database".
+    #[error("Could not access database: {0}")]
+    DatabaseAccess(String),
+
+    /// Pasted text is not usable chess PGN. Classified as `invalid_pgn` by
+    /// frontends; previously matched against the prose prefixes
+    /// "Could not parse pasted PGN" / "No moves found".
+    #[error("{0}")]
+    PasteParse(String),
+
     #[error("Incompatible version: found {found}, supported {supported}")]
     IncompatibleVersion { found: u16, supported: u16 },
 

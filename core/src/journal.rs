@@ -153,6 +153,27 @@ pub(crate) fn begin_data(db_path: &Path, txn_id: u64) -> Option<serde_json::Valu
     phase_data(db_path, txn_id, "begin")
 }
 
+/// Runs `body` inside a journaled transaction: appends the `begin`
+/// entry, executes `body`, and — only when it returns `Ok` — appends the
+/// `commit` entry and removes the journal file. An `Err` leaves the
+/// journal active so [`recover_if_needed`] adjudicates it at the next
+/// open, exactly like a crash. This centralizes the ordering contract every
+/// mutating operation must follow (see the module docs).
+pub(crate) fn scoped<T>(
+    db_path: PathBuf,
+    txn: u64,
+    op: &str,
+    data: serde_json::Value,
+    body: impl FnOnce(u64) -> Result<T>,
+) -> Result<T> {
+    Journal::begin(&db_path, txn, op, data)?;
+    let outcome = body(txn);
+    if outcome.is_ok() {
+        Journal::commit(&db_path, txn, op)?;
+    }
+    outcome
+}
+
 /// Latest recorded payload for `phase` inside the transaction's entries.
 pub(crate) fn phase_data(db_path: &Path, txn_id: u64, phase: &str) -> Option<serde_json::Value> {
     Journal::read(db_path)

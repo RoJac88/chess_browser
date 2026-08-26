@@ -151,7 +151,7 @@ fn emit_tag(out: &mut String, name: &str, value: &str) {
     out.push_str("\"]\n");
 }
 
-fn result_str(result: GameResult) -> &'static str {
+pub(crate) fn result_str(result: GameResult) -> &'static str {
     match result {
         GameResult::WhiteWins => "1-0",
         GameResult::BlackWins => "0-1",

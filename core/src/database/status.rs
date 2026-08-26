@@ -1,0 +1,292 @@
+//! Inspection and storage upkeep: health/status reports, deferred import
+//! finalization, index compaction and vacuum.
+
+use super::*;
+
+impl Database {
+    pub fn game_count(&self) -> Result<u32> {
+        self.storage.game_count()
+    }
+
+    pub fn imported_files(&self) -> &HashMap<u64, Option<PathBuf>> {
+        &self.ingested_files
+    }
+
+    /// Health report for a database directory, assembled from the filesystem
+    /// and metadata store without opening the CBDB files. Safe on databases
+    /// whose format version differs from this build — `format_version` tells
+    /// the caller whether a migration applies.
+    pub fn inspect_status(db_path: &Path) -> Result<DatabaseStatus> {
+        let format_version = crate::migration::detect_format_version(db_path)?;
+        let game_count = Self::game_count_on_disk(db_path)?;
+
+        let deleted_games = if db_path.join("metadata.db").is_file() {
+            MetadataDb::open_existing(db_path)?.deleted_ids()?.len() as u64
+        } else {
+            0
+        };
+
+        let imported_files = Self::imported_files_on_disk(db_path)?;
+
+        let mut indexes = Vec::with_capacity(2);
+        for index in [DbIndex::Positions, DbIndex::Mask] {
+            let dir = db_path.join(index.directory_name());
+            indexes.push(IndexStatus {
+                index,
+                size_bytes: if dir.is_dir() {
+                    crate::storage::dir_size(&dir)
+                } else {
+                    0
+                },
+                segment_count: PositionIndex::segment_count_on_disk(&dir),
+                dirty: Self::index_is_dirty(db_path, index.to_kind()),
+            });
+        }
+
+        Ok(DatabaseStatus {
+            format_version,
+            components: Self::component_versions_on_disk(db_path)?,
+            game_count,
+            deleted_games,
+            imported_files,
+            total_size_bytes: crate::storage::dir_size(db_path),
+            indexes,
+        })
+    }
+
+    /// Collects `(component name, version)` pairs from every header-bearing
+    /// file. Pre-v4 databases return an empty list.
+    fn component_versions_on_disk(db_path: &Path) -> Result<Vec<(String, u16)>> {
+        use std::io::Read;
+        let mut versions: std::collections::BTreeMap<u16, u16> = Default::default();
+        let mut consider = |path: &Path| -> Result<()> {
+            if !path.is_file() {
+                return Ok(());
+            }
+            let mut file = File::open(path)?;
+            let mut magic = [0u8; 4];
+            if file.read_exact(&mut magic).is_err() || magic != crate::format::MAGIC {
+                return Ok(());
+            }
+            let mut rest = [0u8; crate::format::HEADER_SIZE - 4];
+            if file.read_exact(&mut rest).is_err() {
+                return Ok(()); // legacy header or truncated
+            }
+            let mut header = [0u8; crate::format::HEADER_SIZE];
+            header[0..4].copy_from_slice(&magic);
+            header[4..].copy_from_slice(&rest);
+            let epoch = u16::from_le_bytes(rest[0..2].try_into().unwrap());
+            let header_size = u16::from_le_bytes(rest[6..8].try_into().unwrap());
+            if epoch != crate::format::LAYOUT_EPOCH
+                || header_size != crate::format::HEADER_SIZE as u16
+            {
+                return Ok(()); // legacy flat header
+            }
+            let component = u16::from_le_bytes(rest[2..4].try_into().unwrap());
+            let version = u16::from_le_bytes(rest[4..6].try_into().unwrap());
+            versions
+                .entry(component)
+                .and_modify(|v| *v = (*v).min(version))
+                .or_insert(version);
+            Ok(())
+        };
+        for name in ["games.dat", "games.idx"] {
+            consider(&db_path.join(name))?;
+        }
+        for dir in ["positions", "mask"] {
+            if let Ok(entries) = std::fs::read_dir(db_path.join(dir)) {
+                for entry in entries.filter_map(std::result::Result::ok) {
+                    let path = entry.path();
+                    if path.extension().and_then(|e| e.to_str()) == Some("dat") {
+                        consider(&path)?;
+                    }
+                }
+            }
+        }
+        Ok(versions
+            .into_iter()
+            .map(|(id, version)| (crate::format::component::name(id).to_string(), version))
+            .collect())
+    }
+
+    /// The board-search indexes that a dirty marker currently flags as stale.
+    fn game_count_on_disk(db_path: &Path) -> Result<u64> {
+        use std::io::Read;
+        let idx_path = db_path.join("games.idx");
+        if !idx_path.exists() {
+            return Ok(0);
+        }
+        let len = std::fs::metadata(&idx_path)?.len();
+        if len == 0 {
+            return Ok(0);
+        }
+        // Current indexes carry the 32-byte component header; legacy ones
+        // (pre-migration) are bare entry streams without any magic.
+        let mut f = std::fs::File::open(&idx_path)?;
+        let mut magic = [0u8; 4];
+        f.read_exact(&mut magic)?;
+        let header_len = if magic == crate::format::MAGIC {
+            crate::format::HEADER_SIZE as u64
+        } else {
+            0
+        };
+        Ok(len.saturating_sub(header_len) / crate::storage::IDX_ENTRY_SIZE)
+    }
+
+    fn imported_files_on_disk(db_path: &Path) -> Result<Vec<ImportedFileInfo>> {
+        let mut files: Vec<ImportedFileInfo> = Self::load_file_registry(db_path)?
+            .into_values()
+            .map(|path| {
+                let exists = path.as_ref().is_some_and(|p| p.is_file());
+                let size_bytes = path
+                    .as_ref()
+                    .and_then(|p| std::fs::metadata(p).ok().map(|m| m.len()));
+                ImportedFileInfo {
+                    path: path.unwrap_or_default(),
+                    exists,
+                    size_bytes,
+                }
+            })
+            .collect();
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(files)
+    }
+
+    /// Compacts both position indexes once all batches have been appended.
+    /// Should be called once at the end of a multi-file import (or when the
+    /// user cancels — it still compacts whatever was already committed).
+    pub fn finish_import(&mut self, cancel: Option<&AtomicBool>) -> Result<()> {
+        self.ensure_writable()?;
+        const MAX_SEGMENTS: usize = 128;
+        let tombstones = crate::index_maintenance::tombstone_map(&self.path)?;
+        let skip = tombstones.as_ref();
+        let mut merged_any = false;
+        if self.position_index.segment_count() > MAX_SEGMENTS {
+            if let Err(error) = self.position_index.compact(cancel, skip) {
+                self.mark_indexes_dirty()?;
+                return Err(error);
+            }
+            merged_any = true;
+        }
+        if self.mask_index.segment_count() > MAX_SEGMENTS {
+            if let Err(error) = self.mask_index.compact(cancel, skip) {
+                self.mark_indexes_dirty()?;
+                return Err(error);
+            }
+            merged_any = true;
+        }
+        // Tombstoned postings were physically removed from every rewritten
+        // segment; the tombstone list is no longer needed.
+        if merged_any {
+            crate::index_maintenance::remove_list(
+                &self.path,
+                crate::index_maintenance::TOMBSTONES_FILE,
+            );
+        }
+        Ok(())
+    }
+
+    /// Forces a merge of every segment in both board-search indexes,
+    /// regardless of the import-time compaction thresholds. Tombstoned
+    /// postings (from incrementally maintained edits) are physically pruned
+    /// during the merge; when anything was rewritten the tombstone list is
+    /// cleared.
+    ///
+    /// Single-segment indexes cannot be compacted further by merging; use
+    /// [`Database::reindex_forced`] for a from-scratch rebuild in that case.
+    pub fn compact_indexes(&mut self, cancel: Option<&AtomicBool>) -> Result<CompactionReport> {
+        self.compact_indexes_with_progress(cancel, None)
+    }
+
+    /// Like [`Self::compact_indexes`] but reports merge progress per index as
+    /// [`OperationProgress`] updates (`stage = "merge"`).
+    pub fn compact_indexes_with_progress(
+        &mut self,
+        cancel: Option<&AtomicBool>,
+        mut progress: Option<&mut dyn FnMut(OperationProgress)>,
+    ) -> Result<CompactionReport> {
+        self.ensure_writable()?;
+        let tombstones = crate::index_maintenance::tombstone_map(&self.path)?;
+        let skip = tombstones.as_ref();
+
+        let mut indexes = Vec::new();
+        let mut merged_any = false;
+
+        let db_path = self.path.clone();
+
+        // Compacts one index, reporting merge progress through `progress`.
+        macro_rules! compact_one {
+            ($index:expr, $db_index:expr) => {{
+                let name = $db_index.directory_name().to_string();
+                let dir = db_path.join($db_index.directory_name());
+                let segments_before = $index.segment_count();
+                let bytes_before = crate::storage::dir_size(&dir);
+                let mut mapper = |keys_done: u64, keys_total: u64| {
+                    if let Some(sink) = progress.as_deref_mut() {
+                        sink(
+                            OperationProgress::new("merge", format!("Merging {}", name))
+                                .with_counts(keys_done, Some(keys_total)),
+                        );
+                    }
+                };
+                let merged = match $index.compact_with_progress(cancel, skip, Some(&mut mapper)) {
+                    Ok(merged) => merged,
+                    Err(error) => {
+                        Self::write_index_dirty_marker(&db_path, IndexKind::Exact)?;
+                        Self::write_index_dirty_marker(&db_path, IndexKind::Mask)?;
+                        return Err(error);
+                    }
+                };
+                IndexCompactionReport {
+                    name,
+                    segments_before,
+                    segments_after: $index.segment_count(),
+                    bytes_before,
+                    bytes_after: crate::storage::dir_size(&dir),
+                    merged,
+                }
+            }};
+        }
+
+        indexes.push(compact_one!(self.position_index, DbIndex::Positions));
+        merged_any |= indexes[0].merged;
+        indexes.push(compact_one!(self.mask_index, DbIndex::Mask));
+        merged_any |= indexes[1].merged;
+
+        let tombstones_cleared = if merged_any && tombstones.is_some_and(|m| !m.is_empty()) {
+            crate::index_maintenance::remove_list(
+                &self.path,
+                crate::index_maintenance::TOMBSTONES_FILE,
+            );
+            true
+        } else {
+            false
+        };
+
+        Ok(CompactionReport {
+            indexes,
+            tombstones_cleared,
+        })
+    }
+
+    /// Reclaims free pages inside `metadata.db`. Returns the bytes reclaimed
+    /// (an approximation while SQLite's WAL files are involved).
+    pub fn vacuum(&self) -> Result<u64> {
+        self.vacuum_with_cancel(None)
+    }
+
+    /// Like [`Self::vacuum`] but aborts cleanly when `cancel` is set.
+    pub fn vacuum_with_cancel(&self, cancel: Option<Arc<AtomicBool>>) -> Result<u64> {
+        self.ensure_writable()?;
+        let size = |name: &str| {
+            std::fs::metadata(self.path.join(name))
+                .map(|m| m.len())
+                .unwrap_or(0)
+        };
+        let before = size("metadata.db") + size("metadata.db-wal") + size("metadata.db-shm");
+        self.metadata_db.vacuum_with_cancel(cancel)?;
+        let after = size("metadata.db") + size("metadata.db-wal") + size("metadata.db-shm");
+        Ok(before.saturating_sub(after))
+    }
+}
+

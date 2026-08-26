@@ -22,6 +22,13 @@ impl std::fmt::Display for CommandError {
     }
 }
 
+/// Maps a `spawn_blocking` join error (worker panicked) onto the shared
+/// `task_failed` code. Used as `.map_err(task_panicked)` after every
+/// blocking-task `await`.
+pub fn task_panicked<E: std::fmt::Display>(e: E) -> CommandError {
+    CommandError::new("task_failed", format!("Task panicked: {e}"))
+}
+
 pub fn cmd_error(e: chess_browser_core::ChessBrowserError) -> CommandError {
     use chess_browser_core::ChessBrowserError;
     match e {
@@ -48,13 +55,10 @@ pub fn cmd_error(e: chess_browser_core::ChessBrowserError) -> CommandError {
             ),
             _ => CommandError::new("io_error", e.to_string()),
         },
-        ChessBrowserError::Other(message) if message.starts_with("Database does not exist:") => {
+        ChessBrowserError::DatabaseMissing(message) => {
             CommandError::new("database_not_found", message)
         }
-        ChessBrowserError::Other(message)
-            if message.starts_with("Permission denied while opening database")
-                || message.starts_with("Could not access database") =>
-        {
+        ChessBrowserError::DatabaseAccess(message) => {
             CommandError::new("database_access_denied", message)
         }
         ChessBrowserError::Other(message) => CommandError::new("error", message),
@@ -63,26 +67,39 @@ pub fn cmd_error(e: chess_browser_core::ChessBrowserError) -> CommandError {
 }
 
 pub fn paste_error(e: chess_browser_core::ChessBrowserError) -> CommandError {
-    let msg = e.to_string();
-    if msg.starts_with("Could not parse pasted PGN") || msg.starts_with("No moves found") {
-        CommandError::new("invalid_pgn", msg)
-    } else {
-        cmd_error(chess_browser_core::ChessBrowserError::Other(msg))
+    match e {
+        chess_browser_core::ChessBrowserError::PasteParse(msg) => {
+            CommandError::new("invalid_pgn", msg)
+        }
+        other => cmd_error(other),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::cmd_error;
+    use super::{cmd_error, paste_error};
     use chess_browser_core::ChessBrowserError;
 
     #[test]
     fn preserves_true_missing_database_error() {
-        let error = cmd_error(ChessBrowserError::Other(
-            "Database does not exist: /tmp/example.cbdb".into(),
+        let error = cmd_error(ChessBrowserError::DatabaseMissing(
+            "/tmp/example.cbdb".into(),
         ));
         assert_eq!(error.code, "database_not_found");
-        assert_eq!(error.message, "Database does not exist: /tmp/example.cbdb");
+        assert_eq!(error.message, "/tmp/example.cbdb");
+    }
+
+    #[test]
+    fn classifies_typed_database_access_errors() {
+        let error = cmd_error(ChessBrowserError::DatabaseAccess(
+            "/tmp/example.cbdb: permission denied".into(),
+        ));
+        assert_eq!(error.code, "database_access_denied");
+
+        let paste = paste_error(ChessBrowserError::PasteParse(
+            "Could not parse pasted PGN: bad token".into(),
+        ));
+        assert_eq!(paste.code, "invalid_pgn");
     }
 
     #[test]
