@@ -384,6 +384,7 @@ export interface MoveEntry {
 	variation_depth: number;
 	move_number: number;
 	is_white: boolean;
+	is_branch_start: boolean;
 }
 
 export interface ColumnConfig {

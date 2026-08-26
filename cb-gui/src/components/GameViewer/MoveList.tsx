@@ -40,6 +40,7 @@ function flattenTree(
 		variation_depth: depth,
 		move_number: Math.floor((startPly - 1) / 2) + 1,
 		is_white: startPly % 2 !== 0,
+		is_branch_start: false,
 	});
 
 	// Process variation children (children[1..]) — emit entry + descendants
@@ -59,6 +60,7 @@ function flattenTree(
 			variation_depth: depth + 1,
 			move_number: Math.floor((startPly - 1) / 2) + 1,
 			is_white: startPly % 2 !== 0,
+			is_branch_start: true,
 		});
 
 		entries.push(
@@ -111,6 +113,7 @@ export function MoveList(props: MoveListProps) {
 				{(entry, index) => {
 					const showMoveNumber =
 						entry.is_white ||
+						entry.is_branch_start ||
 						index() === 0 ||
 						(index() > 0 &&
 							moveEntries()[index() - 1].is_variation !== entry.is_variation) ||
@@ -122,6 +125,7 @@ export function MoveList(props: MoveListProps) {
 						if (index() === 0) return false;
 						const prev = moveEntries()[index() - 1];
 						return (
+							entry.is_branch_start ||
 							prev.variation_depth !== entry.variation_depth ||
 							(prev.is_variation && !entry.is_variation)
 						);
