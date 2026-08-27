@@ -4,7 +4,7 @@
 //! load/save lifecycle.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -1166,6 +1166,38 @@ pub fn sanitize_config(config: &mut Config) -> bool {
             changed = true;
         }
     }
+    changed |= merge_bundled_styles(config);
+    changed
+}
+
+/// Ensures every bundled piece set and board style is present in the config's
+/// `piece_sets`/`boards` maps. Legacy or manually condensed config files may
+/// list only a subset (e.g. `cburnett`/`brown`); bundled styles are always
+/// available regardless, so this fills the gaps to keep the maps consistent
+/// with the full catalog. Returns `true` if anything was added.
+fn merge_bundled_styles(config: &mut Config) -> bool {
+    let defaults = Config::default();
+    let mut changed = false;
+    if let Some(sets) = config.piece_sets.as_mut()
+        && let Some(bundled) = defaults.piece_sets.as_ref()
+    {
+        for (name, set) in bundled {
+            if !sets.contains_key(name) {
+                sets.insert(name.clone(), set.clone());
+                changed = true;
+            }
+        }
+    }
+    if let Some(boards) = config.boards.as_mut()
+        && let Some(bundled) = defaults.boards.as_ref()
+    {
+        for (name, board) in bundled {
+            if !boards.contains_key(name) {
+                boards.insert(name.clone(), board.clone());
+                changed = true;
+            }
+        }
+    }
     changed
 }
 
@@ -1387,8 +1419,14 @@ pub fn style_catalog() -> StyleCatalog {
 }
 
 pub fn config_diagnostics(config: &Config) -> Vec<ConfigDiagnostic> {
+    let catalog = style_catalog();
+    let bundled_piece_sets: HashSet<&str> =
+        catalog.piece_sets.iter().map(|s| s.as_str()).collect();
+    let bundled_board_styles: HashSet<&str> =
+        catalog.board_styles.iter().map(|s| s.as_str()).collect();
     let mut diagnostics = Vec::new();
     if let Some(name) = config.piece_set.as_deref()
+        && !bundled_piece_sets.contains(name)
         && !config
             .piece_sets
             .as_ref()
@@ -1402,6 +1440,7 @@ pub fn config_diagnostics(config: &Config) -> Vec<ConfigDiagnostic> {
         });
     }
     if let Some(name) = config.board_style.as_deref()
+        && !bundled_board_styles.contains(name)
         && !config
             .boards
             .as_ref()
@@ -1853,6 +1892,122 @@ mod tests {
             assert_eq!(board.background_size.as_deref(), Some("cover"));
             assert!(board.builtin.is_none());
         }
+    }
+
+    #[test]
+    fn config_diagnostics_accept_bundled_styles_missing_from_maps() {
+        let mut config = Config {
+            piece_set: Some("companion".into()),
+            board_style: Some("maple".into()),
+            ..Config::default()
+        };
+        config.piece_sets.as_mut().unwrap().clear();
+        config.boards.as_mut().unwrap().clear();
+        assert!(
+            config_diagnostics(&config).is_empty(),
+            "bundled styles must not be flagged as undefined"
+        );
+    }
+
+    #[test]
+    fn config_diagnostics_flag_unknown_styles() {
+        let mut config = Config {
+            piece_set: Some("nonexistent-piece".into()),
+            board_style: Some("nonexistent-board".into()),
+            ..Config::default()
+        };
+        config.piece_sets.as_mut().unwrap().clear();
+        config.boards.as_mut().unwrap().clear();
+        let diagnostics = config_diagnostics(&config);
+        assert_eq!(diagnostics.len(), 2);
+        assert!(diagnostics.iter().any(|d| d.category == "pieceSet"));
+        assert!(diagnostics.iter().any(|d| d.category == "boardStyle"));
+    }
+
+    #[test]
+    fn config_diagnostics_accept_custom_styles_in_maps() {
+        let mut config = Config {
+            piece_set: Some("custom-piece".into()),
+            board_style: Some("custom-board".into()),
+            ..Config::default()
+        };
+        let mut sets = HashMap::new();
+        sets.insert(
+            "custom-piece".into(),
+            PieceSetConfig {
+                builtin: None,
+                wp: Some("/piece/custom-piece/wP.svg".into()),
+                ..Default::default()
+            },
+        );
+        config.piece_sets = Some(sets);
+        let mut boards = HashMap::new();
+        boards.insert(
+            "custom-board".into(),
+            BoardStyleConfig {
+                builtin: None,
+                background: Some("custom.png".into()),
+                ..Default::default()
+            },
+        );
+        config.boards = Some(boards);
+        assert!(config_diagnostics(&config).is_empty());
+    }
+
+    #[test]
+    fn merge_bundled_styles_fills_condensed_maps() {
+        let mut sets = HashMap::new();
+        sets.insert(
+            "cburnett".into(),
+            PieceSetConfig {
+                builtin: Some("cburnett".into()),
+                ..Default::default()
+            },
+        );
+        let mut boards = HashMap::new();
+        boards.insert(
+            "brown".into(),
+            BoardStyleConfig {
+                builtin: Some("brown".into()),
+                ..Default::default()
+            },
+        );
+        let mut config = Config {
+            piece_set: Some("companion".into()),
+            board_style: Some("maple".into()),
+            piece_sets: Some(sets),
+            boards: Some(boards),
+            ..Config::default()
+        };
+
+        assert!(merge_bundled_styles(&mut config));
+        assert!(config_diagnostics(&config).is_empty());
+
+        let sets = config.piece_sets.unwrap();
+        for name in ["cburnett", "alpha", "chessbase", "companion", "fresca", "merida"] {
+            assert!(sets.contains_key(name), "missing bundled piece set {name}");
+        }
+        let boards = config.boards.unwrap();
+        for name in ["brown", "blue-marble", "green-plastic", "maple", "metal", "wood"] {
+            assert!(boards.contains_key(name), "missing bundled board {name}");
+        }
+    }
+
+    #[test]
+    fn condensed_config_is_healed_and_rewritten_on_load() {
+        let path = test_config_path("healed");
+        fs::write(
+            &path,
+            "piece_set = \"companion\"\nboard_style = \"maple\"\n\n[piece_sets.cburnett]\nbuiltin = \"cburnett\"\n\n[boards.brown]\nbuiltin = \"brown\"\n",
+        )
+        .unwrap();
+        let result = load_config_from_path(&path, false);
+        assert_eq!(result.status.kind, "updated");
+        let content = fs::read_to_string(&path).unwrap();
+        assert!(content.contains("[piece_sets.companion]"));
+        assert!(content.contains("[boards.maple]"));
+        assert!(config_diagnostics(&result.config).is_empty());
+        let _ = fs::remove_file(path);
     }
 
 
