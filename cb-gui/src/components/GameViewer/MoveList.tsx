@@ -143,6 +143,8 @@ export function MoveList(props: MoveListProps) {
 								class="move-entry"
 								classList={{
 									"move-entry--variation": entry.is_variation,
+									"move-entry--indented":
+										breakBefore && entry.variation_depth > 0,
 									[`move-entry--depth-${Math.min(entry.variation_depth, 3)}`]:
 										entry.is_variation,
 								}}

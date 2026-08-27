@@ -24,19 +24,25 @@
 	font-size: var(--font-size-sm);
 }
 
-.move-entry--depth-1 {
-	padding-left: var(--spacing-xl);
-}
-
 .move-entry--depth-2 {
-	padding-left: 48px;
 	font-size: var(--font-size-xs);
 }
 
 .move-entry--depth-3 {
-	padding-left: 72px;
 	font-size: var(--font-size-2xs);
 	opacity: 0.7;
+}
+
+.move-entry--indented {
+	margin-left: var(--spacing-xl);
+}
+
+.move-entry--depth-2.move-entry--indented {
+	margin-left: 48px;
+}
+
+.move-entry--depth-3.move-entry--indented {
+	margin-left: 72px;
 }
 
 .move-entry__number {
