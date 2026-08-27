@@ -4,6 +4,8 @@ import {
 	useDispatch,
 	type VariationSelectionContext,
 } from "../../actions";
+import { formatSan } from "../../lib/sanFormat";
+import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
 import type { GameTreeNode } from "../../types";
 import { Modal } from "../ui/Modal";
 import { nagQuality, primaryNagQuality } from "./nagQuality";
@@ -27,6 +29,7 @@ function moveNumberFor(parent: GameTreeNode): number {
 export function VariationSelector(props: VariationSelectorProps) {
 	const [selectedIndex, setSelectedIndex] = createSignal(-1);
 	const dispatch = useDispatch();
+	const gvConfig = useGameViewerConfig();
 
 	const options = () => props.children;
 
@@ -94,7 +97,9 @@ export function VariationSelector(props: VariationSelectorProps) {
 								}}
 							>
 								<span class="variation-selector__number">{movePrefix}</span>
-								<span class="variation-selector__san">{child.san}</span>
+								<span class="variation-selector__san">
+									{formatSan(child.san, gvConfig.notationStyle())}
+								</span>
 								<Show when={child.nags.length > 0}>
 									<span class="variation-selector__nags">
 										{child.nags.map((n) => (

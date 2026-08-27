@@ -47,6 +47,7 @@ import {
 	formatEvalTag,
 	isWriteEvalPolicy,
 } from "../../lib/evaluation";
+import { formatSan } from "../../lib/sanFormat";
 import { showError, showInfo, showSuccess } from "../../notify";
 import { createGameStore, GameStoreProvider } from "../../stores/gameStore";
 import {
@@ -640,7 +641,7 @@ export function GameViewer(props: GameViewerProps) {
 	}
 
 	function formatMoveLabel(entry: MoveEntry): string {
-		return `${entry.move_number}${entry.is_white ? "." : "..."}${entry.san}`;
+		return `${entry.move_number}${entry.is_white ? "." : "..."}${formatSan(entry.san, configStore.notationStyle())}`;
 	}
 
 	function openMoveEditor(entry: MoveEntry, activePane: EditMovePane) {

@@ -1,4 +1,7 @@
 import { useAction, useDispatch } from "../../actions";
+import { formatSan } from "../../lib/sanFormat";
+import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
+import type { NotationStyle } from "../../types";
 import { ChoiceDialog } from "../ui/ChoiceDialog";
 import "./PasteConflictDialog.css";
 
@@ -12,14 +15,21 @@ interface PasteConflictDialogProps {
 	onCancel: () => void;
 }
 
-function moveLabel(ply: number, san: string): string {
+function moveLabel(
+	ply: number,
+	san: string,
+	notationStyle: NotationStyle,
+): string {
 	const isWhite = ply % 2 === 0;
 	const moveNumber = Math.floor(ply / 2) + 1;
-	return isWhite ? `${moveNumber}. ${san}` : `${moveNumber}... ${san}`;
+	return isWhite
+		? `${moveNumber}. ${formatSan(san, notationStyle)}`
+		: `${moveNumber}... ${formatSan(san, notationStyle)}`;
 }
 
 export function PasteConflictDialog(props: PasteConflictDialogProps) {
 	const dispatch = useDispatch();
+	const gvConfig = useGameViewerConfig();
 	useAction({ id: "game.paste-as-mainline", run: props.onInsertAsMainline });
 	useAction({ id: "game.paste-as-variation", run: props.onInsertAsVariation });
 	useAction({ id: "game.cancel-paste", run: props.onCancel });
@@ -32,11 +42,11 @@ export function PasteConflictDialog(props: PasteConflictDialogProps) {
 				<div class="paste-conflict__moves">
 					<div class="paste-conflict__move">
 						<span class="paste-conflict__move-label">Your game:</span>{" "}
-						{moveLabel(props.ply, props.bufferSan)}
+						{moveLabel(props.ply, props.bufferSan, gvConfig.notationStyle())}
 					</div>
 					<div class="paste-conflict__move">
 						<span class="paste-conflict__move-label">Pasted:</span>{" "}
-						{moveLabel(props.ply, props.pastedSan)}
+						{moveLabel(props.ply, props.pastedSan, gvConfig.notationStyle())}
 					</div>
 				</div>
 			}

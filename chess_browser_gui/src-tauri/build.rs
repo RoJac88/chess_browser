@@ -10,7 +10,7 @@ fn main() {
         println!("cargo:warning=Building frontend (pnpm run build)...");
 
         let status = Command::new("pnpm")
-            .args(&["run", "build"])
+            .args(["run", "build"])
             .current_dir(frontend_dir)
             .status()
             .expect("Failed to execute pnpm run build");

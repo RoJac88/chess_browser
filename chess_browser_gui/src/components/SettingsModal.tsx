@@ -553,6 +553,10 @@ function GameViewerTab(props: {
 		"when_available",
 		"never",
 	];
+	const notationStyleOptions: GameViewerConfig["notationStyle"][] = [
+		"standard",
+		"figurine",
+	];
 
 	return (
 		<div>
@@ -601,6 +605,25 @@ function GameViewerTab(props: {
 						checked={props.config.showNavigationButtons}
 						onChange={(v) => props.onChange({ showNavigationButtons: v })}
 						label="Show navigation buttons below the board"
+					/>
+				</Field>
+			</Section>
+
+			<Section
+				title="Move list"
+				description="How chess moves are written in the move list."
+			>
+				<Field label="Notation style">
+					<SelectField
+						options={notationStyleOptions}
+						optionValue={(opt) => opt}
+						optionLabel={(opt) =>
+							opt === "standard" ? "Standard" : "Figurine"
+						}
+						placeholder="Select notation style"
+						value={props.config.notationStyle}
+						onChange={(v) => v && props.onChange({ notationStyle: v })}
+						ariaLabel="Select notation style"
 					/>
 				</Field>
 			</Section>

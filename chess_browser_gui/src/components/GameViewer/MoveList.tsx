@@ -1,6 +1,8 @@
 import { createEffect, createMemo, For, Show } from "solid-js";
 import { useDispatch } from "../../actions";
+import { formatSan } from "../../lib/sanFormat";
 import { useGameStore } from "../../stores/gameStore";
+import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
 import type { GameTreeNode, MoveEntry } from "../../types";
 import { DrawingIcon } from "../icons";
 import { nagQuality, primaryNagQuality } from "./nagQuality";
@@ -91,6 +93,7 @@ function hasDrawingAnnotations(node: GameTreeNode): boolean {
 export function MoveList(props: MoveListProps) {
 	const dispatch = useDispatch();
 	const store = useGameStore();
+	const gvConfig = useGameViewerConfig();
 	const moveEntries = createMemo(() =>
 		flattenTree(store.gameData()!.tree, [], 0, 1, false),
 	);
@@ -191,7 +194,7 @@ export function MoveList(props: MoveListProps) {
 										"move-entry__san--current": isCurrentMove(entry),
 									}}
 								>
-									{entry.san}
+									{formatSan(entry.san, gvConfig.notationStyle())}
 								</span>
 								<Show when={entry.nags.length > 0}>
 									<span

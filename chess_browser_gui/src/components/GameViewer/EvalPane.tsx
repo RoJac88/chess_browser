@@ -10,6 +10,7 @@ import {
 import { type ActionId, useAction } from "../../actions";
 import { useEngineAnalysis } from "../../lib/engine";
 import { parseEvalTag } from "../../lib/evaluation";
+import { formatSan } from "../../lib/sanFormat";
 import { useGameStore } from "../../stores/gameStore";
 import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
 import type {
@@ -17,6 +18,7 @@ import type {
 	EngineInfo,
 	EngineLine,
 	GameTreeNode,
+	NotationStyle,
 } from "../../types";
 import { GearIcon, PauseIcon, PlayIcon } from "../icons";
 import { IconButton } from "../ui/IconButton";
@@ -76,7 +78,11 @@ function formatSymbol(line: EngineLine | undefined): string {
 	return "-+";
 }
 
-function formatPv(pv: string[], fen: string): string {
+function formatPv(
+	pv: string[],
+	fen: string,
+	notationStyle: NotationStyle,
+): string {
 	const fields = fen.split(" ");
 	let start = 0;
 	if (fields.length >= 6) {
@@ -87,10 +93,11 @@ function formatPv(pv: string[], fen: string): string {
 	const out: string[] = [];
 	let ply = start;
 	for (const san of pv) {
+		const rendered = formatSan(san, notationStyle);
 		if (ply % 2 === 0) {
-			out.push(`${ply / 2 + 1}.${san}`);
+			out.push(`${ply / 2 + 1}.${rendered}`);
 		} else {
-			out.push(san);
+			out.push(rendered);
 		}
 		ply += 1;
 	}
@@ -228,7 +235,11 @@ export function EvalPane(props: EvalPaneProps) {
 									({formatScore(line) ?? ""})
 								</span>
 								<span class="eval-pane__line-moves">
-									{formatPv(line.pv, gameStore.currentFen())}
+									{formatPv(
+										line.pv,
+										gameStore.currentFen(),
+										configStore.notationStyle(),
+									)}
 								</span>
 							</li>
 						)}

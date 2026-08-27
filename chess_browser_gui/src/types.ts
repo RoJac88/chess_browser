@@ -31,6 +31,8 @@ export interface ExplorerSortConfig {
 	direction: ExplorerSortDirection;
 }
 
+export type NotationStyle = "standard" | "figurine";
+
 export interface GameViewerConfig {
 	mouseWheel: "mainline" | "prompt" | "none";
 	boardOrientation: "white" | "black" | "last_used";
@@ -38,6 +40,7 @@ export interface GameViewerConfig {
 	enginePane: "always" | "when_available" | "never";
 	showNavigationButtons: boolean;
 	autoplayIntervalMs: number;
+	notationStyle: NotationStyle;
 }
 
 export interface BoardBehaviorConfig {

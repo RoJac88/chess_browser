@@ -959,6 +959,9 @@ fn default_engine_pane() -> String {
 fn default_autoplay_interval_ms() -> u32 {
     3000
 }
+fn default_notation_style() -> String {
+    "standard".into()
+}
 
 config_pair! {
     wire GameViewerConfig {
@@ -983,6 +986,8 @@ config_pair! {
             #[serde(default)] bool : copy,
         autoplay_interval_ms: u32 =>
             #[serde(default = "default_autoplay_interval_ms")] u32 : copy,
+        notation_style: String =>
+            #[serde(default = "default_notation_style")] String : clone,
     }
 }
 
@@ -995,6 +1000,7 @@ impl Default for GameViewerConfig {
             engine_pane: default_engine_pane(),
             show_navigation_buttons: false,
             autoplay_interval_ms: default_autoplay_interval_ms(),
+            notation_style: default_notation_style(),
         }
     }
 }
@@ -1008,6 +1014,7 @@ impl Default for GameViewerConfigFile {
             engine_pane: default_engine_pane(),
             show_navigation_buttons: false,
             autoplay_interval_ms: default_autoplay_interval_ms(),
+            notation_style: default_notation_style(),
         }
     }
 }
@@ -1119,6 +1126,7 @@ pub struct ConfigLoadResult {
 const VALID_WRITE_EVAL_POLICIES: [&str; 3] = ["overwrite", "write_missing", "never"];
 const VALID_EXPLORER_SORT_BY: [&str; 3] = ["name", "type", "size"];
 const VALID_EXPLORER_SORT_DIRECTION: [&str; 2] = ["asc", "desc"];
+const VALID_NOTATION_STYLES: [&str; 2] = ["standard", "figurine"];
 
 pub fn config_path() -> PathBuf {
     dirs::config_dir()
@@ -1149,6 +1157,14 @@ pub fn sanitize_config(config: &mut Config) -> bool {
     if !sort_is_valid {
         config.explorer_sort = defaults.explorer_sort;
         changed = true;
+    }
+    if let Some(viewer) = config.game_viewer.as_mut() {
+        let notation_style_is_valid =
+            VALID_NOTATION_STYLES.contains(&viewer.notation_style.as_str());
+        if !notation_style_is_valid {
+            viewer.notation_style = default_notation_style();
+            changed = true;
+        }
     }
     changed
 }
@@ -1698,6 +1714,55 @@ mod tests {
     fn config_defaults_write_eval_policy_to_never() {
         let config = Config::default();
         assert_eq!(config.write_eval_policy.as_deref(), Some("never"));
+    }
+
+    #[test]
+    fn config_defaults_notation_style_to_standard() {
+        let config = Config::default();
+        assert_eq!(
+            config.game_viewer.as_ref().unwrap().notation_style,
+            "standard"
+        );
+    }
+
+    #[test]
+    fn config_toml_round_trips_notation_style() {
+        let content = "[game_viewer]\nnotation_style = \"figurine\"\n";
+        let parsed: Config = toml::from_str::<ConfigFile>(content)
+            .expect("parse config")
+            .into();
+        assert_eq!(
+            parsed.game_viewer.as_ref().unwrap().notation_style,
+            "figurine"
+        );
+
+        let serialized = toml::to_string(&ConfigFile::from(&Config::default()))
+            .expect("serialize config");
+        assert!(serialized.contains("[game_viewer]"));
+        assert!(serialized.contains("notation_style = \"standard\""));
+    }
+
+    #[test]
+    fn config_toml_missing_notation_style_uses_default() {
+        let content = "[game_viewer]\nmouse_wheel = \"prompt\"\n";
+        let parsed: Config = toml::from_str::<ConfigFile>(content)
+            .expect("parse config")
+            .into();
+        let viewer = parsed.game_viewer.as_ref().unwrap();
+        assert_eq!(viewer.mouse_wheel, "prompt");
+        assert_eq!(viewer.notation_style, "standard");
+    }
+
+    #[test]
+    fn sanitize_resets_invalid_notation_style() {
+        let mut config = Config::default();
+        config.game_viewer.as_mut().unwrap().notation_style = "klingon".into();
+        let changed = sanitize_config(&mut config);
+        assert!(changed);
+        assert_eq!(
+            config.game_viewer.as_ref().unwrap().notation_style,
+            "standard"
+        );
     }
 
     #[test]

@@ -10,7 +10,7 @@ import {
 } from "solid-js";
 import { getConfig } from "../commands";
 import { useTauriEvent } from "../lib/composables";
-import type { EngineConfig, EngineInfo } from "../types";
+import type { EngineConfig, EngineInfo, NotationStyle } from "../types";
 
 export interface GameViewerConfigStoreValue {
 	enginesList: Accessor<EngineConfig[]>;
@@ -68,6 +68,8 @@ export interface GameViewerConfigStoreValue {
 	setClocksShowFractional: Setter<boolean>;
 	autoplayIntervalMs: Accessor<number>;
 	setAutoplayIntervalMs: Setter<number>;
+	notationStyle: Accessor<NotationStyle>;
+	setNotationStyle: Setter<NotationStyle>;
 	isPlaying: Accessor<boolean>;
 	setIsPlaying: Setter<boolean>;
 
@@ -130,6 +132,8 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 	const [clocksShowSeconds, setClocksShowSeconds] = createSignal(true);
 	const [clocksShowFractional, setClocksShowFractional] = createSignal(true);
 	const [autoplayIntervalMs, setAutoplayIntervalMs] = createSignal(3000);
+	const [notationStyle, setNotationStyle] =
+		createSignal<NotationStyle>("standard");
 	const [isPlaying, setIsPlaying] = createSignal(false);
 
 	const selectedEngine = createMemo(() => {
@@ -173,6 +177,7 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 			if (gv?.mouseWheel) setMouseWheelMode(gv.mouseWheel);
 			if (gv?.showNavigationButtons != null)
 				setShowNavButtons(gv.showNavigationButtons);
+			if (gv?.notationStyle) setNotationStyle(gv.notationStyle);
 			if (gv?.boardOrientation && gv.boardOrientation !== "last_used") {
 				setBoardOrientation(gv.boardOrientation);
 			}
@@ -212,6 +217,7 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 			}
 			if (gv?.showNavigationButtons != null)
 				setShowNavButtons(gv.showNavigationButtons);
+			if (gv?.notationStyle) setNotationStyle(gv.notationStyle);
 		} catch {
 			// ignore
 		}
@@ -271,6 +277,8 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 		setClocksShowFractional,
 		autoplayIntervalMs,
 		setAutoplayIntervalMs,
+		notationStyle,
+		setNotationStyle,
 		isPlaying,
 		setIsPlaying,
 		showEnginePane,
