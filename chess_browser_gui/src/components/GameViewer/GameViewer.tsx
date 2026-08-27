@@ -1401,10 +1401,18 @@ export function GameViewer(props: GameViewerProps) {
 								<div class="game-viewer__game-info">
 									<div class="game-viewer__game-info-row1">
 										<span class="game-viewer__players">
-											{gameStore.gameData()!.tags.white} (
-											{gameStore.gameData()!.tags.white_elo}) vs{" "}
-											{gameStore.gameData()!.tags.black} (
-											{gameStore.gameData()!.tags.black_elo})
+											{gameStore.gameData()!.tags.white}
+											<Show
+												when={gameStore.gameData()!.tags.white_elo !== null}
+											>
+												{` (${gameStore.gameData()!.tags.white_elo})`}
+											</Show>{" "}
+											vs {gameStore.gameData()!.tags.black}
+											<Show
+												when={gameStore.gameData()!.tags.black_elo !== null}
+											>
+												{` (${gameStore.gameData()!.tags.black_elo})`}
+											</Show>
 										</span>
 									</div>
 									<div class="game-viewer__game-info-row2">
@@ -1502,6 +1510,7 @@ export function GameViewer(props: GameViewerProps) {
 						</Show>
 						<Show when={showVariationSelector() && gameStore.currentNode()}>
 							<VariationSelector
+								parent={gameStore.currentNode()!}
 								children={gameStore.currentNode()!.children}
 								onSelect={selectVariation}
 								onCancel={cancelVariationSelector}

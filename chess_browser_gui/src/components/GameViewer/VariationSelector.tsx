@@ -6,12 +6,22 @@ import {
 } from "../../actions";
 import type { GameTreeNode } from "../../types";
 import { Modal } from "../ui/Modal";
+import { nagQuality, primaryNagQuality } from "./nagQuality";
+import { nagSymbolStr } from "./nagSymbols";
 import "./VariationSelector.css";
 
 interface VariationSelectorProps {
+	parent: GameTreeNode;
 	children: GameTreeNode[];
 	onSelect: (childIndex: number) => void;
 	onCancel: () => void;
+}
+
+function moveNumberFor(parent: GameTreeNode): number {
+	const fields = parent.fen.split(" ");
+	const fullmove = Number.parseInt(fields[5] ?? "1", 10) || 1;
+	const halfmoves = (fullmove - 1) * 2 + (fields[1] === "b" ? 1 : 0);
+	return Math.floor(halfmoves / 2) + 1;
 }
 
 export function VariationSelector(props: VariationSelectorProps) {
@@ -45,6 +55,9 @@ export function VariationSelector(props: VariationSelectorProps) {
 		setSelectedIndex(0);
 	});
 
+	const moveNumber = moveNumberFor(props.parent);
+	const movePrefix = `${moveNumber}${props.parent.turn_color === "white" ? "." : "..."}`;
+
 	return (
 		<Modal
 			onClose={() => dispatch("variation.cancel")}
@@ -53,29 +66,56 @@ export function VariationSelector(props: VariationSelectorProps) {
 		>
 			<div class="variation-selector__title">Select continuation</div>
 			<For each={options()}>
-				{(child, i) => (
-					<div
-						class="variation-selector__option"
-						classList={{
-							"variation-selector__option--selected": i() === selectedIndex(),
-						}}
-						onClick={() => {
-							dispatch("variation.select", { index: i() });
-							dispatch("variation.confirm");
-						}}
-					>
-						<span class="variation-selector__marker">
-							{i() === selectedIndex() ? "\u25CF" : "\u25CB"}
-						</span>
-						<span class="variation-selector__san">{child.san}</span>
-						<span class="variation-selector__label">
-							{i() === 0 ? "(mainline)" : "(variation)"}
-						</span>
-						<Show when={child.comment}>
-							<span class="variation-selector__comment">{child.comment}</span>
-						</Show>
-					</div>
-				)}
+				{(child, i) => {
+					const moveQuality =
+						child.nags.length > 0
+							? (primaryNagQuality(child.nags) ?? "other")
+							: undefined;
+
+					return (
+						<div
+							class="variation-selector__option"
+							classList={{
+								"variation-selector__option--selected": i() === selectedIndex(),
+							}}
+							onClick={() => {
+								dispatch("variation.select", { index: i() });
+								dispatch("variation.confirm");
+							}}
+						>
+							<span class="variation-selector__marker">
+								{i() === selectedIndex() ? "\u25CF" : "\u25CB"}
+							</span>
+							<span
+								class="variation-selector__move"
+								classList={{
+									[`variation-selector__move--${moveQuality}`]:
+										moveQuality !== undefined,
+								}}
+							>
+								<span class="variation-selector__number">{movePrefix}</span>
+								<span class="variation-selector__san">{child.san}</span>
+								<Show when={child.nags.length > 0}>
+									<span class="variation-selector__nags">
+										{child.nags.map((n) => (
+											<span
+												class={`variation-selector__nag variation-selector__nag--${nagQuality(n)}`}
+											>
+												{nagSymbolStr(n)}
+											</span>
+										))}
+									</span>
+								</Show>
+							</span>
+							<span class="variation-selector__label">
+								{i() === 0 ? "(mainline)" : "(variation)"}
+							</span>
+							<Show when={child.comment}>
+								<span class="variation-selector__comment">{child.comment}</span>
+							</Show>
+						</div>
+					);
+				}}
 			</For>
 		</Modal>
 	);

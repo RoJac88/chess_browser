@@ -1,4 +1,4 @@
-import { createMemo, For, Show } from "solid-js";
+import { createEffect, createMemo, For, Show } from "solid-js";
 import { useDispatch } from "../../actions";
 import { useGameStore } from "../../stores/gameStore";
 import type { GameTreeNode, MoveEntry } from "../../types";
@@ -94,6 +94,7 @@ export function MoveList(props: MoveListProps) {
 	const moveEntries = createMemo(() =>
 		flattenTree(store.gameData()!.tree, [], 0, 1, false),
 	);
+	const entryElements: HTMLElement[] = [];
 
 	const isCurrentMove = (entry: MoveEntry): boolean => {
 		return pathsMatch(entry.path, store.currentPath());
@@ -106,6 +107,18 @@ export function MoveList(props: MoveListProps) {
 		}
 		return true;
 	};
+
+	createEffect(() => {
+		const path = store.currentPath();
+		if (path.length === 0) return;
+		const index = moveEntries().findIndex((entry) =>
+			pathsMatch(entry.path, path),
+		);
+		entryElements[index]?.scrollIntoView({
+			behavior: "smooth",
+			block: "nearest",
+		});
+	});
 
 	return (
 		<div class="move-list">
@@ -149,6 +162,9 @@ export function MoveList(props: MoveListProps) {
 										entry.is_variation,
 								}}
 								data-ply={entry.ply}
+								ref={(el) => {
+									entryElements[index()] = el;
+								}}
 								onClick={() =>
 									dispatch("move.jump-to-ply", { path: entry.path })
 								}
