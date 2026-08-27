@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 #[derive(Parser)]
 #[command(
-    name = "chess_browser",
+    name = "chess_browser_cli",
     about = "A CLI tool for processing chess PGN files"
 )]
 pub struct Cli {

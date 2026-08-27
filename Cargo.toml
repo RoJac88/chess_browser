@@ -1,5 +1,5 @@
 [workspace]
-members = ["cb-gui/src-tauri", "core", "cli"]
+members = ["chess_browser_core", "chess_browser_cli", "chess_browser_gui/src-tauri"]
 resolver = "2"
 
 # CI gate: `cargo clippy --workspace --all-targets -- -D warnings` must pass.

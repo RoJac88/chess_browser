@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    cb_gui_lib::run()
+    chess_browser_gui_lib::run()
 }

@@ -1,14 +1,14 @@
 [package]
-name = "chess_browser"
+name = "chess_browser_cli"
 version = "0.1.0"
 edition = "2024"
 
 [[bin]]
-name = "chess_browser"
+name = "chess_browser_cli"
 path = "src/main.rs"
 
 [dependencies]
-chess_browser_core = { path = "../core" }
+chess_browser_core = { path = "../chess_browser_core" }
 clap.workspace = true
 serde_json = "1"
 

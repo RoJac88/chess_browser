@@ -301,7 +301,7 @@ fn run_status(db_path: &Path, json: bool) -> Result<()> {
         println!("Format: v{} (current)", status.format_version);
     } else {
         println!(
-            "Format: v{} (run 'chess_browser migrate' to upgrade)",
+            "Format: v{} (run 'chess_browser_cli migrate' to upgrade)",
             status.format_version
         );
     }
@@ -390,7 +390,7 @@ fn run_status(db_path: &Path, json: bool) -> Result<()> {
         for (file, problem) in &report.integrity.problems {
             println!("  {file}: {problem}");
         }
-        println!("  Run 'chess_browser verify --deep' for details.");
+        println!("  Run 'chess_browser_cli verify --deep' for details.");
     }
     Ok(())
 }

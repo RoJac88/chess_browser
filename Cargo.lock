@@ -527,27 +527,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37b2a672a2cb129a2e41c10b1224bb368f9f37a2b16b612598138befd7b37eb5"
 
 [[package]]
-name = "cb-gui"
-version = "0.1.0"
-dependencies = [
- "arboard",
- "base64 0.22.1",
- "chess_browser_core",
- "dirs 5.0.1",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-clipboard-manager",
- "tauri-plugin-opener",
- "tokio",
- "toml 0.8.2",
- "toml_edit 0.22.27",
- "trash",
- "vampirc-uci",
-]
-
-[[package]]
 name = "cc"
 version = "1.2.61"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -593,7 +572,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
 
 [[package]]
-name = "chess_browser"
+name = "chess_browser_cli"
 version = "0.1.0"
 dependencies = [
  "chess_browser_core",
@@ -624,6 +603,27 @@ dependencies = [
  "vampirc-uci",
  "xxhash-rust",
  "zstd",
+]
+
+[[package]]
+name = "chess_browser_gui"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "base64 0.22.1",
+ "chess_browser_core",
+ "dirs 5.0.1",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-clipboard-manager",
+ "tauri-plugin-opener",
+ "tokio",
+ "toml 0.8.2",
+ "toml_edit 0.22.27",
+ "trash",
+ "vampirc-uci",
 ]
 
 [[package]]

@@ -1,6 +1,7 @@
 /target
+/.opencode
+
 *.pgn
 
-info.md
 plan.md
 

@@ -6,7 +6,7 @@ Browser. A database is a directory whose recommended root-folder suffix is
 older databases with extensionless directory names remain valid and are
 opened by inspecting their contents.
 
-The current format era is **v4** (`core/src/format.rs`, `CURRENT_VERSION`).
+The current format era is **v4** (`chess_browser_core/src/format.rs`, `CURRENT_VERSION`).
 This document describes v4 as implemented; the [Format Changelog](#format-changelog)
 at the end tracks what changed between versions.
 
@@ -85,7 +85,7 @@ Checksum placement follows mutability:
 
 * **Immutable-on-write segment files** carry the `SEALED` flag; their whole
   payload checksum is computed while streaming and patched into the header.
-  Sealed checksums are validated by `chess_browser verify --deep`, not on
+  Sealed checksums are validated by `chess_browser_cli verify --deep`, not on
   every open (queries binary-search these files constantly).
 * **Append-heavy files** rely on finer-grained checksums instead: every
   `games.dat` record embeds its own CRC and every `games.idx` entry carries a
@@ -100,7 +100,7 @@ is at least 32 bytes, carries magic, has epoch `1` at offset 4 and echoes
 header size `32` at offset 10; every legacy version seen in the wild (1–3)
 differs from the epoch value, so classification is unambiguous for real
 databases. Legacy files are rejected on open with an error directing the user
-to `chess_browser migrate`.
+to `chess_browser_cli migrate`.
 
 ## Game Storage
 
@@ -288,7 +288,7 @@ treated as end-of-log.
 
 ## Integrity Verification
 
-`chess_browser verify <db>` opens the component files read-only and mutates
+`chess_browser_cli verify <db>` opens the component files read-only and mutates
 nothing. It checks:
 
 * header validity of every binary file (magic, epoch, component, version);
@@ -331,7 +331,7 @@ the v2→v3 migration, which invalidated the mask index entirely. v1/v2
 databases predate the current storage code and must be re-imported from PGN.
 Databases written by a newer build are rejected with an upgrade hint rather
 than guessed at. All stages run under exclusive locks and are resumable by
-simply rerunning `chess_browser migrate`.
+simply rerunning `chess_browser_cli migrate`.
 
 ## Key Decisions and Tradeoffs
 
@@ -404,7 +404,7 @@ Era constant `CURRENT_VERSION = 4`; migratable from v3.
 - **Query performance**: mmap-backed segment reads with buffered fallback;
   optional per-segment key filters (`seg_NNNNN.flt`: exact bloom, mask
   presence bitmap) consulted before binary search.
-- **Migration**: `chess_browser migrate` upgrades v3 in place by rewrapping
+- **Migration**: `chess_browser_cli migrate` upgrades v3 in place by rewrapping
   records/indexes and reheading segments; index contents survive, so no
   rebuild follows. v1/v2 remain re-import only.
 

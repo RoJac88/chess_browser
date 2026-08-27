@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "cb-gui",
+  "productName": "chess_browser",
   "version": "0.1.0",
-  "identifier": "com.rodrigo.cb-gui",
+  "identifier": "com.rodrigo.chess_browser",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "cb-gui",
+        "title": "chess_browser",
         "width": 800,
         "height": 600
       }
