@@ -1017,7 +1017,7 @@ mod tests {
         assert!(report
             .moved
             .iter()
-            .any(|entry| entry.path == root.join("sub/b.pgn").to_string_lossy()));
+            .any(|entry| entry.path == display_path(&root.join("sub/b.pgn"))));
         assert_eq!(report.failed.len(), 1);
         assert_eq!(report.failed[0].path, root.join("a.pgn").to_string_lossy());
         assert!(report.failed[0].message.contains("already exists"));

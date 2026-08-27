@@ -200,7 +200,7 @@ mod segment_filter {
         let mut bits = vec![0u8; m_bytes];
         for &key in keys {
             let le = key.to_le_bytes();
-            let h1 = xxh3_64(&le) as u64;
+            let h1 = xxh3_64(&le);
             let h2 = xxhash_rust::xxh3::xxh3_64_with_seed(&le, 0x9E37_79B9_7F4A_7C15);
             for i in 0..EXACT_BLOOM_K as u64 {
                 let idx = (h1.wrapping_add(i.wrapping_mul(h2))) % m_bits;
@@ -244,7 +244,7 @@ mod segment_filter {
                 let m_bits = u32::from_le_bytes(bytes[3..7].try_into().unwrap()) as u64;
                 let k = bytes[7] as u64;
                 let le = key.to_le_bytes();
-                let h1 = xxh3_64(&le) as u64;
+                let h1 = xxh3_64(&le);
                 let h2 = xxhash_rust::xxh3::xxh3_64_with_seed(&le, 0x9E37_79B9_7F4A_7C15);
                 for i in 0..k {
                     let idx = (h1.wrapping_add(i.wrapping_mul(h2))) % m_bits;

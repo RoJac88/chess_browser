@@ -956,8 +956,10 @@ impl Drop for StorageAppender<'_> {
         if !self.committed {
             let _ = self.data_file.flush();
             let _ = self.idx_file.flush();
-            let _ = self.data_file.get_ref().set_len(self.start_data_len);
-            let _ = self.idx_file.get_ref().set_len(self.start_idx_len);
+            // The appender's own handles are append-only, which cannot
+            // truncate on Windows; reopen with write access instead.
+            let _ = truncate_to_len(&self.storage.data_path, self.start_data_len);
+            let _ = truncate_to_len(&self.storage.idx_path, self.start_idx_len);
             for hash in &self.added_hashes {
                 if let Some(hashes) = self.storage.known_hashes.as_mut() {
                     hashes.remove(hash);
@@ -965,6 +967,12 @@ impl Drop for StorageAppender<'_> {
             }
         }
     }
+}
+
+/// Truncates `path` back to `len` through a fresh write-only handle.
+fn truncate_to_len(path: &Path, len: u64) -> std::io::Result<()> {
+    let file = OpenOptions::new().write(true).open(path)?;
+    file.set_len(len)
 }
 
 /// Recursively sums the size of every file under `path` (`du`-style).
