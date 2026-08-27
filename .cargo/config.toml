@@ -1,0 +1,2 @@
+[alias]
+pkg = "build --release -p chess_browser_gui --features tauri/custom-protocol"
