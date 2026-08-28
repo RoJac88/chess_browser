@@ -23,6 +23,21 @@ export interface HistoryEntry {
 	path: number[];
 }
 
+export interface CommentSelections {
+	prose: boolean;
+	clocks: boolean;
+	drawings: boolean;
+	eval: boolean;
+	unknownTags: boolean;
+	initialComments: boolean;
+}
+
+export interface ClearAnnotationsSelections {
+	nags: boolean;
+	variations: boolean;
+	comments: CommentSelections;
+}
+
 export interface GameStoreValue {
 	gameData: Accessor<GameViewData | null>;
 	setGameData: Setter<GameViewData | null>;
@@ -87,11 +102,7 @@ export interface GameStoreValue {
 		path: number[],
 		result: { comment: string | null; tags: CommentTag[]; nags: number[] },
 	) => void;
-	handleClearAnnotations: (selections: {
-		nags: boolean;
-		variations: boolean;
-		comments: boolean;
-	}) => void;
+	handleClearAnnotations: (selections: ClearAnnotationsSelections) => void;
 }
 
 function editableGameSnapshot(data: GameViewData): string {
@@ -122,15 +133,32 @@ function variationBranch(
 	return null;
 }
 
+const CLOCK_TAGS = new Set(["%clk", "%clkc", "%ct", "%emt"]);
+const DRAWING_TAGS = new Set(["%csl", "%cal"]);
+const EVAL_TAG = "%eval";
+
+function clearTags(node: GameTreeNode, opts: CommentSelections) {
+	node.tags = node.tags.filter(
+		(tag) =>
+			!(opts.clocks && CLOCK_TAGS.has(tag.key)) &&
+			!(opts.drawings && DRAWING_TAGS.has(tag.key)) &&
+			!(opts.eval && tag.key === EVAL_TAG) &&
+			!(
+				opts.unknownTags &&
+				!CLOCK_TAGS.has(tag.key) &&
+				!DRAWING_TAGS.has(tag.key) &&
+				tag.key !== EVAL_TAG
+			),
+	);
+}
+
 function clearAnnotationsRecursive(
 	node: GameTreeNode,
-	opts: { nags: boolean; variations: boolean; comments: boolean },
+	opts: { nags: boolean; variations: boolean; comments: CommentSelections },
 ) {
 	if (opts.nags) node.nags = [];
-	if (opts.comments) {
-		node.comment = null;
-		node.tags = [];
-	}
+	if (opts.comments.prose) node.comment = null;
+	clearTags(node, opts.comments);
 	if (opts.variations && node.children.length > 1) {
 		node.children = [node.children[0]];
 	}
@@ -458,19 +486,34 @@ export function createGameStore(): GameStoreValue {
 		setCurrentPath(path);
 	}
 
-	function handleClearAnnotations(selections: {
-		nags: boolean;
-		variations: boolean;
-		comments: boolean;
-	}) {
-		if (!selections.nags && !selections.variations && !selections.comments)
+	function handleClearAnnotations(selections: ClearAnnotationsSelections) {
+		const { comments } = selections;
+		if (
+			!selections.nags &&
+			!selections.variations &&
+			!comments.prose &&
+			!comments.clocks &&
+			!comments.drawings &&
+			!comments.eval &&
+			!comments.unknownTags &&
+			!comments.initialComments
+		)
 			return;
 		pushHistory();
 		setGameData((prev) => {
 			if (!prev) return prev;
 			const newTree = structuredClone(prev.tree);
 			clearAnnotationsRecursive(newTree, selections);
-			return { ...prev, tree: newTree };
+			const initialComment = comments.initialComments
+				? null
+				: prev.initial_comment;
+			const initialTags = comments.initialComments ? [] : prev.initial_tags;
+			return {
+				...prev,
+				tree: newTree,
+				initial_comment: initialComment,
+				initial_tags: initialTags,
+			};
 		});
 	}
 

@@ -49,7 +49,11 @@ import {
 } from "../../lib/evaluation";
 import { formatSan } from "../../lib/sanFormat";
 import { showError, showInfo, showSuccess } from "../../notify";
-import { createGameStore, GameStoreProvider } from "../../stores/gameStore";
+import {
+	type ClearAnnotationsSelections,
+	createGameStore,
+	GameStoreProvider,
+} from "../../stores/gameStore";
 import {
 	createGameViewerConfigStore,
 	GameViewerConfigProvider,
@@ -709,12 +713,18 @@ export function GameViewer(props: GameViewerProps) {
 		setInitialCommentMenu(null);
 	}
 
-	function handleClearAnnotations(selections: {
-		nags: boolean;
-		variations: boolean;
-		comments: boolean;
-	}) {
-		if (!selections.nags && !selections.variations && !selections.comments) {
+	function handleClearAnnotations(selections: ClearAnnotationsSelections) {
+		const { comments } = selections;
+		if (
+			!selections.nags &&
+			!selections.variations &&
+			!comments.prose &&
+			!comments.clocks &&
+			!comments.drawings &&
+			!comments.eval &&
+			!comments.unknownTags &&
+			!comments.initialComments
+		) {
 			setShowClearDialog(false);
 			return;
 		}

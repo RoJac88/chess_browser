@@ -1,0 +1,15 @@
+.clear-annotations-dialog__list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-sm);
+	margin-top: var(--spacing-lg);
+}
+
+.clear-annotations-dialog__nested {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-sm);
+	margin-top: var(--spacing-sm);
+	padding-left: var(--spacing-lg);
+	border-left: 1px solid var(--color-border);
+}

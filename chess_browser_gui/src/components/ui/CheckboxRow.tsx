@@ -9,6 +9,7 @@ interface CheckboxRowProps {
 	label?: JSX.Element;
 	ariaLabel?: string;
 	disabled?: boolean;
+	indeterminate?: boolean;
 	class?: string;
 	classList?: Record<string, boolean>;
 }
@@ -20,6 +21,7 @@ export function CheckboxRow(props: CheckboxRowProps) {
 		"label",
 		"ariaLabel",
 		"disabled",
+		"indeterminate",
 		"class",
 		"classList",
 	]);
@@ -31,6 +33,7 @@ export function CheckboxRow(props: CheckboxRowProps) {
 			checked={local.checked}
 			onChange={local.onChange}
 			disabled={local.disabled}
+			indeterminate={local.indeterminate}
 			{...others}
 		>
 			<Checkbox.Input
