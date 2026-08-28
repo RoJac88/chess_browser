@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
 import { CheckboxRow } from "../ui/CheckboxRow";
 import { ConfirmDialog } from "../ui/ConfirmDialog";

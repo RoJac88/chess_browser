@@ -76,6 +76,7 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
 			date: [year() || "????", month() || "??", day() || "??"].join("."),
 			round: round(),
 			result: result(),
+			custom_tags: props.tags.custom_tags,
 		};
 		try {
 			await props.onSave(tags);

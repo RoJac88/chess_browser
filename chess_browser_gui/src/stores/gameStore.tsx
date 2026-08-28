@@ -7,10 +7,12 @@ import {
 	type Setter,
 	useContext,
 } from "solid-js";
+import { isClockTag } from "../lib/commentTags";
 import {
 	drawingShapesToTags,
 	tagsToDrawingShapes,
 } from "../lib/drawingAnnotations";
+import { timeControlFromTags } from "../lib/timeControl";
 import type {
 	CommentTag,
 	GameTreeNode,
@@ -97,7 +99,7 @@ export interface GameStoreValue {
 	deleteFromHere: (path: number[]) => void;
 	removeComment: (path: number[]) => void;
 	removeDrawings: (path: number[]) => void;
-	editInitialComment: (comment: string | null) => void;
+	editInitialComment: (comment: string | null, tags: CommentTag[]) => void;
 	saveEdit: (
 		path: number[],
 		result: { comment: string | null; tags: CommentTag[]; nags: number[] },
@@ -226,7 +228,11 @@ export function createGameStore(): GameStoreValue {
 	const hasClocks = createMemo(() => {
 		const data = gameData();
 		if (!data) return false;
-		return hasClockAnnotations(data.tree);
+		return (
+			data.initial_tags.some((tag) => isClockTag(tag.key)) ||
+			timeControlFromTags(data.tags.custom_tags) !== null ||
+			hasClockAnnotations(data.tree)
+		);
 	});
 	const isDirty = createMemo(() => {
 		const data = gameData();
@@ -459,12 +465,13 @@ export function createGameStore(): GameStoreValue {
 		});
 	}
 
-	function editInitialComment(comment: string | null) {
+	function editInitialComment(comment: string | null, tags: CommentTag[]) {
 		pushHistory();
 		setGameData((prev) => {
 			if (!prev) return prev;
 			const next = structuredClone(prev);
 			next.initial_comment = comment;
+			next.initial_tags = tags.map((tag) => ({ ...tag }));
 			return next;
 		});
 	}
@@ -574,12 +581,7 @@ export function createGameStore(): GameStoreValue {
 }
 
 function hasClockAnnotations(tree: GameTreeNode): boolean {
-	if (
-		tree.tags.some(
-			(t) => t.key === "%clk" || t.key === "%ct" || t.key === "%emt",
-		)
-	)
-		return true;
+	if (tree.tags.some((tag) => isClockTag(tag.key))) return true;
 	for (const child of tree.children) {
 		if (hasClockAnnotations(child)) return true;
 	}

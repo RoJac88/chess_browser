@@ -695,8 +695,11 @@ export function GameViewer(props: GameViewerProps) {
 		setShowInitialCommentDialog(true);
 	}
 
-	function saveInitialComment(comment: string | null) {
-		gameStore.editInitialComment(comment);
+	function saveInitialComment(result: {
+		comment: string | null;
+		tags: CommentTag[];
+	}) {
+		gameStore.editInitialComment(result.comment, result.tags);
 		setShowInitialCommentDialog(false);
 	}
 
@@ -1809,6 +1812,8 @@ export function GameViewer(props: GameViewerProps) {
 						<Show when={showInitialCommentDialog()}>
 							<EditInitialCommentDialog
 								initialComment={gameStore.gameData()!.initial_comment ?? ""}
+								initialTags={gameStore.gameData()!.initial_tags}
+								clockTag={gameStore.gameData()!.clock_tag}
 								onSave={saveInitialComment}
 								onCancel={cancelInitialCommentEditor}
 							/>

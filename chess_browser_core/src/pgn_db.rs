@@ -512,14 +512,16 @@ impl PgnDatabase {
 
     pub fn load_game_view(&self, index: u32) -> Result<GameViewData> {
         let g = self.load_game(index)?;
-        build_game_view(
+        let mut view = build_game_view(
             index,
             g.initial_fen,
             &g.moves.iter().map(|m| m.uci.clone()).collect::<Vec<_>>(),
             g.annotations.as_ref(),
             &g.tags,
             Some(&g.clock_tag),
-        )
+        )?;
+        view.tags.custom_tags = crate::types::split_custom_tags(&g.raw_tags);
+        Ok(view)
     }
 
     /// The full editable payload of a stored game: custom tags, standard
@@ -1136,6 +1138,34 @@ mod tests {
             plys += 1;
         }
         assert_eq!(plys, 4);
+    }
+
+    #[test]
+    fn test_load_game_view_exposes_custom_tags_including_time_control() {
+        let path = write_pgn(
+            r#"[Event "Ruy Lopez"]
+[Site "Test"]
+[Date "2026.01.01"]
+[Round "1"]
+[White "Player A"]
+[Black "Player B"]
+[Result "1-0"]
+[TimeControl "300+3"]
+[Annotator "Someone"]
+
+1. e4 e5 2. Nf3 Nc6 1-0
+"#,
+        );
+        let db = PgnDatabase::open(&path).unwrap();
+
+        let view = db.load_game_view(0).unwrap();
+        assert_eq!(
+            view.tags.custom_tags,
+            vec![
+                ("TimeControl".to_string(), "300+3".to_string()),
+                ("Annotator".to_string(), "Someone".to_string()),
+            ]
+        );
     }
 
     #[test]

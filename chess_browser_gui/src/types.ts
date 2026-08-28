@@ -324,6 +324,7 @@ export interface GameTagsView {
 	date: string;
 	round: string;
 	result: string;
+	custom_tags?: [string, string][];
 }
 
 export interface MoveResultDto {

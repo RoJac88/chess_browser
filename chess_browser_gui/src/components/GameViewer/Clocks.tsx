@@ -1,7 +1,9 @@
 import { createMemo, Show } from "solid-js";
+import { isClockTag } from "../../lib/commentTags";
+import { timeControlFromTags } from "../../lib/timeControl";
 import { useGameStore } from "../../stores/gameStore";
 import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
-import type { GameTreeNode } from "../../types";
+import type { CommentTag, GameTreeNode } from "../../types";
 import "./Clocks.css";
 
 interface ClocksProps {
@@ -25,14 +27,42 @@ function hasClockAnnotationsInTree(node: GameTreeNode): boolean {
 	);
 }
 
+function initialClockValue(tags: CommentTag[]): string | null {
+	return (
+		tags.find((tag) => tag.key === "%clkc")?.value ??
+		tags.find((tag) => tag.key === "%clk")?.value ??
+		null
+	);
+}
+
+function hasInitialClock(tags: CommentTag[]): boolean {
+	return tags.some((tag) => isClockTag(tag.key));
+}
+
 function clocksAtPath(
 	tree: GameTreeNode,
+	initialTags: CommentTag[],
+	customTags: [string, string][] | undefined,
 	path: number[],
 ): Record<ClockColor, string | null> {
 	const clocks: Record<ClockColor, string | null> = {
 		white: null,
 		black: null,
 	};
+
+	if (path.length === 0) {
+		// The initial position is White to move. An explicit %clk/%clkc
+		// annotation takes precedence; otherwise fall back to the PGN
+		// TimeControl header to seed both players' clocks.
+		const value =
+			initialClockValue(initialTags) ?? timeControlFromTags(customTags);
+		if (value !== null) {
+			clocks.white = value;
+			clocks.black = value;
+		}
+		return clocks;
+	}
+
 	let node = tree;
 
 	for (const childIndex of path) {
@@ -72,19 +102,28 @@ function formatClock(
 	return `${hours}:${minuteText}:${secondText}.${fraction}`;
 }
 
-export function hasClockAnnotations(tree: GameTreeNode): boolean {
-	return hasClockAnnotationsInTree(tree);
-}
-
 export function Clocks(props: ClocksProps) {
 	const gameStore = useGameStore();
 	const configStore = useGameViewerConfig();
+	const data = () => gameStore.gameData();
+	const customTags = () => data()!.tags.custom_tags;
 	const clocks = createMemo(() =>
-		clocksAtPath(gameStore.gameData()!.tree, gameStore.currentPath()),
+		clocksAtPath(
+			data()!.tree,
+			data()!.initial_tags,
+			customTags(),
+			gameStore.currentPath(),
+		),
+	);
+	const hasClocks = createMemo(
+		() =>
+			hasInitialClock(data()!.initial_tags) ||
+			timeControlFromTags(customTags()) !== null ||
+			hasClockAnnotationsInTree(data()!.tree),
 	);
 
 	return (
-		<Show when={hasClockAnnotationsInTree(gameStore.gameData()!.tree)}>
+		<Show when={hasClocks()}>
 			<div
 				class="game-viewer__clocks"
 				classList={{

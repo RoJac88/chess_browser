@@ -1,5 +1,13 @@
 import { createSignal, For, Show } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
+import {
+	CLOCK_COMPONENTS,
+	clockParts,
+	formatClockParts,
+	hasClockTag,
+	READONLY_TAGS,
+	rawComment,
+} from "../../lib/commentTags";
 import type { CommentTag } from "../../types";
 import { CodeIcon, DeleteIcon, EditIcon, LockIcon } from "../icons";
 import { Button } from "../ui/Button";
@@ -38,10 +46,6 @@ interface EditMoveDialogProps {
 	onCancel: () => void;
 }
 
-const CLOCK_RE = /^(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/;
-const READONLY_TAGS = new Set(["%eval", "%csl", "%cal"]);
-const CLOCK_COMPONENTS = [0, 1, 2];
-
 const visibleCategories = NAG_CATEGORIES.filter((category) =>
 	category.options.some((option) => hasNagSymbol(option.nag)),
 );
@@ -75,20 +79,6 @@ function conflictHint(category: NagCategory, members: number[]): string {
 	return `Imported game has multiple ${category.conflictNoun} NAGs (${glyphs}). Click one to keep only it.`;
 }
 
-function rawComment(comment: string, tags: CommentTag[]) {
-	const ordered = [...tags].sort((a, b) => a.key.localeCompare(b.key));
-	const prefix = ordered.map((tag) => `[${tag.key} ${tag.value}]`).join(" ");
-	return [prefix, comment.trim()].filter(Boolean).join(" ");
-}
-
-function clockParts(value: string) {
-	const match = CLOCK_RE.exec(value.trim());
-	if (match) return [match[1], match[2], match[3]];
-
-	const parts = value.trim().split(":");
-	return [parts[0] ?? "", parts[1] ?? "", parts[2] ?? ""];
-}
-
 export function EditMoveDialog(props: EditMoveDialogProps) {
 	const dispatch = useDispatch();
 	const [activePane, setActivePane] = createSignal<EditMovePane>(
@@ -119,7 +109,7 @@ export function EditMoveDialog(props: EditMoveDialogProps) {
 	}
 
 	function addClock() {
-		if (tags().some((tag) => tag.key === "%clk" || tag.key === "%clkc")) return;
+		if (hasClockTag(tags())) return;
 		setTags((current) => [
 			...current,
 			{ key: `%${props.clockTag}`, value: "0:00:00" },
@@ -149,13 +139,6 @@ export function EditMoveDialog(props: EditMoveDialogProps) {
 
 	function clockDraft(index: number, value: string) {
 		return clockDrafts()[index] ?? clockParts(value);
-	}
-
-	function formatClock(parts: string[]) {
-		const hours = parts[0] || "0";
-		const minutes = (parts[1] || "0").padStart(2, "0");
-		const seconds = (parts[2] || "0").padStart(2, "0");
-		return `${hours}:${minutes}:${seconds}`;
 	}
 
 	function currentTags() {
@@ -208,7 +191,7 @@ export function EditMoveDialog(props: EditMoveDialogProps) {
 		const orderedTags = currentTags()
 			.map((tag, index) =>
 				tag.key === "%clk" || tag.key === "%clkc"
-					? { ...tag, value: formatClock(clockDraft(index, tag.value)) }
+					? { ...tag, value: formatClockParts(clockDraft(index, tag.value)) }
 					: tag,
 			)
 			.sort((a, b) => a.key.localeCompare(b.key));
