@@ -717,6 +717,7 @@ pub fn default_keybindings() -> HashMap<String, Vec<String>> {
     bind!("move.cancel-insert" => []);
     bind!("game.dismiss-menus" => ["Escape"]);
     bind!("game.edit-comment" => []);
+    bind!("game.edit-initial-comment" => []);
     bind!("game.edit-annotations" => []);
     bind!("game.remove-comment" => []);
     bind!("game.remove-drawings" => []);

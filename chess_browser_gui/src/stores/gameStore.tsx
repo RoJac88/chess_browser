@@ -82,6 +82,7 @@ export interface GameStoreValue {
 	deleteFromHere: (path: number[]) => void;
 	removeComment: (path: number[]) => void;
 	removeDrawings: (path: number[]) => void;
+	editInitialComment: (comment: string | null) => void;
 	saveEdit: (
 		path: number[],
 		result: { comment: string | null; tags: CommentTag[]; nags: number[] },
@@ -430,6 +431,16 @@ export function createGameStore(): GameStoreValue {
 		});
 	}
 
+	function editInitialComment(comment: string | null) {
+		pushHistory();
+		setGameData((prev) => {
+			if (!prev) return prev;
+			const next = structuredClone(prev);
+			next.initial_comment = comment;
+			return next;
+		});
+	}
+
 	function saveEdit(
 		path: number[],
 		result: { comment: string | null; tags: CommentTag[]; nags: number[] },
@@ -513,6 +524,7 @@ export function createGameStore(): GameStoreValue {
 		deleteFromHere,
 		removeComment,
 		removeDrawings,
+		editInitialComment,
 		saveEdit,
 		handleClearAnnotations,
 	};

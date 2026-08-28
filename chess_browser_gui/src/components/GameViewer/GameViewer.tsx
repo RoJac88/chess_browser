@@ -95,6 +95,7 @@ import { BoardViewToolbar } from "./BoardViewToolbar";
 import { Chessboard } from "./Chessboard";
 import { ClearAnnotationsDialog } from "./ClearAnnotationsDialog";
 import { Clocks } from "./Clocks";
+import { EditInitialCommentDialog } from "./EditInitialCommentDialog";
 import { EditMoveDialog, type EditMovePane } from "./EditMoveDialog";
 import { EngineSettingsModal } from "./EngineSettingsModal";
 import { EvalPane } from "./EvalPane";
@@ -168,6 +169,12 @@ export function GameViewer(props: GameViewerProps) {
 		x: number;
 		y: number;
 	} | null>(null);
+	const [initialCommentMenu, setInitialCommentMenu] = createSignal<{
+		x: number;
+		y: number;
+	} | null>(null);
+	const [showInitialCommentDialog, setShowInitialCommentDialog] =
+		createSignal(false);
 	const [showBoardSettings, setShowBoardSettings] = createSignal(false);
 	const [editTarget, setEditTarget] = createSignal<{
 		path: number[];
@@ -673,6 +680,33 @@ export function GameViewer(props: GameViewerProps) {
 
 	function cancelEdit() {
 		setEditTarget(null);
+	}
+
+	function isFirstWhiteMove(entry: MoveEntry): boolean {
+		return entry.ply === 1 && entry.is_white && !entry.is_variation;
+	}
+
+	function openInitialCommentEditor() {
+		setInitialCommentMenu(null);
+		setShowInitialCommentDialog(true);
+	}
+
+	function saveInitialComment(comment: string | null) {
+		gameStore.editInitialComment(comment);
+		setShowInitialCommentDialog(false);
+	}
+
+	function cancelInitialCommentEditor() {
+		setShowInitialCommentDialog(false);
+	}
+
+	function openInitialCommentMenu(e: MouseEvent) {
+		e.preventDefault();
+		setInitialCommentMenu({ x: e.clientX, y: e.clientY });
+	}
+
+	function closeInitialCommentMenu() {
+		setInitialCommentMenu(null);
 	}
 
 	function handleClearAnnotations(selections: {
@@ -1221,6 +1255,10 @@ export function GameViewer(props: GameViewerProps) {
 		},
 	});
 	useAction({
+		id: "game.edit-initial-comment",
+		run: () => openInitialCommentEditor(),
+	});
+	useAction({
 		id: "game.edit-annotations",
 		run: (ctx) => {
 			const entry = (ctx as MoveEntry | undefined) ?? contextMenu()?.entry;
@@ -1426,7 +1464,11 @@ export function GameViewer(props: GameViewerProps) {
 									</div>
 								</div>
 								<Show when={gameStore.gameData()!.initial_comment}>
-									<div class="game-viewer__initial-comment">
+									<div
+										class="game-viewer__initial-comment"
+										onDblClick={() => dispatch("game.edit-initial-comment")}
+										onContextMenu={openInitialCommentMenu}
+									>
 										{gameStore.gameData()!.initial_comment}
 									</div>
 								</Show>
@@ -1507,6 +1549,28 @@ export function GameViewer(props: GameViewerProps) {
 									</span>
 									<span>Show fractional seconds</span>
 								</label>
+							</ContextMenu>
+						</Show>
+						<Show when={initialCommentMenu()}>
+							<ContextMenu
+								x={initialCommentMenu()!.x}
+								y={initialCommentMenu()!.y}
+								onClose={closeInitialCommentMenu}
+								class="game-viewer__context-menu"
+							>
+								<div
+									class="game-viewer__context-menu-item"
+									onClick={(e) => {
+										e.stopPropagation();
+										dispatch("game.edit-initial-comment");
+										closeInitialCommentMenu();
+									}}
+								>
+									<span class="game-viewer__context-menu-icon">
+										<EditIcon size={14} />
+									</span>
+									Edit initial comment...
+								</div>
 							</ContextMenu>
 						</Show>
 						<Show when={showVariationSelector() && gameStore.currentNode()}>
@@ -1600,6 +1664,23 @@ export function GameViewer(props: GameViewerProps) {
 										</span>
 										Edit comment...
 									</div>
+									<Show when={isFirstWhiteMove(contextMenu()!.entry)}>
+										<div
+											class="game-viewer__context-menu-item"
+											onClick={(e) => {
+												e.stopPropagation();
+												dispatch("game.edit-initial-comment");
+												closeContextMenu();
+											}}
+										>
+											<span class="game-viewer__context-menu-icon">
+												<EditIcon size={14} />
+											</span>
+											{gameStore.gameData()!.initial_comment
+												? "Edit initial comment..."
+												: "Add initial comment..."}
+										</div>
+									</Show>
 									<div
 										class="game-viewer__context-menu-item"
 										classList={{
@@ -1713,6 +1794,13 @@ export function GameViewer(props: GameViewerProps) {
 								activePane={editTarget()!.activePane}
 								onSave={saveEdit}
 								onCancel={cancelEdit}
+							/>
+						</Show>
+						<Show when={showInitialCommentDialog()}>
+							<EditInitialCommentDialog
+								initialComment={gameStore.gameData()!.initial_comment ?? ""}
+								onSave={saveInitialComment}
+								onCancel={cancelInitialCommentEditor}
 							/>
 						</Show>
 						<Show when={showClearDialog()}>

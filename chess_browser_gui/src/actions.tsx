@@ -70,6 +70,10 @@ export const actionRegistry = {
 	},
 	"game.dismiss-menus": { id: "game.dismiss-menus", label: "Close game menus" },
 	"game.edit-comment": { id: "game.edit-comment", label: "Edit comment" },
+	"game.edit-initial-comment": {
+		id: "game.edit-initial-comment",
+		label: "Edit initial comment",
+	},
 	"game.edit-annotations": {
 		id: "game.edit-annotations",
 		label: "Edit annotations",
