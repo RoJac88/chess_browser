@@ -1,6 +1,9 @@
 import { createMemo, Show } from "solid-js";
 import { isClockTag } from "../../lib/commentTags";
-import { timeControlFromTags } from "../../lib/timeControl";
+import {
+	parseClockValueToSeconds,
+	resolveTimeControlStart,
+} from "../../lib/timeControl";
 import { useGameStore } from "../../stores/gameStore";
 import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
 import type { CommentTag, GameTreeNode } from "../../types";
@@ -39,29 +42,36 @@ function hasInitialClock(tags: CommentTag[]): boolean {
 	return tags.some((tag) => isClockTag(tag.key));
 }
 
+function mainlineMove1ObservedMax(tree: GameTreeNode): number | null {
+	const whiteMove1 = tree.children[0];
+	const blackMove1 = whiteMove1?.children[0];
+
+	const observed: number[] = [];
+	for (const node of [whiteMove1, blackMove1]) {
+		if (!node) continue;
+		const value = clockValue(node);
+		if (value === null) continue;
+		const seconds = parseClockValueToSeconds(value);
+		if (seconds !== null) observed.push(seconds);
+	}
+	return observed.length > 0 ? Math.max(...observed) : null;
+}
+
 function clocksAtPath(
 	tree: GameTreeNode,
 	initialTags: CommentTag[],
-	customTags: [string, string][] | undefined,
+	timeControlStart: string | null,
 	path: number[],
 ): Record<ClockColor, string | null> {
+	// Both players start with the same known initial time (an explicit
+	// %clk/%clkc in the initial tags, else the resolved TimeControl fallback).
+	// A color with no move annotation inherits this seed — or its last known
+	// value — so we replicate the previously known clock state.
+	const start = initialClockValue(initialTags) ?? timeControlStart;
 	const clocks: Record<ClockColor, string | null> = {
-		white: null,
-		black: null,
+		white: start,
+		black: start,
 	};
-
-	if (path.length === 0) {
-		// The initial position is White to move. An explicit %clk/%clkc
-		// annotation takes precedence; otherwise fall back to the PGN
-		// TimeControl header to seed both players' clocks.
-		const value =
-			initialClockValue(initialTags) ?? timeControlFromTags(customTags);
-		if (value !== null) {
-			clocks.white = value;
-			clocks.black = value;
-		}
-		return clocks;
-	}
 
 	let node = tree;
 
@@ -107,18 +117,24 @@ export function Clocks(props: ClocksProps) {
 	const configStore = useGameViewerConfig();
 	const data = () => gameStore.gameData();
 	const customTags = () => data()!.tags.custom_tags;
+	const timeControlStart = createMemo(() =>
+		resolveTimeControlStart(
+			customTags(),
+			mainlineMove1ObservedMax(data()!.tree),
+		),
+	);
 	const clocks = createMemo(() =>
 		clocksAtPath(
 			data()!.tree,
 			data()!.initial_tags,
-			customTags(),
+			timeControlStart(),
 			gameStore.currentPath(),
 		),
 	);
 	const hasClocks = createMemo(
 		() =>
 			hasInitialClock(data()!.initial_tags) ||
-			timeControlFromTags(customTags()) !== null ||
+			timeControlStart() !== null ||
 			hasClockAnnotationsInTree(data()!.tree),
 	);
 
