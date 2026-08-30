@@ -135,13 +135,14 @@ impl Database {
 
     fn imported_files_on_disk(db_path: &Path) -> Result<Vec<ImportedFileInfo>> {
         let mut files: Vec<ImportedFileInfo> = Self::load_file_registry(db_path)?
-            .into_values()
-            .map(|path| {
+            .into_iter()
+            .map(|(file_hash, path)| {
                 let exists = path.as_ref().is_some_and(|p| p.is_file());
                 let size_bytes = path
                     .as_ref()
                     .and_then(|p| std::fs::metadata(p).ok().map(|m| m.len()));
                 ImportedFileInfo {
+                    file_hash,
                     path: path.unwrap_or_default(),
                     exists,
                     size_bytes,

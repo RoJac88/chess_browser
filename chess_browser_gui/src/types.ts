@@ -173,8 +173,32 @@ export interface IndexInfo {
 export interface ImportedFileInfo {
 	name: string;
 	path: string;
+	/** xxh3-64 of the file bytes at import time (registry key), hex-encoded. */
+	fileHash: string;
 	exists: boolean;
 	sizeBytes: number | null;
+}
+
+/** Game presence of one imported source, from the backend analysis pass. */
+export interface ImportedFileStats {
+	/** Unique game identities found in the source file. */
+	sourceGames: number;
+	/** Identities that still have at least one live (non-deleted) game. */
+	live: number;
+	/** Identities whose games are all soft-deleted; reimport restores them. */
+	restorable: number;
+	/** Identities with no games left; reimport adds them back as new games. */
+	missing: number;
+}
+
+export interface ImportedFileAnalysis {
+	fileHash: string;
+	path: string;
+	exists: boolean;
+	/** The file changed on disk after (or since) this import. */
+	modifiedSinceImport: boolean;
+	/** Null when the source file is missing or could not be parsed. */
+	presence: ImportedFileStats | null;
 }
 
 export interface ComponentVersion {

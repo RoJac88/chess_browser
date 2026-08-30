@@ -285,6 +285,37 @@ fn run_migrate(db_path: &Path, dry_run_flag: bool) -> Result<()> {
     Ok(())
 }
 
+/// One line of `status` output per ingested source: how many of its games
+/// are still live, plus deleted/missing counts (reimport restores them).
+fn describe_imported_file(file: &chess_browser_core::ImportedFileAnalysis) -> String {
+    let name = file
+        .path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| file.path.display().to_string());
+    let mut line = match (&file.presence, file.exists) {
+        (Some(p), _) if p.is_complete() => {
+            format!("{name} — complete ({} games)", p.source_games)
+        }
+        (Some(p), _) => {
+            let mut detail = format!("{name} — {}/{} present", p.live, p.source_games);
+            if p.restorable > 0 {
+                detail.push_str(&format!(", {} deleted", p.restorable));
+            }
+            if p.missing > 0 {
+                detail.push_str(&format!(", {} missing", p.missing));
+            }
+            detail
+        }
+        (None, false) => format!("{name} — source missing"),
+        (None, true) => format!("{name} — unreadable"),
+    };
+    if file.modified_since_import {
+        line.push_str(" (modified since import)");
+    }
+    line
+}
+
 fn run_status(db_path: &Path, json: bool) -> Result<()> {
     use chess_browser_core::maintenance_report;
 
@@ -320,6 +351,9 @@ fn run_status(db_path: &Path, json: bool) -> Result<()> {
         println!("Games: {}", status.game_count);
     }
     println!("Imported files: {}", status.imported_files.len());
+    for file in chess_browser_core::analyze_imported_files(db_path)? {
+        println!("  {}", describe_imported_file(&file));
+    }
     println!();
 
     println!("Storage:");

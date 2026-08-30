@@ -132,6 +132,8 @@ pub struct CompactionReport {
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ImportedFileInfo {
+    /// xxh3-64 of the source file's bytes at import time (registry key).
+    pub file_hash: u64,
     pub path: PathBuf,
     pub exists: bool,
     pub size_bytes: Option<u64>,
@@ -326,7 +328,7 @@ impl Database {
         db_path.join("ingested_files")
     }
 
-    fn load_file_registry(db_path: &Path) -> Result<HashMap<u64, Option<PathBuf>>> {
+    pub(crate) fn load_file_registry(db_path: &Path) -> Result<HashMap<u64, Option<PathBuf>>> {
         let registry_path = Self::registry_path(db_path);
         let mut files = HashMap::new();
 

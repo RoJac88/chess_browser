@@ -2383,6 +2383,214 @@ mod tests {
     }
 
     #[test]
+    fn test_imported_file_presence_reports_complete_source() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+
+        assert_eq!(db.ingest_pgn(&pgn_path).unwrap().games_added, 2);
+
+        // The analysis is lock-free: it must work while the writer handle is
+        // still open.
+        let analyses = crate::analyze_imported_files(&db_path).unwrap();
+        assert_eq!(analyses.len(), 1);
+        let entry = &analyses[0];
+        assert_eq!(entry.path, pgn_path);
+        assert!(entry.exists);
+        assert!(!entry.modified_since_import);
+        let presence = entry.presence.unwrap();
+        assert_eq!(presence.source_games, 2);
+        assert_eq!(presence.live, 2);
+        assert_eq!(presence.restorable, 0);
+        assert_eq!(presence.missing, 0);
+        assert!(presence.is_complete());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_imported_file_presence_after_soft_delete_and_reimport() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+
+        assert_eq!(db.ingest_pgn(&pgn_path).unwrap().games_added, 2);
+        db.delete_game(CbdbGameId(0)).unwrap();
+
+        let presence = crate::analyze_imported_files(&db_path).unwrap()[0]
+            .presence
+            .unwrap();
+        assert_eq!(presence.source_games, 2);
+        assert_eq!(presence.live, 1);
+        assert_eq!(presence.restorable, 1);
+        assert_eq!(presence.missing, 0);
+        assert!(!presence.is_complete());
+
+        assert_eq!(db.ingest_pgn(&pgn_path).unwrap().games_restored, 1);
+        let presence = crate::analyze_imported_files(&db_path).unwrap()[0]
+            .presence
+            .unwrap();
+        assert!(presence.is_complete());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_imported_file_presence_after_purge_and_reimport() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+
+        assert_eq!(db.ingest_pgn(&pgn_path).unwrap().games_added, 2);
+        db.delete_game(CbdbGameId(0)).unwrap();
+        assert_eq!(db.purge_deleted().unwrap(), 1);
+
+        let presence = crate::analyze_imported_files(&db_path).unwrap()[0]
+            .presence
+            .unwrap();
+        assert_eq!(presence.source_games, 2);
+        assert_eq!(presence.live, 1);
+        assert_eq!(presence.restorable, 0);
+        assert_eq!(presence.missing, 1);
+
+        let report = db.ingest_pgn(&pgn_path).unwrap();
+        assert_eq!(report.games_added, 1);
+        assert_eq!(report.games_skipped, 1);
+        let presence = crate::analyze_imported_files(&db_path).unwrap()[0]
+            .presence
+            .unwrap();
+        assert!(presence.is_complete());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_imported_file_presence_after_editing_game_identity() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+
+        assert_eq!(db.ingest_pgn(&pgn_path).unwrap().games_added, 2);
+
+        // Editing players rewrites the identity hash: the source's original
+        // identity no longer exists in the database, which must surface as a
+        // missing game (reimport adds the original back alongside it).
+        let mut tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        tags.white = Some("Alice Smith".into());
+        db.save_game(CbdbGameId(0), &tags, &[], &plain_ann())
+            .unwrap();
+
+        let presence = crate::analyze_imported_files(&db_path).unwrap()[0]
+            .presence
+            .unwrap();
+        assert_eq!(presence.source_games, 2);
+        assert_eq!(presence.live, 1);
+        assert_eq!(presence.restorable, 0);
+        assert_eq!(presence.missing, 1);
+
+        let report = db.ingest_pgn(&pgn_path).unwrap();
+        assert_eq!(report.games_added, 1);
+        assert_eq!(db.game_count().unwrap(), 3);
+        let presence = crate::analyze_imported_files(&db_path).unwrap()[0]
+            .presence
+            .unwrap();
+        assert!(presence.is_complete());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_imported_file_presence_when_source_modified_or_missing() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        write_pgn(&pgn_path);
+
+        assert_eq!(db.ingest_pgn(&pgn_path).unwrap().games_added, 1);
+
+        // Modifying the source breaks the registry hash; the analysis then
+        // reflects the file's *current* content (1 old live game + 1 new).
+        std::fs::write(
+            &pgn_path,
+            r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 e5 1-0
+
+[Event "Added"]
+[White "C"]
+[Black "D"]
+[Result "1-0"]
+
+1. d4 d5 1-0
+"#,
+        )
+        .unwrap();
+
+        let entry = &crate::analyze_imported_files(&db_path).unwrap()[0];
+        assert!(entry.exists);
+        assert!(entry.modified_since_import);
+        let presence = entry.presence.unwrap();
+        assert_eq!(presence.source_games, 2);
+        assert_eq!(presence.live, 1);
+        assert_eq!(presence.missing, 1);
+
+        std::fs::remove_file(&pgn_path).unwrap();
+        let entry = &crate::analyze_imported_files(&db_path).unwrap()[0];
+        assert!(!entry.exists);
+        assert!(entry.presence.is_none());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_imported_file_presence_counts_duplicate_source_games_once() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        std::fs::write(
+            &pgn_path,
+            r#"[Event "Dup"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 e5 1-0
+
+[Event "Dup"]
+[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 e5 1-0
+"#,
+        )
+        .unwrap();
+
+        assert_eq!(db.ingest_pgn(&pgn_path).unwrap().games_added, 1);
+
+        let presence = crate::analyze_imported_files(&db_path).unwrap()[0]
+            .presence
+            .unwrap();
+        assert_eq!(presence.source_games, 1);
+        assert_eq!(presence.live, 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
     fn test_ingest_pgn_text_dedups_and_restores_like_import() {
         let db_path = temp_db();
         let mut db = Database::open(db_path.clone()).unwrap();

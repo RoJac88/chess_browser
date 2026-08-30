@@ -1,6 +1,7 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "../actions";
 import {
+	analyzeImportedFiles,
 	createMaintenanceTask,
 	extractError,
 	getFileProperties,
@@ -10,7 +11,7 @@ import {
 import { useTauriEvent } from "../lib/composables";
 import { showError } from "../notify";
 import { isActiveStatus, openTasksTab, useTasks } from "../stores/tasksStore";
-import type { FileProperties } from "../types";
+import type { FileProperties, ImportedFileAnalysis } from "../types";
 import { formatBytes } from "../utils";
 import { CacheSection } from "./CacheSection";
 import { FileEntryIcon } from "./FileEntryIcon";
@@ -36,6 +37,15 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 	const tasks = useTasks();
 	const [data, setData] = createSignal<FileProperties | null>(null);
 	const [error, setError] = createSignal<string | null>(null);
+	/**
+	 * Per-source game presence, keyed by the source's import-time file hash.
+	 * Null while the check is running (or has not run for a non-database).
+	 */
+	const [analyses, setAnalyses] = createSignal<Map<
+		string,
+		ImportedFileAnalysis
+	> | null>(null);
+	let analysisGeneration = 0;
 
 	/**
 	 * Tasks currently targeting this database. The dialog stays fully usable
@@ -54,9 +64,34 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 		return current ? `${current.title}…` : null;
 	};
 
+	/**
+	 * Presence check for every imported source (slow: re-parses each source
+	 * file). Runs after the snapshot loads; imported-file rows show a
+	 * spinner until it resolves, then their per-file status.
+	 */
+	const analyze = () => {
+		const generation = ++analysisGeneration;
+		analyzeImportedFiles(props.path)
+			.then((results) => {
+				if (generation !== analysisGeneration) return;
+				setAnalyses(new Map(results.map((a) => [a.fileHash, a])));
+			})
+			.catch(() => {
+				if (generation !== analysisGeneration) return;
+				setAnalyses(new Map());
+			});
+	};
+
 	const refresh = () => {
 		return getFileProperties(props.path)
-			.then((properties) => setData(properties))
+			.then((properties) => {
+				setData(properties);
+				// Re-check presence whenever the snapshot changes, so
+				// deletions and reimports are reflected immediately.
+				if (properties.entryType === "database") {
+					analyze();
+				}
+			})
 			.catch((e) => setError(extractError(e).message));
 	};
 
@@ -83,6 +118,47 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 			.catch((e) =>
 				showError("Could not start operation", extractError(e).message),
 			);
+	};
+
+	const analysisModified = (fileHash: string) =>
+		analyses()?.get(fileHash)?.modifiedSinceImport ?? false;
+
+	/**
+	 * Badge for one imported file: complete, or how many of its games were
+	 * deleted (soft-deleted games are restored by a reimport, missing ones
+	 * re-added). Null while no analysis result exists for the file.
+	 */
+	const importedFileStatus = (fileHash: string) => {
+		const analysis = analyses()?.get(fileHash);
+		if (!analysis) return null;
+		const presence = analysis.presence;
+		if (!analysis.exists) {
+			return { tone: "warn" as const, text: "source missing — unknown" };
+		}
+		if (!presence) {
+			return { tone: "warn" as const, text: "unreadable — unknown" };
+		}
+		if (presence.restorable === 0 && presence.missing === 0) {
+			const games = presence.sourceGames.toLocaleString();
+			return {
+				tone: "ok" as const,
+				text: `complete · ${games} ${presence.sourceGames === 1 ? "game" : "games"}`,
+			};
+		}
+		const parts = [
+			presence.restorable > 0
+				? `${presence.restorable.toLocaleString()} deleted`
+				: null,
+			presence.missing > 0
+				? `${presence.missing.toLocaleString()} missing`
+				: null,
+		]
+			.filter(Boolean)
+			.join(", ");
+		return {
+			tone: "warn" as const,
+			text: `${presence.live.toLocaleString()}/${presence.sourceGames.toLocaleString()} present · ${parts} — reimport to restore`,
+		};
 	};
 
 	const typeLabel = () =>
@@ -347,22 +423,62 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 											</div>
 											<div class="properties-dialog__table">
 												<For each={p().importedFiles}>
-													{(f) => (
-														<div class="properties-dialog__table-row">
-															<span
-																class="properties-dialog__table-name"
-																title={f.path}
-															>
-																<FileEntryIcon type="pgn_file" />
-																<span>{f.name}</span>
-															</span>
-															<span class="properties-dialog__table-size">
-																{f.exists && f.sizeBytes !== null
-																	? formatBytes(f.sizeBytes)
-																	: "missing"}
-															</span>
-														</div>
-													)}
+													{(f) => {
+														const status = () => importedFileStatus(f.fileHash);
+														return (
+															<div class="properties-dialog__table-row">
+																<span
+																	class="properties-dialog__table-name"
+																	title={f.path}
+																>
+																	<FileEntryIcon type="pgn_file" />
+																	<span>{f.name}</span>
+																</span>
+																<span
+																	class="properties-dialog__table-status"
+																	title={status()?.text}
+																>
+																	<Show
+																		when={
+																			analyses() !== null &&
+																			analysisModified(f.fileHash)
+																		}
+																	>
+																		<span
+																			class="properties-dialog__badge properties-dialog__badge--warn"
+																			title="This file changed on disk after it was imported"
+																		>
+																			modified
+																		</span>
+																	</Show>
+																	<Show
+																		when={analyses() !== null}
+																		fallback={
+																			<div
+																				class="spinner spinner--mini"
+																				aria-hidden="true"
+																			/>
+																		}
+																	>
+																		<Show when={status()}>
+																			{(s) => (
+																				<span
+																					class={`properties-dialog__table-note properties-dialog__table-note--${s().tone}`}
+																				>
+																					{s().text}
+																				</span>
+																			)}
+																		</Show>
+																	</Show>
+																</span>
+																<span class="properties-dialog__table-size">
+																	{f.exists && f.sizeBytes !== null
+																		? formatBytes(f.sizeBytes)
+																		: "missing"}
+																</span>
+															</div>
+														);
+													}}
 												</For>
 											</div>
 											<div class="properties-dialog__collection-footer">

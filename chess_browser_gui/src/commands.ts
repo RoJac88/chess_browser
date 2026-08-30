@@ -27,6 +27,7 @@ import type {
 	GameRecord,
 	GameTagsView,
 	GameViewData,
+	ImportedFileAnalysis,
 	MoveResultDto,
 	PasteMode,
 	PasteOutcome,
@@ -654,6 +655,21 @@ export function pasteGames(
 export function getFileProperties(path: string): Promise<FileProperties> {
 	return request<FileProperties>(
 		"get_file_properties",
+		{ path },
+		{ silent: true },
+	);
+}
+
+/**
+ * Analyzes every ingested source of a database: how many of its games are
+ * still live, soft-deleted (restorable) or missing. Lock-free on the
+ * backend, but re-parses each existing source file, so it can take a while.
+ */
+export function analyzeImportedFiles(
+	path: string,
+): Promise<ImportedFileAnalysis[]> {
+	return request<ImportedFileAnalysis[]>(
+		"analyze_imported_files",
 		{ path },
 		{ silent: true },
 	);

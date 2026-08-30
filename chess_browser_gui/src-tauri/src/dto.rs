@@ -800,8 +800,38 @@ pub struct MigrationReportDto {
 pub struct ImportedFileDto {
     pub name: String,
     pub path: String,
+    /// xxh3-64 of the file bytes at import time (registry key), hex-encoded.
+    pub file_hash: String,
     pub exists: bool,
     pub size_bytes: Option<u64>,
+}
+
+/// Game presence of one imported source, as reported by the core
+/// `analyze_imported_files` pass.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedFileStatsDto {
+    /// Unique game identities found in the source file.
+    pub source_games: u64,
+    /// Identities that still have at least one live (non-deleted) game.
+    pub live: u64,
+    /// Identities whose games are all soft-deleted; reimport restores them.
+    pub restorable: u64,
+    /// Identities with no games left; reimport adds them back as new games.
+    pub missing: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedFileAnalysisDto {
+    /// Registry key the row's `fileHash` matches on, hex-encoded.
+    pub file_hash: String,
+    pub path: String,
+    pub exists: bool,
+    /// The file changed on disk after (or since) this import.
+    pub modified_since_import: bool,
+    /// `None` when the source file is missing or could not be parsed.
+    pub presence: Option<ImportedFileStatsDto>,
 }
 
 #[derive(Serialize)]

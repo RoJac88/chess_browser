@@ -16,11 +16,15 @@
 //! Everything is read-only; the one caveat is that the compression scan does
 //! a sequential pass over `games.dat` record prefixes (25 bytes per game).
 
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::{DatabaseStatus, Result, format, index_maintenance, journal::Journal, verify};
+use crate::{
+    DatabaseStatus, Result, format, index_maintenance, journal::Journal, metadata_db::MetadataDb,
+    pgn, storage, types::CbdbGameId, verify,
+};
 
 /// Exact per-record compression accounting derived from the framing headers.
 #[derive(Debug, Clone, Copy, Default, Serialize)]
@@ -130,6 +134,148 @@ pub fn maintenance_report(db_path: &Path) -> Result<MaintenanceReport> {
             problems,
         },
     })
+}
+
+/// Presence of one registered source file's games in the database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SourcePresence {
+    /// Unique game identities found in the source file.
+    pub source_games: u64,
+    /// Identities that still have at least one live (non-deleted) game.
+    pub live: u64,
+    /// Identities whose games are all soft-deleted; reimporting the source
+    /// restores them instead of duplicating.
+    pub restorable: u64,
+    /// Identities with no games left (purged, or edited into a different
+    /// game); reimporting the source adds them back as new games.
+    pub missing: u64,
+}
+
+impl SourcePresence {
+    /// True when every identity of the source still maps to a live game —
+    /// the same predicate the import fast-path uses to reject reimports.
+    pub fn is_complete(&self) -> bool {
+        self.restorable == 0 && self.missing == 0
+    }
+}
+
+/// Analysis of one ingested-files registry entry (see
+/// [`analyze_imported_files`]).
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportedFileAnalysis {
+    /// xxh3-64 of the source file's bytes at import time (registry key).
+    pub file_hash: u64,
+    /// Path recorded at import time; empty when the registry entry has none.
+    pub path: PathBuf,
+    pub exists: bool,
+    /// The file on disk no longer hashes to `file_hash`, so parsing it says
+    /// nothing about the games that were originally ingested.
+    pub modified_since_import: bool,
+    /// `None` when the source file is missing or could not be parsed.
+    pub presence: Option<SourcePresence>,
+}
+
+/// Classifies every registered source file's games as live / restorable /
+/// missing, without opening the database (no locks), so it is safe to run
+/// while the database is being browsed elsewhere. The dominant cost is
+/// re-parsing each existing source file (hashes only), proportional to the
+/// file size — the same work the import fast-path performs.
+pub fn analyze_imported_files(db_path: &Path) -> Result<Vec<ImportedFileAnalysis>> {
+    let registry = crate::Database::load_file_registry(db_path)?;
+    let hash_to_ids = stored_hash_ids(db_path)?;
+    let deleted: HashSet<u32> = if db_path.join("metadata.db").is_file() {
+        MetadataDb::open_existing(db_path)?.deleted_ids()?
+    } else {
+        HashSet::new()
+    };
+
+    // Several registry hashes can share one path (the file changed on disk
+    // and was re-imported); parse each distinct existing file only once.
+    let mut parsed: HashMap<PathBuf, Option<HashSet<u64>>> = HashMap::new();
+    let mut entries: Vec<(u64, PathBuf)> = registry
+        .into_iter()
+        .map(|(hash, path)| (hash, path.unwrap_or_default()))
+        .collect();
+    entries.sort_unstable_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+
+    let mut analyses = Vec::with_capacity(entries.len());
+    for (file_hash, path) in entries {
+        let exists = path.is_file();
+        let modified_since_import =
+            exists && !pgn::hash_file(&path).is_ok_and(|current| current == file_hash);
+        let source_hashes = if !exists {
+            None
+        } else {
+            parsed
+                .entry(path.clone())
+                .or_insert_with(|| {
+                    std::fs::File::open(&path)
+                        .map_err(|_| ())
+                        .and_then(|file| pgn::collect_hashes_only_reader(file).map_err(|_| ()))
+                        .ok()
+                })
+                .clone()
+        };
+        let presence = source_hashes
+            .as_ref()
+            .map(|hashes| classify_presence(hashes, &hash_to_ids, &deleted));
+        analyses.push(ImportedFileAnalysis {
+            file_hash,
+            path,
+            exists,
+            modified_since_import,
+            presence,
+        });
+    }
+    Ok(analyses)
+}
+
+/// Classifies each source identity against the stored hash → ids map and the
+/// deleted-id set, mirroring `Database::source_is_complete` exactly.
+fn classify_presence(
+    hashes: &HashSet<u64>,
+    hash_to_ids: &HashMap<u64, Vec<CbdbGameId>>,
+    deleted: &HashSet<u32>,
+) -> SourcePresence {
+    let mut presence = SourcePresence {
+        source_games: hashes.len() as u64,
+        live: 0,
+        restorable: 0,
+        missing: 0,
+    };
+    for hash in hashes {
+        match hash_to_ids.get(hash) {
+            None => presence.missing += 1,
+            Some(ids) => {
+                if ids.iter().any(|id| !deleted.contains(&id.0)) {
+                    presence.live += 1;
+                } else {
+                    presence.restorable += 1;
+                }
+            }
+        }
+    }
+    presence
+}
+
+/// Reads the identity hash → ids map from `games.idx` without opening the
+/// database. Returns an empty map when the index is absent or not in the
+/// current format (legacy databases carry no ingested-files registry either).
+fn stored_hash_ids(db_path: &Path) -> Result<HashMap<u64, Vec<CbdbGameId>>> {
+    let idx_path = db_path.join("games.idx");
+    if !idx_path.is_file() {
+        return Ok(HashMap::new());
+    }
+    let mut file = std::fs::File::open(&idx_path)?;
+    match format::peek_header(&mut file)? {
+        format::RawHeader::Current(header)
+            if header.component_id == format::component::STORAGE_INDEX =>
+        {
+            header.ensure_current()?;
+        }
+        _ => return Ok(HashMap::new()),
+    }
+    storage::read_hash_ids_from_path(&idx_path)
 }
 
 /// Sizes for the fixed components plus the two index directories.

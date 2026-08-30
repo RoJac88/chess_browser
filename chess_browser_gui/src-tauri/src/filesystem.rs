@@ -5,7 +5,8 @@ use chess_browser_core::{is_database_dir, Database};
 
 use crate::dto::{
     EntryMoveReport, EntryOperationFailure, EntryOperationReport, FavoriteEntry, FavoriteStatus,
-    FilePropertiesDto, FsEntry, FsEntryType, ImportedFileDto, IndexDto,
+    FilePropertiesDto, FsEntry, FsEntryType, ImportedFileAnalysisDto, ImportedFileDto,
+    ImportedFileStatsDto, IndexDto,
 };
 use crate::error::{cmd_error, io_error_code, task_panicked, CommandError};
 
@@ -638,6 +639,7 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default(),
                     path: display_path(&f.path),
+                    file_hash: format!("{:016x}", f.file_hash),
                     exists: f.exists,
                     size_bytes: f.size_bytes,
                 })
@@ -756,6 +758,40 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
             "Path is not a PGN file or chess browser database",
         ))
     })
+    .await
+    .map_err(task_panicked)?
+}
+
+/// Per-file game presence for every ingested source of a database. Runs
+/// lock-free, so it is safe while the database is open elsewhere; re-parsing
+/// each source file makes it the slow part of the properties dialog, hence
+/// its own command.
+#[tauri::command]
+pub async fn analyze_imported_files(
+    path: String,
+) -> Result<Vec<ImportedFileAnalysisDto>, CommandError> {
+    tauri::async_runtime::spawn_blocking(
+        move || -> Result<Vec<ImportedFileAnalysisDto>, CommandError> {
+            let path_buf = Path::new(&path).to_path_buf();
+            let analyses =
+                chess_browser_core::analyze_imported_files(&path_buf).map_err(cmd_error)?;
+            Ok(analyses
+                .into_iter()
+                .map(|a| ImportedFileAnalysisDto {
+                    file_hash: format!("{:016x}", a.file_hash),
+                    path: display_path(&a.path),
+                    exists: a.exists,
+                    modified_since_import: a.modified_since_import,
+                    presence: a.presence.map(|p| ImportedFileStatsDto {
+                        source_games: p.source_games,
+                        live: p.live,
+                        restorable: p.restorable,
+                        missing: p.missing,
+                    }),
+                })
+                .collect())
+        },
+    )
     .await
     .map_err(task_panicked)?
 }

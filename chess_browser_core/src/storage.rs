@@ -204,6 +204,31 @@ fn decode_idx_entry(entry: &[u8], slot: usize) -> Result<(u64, u64)> {
     Ok((offset, hash))
 }
 
+/// Loads the identity hash → game ids map straight from a `games.idx` file,
+/// without opening the database or taking any lock. Used by import
+/// deduplication and the ingested-file presence analysis, which must work on
+/// databases that are currently open (and write-locked) elsewhere.
+pub(crate) fn read_hash_ids_from_path(idx_path: &Path) -> Result<HashMap<u64, Vec<CbdbGameId>>> {
+    let idx_file = File::open(idx_path)?;
+    let count = Storage::idx_entry_count(idx_file.metadata()?.len());
+    let mut idx_file = BufReader::new(idx_file);
+    idx_file.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
+    let mut hashes = HashMap::new();
+    hashes.reserve(count as usize);
+
+    for slot in 0..count as usize {
+        let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
+        idx_file.read_exact(&mut entry)?;
+        let (_, hash) = decode_idx_entry(&entry, slot)?;
+        hashes
+            .entry(hash)
+            .or_insert_with(Vec::new)
+            .push(CbdbGameId(slot as u32));
+    }
+
+    Ok(hashes)
+}
+
 /// One decoded record's wire size, for migration passes that must rebuild
 /// offsets without re-encoding. The decoded fields are intentionally
 /// discarded by the caller; decoding validates the CRC along the way.
@@ -417,24 +442,7 @@ impl Storage {
     /// Loads the identity hash and game ID for every stored record without
     /// decoding the variable-size game data. This is used by import deduplication.
     pub fn read_hash_ids(&self) -> Result<HashMap<u64, Vec<CbdbGameId>>> {
-        let idx_file = File::open(&self.idx_path)?;
-        let count = Self::idx_entry_count(idx_file.metadata()?.len());
-        let mut idx_file = BufReader::new(idx_file);
-        idx_file.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
-        let mut hashes = HashMap::new();
-        hashes.reserve(count as usize);
-
-        for slot in 0..count as usize {
-            let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
-            idx_file.read_exact(&mut entry)?;
-            let (_, hash) = decode_idx_entry(&entry, slot)?;
-            hashes
-                .entry(hash)
-                .or_insert_with(Vec::new)
-                .push(CbdbGameId(slot as u32));
-        }
-
-        Ok(hashes)
+        read_hash_ids_from_path(&self.idx_path)
     }
 
     pub fn game_count(&self) -> Result<u32> {
