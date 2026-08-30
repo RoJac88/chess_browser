@@ -72,6 +72,8 @@ export interface TasksStoreValue {
 	cancel: (id: number) => Promise<void>;
 	remove: (id: number) => Promise<void>;
 	clearFinished: () => Promise<void>;
+	/** Insert or replace a task snapshot (e.g. right after creating one). */
+	upsert: (task: Task) => void;
 }
 
 const TasksContext = createContext<TasksStoreValue>();
@@ -222,6 +224,7 @@ function createTasksStore(): TasksStoreValue {
 				showError("Could not clear tasks", extractError(e).message);
 			}
 		},
+		upsert: mergeTask,
 	};
 }
 

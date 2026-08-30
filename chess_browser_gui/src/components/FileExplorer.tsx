@@ -5,13 +5,11 @@ import {
 	createDatabase,
 	createFolder,
 	createGameTransferTask,
-	createImportTask,
 	createMaintenanceTask,
 	createPgnDatabase,
 	deleteEntries,
 	extractError,
 	getDefaultDirectory,
-	inspectGameTransfer,
 	listDirectory,
 	moveEntries,
 	renameEntry,
@@ -20,7 +18,6 @@ import {
 } from "../commands";
 import { emitDatabasesChanged } from "../fsEvents";
 import {
-	type GameTransferPayload,
 	readFileMovePaths,
 	readGameTransfer,
 	setFileMove,
@@ -139,7 +136,7 @@ interface FileExplorerProps {
 
 export function FileExplorer(props: FileExplorerProps) {
 	const dispatch = useDispatch();
-	const { busyPaths, isPathBusy: isDbBusy } = useTasks();
+	const { busyPaths, isPathBusy: isDbBusy, upsert: upsertTask } = useTasks();
 	const configStore = useConfig();
 	const [currentPath, setCurrentPath] = createSignal(FALLBACK_PATH);
 	const [pathHistory, setPathHistory] = createSignal<string[]>([]);
@@ -568,26 +565,8 @@ export function FileExplorer(props: FileExplorerProps) {
 		if (gameSource && entry.entry_type === "database") {
 			e.preventDefault();
 			try {
-				const inspected = await inspectGameTransfer(
-					gameSource.sources.map((source) => ({
-						sourceKind: source.sourceKind,
-						sourcePath: source.sourcePath,
-						sourcePane: source.sourcePane,
-						sourceIds: source.sourceIds,
-						allGames: source.allGames,
-						sourceName: source.sourceName,
-					})),
-				);
-				const transfer: GameTransferPayload = {
-					version: 1,
-					sources: gameSource.sources.map((source, index) => ({
-						...source,
-						sourceIds: inspected[index].sourceIds,
-						count: inspected[index].count,
-					})),
-				};
-				await createGameTransferTask({
-					sources: transfer.sources.map((source) => ({
+				const task = await createGameTransferTask({
+					sources: gameSource.sources.map((source) => ({
 						sourceKind: source.sourceKind,
 						sourcePath: source.sourcePath,
 						sourcePane: source.sourcePane,
@@ -602,30 +581,14 @@ export function FileExplorer(props: FileExplorerProps) {
 					destinationName: entry.name,
 					autoConfirmMs: 15_000,
 				});
+				upsertTask(task);
 				openTasksTab();
 			} catch (error) {
 				showError("Import unavailable", extractError(error).message);
 			}
 			return;
 		}
-		const raw = e.dataTransfer?.getData("application/json");
-		if (!raw) return;
-		let pgnPaths: string[];
-		try {
-			pgnPaths = JSON.parse(raw);
-		} catch {
-			return;
-		}
-		if (!Array.isArray(pgnPaths) || pgnPaths.length === 0) return;
-
-		if (entry.entry_type === "database") {
-			try {
-				await createImportTask(entry.path, pgnPaths);
-				openTasksTab();
-			} catch (error) {
-				showError("Could not start import", extractError(error).message);
-			}
-		} else if (entry.entry_type === "pgn_file") {
+		if (gameSource && entry.entry_type === "pgn_file") {
 			showError(
 				"Not supported",
 				"Importing a database into a PGN file is not supported.",

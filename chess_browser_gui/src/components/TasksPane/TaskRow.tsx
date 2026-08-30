@@ -26,6 +26,17 @@ const STATUS_LABELS: Record<Task["status"], string> = {
 	cancelled: "Cancelled",
 };
 
+const SOURCE_NAME_LIMIT = 2;
+
+/** "from a.pgn" / "from a.pgn, b.pgn +3 more" for the task header subtitle. */
+function sourceSummaryText(names: string[]): string | null {
+	if (names.length === 0) return null;
+	if (names.length === 1) return `from ${names[0]}`;
+	const shown = names.slice(0, SOURCE_NAME_LIMIT).join(", ");
+	const rest = names.length - SOURCE_NAME_LIMIT;
+	return rest > 0 ? `from ${shown} +${rest} more` : `from ${shown}`;
+}
+
 function ConfirmPanel(props: { task: Task }) {
 	const store = useTasks();
 	const remainingMs = () =>
@@ -113,6 +124,15 @@ export function TaskRow(props: TaskRowProps) {
 
 	const resultSummary = () => summarizeTaskResult(task());
 
+	const sourcesLine = () => {
+		const payload = task().payload;
+		if (!payload) return null;
+		if (payload.type === "gameTransfer") {
+			return sourceSummaryText(payload.sources.map((source) => source.name));
+		}
+		return sourceSummaryText(payload.files);
+	};
+
 	return (
 		<article class="task-row" data-status={task().status}>
 			<header class="task-row__header">
@@ -131,6 +151,9 @@ export function TaskRow(props: TaskRowProps) {
 				<div class="task-row__heading">
 					<span class="task-row__title">{task().title}</span>
 					<span class="task-row__target">{task().targetName}</span>
+					<Show when={sourcesLine()}>
+						<span class="task-row__sources">{sourcesLine()}</span>
+					</Show>
 				</div>
 				<span class={`task-row__status task-row__status--${task().status}`}>
 					{STATUS_LABELS[task().status]}

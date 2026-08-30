@@ -815,14 +815,32 @@ pub fn run_game_transfer_job(
 
     ctx.bump_generation();
 
-    // Phase 1: Resolve game IDs for every source (fast – metadata only).
-    // This gives us per-source game counts so the progress bar can be
-    // calibrated before the slow text extraction begins.
+    // Phase 1: Resolve game IDs for every source (fast for local files, but
+    // potentially slow for sources on network mounts). Resolve one source at
+    // a time with cancel checks and a progress report per source so the task
+    // row shows which source is being prepared instead of sitting silently
+    // at 0/0 while the first blocking read is in flight.
     let mut pgn_cache: PgnSourceCache = HashMap::new();
-    let source_id_lists = sources
-        .iter()
-        .map(|source| resolve_transfer_ids_cached(&app, source, &mut pgn_cache))
-        .collect::<Result<Vec<Vec<u32>>, CommandError>>()?;
+    let mut source_id_lists = Vec::with_capacity(sources.len());
+    for (index, source) in sources.iter().enumerate() {
+        ensure_active()?;
+        ctx.report(
+            0,
+            None,
+            if sources.len() > 1 {
+                format!(
+                    "Preparing · {} ({}/{})",
+                    source.source_name,
+                    index + 1,
+                    sources.len()
+                )
+            } else {
+                format!("Preparing · {}", source.source_name)
+            },
+        );
+        let ids = resolve_transfer_ids_cached(&app, source, &mut pgn_cache)?;
+        source_id_lists.push(ids);
+    }
 
     let source_games: Vec<u64> = source_id_lists.iter().map(|ids| ids.len() as u64).collect();
     let source_work_totals: Vec<u64> = source_games.iter().map(|games| games * 2 + 1).collect();

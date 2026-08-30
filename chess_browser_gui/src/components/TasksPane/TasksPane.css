@@ -134,6 +134,14 @@
 	text-overflow: ellipsis;
 }
 
+.task-row__sources {
+	font-size: var(--font-size-xs);
+	color: var(--color-text-muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
 .task-row__status {
 	flex-shrink: 0;
 	font-size: var(--font-size-2xs);
