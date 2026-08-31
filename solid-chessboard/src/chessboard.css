@@ -1,0 +1,227 @@
+/*
+ * solid-chessboard base styles.
+ *
+ * The board is a fluid square: `aspect-ratio` plus percentage positioning
+ * scale everything with the container, so no JS resize handling is required.
+ * Image assets and theme colors arrive as CSS custom properties set from
+ * `config.assets` (see src/Board.tsx) and can be overridden from host CSS.
+ */
+
+.scg-wrap {
+	position: relative;
+	width: 100%;
+	aspect-ratio: 1;
+	container-type: inline-size;
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+.scg-board {
+	position: absolute;
+	inset: 0;
+	/* Drag & drop is pointer-driven; the board never initiates scrolling. */
+	touch-action: none;
+	background-color: var(--scg-board-light, #f0d9b5);
+	background-image: var(--scg-board-bg, none);
+	background-size: var(--scg-board-bg-size, cover);
+	background-position: center;
+	background-repeat: no-repeat;
+}
+
+/* Squares */
+
+.scg-square {
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 12.5%;
+	height: 12.5%;
+}
+
+.scg-square.dark {
+	background-color: var(--scg-board-dark, #b58863);
+}
+
+.scg-square.last-move {
+	/* chessground's last-move highlight */
+	background-color: rgba(155, 199, 0, 0.41);
+}
+
+.scg-square.check {
+	/* chessground's check highlight */
+	background: radial-gradient(
+		ellipse at center,
+		rgba(255, 0, 0, 1) 0%,
+		rgba(231, 0, 0, 1) 25%,
+		rgba(169, 0, 0, 0) 89%
+	);
+}
+
+.scg-square.selected {
+	/* chessground's selection highlight */
+	background-color: rgba(20, 85, 30, 0.5);
+}
+
+.scg-square.drag-over-dest {
+	/* target square hovered during a drag */
+	background-color: rgba(155, 200, 0, 0.6);
+}
+
+.scg-square.heumas-dest {
+	/* heumas proposed/confirmed destination (blue family, distinct from cg green) */
+	background-color: rgba(30, 107, 215, 0.5);
+}
+
+.scg-square.heumas-source {
+	/* heumas suggested source piece */
+	background-color: rgba(30, 107, 215, 0.35);
+}
+
+.scg-square.heumas-lifted {
+	/* heumas piece held for preview */
+	background-color: rgba(30, 107, 215, 0.3);
+}
+
+.scg-square.dest {
+	/* dot marker on empty destination squares */
+	background-image: radial-gradient(rgba(20, 85, 30, 0.5) 22%, transparent 24%);
+}
+
+.scg-square.capture {
+	/* ring marker on occupied destination squares */
+	background-image: radial-gradient(
+		transparent 0%,
+		transparent 79%,
+		rgba(20, 85, 30, 0.3) 80%
+	);
+}
+
+/* Coordinates */
+
+.scg-coords {
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+	display: flex;
+	pointer-events: none;
+	user-select: none;
+	font-family: inherit;
+	font-size: max(8px, 2.4cqw);
+	font-weight: 700;
+}
+
+.scg-coords.files {
+	flex-direction: row;
+	align-items: flex-end;
+}
+
+.scg-coords.ranks {
+	flex-direction: column;
+	align-items: flex-start;
+}
+
+.scg-coords span {
+	display: flex;
+	width: 12.5%;
+	height: 12.5%;
+	align-items: flex-start;
+	padding: 0.5cqw 0 0 0.6cqw;
+	color: #b58863;
+}
+
+.scg-coords.files span {
+	align-items: flex-end;
+	padding: 0 0 0.4cqw 0.6cqw;
+}
+
+/* Labels sit on the a-file/bottom rank; color per underlying square parity. */
+.scg-coords span.dark {
+	color: #f0d9b5;
+}
+
+/* Pieces */
+
+.scg-pieces {
+	position: absolute;
+	inset: 0;
+	z-index: 2;
+	/* Input is handled at the board level (chessground parity): the piece
+	   layer must not intercept pointer events. */
+	pointer-events: none;
+}
+
+.scg-piece {
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 12.5%;
+	height: 12.5%;
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	pointer-events: none;
+	will-change: transform;
+}
+
+.scg-piece.white.pawn {
+	background-image: var(--scg-piece-wp);
+}
+
+.scg-piece.white.knight {
+	background-image: var(--scg-piece-wn);
+}
+
+.scg-piece.white.bishop {
+	background-image: var(--scg-piece-wb);
+}
+
+.scg-piece.white.rook {
+	background-image: var(--scg-piece-wr);
+}
+
+.scg-piece.white.queen {
+	background-image: var(--scg-piece-wq);
+}
+
+.scg-piece.white.king {
+	background-image: var(--scg-piece-wk);
+}
+
+.scg-piece.black.pawn {
+	background-image: var(--scg-piece-bp);
+}
+
+.scg-piece.black.knight {
+	background-image: var(--scg-piece-bn);
+}
+
+.scg-piece.black.bishop {
+	background-image: var(--scg-piece-bb);
+}
+
+.scg-piece.black.rook {
+	background-image: var(--scg-piece-br);
+}
+
+.scg-piece.black.queen {
+	background-image: var(--scg-piece-bq);
+}
+
+.scg-piece.black.king {
+	background-image: var(--scg-piece-bk);
+}
+
+.scg-piece.dragging {
+	z-index: 10;
+}
+
+.scg-piece.fading {
+	/* chessground parity: captured piece ghosts beneath the capturer */
+	z-index: 1;
+	opacity: 0.5;
+}
+
+.scg-piece.ghost {
+	/* chessground's drag ghost */
+	opacity: 0.3;
+}

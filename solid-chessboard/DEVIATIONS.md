@@ -1,0 +1,122 @@
+# DEVIATIONS from chessground
+
+Baseline: `@lichess-org/chessground` 10.1.1. Everything not listed here is an
+intentional match (config naming, defaults, visual behavior). This component
+is a clean-room SolidJS reimplementation — no chessground code is used.
+
+## Product additions (not in chessground)
+
+| Addition | Notes |
+| --- | --- |
+| `inputMode: "cg" \| "heumas"` | Selects the input interpretation. `cg` mirrors chessground; `heumas` runs the suggester state machine. |
+| `heumas: HeumasConfig` | `suggest` (ranked best-first, empty = no-op), `maxSuggestions` (default 5), `holdThresholdMs` (default 150). The component holds no rules or engine — suggestions are applied optimistically as move intents. |
+| `events.promotion(orig, dest)` | Called **instead of** `events.move` when a pawn move reaches its last rank (chessground leaves promotion handling entirely to the host with no dedicated hook). |
+| `moveUci` | Config-driven programmatic move (e.g. `"e2e4"`, `"e7e8q"`) with animation — chessground's `api.move()` equivalent, but prop-driven. Also available imperatively as `BoardApi.move(orig, dest, promotion?)`. |
+| `assets: AssetsConfig` | Config-driven piece/board theming applied as CSS custom properties (`--scg-piece-wK`, `--scg-board-bg`, ...). Chessground themes are CSS-only. |
+| `BoardApi` via `ref` prop | `set(config)`, `getFen()`, `move(orig, dest, promotion?)`, `cycleNext()`, `cancelMove()`. Touch devices have no right-click: hosts wire `cycleNext()` to their own UI (the touch gesture itself is deliberately not invented). |
+| `events.select(square \| undefined)` | Fires on **every** selection change including deselection; chessground only fires on selection. |
+
+## Behavioral deviations
+
+- **Right-click in heumas mode**: reserved for suggestion cycling; the native
+  context menu is prevented for the whole mode regardless of
+  `disableContextMenu`. `disableContextMenu: false` must be honored in cg mode
+  (heumas needs right-click, so the two interact — hosts enabling both modes
+  should leave `disableContextMenu` false).
+- **Escape** deselects (cg) and cancels previews (heumas). Chessground leaves
+  keyboard handling to the host.
+- **`getFen()` / `writeFen()`** return only the piece-placement field
+  (chessground parity); turn, castling, en-passant and counters are host-owned.
+  The value reflects the board's *optimistic* state, which can lead the
+  host-synced `fen` prop until the echo arrives.
+- **`BoardApi.set()`** overlays the internal config; the next reactive update
+  of `props.config` wins. Chessground's `api.set` mutates its state directly.
+- **Drag bounds** are captured at drag start and frozen for the gesture; a
+  board resize applies from the next drag (chessground re-measures on resize
+  events).
+- **`touch-action: none`** is set on the board (drag-first UX). Chessground
+  instead offers `blockTouchScroll`.
+- **`isTrusted` events are not checked** — equivalent to chessground's
+  `trustAllEvents: true` always on.
+- **Promotion flow**: the pawn move is applied optimistically (shown on the
+  promotion square) and `events.promotion` replaces `events.move` until the
+  host plays the real move through `fen`/`moveUci`.
+
+## Rendering architecture (intentionally different)
+
+- Plain `div`s with `scg-*` classes (`scg-square`, `scg-piece`, `scg-wrap`,
+  `scg-board`) instead of chessground's `<square>`/`<piece>`/`<cg-board>`
+  custom elements; piece classes (`scg-piece <color> <role>`) mirror
+  chessground's so host CSS override patterns port over.
+- All DOM updates are owned by Solid's fine-grained reactivity (stores,
+  `<For>`/`<Index>`, `createEffect`); pieces are keyed by a stable internal
+  identity (`reconcile key: 'id'`) instead of chessground's keyed diff.
+- Animation uses the Web Animations API (FLIP-style from→to transforms);
+  chessground drives a requestAnimationFrame loop. Capture ghosts match
+  chessground's CSS (`opacity: 0.5`, `z-index: 1`): click-move and
+  programmatic captures ghost out, drag-drop captures are removed instantly.
+
+## Promotion & en passant (chessground-parity semantics)
+
+Neither implementation holds rules; both rely on the host. Verified against
+chessground 10.1.1's source and pinned by `tests/rulesInterop.test.tsx`.
+
+**Promotion**
+
+- When a pawn move reaches its last rank, the board applies the move
+  optimistically (the **pawn** is shown on the promotion square) and fires
+  `events.promotion(orig, dest)` **instead of** `events.move`. Chessground
+  fires `events.move` and leaves everything else to the host; lichess shows
+  its dialog and plays the real move afterwards — our contract is the
+  dedicated-hook version of the same flow (it matches this repo's existing
+  chessground wrapper). If `events.promotion` is not set, the move is emitted
+  via `events.move` as usual.
+- The host then plays the real move (a `fen` echo with the promoted piece, or
+  `moveUci`/`BoardApi.move` with a promotion): the pawn element is replaced by
+  the promoted piece, and with animation on the replaced pawn ghosts out at
+  the promotion square beneath the new piece (chessground `fadings` parity).
+  Works for both colors (rank 8 and rank 1) and on every input path (click,
+  drag, tap, programmatic).
+
+**En passant**
+
+- No special handling, matching chessground: capturing en passant moves the
+  pawn onto the empty target square; the *captured* pawn is not adjacent to
+  the destination, so `meta.captured` is `undefined` and the captured pawn
+  **lingers on the board** until the host echoes the post-move `fen` (without
+  an echo it never disappears — chessground identical).
+- On the echo, the position diff removes the captured pawn; with animation on
+  it ghosts out **at its own square** (chessground fadings are keyed by the
+  piece's square, never the destination), while the capturing pawn keeps its
+  DOM node through the update.
+- Press classification is rule-agnostic: the en-passant target square
+  (supplied by the host in `movable.dests`) classifies as a square query /
+  legal destination like any other.
+
+## FEN interop notes
+
+- `read` accepts chessground's `"start"` shorthand.
+- `~` (crazyhouse promoted) markers are tolerated but dropped (no promoted
+  flag on `Piece`); `[` opens a holdings block and truncates the placement
+  (chessground parity).
+- Junk input is ignored where chessground would accept broken pieces (e.g. a
+  `9` run or unknown letters) — ours is stricter by accident, never looser.
+
+## Chessground config fields not ported
+
+`coordinatesOnSquares`, `ranksPosition`, `addPieceZIndex`,
+`addDimensionsCssVarsTo`, `blockTouchScroll`, `touchIgnoreRadius`,
+`trustAllEvents`, `jsHover`, `highlight.custom`, `movable.rookCastle`,
+`movable.events.afterNewPiece`, `draggable.autoDistance`,
+`draggable.snapToDraggable`, the `premovable`/`predroppable` groups, and the
+`events.dropNewPiece`/`events.insert` hooks. Crazyhouse `~` promoted markers
+are ignored when reading FENs.
+
+## Deferred (locked in the contract, unimplemented in v1)
+
+- **`drawable`** (SVG arrows/circles): types locked, rendering/input not
+  implemented. Known conflict: heumas mode reserves right-click for cycling —
+  drawing there would need to be disabled or scoped to a modifier key
+  (e.g. Shift+right-click). Decision pending.
+- **Premoves/predrops**: `MoveMetadata.premove`/`predrop` are always `false`;
+  no queueing/validation yet.
