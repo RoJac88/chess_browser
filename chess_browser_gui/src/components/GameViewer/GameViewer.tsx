@@ -110,8 +110,10 @@ import { MoveNavigator } from "./MoveNavigator";
 import { PasteConflictDialog } from "./PasteConflictDialog";
 import { PromotionDialog } from "./PromotionDialog";
 import { SaveGameDialog } from "./SaveGameDialog";
+import { TrainingTab } from "./TrainingTab";
 import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
 import { VariationSelector } from "./VariationSelector";
+import { createViewerSideTab, ViewerSideTabs } from "./ViewerSideTabs";
 import "./GameViewer.css";
 
 interface GameViewerProps {
@@ -143,6 +145,7 @@ export function GameViewer(props: GameViewerProps) {
 
 	const gameStore = createGameStore();
 	const configStore = createGameViewerConfigStore();
+	const sideTab = createViewerSideTab();
 
 	const [showVariationSelector, setShowVariationSelector] = createSignal(false);
 	const [pendingForwardPath, setPendingForwardPath] = createSignal<
@@ -1380,7 +1383,20 @@ export function GameViewer(props: GameViewerProps) {
 					class="game-viewer"
 					classList={{ "game-viewer--resizing": isResizing() }}
 				>
-					<GameToolbar dispatch={dispatch} isSaving={isSaving()} />
+					<div class="game-viewer__header">
+						<GameToolbar dispatch={dispatch} isSaving={isSaving()} />
+						<Show when={gameStore.gameData() && !gameStore.loading()}>
+							<div
+								class="game-viewer__header-tabs"
+								style={{ width: `${movesWidth()}%` }}
+							>
+								<ViewerSideTabs
+									value={sideTab.tab()}
+									onChange={sideTab.setTab}
+								/>
+							</div>
+						</Show>
+					</div>
 					<Show when={gameStore.loading()}>
 						<LoadingState class="loading-state--text" label="Loading game..." />
 					</Show>
@@ -1450,57 +1466,64 @@ export function GameViewer(props: GameViewerProps) {
 								style={{ width: `${movesWidth()}%` }}
 								onWheel={handleWheel}
 							>
-								<div class="game-viewer__game-info">
-									<div class="game-viewer__game-info-row1">
-										<span class="game-viewer__players">
-											{gameStore.gameData()!.tags.white}
-											<Show
-												when={gameStore.gameData()!.tags.white_elo !== null}
-											>
-												{` (${gameStore.gameData()!.tags.white_elo})`}
-											</Show>{" "}
-											vs {gameStore.gameData()!.tags.black}
-											<Show
-												when={gameStore.gameData()!.tags.black_elo !== null}
-											>
-												{` (${gameStore.gameData()!.tags.black_elo})`}
-											</Show>
-										</span>
-									</div>
-									<div class="game-viewer__game-info-row2">
-										{gameStore.gameData()!.tags.event}
-										{gameStore.gameData()!.tags.event &&
-										gameStore.gameData()!.tags.date
-											? ", "
-											: ""}
-										{gameStore.gameData()!.tags.date}
-									</div>
-								</div>
-								<Show when={gameStore.gameData()!.initial_comment}>
-									<div
-										class="game-viewer__initial-comment"
-										onDblClick={() => dispatch("game.edit-initial-comment")}
-										onContextMenu={openInitialCommentMenu}
+								<div class="game-viewer__tab-panels">
+									<Show
+										when={sideTab.tab() === "notation"}
+										fallback={<TrainingTab />}
 									>
-										{gameStore.gameData()!.initial_comment}
-									</div>
-								</Show>
-								<Show when={showClocks()}>
-									<Clocks
-										onContextMenu={(event) => {
-											event.preventDefault();
-											setClockMenu({ x: event.clientX, y: event.clientY });
-										}}
-									/>
-								</Show>
-								<MoveList
-									onDoubleClick={(entry) => {
-										dispatch("move.jump-to-ply", { path: entry.path });
-										dispatch("game.edit-comment", entry);
-									}}
-									onContextMenu={handleContextMenu}
-									onDrawingContextMenu={handleDrawingContextMenu}
-								/>
+										<div class="game-viewer__game-info">
+											<div class="game-viewer__game-info-row1">
+												<span class="game-viewer__players">
+													{gameStore.gameData()!.tags.white}
+													<Show
+														when={gameStore.gameData()!.tags.white_elo !== null}
+													>
+														{` (${gameStore.gameData()!.tags.white_elo})`}
+													</Show>{" "}
+													vs {gameStore.gameData()!.tags.black}
+													<Show
+														when={gameStore.gameData()!.tags.black_elo !== null}
+													>
+														{` (${gameStore.gameData()!.tags.black_elo})`}
+													</Show>
+												</span>
+											</div>
+											<div class="game-viewer__game-info-row2">
+												{gameStore.gameData()!.tags.event}
+												{gameStore.gameData()!.tags.event &&
+												gameStore.gameData()!.tags.date
+													? ", "
+													: ""}
+												{gameStore.gameData()!.tags.date}
+											</div>
+										</div>
+										<Show when={gameStore.gameData()!.initial_comment}>
+											<div
+												class="game-viewer__initial-comment"
+												onDblClick={() => dispatch("game.edit-initial-comment")}
+												onContextMenu={openInitialCommentMenu}
+											>
+												{gameStore.gameData()!.initial_comment}
+											</div>
+										</Show>
+										<Show when={showClocks()}>
+											<Clocks
+												onContextMenu={(event) => {
+													event.preventDefault();
+													setClockMenu({ x: event.clientX, y: event.clientY });
+												}}
+											/>
+										</Show>
+										<MoveList
+											onDoubleClick={(entry) => {
+												dispatch("move.jump-to-ply", { path: entry.path });
+												dispatch("game.edit-comment", entry);
+											}}
+											onContextMenu={handleContextMenu}
+											onDrawingContextMenu={handleDrawingContextMenu}
+										/>
+									</Show>
+								</div>
 								<Show when={configStore.showEnginePane()}>
 									<EvalPane
 										dispatch={dispatch}

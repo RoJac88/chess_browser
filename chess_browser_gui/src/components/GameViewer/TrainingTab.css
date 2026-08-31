@@ -1,0 +1,22 @@
+.training-tab {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: var(--spacing-md) var(--spacing-md);
+	font-family: "Menlo", "Consolas", "Monaco", monospace;
+	font-size: var(--font-size-base);
+	line-height: 1.6;
+}
+
+.training-tab__initial-comment {
+	font-style: italic;
+	color: var(--color-text-secondary);
+	padding-bottom: var(--spacing-sm);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.training-tab__result {
+	color: var(--color-text-secondary);
+	font-weight: var(--font-weight-bold);
+	margin-top: var(--spacing-sm);
+}

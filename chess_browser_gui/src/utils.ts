@@ -201,6 +201,17 @@ export function saveMovesWidthPercent(width: number): void {
 	saveNumber("chessBrowser.movesWidthPercent", width);
 }
 
+export type ViewerSideTab = "notation" | "training";
+
+export function loadViewerSideTab(): ViewerSideTab {
+	const v = loadString("chessBrowser.viewerSideTab");
+	return v === "training" ? "training" : "notation";
+}
+
+export function saveViewerSideTab(tab: ViewerSideTab): void {
+	saveString("chessBrowser.viewerSideTab", tab);
+}
+
 export interface ColumnDefault {
 	key: string;
 	visible?: boolean;
