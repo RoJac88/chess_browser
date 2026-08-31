@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 use chess_browser_core::{is_database_dir, Database};
 
 use crate::dto::{
-    EntryMoveReport, EntryOperationFailure, EntryOperationReport, FavoriteEntry, FavoriteStatus,
-    FilePropertiesDto, FsEntry, FsEntryType, ImportedFileAnalysisDto, ImportedFileDto,
-    ImportedFileStatsDto, IndexDto,
+    CompressionStatsDto, DeepChecksDto, EntryMoveReport, EntryOperationFailure,
+    EntryOperationReport, FavoriteEntry, FavoriteStatus, FilePropertiesDto, FsEntry, FsEntryType,
+    ImportedFileAnalysisDto, ImportedFileDto, ImportedFileStatsDto, IndexDto,
+    IntegrityProblemDto,
 };
 use crate::error::{cmd_error, io_error_code, task_panicked, CommandError};
 
@@ -39,6 +40,22 @@ fn entry_size(path: &Path) -> u64 {
 
 fn display_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
+}
+
+fn compression_dto(stats: chess_browser_core::CompressionStats) -> CompressionStatsDto {
+    let saved = stats.saved_bytes();
+    CompressionStatsDto {
+        records: stats.records,
+        compressed_records: stats.compressed_records,
+        stored_bytes: stats.stored_bytes,
+        uncompressed_bytes: stats.uncompressed_bytes,
+        saved_bytes: saved,
+        ratio_percent: if stats.uncompressed_bytes == 0 {
+            0
+        } else {
+            ((saved as f64 / stats.uncompressed_bytes as f64) * 100.0).round() as u32
+        },
+    }
 }
 
 fn database_display_name(name: impl Into<String>) -> String {
@@ -622,11 +639,14 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
         let is_database = is_database_dir(&path_buf);
 
         if is_database {
-            // Full maintenance snapshot — superset of the CLI `status` data:
-            // format/component versions, storage breakdown, compression,
-            // journal and incremental-maintenance state, quick integrity.
+            // Fast maintenance snapshot — everything stat/metadata-based:
+            // format/component versions, storage breakdown, journal and
+            // incremental-maintenance state, imported files. The two
+            // O(database size) scans (exact compression stats, structural
+            // integrity) are deferred to `get_db_deep_properties` so the
+            // properties dialog opens instantly.
             let mut report =
-                chess_browser_core::maintenance_report(&path_buf).map_err(cmd_error)?;
+                chess_browser_core::maintenance_report_quick(&path_buf).map_err(cmd_error)?;
             let format_version = report.status.format_version;
             let format_current = report.status.format_is_current();
             let game_count = report.status.game_count;
@@ -693,22 +713,7 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
                         size_bytes: entry.size_bytes,
                     })
                     .collect(),
-                compression: compression.map(|stats| {
-                    let saved = stats.saved_bytes();
-                    crate::dto::CompressionStatsDto {
-                        records: stats.records,
-                        compressed_records: stats.compressed_records,
-                        stored_bytes: stats.stored_bytes,
-                        uncompressed_bytes: stats.uncompressed_bytes,
-                        saved_bytes: saved,
-                        ratio_percent: if stats.uncompressed_bytes == 0 {
-                            0
-                        } else {
-                            ((saved as f64 / stats.uncompressed_bytes as f64) * 100.0).round()
-                                as u32
-                        },
-                    }
-                }),
+                compression: compression.map(compression_dto),
                 pending_edits,
                 tombstones,
                 journal_pending_op: journal.map(|pending| pending.op),
@@ -762,36 +767,59 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
     .map_err(task_panicked)?
 }
 
-/// Per-file game presence for every ingested source of a database. Runs
-/// lock-free, so it is safe while the database is open elsewhere; re-parsing
-/// each source file makes it the slow part of the properties dialog, hence
-/// its own command.
+/// The two O(database size) checks (exact compression stats over `games.dat`,
+/// structural integrity over `games.idx` and the index segments) that
+/// `get_file_properties` defers. Runs lock-free, so it is safe while the
+/// database is open elsewhere.
+#[tauri::command]
+pub async fn get_db_deep_properties(path: String) -> Result<DeepChecksDto, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<DeepChecksDto, CommandError> {
+        let path_buf = Path::new(&path).to_path_buf();
+        let deep = chess_browser_core::maintenance_deep_checks(&path_buf).map_err(cmd_error)?;
+        Ok(DeepChecksDto {
+            compression: deep.compression.map(compression_dto),
+            integrity_problems: deep
+                .integrity
+                .problems
+                .into_iter()
+                .map(|(file, problem)| IntegrityProblemDto { file, problem })
+                .collect(),
+        })
+    })
+    .await
+    .map_err(task_panicked)?
+}
+
+/// Per-file game presence for every ingested source of a database, streamed
+/// through `on_result` as soon as each source file has been parsed so the
+/// properties dialog can resolve rows one by one. Runs lock-free, so it is
+/// safe while the database is open elsewhere; parsing the sources is the
+/// dominant cost, hence the streaming.
 #[tauri::command]
 pub async fn analyze_imported_files(
     path: String,
-) -> Result<Vec<ImportedFileAnalysisDto>, CommandError> {
-    tauri::async_runtime::spawn_blocking(
-        move || -> Result<Vec<ImportedFileAnalysisDto>, CommandError> {
-            let path_buf = Path::new(&path).to_path_buf();
-            let analyses =
-                chess_browser_core::analyze_imported_files(&path_buf).map_err(cmd_error)?;
-            Ok(analyses
-                .into_iter()
-                .map(|a| ImportedFileAnalysisDto {
-                    file_hash: format!("{:016x}", a.file_hash),
-                    path: display_path(&a.path),
-                    exists: a.exists,
-                    modified_since_import: a.modified_since_import,
-                    presence: a.presence.map(|p| ImportedFileStatsDto {
-                        source_games: p.source_games,
-                        live: p.live,
-                        restorable: p.restorable,
-                        missing: p.missing,
-                    }),
-                })
-                .collect())
-        },
-    )
+    on_result: tauri::ipc::Channel<ImportedFileAnalysisDto>,
+) -> Result<(), CommandError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), CommandError> {
+        let path_buf = Path::new(&path).to_path_buf();
+        chess_browser_core::analyze_imported_files_with(&path_buf, &mut |analysis| {
+            let _ = on_result.send(ImportedFileAnalysisDto {
+                file_hash: format!("{:016x}", analysis.file_hash),
+                path: display_path(&analysis.path),
+                exists: analysis.exists,
+                size_bytes: analysis.size_bytes,
+                modified_since_import: analysis.modified_since_import,
+                presence: analysis.presence.map(|p| ImportedFileStatsDto {
+                    source_games: p.source_games,
+                    live: p.live,
+                    restorable: p.restorable,
+                    missing: p.missing,
+                }),
+            });
+        })
+        .map_err(cmd_error)?;
+        Ok(())
+    })
     .await
     .map_err(task_panicked)?
 }

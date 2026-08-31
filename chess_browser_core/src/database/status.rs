@@ -17,6 +17,17 @@ impl Database {
     /// whose format version differs from this build — `format_version` tells
     /// the caller whether a migration applies.
     pub fn inspect_status(db_path: &Path) -> Result<DatabaseStatus> {
+        Self::inspect_status_opts(db_path, true)
+    }
+
+    /// Like [`Self::inspect_status`] but able to skip statting the registered
+    /// source paths: those stats can block for a long time on slow or
+    /// unmounted mounts, so interactive snapshots run without them and leave
+    /// `ImportedFileInfo::exists` as `None`.
+    pub(crate) fn inspect_status_opts(
+        db_path: &Path,
+        stat_imported_paths: bool,
+    ) -> Result<DatabaseStatus> {
         let format_version = crate::migration::detect_format_version(db_path)?;
         let game_count = Self::game_count_on_disk(db_path)?;
 
@@ -26,7 +37,7 @@ impl Database {
             0
         };
 
-        let imported_files = Self::imported_files_on_disk(db_path)?;
+        let imported_files = Self::imported_files_on_disk(db_path, stat_imported_paths)?;
 
         let mut indexes = Vec::with_capacity(2);
         for index in [DbIndex::Positions, DbIndex::Mask] {
@@ -133,14 +144,25 @@ impl Database {
         Ok(len.saturating_sub(header_len) / crate::storage::IDX_ENTRY_SIZE)
     }
 
-    fn imported_files_on_disk(db_path: &Path) -> Result<Vec<ImportedFileInfo>> {
-        let mut files: Vec<ImportedFileInfo> = Self::load_file_registry(db_path)?
+    fn imported_files_on_disk(
+        db_path: &Path,
+        stat_paths: bool,
+    ) -> Result<Vec<ImportedFileInfo>> {
+        let registry = Self::load_file_registry(db_path)?;
+        let mut files: Vec<ImportedFileInfo> = registry
+            .files
             .into_iter()
             .map(|(file_hash, path)| {
-                let exists = path.as_ref().is_some_and(|p| p.is_file());
-                let size_bytes = path
-                    .as_ref()
-                    .and_then(|p| std::fs::metadata(p).ok().map(|m| m.len()));
+                // Registry paths are only stat'd on request: a single stat on
+                // a dead automount can block for tens of seconds.
+                let (exists, size_bytes) = if stat_paths {
+                    match path.as_ref().and_then(|p| Database::stat_source(p)) {
+                        Some(meta) => (Some(true), Some(meta.size)),
+                        None => (Some(false), None),
+                    }
+                } else {
+                    (None, None)
+                };
                 ImportedFileInfo {
                     file_hash,
                     path: path.unwrap_or_default(),

@@ -14,6 +14,7 @@ import type {
 	ConfigLoadResult,
 	CopyGameRequest,
 	DbCacheInfo,
+	DeepChecks,
 	EngineConfig,
 	EngineHandshake,
 	EngineInfo,
@@ -661,15 +662,31 @@ export function getFileProperties(path: string): Promise<FileProperties> {
 }
 
 /**
- * Analyzes every ingested source of a database: how many of its games are
- * still live, soft-deleted (restorable) or missing. Lock-free on the
- * backend, but re-parses each existing source file, so it can take a while.
+ * Streams per-file game presence for every ingested source: `onResult`
+ * fires as soon as each source file has been analyzed, so status badges can
+ * resolve one by one. Resolves once all files are done. Slow — re-parses
+ * each existing source file.
  */
 export function analyzeImportedFiles(
 	path: string,
-): Promise<ImportedFileAnalysis[]> {
-	return request<ImportedFileAnalysis[]>(
+	onResult: (analysis: ImportedFileAnalysis) => void,
+): Promise<void> {
+	const channel = new Channel<ImportedFileAnalysis>();
+	channel.onmessage = onResult;
+	return request<void>(
 		"analyze_imported_files",
+		{ path, onResult: channel },
+		{ silent: true },
+	);
+}
+
+/**
+ * The O(database size) checks (exact compression stats, structural
+ * integrity) that `getFileProperties` skips so the dialog opens instantly.
+ */
+export function getDbDeepProperties(path: string): Promise<DeepChecks> {
+	return request<DeepChecks>(
+		"get_db_deep_properties",
 		{ path },
 		{ silent: true },
 	);

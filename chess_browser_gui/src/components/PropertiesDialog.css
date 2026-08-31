@@ -20,7 +20,7 @@
 	place-items: center;
 	flex: 0 0 42px;
 	height: 42px;
-	border-radius: var(--border-radius-md);
+	border-radius: var(--border-radius-lg);
 	background: var(--color-selection-bg);
 	color: var(--color-selection-fg);
 	font-size: var(--font-size-lg);
@@ -44,7 +44,7 @@
 	gap: var(--spacing-xs) var(--spacing-xl);
 	padding: var(--spacing-md);
 	border: 1px solid var(--color-border);
-	border-radius: var(--border-radius-md);
+	border-radius: var(--border-radius-lg);
 	background: var(--color-bg-primary);
 }
 
@@ -76,7 +76,7 @@
 	min-width: 0;
 	margin: 0;
 	border: 1px solid var(--color-border);
-	border-radius: var(--border-radius-md);
+	border-radius: var(--border-radius-lg);
 	background: var(--color-bg-primary);
 }
 
@@ -174,7 +174,7 @@
 	font-variant-numeric: tabular-nums;
 }
 
-/* Per-source presence status in the imported-files table. */
+/* Per-source presence badge slot in the imported-files table. */
 .properties-dialog__table-status {
 	display: flex;
 	align-items: center;
@@ -184,17 +184,45 @@
 	text-align: right;
 }
 
-.properties-dialog__table-note {
-	min-width: 0;
-	overflow-wrap: anywhere;
+/* Loading placeholders (see PropertiesDialogSkeleton). */
+.properties-dialog__icon-skeleton {
+	width: 42px;
+	height: 42px;
+	border-radius: var(--border-radius-lg);
 }
 
-.properties-dialog__table-note--ok {
-	color: var(--color-success);
+.properties-dialog__skeleton-label {
+	width: 84px;
+	height: 0.85em;
 }
 
-.properties-dialog__table-note--warn {
-	color: var(--color-warning);
+.properties-dialog__skeleton-value {
+	width: 150px;
+	height: 0.85em;
+	margin-left: auto;
+}
+
+.properties-dialog__skeleton-heading {
+	width: 120px;
+	height: 1em;
+}
+
+.properties-dialog__skeleton-subheading {
+	width: 200px;
+	height: 0.7em;
+	margin-top: var(--spacing-xs);
+}
+
+.properties-dialog__deep-skeleton {
+	height: 14px;
+	width: 100%;
+	margin-top: var(--spacing-sm);
+}
+
+.properties-dialog__size-skeleton {
+	display: inline-block;
+	width: 56px;
+	height: 0.8em;
 }
 
 .properties-dialog__index-row {
@@ -294,12 +322,17 @@
 	flex-shrink: 0;
 }
 
-.properties-dialog__badge--ok {
-	background: var(--color-success-bg, rgba(46, 160, 67, 0.16));
-	color: var(--color-success, #2ea043);
+.properties-dialog__badge--success {
+	background: var(--color-bg-success);
+	color: var(--color-text-success);
 }
 
-.properties-dialog__badge--warn {
-	background: var(--color-warning-bg, rgba(210, 153, 34, 0.16));
-	color: var(--color-warning, #d29922);
+.properties-dialog__badge--warning {
+	background: var(--color-bg-warning);
+	color: var(--color-text-warning);
+}
+
+.properties-dialog__badge--danger {
+	background: var(--color-bg-error);
+	color: var(--color-text-error);
 }

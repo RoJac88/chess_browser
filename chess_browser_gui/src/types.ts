@@ -175,7 +175,11 @@ export interface ImportedFileInfo {
 	path: string;
 	/** xxh3-64 of the file bytes at import time (registry key), hex-encoded. */
 	fileHash: string;
-	exists: boolean;
+	/**
+	 * Null when the quick snapshot did not stat the path (interactive
+	 * loads); false means the file is confirmed missing.
+	 */
+	exists: boolean | null;
 	sizeBytes: number | null;
 }
 
@@ -195,10 +199,21 @@ export interface ImportedFileAnalysis {
 	fileHash: string;
 	path: string;
 	exists: boolean;
+	/** Size of the source file on disk; null when it is missing. */
+	sizeBytes: number | null;
 	/** The file changed on disk after (or since) this import. */
 	modifiedSinceImport: boolean;
 	/** Null when the source file is missing or could not be parsed. */
 	presence: ImportedFileStats | null;
+}
+
+/**
+ * The deferred O(database size) checks (exact compression stats, structural
+ * integrity) that the instant properties snapshot leaves out.
+ */
+export interface DeepChecks {
+	compression: CompressionStats | null;
+	integrityProblems: IntegrityProblem[];
 }
 
 export interface ComponentVersion {

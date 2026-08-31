@@ -18,8 +18,8 @@ function CachedBadge(props: { cached: boolean }) {
 		<span
 			class="properties-dialog__badge"
 			classList={{
-				"properties-dialog__badge--ok": props.cached,
-				"properties-dialog__badge--warn": !props.cached,
+				"properties-dialog__badge--success": props.cached,
+				"properties-dialog__badge--warning": !props.cached,
 			}}
 		>
 			{props.cached ? "Cached" : "Not cached"}

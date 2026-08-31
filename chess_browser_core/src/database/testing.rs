@@ -916,17 +916,26 @@ mod tests {
         let registry = db_path.join("ingested_files");
         std::fs::write(
             &registry,
-            "# ingested PGN files\n12345\n67890\t/some/path.pgn\n",
+            "# ingested PGN files\n12345\n67890\t/some/path.pgn\n424242\t/other.pgn\t4321\t1750000000\n",
         )
         .unwrap();
 
         let loaded = Database::load_file_registry(&db_path).unwrap();
-        assert_eq!(loaded.get(&12345), Some(&None));
+        assert_eq!(loaded.files.get(&12345), Some(&None));
         assert_eq!(
-            loaded.get(&67890),
+            loaded.files.get(&67890),
             Some(&Some(PathBuf::from("/some/path.pgn")))
         );
-        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded.files.len(), 3);
+        // v1 lines carry no metadata; v2 lines parse size/mtime.
+        assert_eq!(loaded.meta.len(), 1);
+        assert_eq!(
+            loaded.meta.get(&424242),
+            Some(&RegistryMeta {
+                size: 4321,
+                mtime: Some(1_750_000_000),
+            })
+        );
 
         let _ = std::fs::remove_dir_all(&db_path);
     }
@@ -2405,6 +2414,71 @@ mod tests {
         assert_eq!(presence.restorable, 0);
         assert_eq!(presence.missing, 0);
         assert!(presence.is_complete());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_quick_report_does_not_stat_imported_paths() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        write_pgn(&pgn_path);
+        assert_eq!(db.ingest_pgn(&pgn_path).unwrap().games_added, 1);
+        db.close().unwrap();
+
+        // Stat-free snapshot: even an existing file is reported as unchecked,
+        // so interactive callers never block on slow mounts.
+        let quick = crate::maintenance_report_quick(&db_path).unwrap();
+        let entry = &quick.status.imported_files[0];
+        assert_eq!(entry.exists, None);
+        assert_eq!(entry.size_bytes, None);
+
+        let full = Database::inspect_status(&db_path).unwrap();
+        let entry = &full.imported_files[0];
+        assert_eq!(entry.exists, Some(true));
+        assert!(entry.size_bytes.unwrap() > 0);
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_imported_file_modified_detection_uses_size_and_mtime() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        write_pgn(&pgn_path);
+        assert_eq!(db.ingest_pgn(&pgn_path).unwrap().games_added, 1);
+
+        // The registry records size/mtime (v2 lines).
+        let registry = std::fs::read_to_string(db_path.join("ingested_files")).unwrap();
+        let data_line = registry.lines().find(|l| !l.starts_with('#')).unwrap();
+        assert_eq!(data_line.split('\t').count(), 4);
+
+        // Unchanged file: not modified, size reported.
+        let analysis = &crate::analyze_imported_files(&db_path).unwrap()[0];
+        assert!(analysis.exists);
+        assert!(!analysis.modified_since_import);
+        assert_eq!(
+            analysis.size_bytes,
+            Some(std::fs::metadata(&pgn_path).unwrap().len())
+        );
+
+        // Touch the mtime without changing the content: detected via the
+        // recorded mtime — no whole-file re-hash needed.
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&pgn_path)
+            .unwrap();
+        file.set_modified(
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_900_000_000),
+        )
+        .unwrap();
+        drop(file);
+
+        let analysis = &crate::analyze_imported_files(&db_path).unwrap()[0];
+        assert!(analysis.modified_since_import);
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);

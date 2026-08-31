@@ -27,7 +27,7 @@ use crate::{
 };
 
 /// Exact per-record compression accounting derived from the framing headers.
-#[derive(Debug, Clone, Copy, Default, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct CompressionStats {
     /// Total game records found in `games.dat`.
     pub records: u64,
@@ -108,9 +108,46 @@ pub struct MaintenanceReport {
 
 /// Assembles the report. Read-only; safe while other processes browse.
 pub fn maintenance_report(db_path: &Path) -> Result<MaintenanceReport> {
-    let status = crate::Database::inspect_status(db_path)?;
+    build_report(db_path, true)
+}
+
+/// Like [`maintenance_report`] but skips everything that can block on slow
+/// I/O so interactive callers (the GUI properties dialog) can render
+/// instantly: the exact compression stats over `games.dat`, the structural
+/// integrity pass over `games.idx` and the index segments, and statting the
+/// registered source paths (`exists` stays `None`). Fetch the heavy checks
+/// with [`maintenance_deep_checks`]; per-file presence comes from
+/// [`analyze_imported_files_with`].
+pub fn maintenance_report_quick(db_path: &Path) -> Result<MaintenanceReport> {
+    build_report(db_path, false)
+}
+
+/// The two expensive checks skipped by [`maintenance_report_quick`], for
+/// deferred/progressive rendering.
+#[derive(Debug, Clone, Serialize)]
+pub struct DeepChecks {
+    pub compression: Option<CompressionStats>,
+    pub integrity: QuickIntegrity,
+}
+
+/// Runs the heavy scans [`maintenance_report_quick`] leaves out. Read-only;
+/// safe while other processes browse.
+pub fn maintenance_deep_checks(db_path: &Path) -> Result<DeepChecks> {
+    Ok(DeepChecks {
+        compression: compression_stats(db_path)?,
+        integrity: {
+            let problems = verify::structural_problems(db_path);
+            QuickIntegrity {
+                ok: problems.is_empty(),
+                problems,
+            }
+        },
+    })
+}
+
+fn build_report(db_path: &Path, deep: bool) -> Result<MaintenanceReport> {
+    let status = crate::Database::inspect_status_opts(db_path, deep)?;
     let storage = storage_breakdown(db_path);
-    let compression = compression_stats(db_path)?;
     let pending_edits =
         index_maintenance::read_list(db_path, index_maintenance::DIRTY_IDS_FILE)?.len() as u64;
     let tombstones = index_maintenance::read_tombstones(db_path)?.len() as u64;
@@ -119,7 +156,24 @@ pub fn maintenance_report(db_path: &Path) -> Result<MaintenanceReport> {
         op: entry.op,
     });
     let filters = filter_coverage(db_path);
-    let problems = verify::structural_problems(db_path);
+    let (compression, integrity) = if deep {
+        let problems = verify::structural_problems(db_path);
+        (
+            compression_stats(db_path)?,
+            QuickIntegrity {
+                ok: problems.is_empty(),
+                problems,
+            },
+        )
+    } else {
+        (
+            None,
+            QuickIntegrity {
+                ok: true,
+                problems: Vec::new(),
+            },
+        )
+    };
 
     Ok(MaintenanceReport {
         status,
@@ -129,10 +183,7 @@ pub fn maintenance_report(db_path: &Path) -> Result<MaintenanceReport> {
         tombstones,
         journal,
         filters,
-        integrity: QuickIntegrity {
-            ok: problems.is_empty(),
-            problems,
-        },
+        integrity,
     })
 }
 
@@ -161,18 +212,59 @@ impl SourcePresence {
 
 /// Analysis of one ingested-files registry entry (see
 /// [`analyze_imported_files`]).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ImportedFileAnalysis {
     /// xxh3-64 of the source file's bytes at import time (registry key).
     pub file_hash: u64,
     /// Path recorded at import time; empty when the registry entry has none.
     pub path: PathBuf,
     pub exists: bool,
-    /// The file on disk no longer hashes to `file_hash`, so parsing it says
-    /// nothing about the games that were originally ingested.
+    /// Size of the source file on disk; `None` when it is missing.
+    pub size_bytes: Option<u64>,
+    /// The file on disk no longer matches the size/mtime recorded at import
+    /// time, so parsing it says nothing about the games that were originally
+    /// ingested. Always false for v1 registry entries (no metadata recorded).
     pub modified_since_import: bool,
     /// `None` when the source file is missing or could not be parsed.
     pub presence: Option<SourcePresence>,
+}
+
+/// Size/mtime of a stat'd regular file.
+#[derive(Debug, Clone, Copy)]
+struct SourceStat {
+    size: u64,
+    mtime: Option<i64>,
+}
+
+/// Stats every path in parallel with a small worker pool: one blocked stat
+/// (e.g. a dead automount taking tens of seconds) then costs its wall time
+/// once instead of once per path. Paths that are not regular files map to
+/// `None`.
+fn stat_source_paths(paths: &[PathBuf]) -> HashMap<PathBuf, Option<SourceStat>> {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+
+    const MAX_THREADS: usize = 16;
+    let next = AtomicUsize::new(0);
+    let results = Mutex::new(HashMap::with_capacity(paths.len()));
+    thread::scope(|scope| {
+        for _ in 0..paths.len().min(MAX_THREADS) {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, Ordering::SeqCst);
+                if index >= paths.len() {
+                    break;
+                }
+                let path = &paths[index];
+                let stat = crate::Database::stat_source(path).map(|meta| SourceStat {
+                    size: meta.size,
+                    mtime: meta.mtime,
+                });
+                results.lock().unwrap().insert(path.clone(), stat);
+            });
+        }
+    });
+    results.into_inner().unwrap()
 }
 
 /// Classifies every registered source file's games as live / restorable /
@@ -181,6 +273,20 @@ pub struct ImportedFileAnalysis {
 /// re-parsing each existing source file (hashes only), proportional to the
 /// file size — the same work the import fast-path performs.
 pub fn analyze_imported_files(db_path: &Path) -> Result<Vec<ImportedFileAnalysis>> {
+    let mut analyses = Vec::new();
+    analyze_imported_files_with(db_path, &mut |analysis| analyses.push(analysis))?;
+    Ok(analyses)
+}
+
+/// Like [`analyze_imported_files`] but hands each entry's result to
+/// `on_result` as soon as its source file has been parsed, so interactive
+/// callers can resolve per-file status one by one. The shared inputs
+/// (`games.idx` hashes, deleted ids) are computed once up front and the
+/// source paths are stat'd concurrently.
+pub fn analyze_imported_files_with(
+    db_path: &Path,
+    on_result: &mut dyn FnMut(ImportedFileAnalysis),
+) -> Result<()> {
     let registry = crate::Database::load_file_registry(db_path)?;
     let hash_to_ids = stored_hash_ids(db_path)?;
     let deleted: HashSet<u32> = if db_path.join("metadata.db").is_file() {
@@ -189,20 +295,35 @@ pub fn analyze_imported_files(db_path: &Path) -> Result<Vec<ImportedFileAnalysis
         HashSet::new()
     };
 
-    // Several registry hashes can share one path (the file changed on disk
-    // and was re-imported); parse each distinct existing file only once.
-    let mut parsed: HashMap<PathBuf, Option<HashSet<u64>>> = HashMap::new();
     let mut entries: Vec<(u64, PathBuf)> = registry
+        .files
         .into_iter()
         .map(|(hash, path)| (hash, path.unwrap_or_default()))
         .collect();
     entries.sort_unstable_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
 
-    let mut analyses = Vec::with_capacity(entries.len());
+    // Several registry hashes can share one path (the file changed on disk
+    // and was re-imported); stat and parse each distinct path only once.
+    let mut unique_paths: Vec<PathBuf> = entries.iter().map(|(_, path)| path.clone()).collect();
+    unique_paths.sort();
+    unique_paths.dedup();
+    let stats = stat_source_paths(&unique_paths);
+
+    let mut parsed: HashMap<PathBuf, Option<HashSet<u64>>> = HashMap::new();
     for (file_hash, path) in entries {
-        let exists = path.is_file();
-        let modified_since_import =
-            exists && !pgn::hash_file(&path).is_ok_and(|current| current == file_hash);
+        let stat = stats.get(&path).copied().flatten();
+        let exists = stat.is_some();
+        let size_bytes = stat.map(|stat| stat.size);
+        let modified_since_import = match (stat, registry.meta.get(&file_hash)) {
+            (Some(stat), Some(imported)) => {
+                stat.size != imported.size
+                    || match (stat.mtime, imported.mtime) {
+                        (Some(current), Some(recorded)) => current != recorded,
+                        _ => false,
+                    }
+            }
+            _ => false,
+        };
         let source_hashes = if !exists {
             None
         } else {
@@ -219,15 +340,16 @@ pub fn analyze_imported_files(db_path: &Path) -> Result<Vec<ImportedFileAnalysis
         let presence = source_hashes
             .as_ref()
             .map(|hashes| classify_presence(hashes, &hash_to_ids, &deleted));
-        analyses.push(ImportedFileAnalysis {
+        on_result(ImportedFileAnalysis {
             file_hash,
             path,
             exists,
+            size_bytes,
             modified_since_import,
             presence,
         });
     }
-    Ok(analyses)
+    Ok(())
 }
 
 /// Classifies each source identity against the stored hash → ids map and the
@@ -474,6 +596,53 @@ mod tests {
             assert_eq!(coverage.segments_with_filter, coverage.total_segments);
             assert!(coverage.total_segments >= 1);
         }
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn quick_report_skips_heavy_checks_and_deep_checks_fill_them_in() {
+        let db_path = build_db(200, 2);
+
+        let quick = maintenance_report_quick(&db_path).unwrap();
+        assert!(quick.compression.is_none());
+        assert!(quick.integrity.ok);
+        assert!(quick.integrity.problems.is_empty());
+        // The stat/metadata side of the snapshot is complete.
+        assert_eq!(quick.status.game_count, 2);
+        assert_eq!(quick.pending_edits, 0);
+        assert_eq!(quick.tombstones, 0);
+        assert_eq!(quick.storage.len(), 5);
+
+        let deep = maintenance_deep_checks(&db_path).unwrap();
+        let compression = deep.compression.expect("compression stats");
+        assert_eq!(compression.records, 2);
+        assert!(compression.compressed_records > 0);
+        assert!(deep.integrity.ok, "{:?}", deep.integrity.problems);
+
+        // The full report agrees with quick + deep.
+        let full = maintenance_report(&db_path).unwrap();
+        assert_eq!(full.compression, deep.compression);
+        assert_eq!(full.integrity.problems, deep.integrity.problems);
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn analyze_streams_one_result_per_registry_entry() {
+        let db_path = build_db(4, 2);
+        // build_db imports in.pgn (2 games), so the registry has one entry.
+        let mut streamed = Vec::new();
+        analyze_imported_files_with(&db_path, &mut |analysis| {
+            streamed.push(analysis);
+        })
+        .unwrap();
+        assert_eq!(streamed.len(), 1);
+        assert_eq!(streamed[0].path, db_path.join("in.pgn"));
+        assert_eq!(streamed[0].presence.unwrap().source_games, 2);
+
+        // The collecting API matches the streaming one.
+        assert_eq!(analyze_imported_files(&db_path).unwrap(), streamed);
 
         let _ = std::fs::remove_dir_all(&db_path);
     }

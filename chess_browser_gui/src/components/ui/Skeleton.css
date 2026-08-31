@@ -1,0 +1,41 @@
+.skeleton {
+	position: relative;
+	overflow: hidden;
+	min-height: 0.85em;
+	border-radius: var(--border-radius);
+	background: var(--color-bg-hover);
+}
+
+.skeleton::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	transform: translateX(-100%);
+	background: linear-gradient(
+		90deg,
+		transparent,
+		color-mix(in srgb, var(--color-text-secondary) 14%, transparent),
+		transparent
+	);
+	animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes skeleton-shimmer {
+	100% {
+		transform: translateX(100%);
+	}
+}
+
+.skeleton-text {
+	display: grid;
+	gap: var(--spacing-xs);
+	min-width: 0;
+}
+
+.skeleton-text__line {
+	height: 0.75em;
+}
+
+.skeleton-text__line--short {
+	width: 65%;
+}

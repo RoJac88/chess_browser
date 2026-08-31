@@ -75,8 +75,10 @@ pub use game_view::{
     validate_annotated_move, validate_annotated_sequence,
 };
 pub use maintenance::{
-    CompressionStats, FilterCoverage, ImportedFileAnalysis, MaintenanceReport, PendingJournal,
-    QuickIntegrity, SourcePresence, StorageEntry, analyze_imported_files, maintenance_report,
+    CompressionStats, DeepChecks, FilterCoverage, ImportedFileAnalysis, MaintenanceReport,
+    PendingJournal, QuickIntegrity, SourcePresence, StorageEntry, analyze_imported_files,
+    analyze_imported_files_with, maintenance_deep_checks, maintenance_report,
+    maintenance_report_quick,
 };
 pub use migration::{
     MigrationOutcome, MigrationPlan, MigrationReport, detect_format_version,
