@@ -15,6 +15,29 @@ enum IngestClass {
     Restore(Vec<CbdbGameId>),
 }
 
+/// Attribution context for one import: credits the source file's ledger
+/// (metadata schema v2 `sources` table) inside the persist transactions so
+/// game attribution commits atomically with the game rows.
+struct SourceAttribution {
+    file_hash: u64,
+    /// Ledger slots refillable without extending `expected`: games this
+    /// file hash contributed that were purged or edited away since. Games
+    /// re-added by a reimport of the same file refill these slots first;
+    /// only the excess extends the ledger.
+    empty_slots: u64,
+}
+
+impl SourceAttribution {
+    fn prepare(db: &MetadataDb, file_hash: u64) -> Result<Self> {
+        let (expected, live, restorable) = db.source_slot_state(file_hash)?;
+        let empty_slots = expected.unwrap_or(0).saturating_sub(live + restorable);
+        Ok(Self {
+            file_hash,
+            empty_slots,
+        })
+    }
+}
+
 /// Upper bound on exact postings buffered before a streaming index rebuild
 impl Database {
     pub fn ingest_pgn(&mut self, path: &Path) -> Result<IngestReport> {
@@ -92,6 +115,7 @@ impl Database {
         })?;
 
         let file_hash = pgn::hash_file(path)?;
+        let mut attribution = Some(SourceAttribution::prepare(&self.metadata_db, file_hash)?);
 
         if self.ingested_files.contains_key(&file_hash) {
             let source_hashes = pgn::collect_hashes_only_reader(File::open(path)?)?;
@@ -219,6 +243,7 @@ impl Database {
                     batch,
                     &batch_to_restore,
                     cancel,
+                    &mut attribution,
                     &mut on_progress,
                 )?;
                 total_games_added += report.games_added;
@@ -240,9 +265,16 @@ impl Database {
                 batch,
                 &batch_to_restore,
                 cancel,
+                &mut attribution,
                 &mut on_progress,
             )?;
             total_games_added += report.games_added;
+        }
+
+        // A fully-skipped import (every game already present elsewhere)
+        // still marks the file tracked so its presence is ledger-reported.
+        if let Some(attr) = attribution.as_ref() {
+            self.metadata_db.source_ensure_tracked(attr.file_hash)?;
         }
 
         if !cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
@@ -283,6 +315,7 @@ impl Database {
         new_games: Vec<pgn::GameWithMoves>,
         to_restore: &[CbdbGameId],
         cancel: Option<&AtomicBool>,
+        attribution: &mut Option<SourceAttribution>,
         on_progress: &mut F,
     ) -> Result<IngestReport>
     where
@@ -380,6 +413,26 @@ impl Database {
                     self.metadata_db.write_custom_tags(*game_id, customs)?;
                 }
 
+                // Credit the source file's ledger in the same transaction:
+                // new games are attributed to the file, soft-deleted games
+                // with no owner yet change hands, and the expected count
+                // grows only by slots the ledger does not already owe
+                // (refilling purged/edited-away games is free).
+                if let Some(attr) = attribution.as_mut() {
+                    let new_ids: Vec<u32> = hash_pairs.iter().map(|(_, id)| id.0).collect();
+                    self.metadata_db
+                        .attribute_games(attr.file_hash, &new_ids)?;
+                    let restore_ids: Vec<u32> = to_restore.iter().map(|id| id.0).collect();
+                    let restored_null = self
+                        .metadata_db
+                        .attribute_restored_games(attr.file_hash, &restore_ids)?;
+                    let added = new_ids.len() as u64;
+                    let bump = added.saturating_sub(attr.empty_slots);
+                    attr.empty_slots = attr.empty_slots.saturating_sub(added);
+                    self.metadata_db
+                        .sources_track(attr.file_hash, bump + restored_null)?;
+                }
+
                 // Durable binaries before any SQLite commit becomes visible.
                 appender.finish()?;
                 drop(appender);
@@ -429,13 +482,18 @@ impl Database {
 
     /// Imports PGN text (e.g. from the clipboard) with the same duplicate
     /// policy as [`Self::ingest_pgn`]: games already present are skipped,
-    /// soft-deleted ones are restored, and duplicates within the pasted text
-    /// are skipped. The pasted content is not registered in the ingested-files
-    /// registry.
+    /// soft-deleted ones are restored, and duplicates within the pasted
+    /// text are skipped.
+    ///
+    /// `source_file` registers the PGN file the text came from: its games
+    /// are attributed to the file's ledger (when whole file was transferred)
+    /// and the file joins the ingested-files registry. `None` leaves the
+    /// pasted games unattributed and registers nothing.
     pub fn ingest_pgn_text_with_progress<F>(
         &mut self,
         text: &str,
         report_file: PathBuf,
+        source_file: Option<&Path>,
         mut on_progress: F,
     ) -> Result<IngestReport>
     where
@@ -477,6 +535,13 @@ impl Database {
         let mut errors: Vec<(usize, String)> = Vec::new();
         let mut section = 0usize;
         let deleted = self.metadata_db.deleted_ids()?;
+        let mut attribution = match source_file {
+            Some(path) => Some(SourceAttribution::prepare(
+                &self.metadata_db,
+                pgn::hash_file(path)?,
+            )?),
+            None => None,
+        };
 
         loop {
             let outcome = reader.read_game(&mut visitor);
@@ -551,8 +616,21 @@ impl Database {
                 errors: Vec::new(),
             }
         } else {
-            self.persist_new_games_with_progress(new_games, &to_restore, None, &mut on_progress)?
+            self.persist_new_games_with_progress(
+                new_games,
+                &to_restore,
+                None,
+                &mut attribution,
+                &mut on_progress,
+            )?
         };
+
+        // Register the source file and make sure it is ledger-tracked even
+        // when nothing was persisted (every game already present).
+        if let (Some(attr), Some(path)) = (attribution.as_ref(), source_file) {
+            self.metadata_db.source_ensure_tracked(attr.file_hash)?;
+            self.register_file(attr.file_hash, path)?;
+        }
 
         // Index compaction is an optimization. A failed compaction marks the
         // indexes dirty and they will be rebuilt lazily before a search.

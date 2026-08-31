@@ -8,10 +8,12 @@ use crate::Result;
 use crate::annotation::AnnotatedGame;
 use crate::types::*;
 
-/// Current metadata schema version (`PRAGMA user_version`). v1 adds the
+/// Current metadata schema version (`PRAGMA user_version`). v1 added the
 /// `custom_tags` column for lossless round-tripping of non-standard PGN
-/// tags. Independent of the binary format's component versions.
-pub(crate) const METADATA_SCHEMA_VERSION: i64 = 1;
+/// tags; v2 adds import-source attribution (the per-game `source_hash`
+/// column and the `sources` ledger table). Independent of the binary
+/// format's component versions.
+pub(crate) const METADATA_SCHEMA_VERSION: i64 = 2;
 
 /// SQLite's default bound parameter limit is 999.
 /// We insert candidates in chunks below that limit to stay safe.
@@ -88,6 +90,10 @@ fn build_where_clause(query: &MetadataQuery) -> (String, Vec<Box<dyn rusqlite::t
     );
     crate::filter_tree::sql_where_clause(&filter)
 }
+
+/// One row of the source-attribution ledger snapshot:
+/// `(file_hash, live_games, restorable_games, expected_count)`.
+pub(crate) type SourceCountsRow = (u64, u64, u64, Option<u64>);
 
 impl MetadataDb {
     pub fn open(db_path: &Path) -> Result<Self> {
@@ -175,6 +181,29 @@ impl MetadataDb {
         if !has_custom_tags {
             conn.execute_batch("ALTER TABLE metadata ADD COLUMN custom_tags TEXT;")?;
         }
+
+        // v2: import-source attribution. `source_hash` names the registered
+        // file (xxh3-64 of its bytes at import time) a game came from; NULL
+        // means the game has no registered source (pasted, created manually,
+        // imported by an older build, or edited into a new identity). The
+        // `sources` table is the per-file ledger: `expected` counts the
+        // games the file contributed, so live/deleted rows can be compared
+        // against it without ever re-reading the source file.
+        let has_source_hash: bool = conn
+            .prepare("PRAGMA table_info(metadata)")?
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .iter()
+            .any(|name| name == "source_hash");
+        if !has_source_hash {
+            conn.execute_batch("ALTER TABLE metadata ADD COLUMN source_hash INTEGER;")?;
+        }
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS sources (
+                file_hash INTEGER PRIMARY KEY,
+                expected  INTEGER NOT NULL
+            );",
+        )?;
 
         conn.execute_batch(&format!("PRAGMA user_version = {METADATA_SCHEMA_VERSION};"))?;
         Ok(())
@@ -573,6 +602,163 @@ impl MetadataDb {
             ids.insert(row? as u32);
         }
         Ok(ids)
+    }
+
+    // --- Import-source attribution (metadata schema v2) ---
+
+    /// Ledger state for one source file hash: the tracked expected count
+    /// (`None` when the file is untracked) plus how many of its attributed
+    /// games are currently live / soft-deleted. `expected - live -
+    /// restorable` is the number of empty ledger slots: contributed games
+    /// that were purged or edited into a different identity.
+    pub(crate) fn source_slot_state(
+        &self,
+        file_hash: u64,
+    ) -> Result<(Option<u64>, u64, u64)> {
+        let expected: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT expected FROM sources WHERE file_hash = ?1",
+                params![file_hash as i64],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let (live, restorable): (i64, i64) = self.conn.query_row(
+            "SELECT COALESCE(SUM(deleted = 0), 0), COALESCE(SUM(deleted = 1), 0)
+             FROM metadata WHERE source_hash = ?1",
+            params![file_hash as i64],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok((
+            expected.map(|v| v.max(0) as u64),
+            live.max(0) as u64,
+            restorable.max(0) as u64,
+        ))
+    }
+
+    /// Attributes persisted games to a source file. Must run inside the
+    /// import's SQLite transaction so attribution commits atomically with
+    /// the game rows.
+    pub(crate) fn attribute_games(&self, file_hash: u64, game_ids: &[u32]) -> Result<()> {
+        for chunk in game_ids.chunks(CANDIDATE_BATCH_SIZE) {
+            let placeholders = (0..chunk.len())
+                .map(|_| "?")
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "UPDATE metadata SET source_hash = ? WHERE game_id IN ({placeholders})"
+            );
+            let mut params: Vec<Box<dyn rusqlite::types::ToSql>> =
+                Vec::with_capacity(chunk.len() + 1);
+            params.push(Box::new(file_hash as i64));
+            params.extend(chunk.iter().map(|id| Box::new(*id) as _));
+            let refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+            self.conn.execute(&sql, refs.as_slice())?;
+        }
+        Ok(())
+    }
+
+    /// Attributes soft-deleted games being restored by an import to `file_hash`,
+    /// but only those with no attribution yet (games contributed by other
+    /// files keep their original owner). Returns how many rows were
+    /// attributed; each one extends the file's ledger by a new slot.
+    pub(crate) fn attribute_restored_games(
+        &self,
+        file_hash: u64,
+        game_ids: &[u32],
+    ) -> Result<u64> {
+        let mut attributed = 0u64;
+        for &id in game_ids {
+            let affected = self.conn.execute(
+                "UPDATE metadata SET source_hash = ?1 WHERE game_id = ?2 AND source_hash IS NULL",
+                params![file_hash as i64, id],
+            )?;
+            attributed += affected as u64;
+        }
+        Ok(attributed)
+    }
+
+    /// Extends a source file's ledger by `delta` games, creating the row
+    /// when the file is tracked for the first time.
+    pub(crate) fn sources_track(&self, file_hash: u64, delta: u64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO sources (file_hash, expected) VALUES (?1, ?2)
+             ON CONFLICT(file_hash) DO UPDATE SET expected = sources.expected + ?2",
+            params![file_hash as i64, delta as i64],
+        )?;
+        Ok(())
+    }
+
+    /// Marks a file as tracked without crediting any games (idempotent).
+    pub(crate) fn source_ensure_tracked(&self, file_hash: u64) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO sources (file_hash, expected) VALUES (?1, 0)",
+            params![file_hash as i64],
+        )?;
+        Ok(())
+    }
+
+    /// Drops a game's source attribution: the game no longer carries the
+    /// identity its file imported (its identity hash was rewritten by an
+    /// edit). The file's ledger slot stays open, so the game is reported
+    /// missing from that source until a reimport adds the original back.
+    pub(crate) fn clear_game_source(&self, game_id: u32) -> Result<()> {
+        self.conn.execute(
+            "UPDATE metadata SET source_hash = NULL WHERE game_id = ?1",
+            params![game_id],
+        )?;
+        Ok(())
+    }
+
+    /// Live/restorable/expected counts per source file hash, for status
+    /// snapshots: `(file_hash, live, restorable, expected)`. Includes
+    /// tracked files whose attributed games are all gone (live/restorable
+    /// 0) and skips untracked hashes.
+    pub(crate) fn source_ownership_counts(&self) -> Result<Vec<SourceCountsRow>> {
+        let mut out = Vec::new();
+        let mut stmt = self.conn.prepare(
+            "SELECT m.source_hash,
+                    COALESCE(SUM(m.deleted = 0), 0),
+                    COALESCE(SUM(m.deleted = 1), 0),
+                    s.expected
+             FROM metadata m LEFT JOIN sources s ON s.file_hash = m.source_hash
+             WHERE m.source_hash IS NOT NULL
+             GROUP BY m.source_hash",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)? as u64,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })?;
+        for row in rows {
+            let (hash, live, restorable, expected) = row?;
+            out.push((
+                hash,
+                live.max(0) as u64,
+                restorable.max(0) as u64,
+                Some(expected.max(0) as u64),
+            ));
+        }
+        drop(stmt);
+        // Tracked files with no attributed rows left (everything purged or
+        // edited away) still owe their ledger, so they must be reported.
+        let mut stmt = self.conn.prepare(
+            "SELECT file_hash, expected FROM sources
+             WHERE file_hash NOT IN (
+                 SELECT source_hash FROM metadata WHERE source_hash IS NOT NULL
+             )",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)?))
+        })?;
+        for row in rows {
+            let (hash, expected) = row?;
+            out.push((hash, 0, 0, Some(expected.max(0) as u64)));
+        }
+        Ok(out)
     }
 
     /// Physically removes soft-deleted games and renumbers the survivors so

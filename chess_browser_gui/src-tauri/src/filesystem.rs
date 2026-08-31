@@ -6,8 +6,7 @@ use chess_browser_core::{is_database_dir, Database};
 use crate::dto::{
     CompressionStatsDto, DeepChecksDto, EntryMoveReport, EntryOperationFailure,
     EntryOperationReport, FavoriteEntry, FavoriteStatus, FilePropertiesDto, FsEntry, FsEntryType,
-    ImportedFileAnalysisDto, ImportedFileDto, ImportedFileStatsDto, IndexDto,
-    IntegrityProblemDto,
+    ImportedFileDto, IndexDto, IntegrityProblemDto, SourcePresenceDto, SourceStatInfoDto,
 };
 use crate::error::{cmd_error, io_error_code, task_panicked, CommandError};
 
@@ -662,6 +661,12 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
                     file_hash: format!("{:016x}", f.file_hash),
                     exists: f.exists,
                     size_bytes: f.size_bytes,
+                    presence: f.presence.map(|p| SourcePresenceDto {
+                        expected: p.expected,
+                        live: p.live,
+                        restorable: p.restorable,
+                        missing: p.missing,
+                    }),
                 })
                 .collect();
             let indexes = std::mem::take(&mut report.status.indexes)
@@ -767,10 +772,10 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
     .map_err(task_panicked)?
 }
 
-/// The two O(database size) checks (exact compression stats over `games.dat`,
-/// structural integrity over `games.idx` and the index segments) that
-/// `get_file_properties` defers. Runs lock-free, so it is safe while the
-/// database is open elsewhere.
+/// The O(database size) checks (exact compression stats over `games.dat`,
+/// structural integrity over `games.idx` and the index segments, and
+/// statting the registered source paths) that `get_file_properties` defers.
+/// Runs lock-free, so it is safe while the database is open elsewhere.
 #[tauri::command]
 pub async fn get_db_deep_properties(path: String) -> Result<DeepChecksDto, CommandError> {
     tauri::async_runtime::spawn_blocking(move || -> Result<DeepChecksDto, CommandError> {
@@ -784,41 +789,17 @@ pub async fn get_db_deep_properties(path: String) -> Result<DeepChecksDto, Comma
                 .into_iter()
                 .map(|(file, problem)| IntegrityProblemDto { file, problem })
                 .collect(),
+            sources: deep
+                .sources
+                .into_iter()
+                .map(|stat| SourceStatInfoDto {
+                    file_hash: format!("{:016x}", stat.file_hash),
+                    exists: stat.exists,
+                    size_bytes: stat.size_bytes,
+                    modified_since_import: stat.modified_since_import,
+                })
+                .collect(),
         })
-    })
-    .await
-    .map_err(task_panicked)?
-}
-
-/// Per-file game presence for every ingested source of a database, streamed
-/// through `on_result` as soon as each source file has been parsed so the
-/// properties dialog can resolve rows one by one. Runs lock-free, so it is
-/// safe while the database is open elsewhere; parsing the sources is the
-/// dominant cost, hence the streaming.
-#[tauri::command]
-pub async fn analyze_imported_files(
-    path: String,
-    on_result: tauri::ipc::Channel<ImportedFileAnalysisDto>,
-) -> Result<(), CommandError> {
-    tauri::async_runtime::spawn_blocking(move || -> Result<(), CommandError> {
-        let path_buf = Path::new(&path).to_path_buf();
-        chess_browser_core::analyze_imported_files_with(&path_buf, &mut |analysis| {
-            let _ = on_result.send(ImportedFileAnalysisDto {
-                file_hash: format!("{:016x}", analysis.file_hash),
-                path: display_path(&analysis.path),
-                exists: analysis.exists,
-                size_bytes: analysis.size_bytes,
-                modified_since_import: analysis.modified_since_import,
-                presence: analysis.presence.map(|p| ImportedFileStatsDto {
-                    source_games: p.source_games,
-                    live: p.live,
-                    restorable: p.restorable,
-                    missing: p.missing,
-                }),
-            });
-        })
-        .map_err(cmd_error)?;
-        Ok(())
     })
     .await
     .map_err(task_panicked)?

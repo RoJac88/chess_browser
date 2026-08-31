@@ -16,7 +16,8 @@ at the end tracks what changed between versions.
 name.cbdb/
 ├── games.dat                     authoritative game payload (component 0)
 ├── games.idx                     fixed-size offset/hash index (component 1)
-├── metadata.db                   SQLite: tags, deletions, annotations
+├── metadata.db                   SQLite: tags, deletions, annotations,
+│                                            import-source attribution
 ├── db.lock                       cross-process reader/writer lock
 ├── indexes.lock                  advisory lock serializing rebuilds/migration
 ├── ops.journal                   (transient) intent journal, removed on commit
@@ -155,20 +156,72 @@ change dedup semantics.
 `metadata.db` is SQLite (WAL mode). Tables:
 
 * `metadata(game_id, white, black, white_elo, black_elo, event, site,
-  date_year/month/day, round, result, moves, deleted, custom_tags)` — one row
-  per game. `custom_tags` (schema v1) stores non-standard PGN tags losslessly
-  as a JSON array of `[name, value]` pairs in original file order, so
-  round-tripping a database through export never loses annotator tags, Elo
-  variants, etc. Standard tags and `FEN` are excluded because they are
-  represented elsewhere.
+  date_year/month/day, round, result, moves, deleted, custom_tags,
+  source_hash)` — one row per game. `custom_tags` (schema v1) stores
+  non-standard PGN tags losslessly as a JSON array of `[name, value]` pairs
+  in original file order, so round-tripping a database through export never
+  loses annotator tags, Elo variants, etc. Standard tags and `FEN` are
+  excluded because they are represented elsewhere. `source_hash` (schema v2)
+  attributes the game to the registered import source whose bytes hashed
+  (xxh3-64) to that value at import time; `NULL` means the game has no
+  registered source — pasted or manually created games, games imported by a
+  build without attribution, and games whose identity was later edited away
+  (see below).
+* `sources(file_hash, expected)` — the per-file attribution ledger (schema
+  v2). `expected` counts the games file hash `file_hash` contributed. The
+  `ingested_files` text registry (below) remains the home of the source
+  path and its import-time size/mtime; `sources` is the home of the game
+  accounting.
 * `annotations(game_id, tree)` — optional annotation trees as JSON.
 * `ops_journal(txn, op)` — sentinel rows written *inside* each operation's
   own SQLite transaction, proving that transaction committed even if the
   external journal file is ambiguous (see [Cross-File Transactions](#cross-file-transactions)).
 
-Schema evolution uses `PRAGMA user_version` (currently `1`) and idempotent
+Schema evolution uses `PRAGMA user_version` (currently `2`) and idempotent
 `ALTER TABLE` migrations applied on every open. Metadata schema changes do not
 require a binary format change; they are tracked as their own component.
+
+### Import-source presence (attribution ledger)
+
+Every status/properties snapshot reports, for each registered source file,
+how many of the games it contributed are still in the database — computed
+entirely from `metadata.db`, with no access to the source file itself:
+
+```sql
+SELECT source_hash, SUM(deleted = 0), SUM(deleted = 1)
+FROM metadata WHERE source_hash IS NOT NULL GROUP BY source_hash
+```
+
+Compared against the `sources.expected` ledger this yields, per file:
+**live** (contributed and still present), **restorable** (contributed but
+soft-deleted; a reimport restores them) and **missing** =
+`expected − live − restorable` (contributed but purged, or edited into a
+different identity; a reimport adds the original back). A file is
+**untracked** when it has no ledger row — registered by an older build, or
+never imported with attribution — and its presence cannot be reported until
+it is reimported.
+
+The ledger is maintained inside the same SQLite transaction as the game rows
+it describes, so it can never drift from them:
+
+* a newly imported game is attributed to the importing file, which gains one
+  ledger slot;
+* a reimport that *restores* a soft-deleted game attributes it only when the
+  game had no owner yet (e.g. it was originally pasted), and each such game
+  gains a slot; games owned by another file keep their owner;
+* an identity-changing edit clears the game's attribution but keeps its
+  slot — the slot stays open and the game reports as missing from its
+  source until a reimport adds the original back;
+* purging an attributed game removes its rows but keeps the slot open
+  (reported as missing), so a reimport of the same file refills its slots
+  without extending the ledger;
+* imports of an already-tracked file hash only extend the ledger beyond the
+  number of open slots they actually fill (the difference being games the
+  hash never contributed before, e.g. after a cancelled partial import).
+
+Registration without import (`register_source_file`, used when pasted text
+is known to be a whole PGN file) creates no ledger row: the file is listed
+but untracked until an import credits it.
 
 ## Position Indexes
 
@@ -309,6 +362,9 @@ postings remain but are filtered from results. Purge physically rewrites
 rows under the journaled transaction, vacuums, clears the maintenance lists
 (renumbering invalidates them wholesale), and rebuilds both indexes. Purge is
 explicit precisely because its cost is proportional to database size.
+Attributed games keep their source file's ledger slot open when purged, so
+the source's presence reports them as missing and a reimport of that file
+restores them without extending the ledger.
 
 ## Migrations
 
@@ -372,6 +428,30 @@ Remaining ideas, roughly in order of expected value:
   read sessions become common.
 
 ## Format Changelog
+
+### Metadata schema v2 — import source attribution (additive, within v4)
+
+Metadata schema `user_version` 1 → 2. No binary component changes, so the
+format era stays v4: databases self-upgrade on open through the idempotent
+metadata migration, no `migrate` run is needed, and older v4 builds continue
+to read and write such databases (they simply never populate the new
+columns, leaving files they import untracked).
+
+- **Per-game attribution**: new nullable `metadata.source_hash` column
+  naming the registered import source (xxh3-64 of the file's bytes at
+  import time) each game came from. Cleared when an edit rewrites the
+  game's identity.
+- **Per-file ledger**: new `sources(file_hash, expected)` table counting
+  the games each registered source contributed. Together with the
+  `deleted` flag this yields live/restorable/missing presence per source
+  from `metadata.db` alone — replacing the old flow of re-parsing every
+  source PGN file (which was slow and useless once a source file had been
+  deleted from disk). Sources predating the upgrade have no ledger row and
+  report as *untracked* until an import of their file persists a game
+  (adds or restores one); a reimport that is rejected wholesale by the
+  already-ingested fast path leaves them untracked.
+- **Paste flow**: importing pasted text can now name the PGN file it came
+  from, attributing the games and registering the source in one step.
 
 ### v4 — self-describing headers, integrity, transactions, incremental indexes
 

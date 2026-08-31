@@ -211,6 +211,13 @@ impl Database {
                     self.metadata_db.write_annotations(id.0, &annotations)?;
                 }
                 self.metadata_db.write_custom_tags(id.0, custom_tags)?;
+                if hash_changed {
+                    // The game no longer carries the identity its source
+                    // file imported; drop the attribution so the file's
+                    // ledger reports the game missing (a reimport adds the
+                    // original back alongside this edited version).
+                    self.metadata_db.clear_game_source(id.0)?;
+                }
                 self.metadata_db.record_txn(txn, "edit")?;
                 tx.commit()?;
 

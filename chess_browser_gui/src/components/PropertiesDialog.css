@@ -336,3 +336,9 @@
 	background: var(--color-bg-error);
 	color: var(--color-text-error);
 }
+
+/* Muted variant for informational states (e.g. untracked import sources). */
+.properties-dialog__badge--neutral {
+	background: var(--color-bg-secondary);
+	color: var(--color-text-secondary);
+}

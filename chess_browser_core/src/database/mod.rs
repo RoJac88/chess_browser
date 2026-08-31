@@ -140,6 +140,36 @@ pub struct ImportedFileInfo {
     /// time on slow/unmounted mounts, so interactive callers skip it.
     pub exists: Option<bool>,
     pub size_bytes: Option<u64>,
+    /// Ledger-derived presence of the games this file contributed, computed
+    /// entirely from `metadata.db` (no source-file access). `None` when the
+    /// file is untracked.
+    pub presence: Option<SourcePresence>,
+}
+
+/// Per-file game presence from the attribution ledger (metadata schema
+/// v2): how many games a registered source contributed and how many are
+/// still in the database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct SourcePresence {
+    /// Ledger count of games this file hash contributed. `None` when the
+    /// file is untracked (registered by an older build, or never imported
+    /// with attribution) — presence cannot be reported without it.
+    pub expected: Option<u64>,
+    /// Contributed games that are live (not soft-deleted).
+    pub live: u64,
+    /// Contributed games that are soft-deleted; reimporting the source
+    /// restores them.
+    pub restorable: u64,
+    /// Contributed games with no rows left (purged) or whose identity was
+    /// edited away; reimporting the source adds the original back.
+    pub missing: u64,
+}
+
+impl SourcePresence {
+    /// True when every game the file contributed is still live.
+    pub fn is_complete(&self) -> bool {
+        self.restorable == 0 && self.missing == 0
+    }
 }
 
 /// Cheap per-file metadata recorded in the ingested-files registry so

@@ -34,7 +34,7 @@ pub use annotation::{
 pub use board::{BoardState, MoveResult};
 pub use database::{
     CompactionReport, Database, DatabaseStatus, DbIndex, ImportedFileInfo, IndexCompactionReport,
-    IndexInfo, IndexStatus, RebuildObserver, RebuildProgress, is_database_dir,
+    IndexInfo, IndexStatus, RebuildObserver, RebuildProgress, SourcePresence, is_database_dir,
 };
 pub use error::{ChessBrowserError, Result};
 pub use format::CURRENT_VERSION;
@@ -75,9 +75,8 @@ pub use game_view::{
     validate_annotated_move, validate_annotated_sequence,
 };
 pub use maintenance::{
-    CompressionStats, DeepChecks, FilterCoverage, ImportedFileAnalysis, MaintenanceReport,
-    PendingJournal, QuickIntegrity, SourcePresence, StorageEntry, analyze_imported_files,
-    analyze_imported_files_with, maintenance_deep_checks, maintenance_report,
+    CompressionStats, DeepChecks, FilterCoverage, MaintenanceReport, PendingJournal,
+    QuickIntegrity, SourceStatInfo, StorageEntry, maintenance_deep_checks, maintenance_report,
     maintenance_report_quick,
 };
 pub use migration::{

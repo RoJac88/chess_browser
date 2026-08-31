@@ -1,7 +1,6 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "../actions";
 import {
-	analyzeImportedFiles,
 	createMaintenanceTask,
 	extractError,
 	getDbDeepProperties,
@@ -12,12 +11,7 @@ import {
 import { useTauriEvent } from "../lib/composables";
 import { showError } from "../notify";
 import { isActiveStatus, openTasksTab, useTasks } from "../stores/tasksStore";
-import type {
-	DeepChecks,
-	FileProperties,
-	ImportedFileAnalysis,
-	ImportedFileInfo,
-} from "../types";
+import type { DeepChecks, FileProperties, ImportedFileInfo } from "../types";
 import { formatBytes } from "../utils";
 import { CacheSection } from "./CacheSection";
 import { FileEntryIcon } from "./FileEntryIcon";
@@ -46,22 +40,12 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 	const [data, setData] = createSignal<FileProperties | null>(null);
 	const [error, setError] = createSignal<string | null>(null);
 	/**
-	 * Deferred heavy checks (exact compression stats, structural integrity).
-	 * Null while they run — the instant snapshot renders without them.
+	 * Deferred heavy checks (exact compression stats, structural integrity,
+	 * source-file stats). Null while they run — the instant snapshot renders
+	 * without them.
 	 */
 	const [deep, setDeep] = createSignal<DeepChecks | null>(null);
 	let deepGeneration = 0;
-	/**
-	 * Per-source game presence, keyed by the source's import-time file hash,
-	 * filled in progressively as each source file is analyzed. Null while
-	 * the check has not produced any result yet (or has not run).
-	 */
-	const [analyses, setAnalyses] = createSignal<Map<
-		string,
-		ImportedFileAnalysis
-	> | null>(null);
-	const [analysesDone, setAnalysesDone] = createSignal(false);
-	let analysisGeneration = 0;
 
 	/**
 	 * Tasks currently targeting this database. The dialog stays fully usable
@@ -82,7 +66,8 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 
 	/**
 	 * Deferred heavy checks; fills in the Storage compression bar and the
-	 * integrity warning once the scans complete.
+	 * integrity warning once the scans complete. Per-source file stats
+	 * (existence, size, modification) land with them.
 	 */
 	const loadDeep = () => {
 		const generation = ++deepGeneration;
@@ -93,52 +78,23 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 			})
 			.catch(() => {
 				if (generation !== deepGeneration) return;
-				setDeep({ compression: null, integrityProblems: [] });
+				setDeep({ compression: null, integrityProblems: [], sources: [] });
 			});
 	};
 
-	/**
-	 * Presence check for every imported source (slow: re-parses each source
-	 * file). Results stream in per file; each row's badge resolves as soon
-	 * as its own source has been analyzed.
-	 */
-	const analyze = () => {
-		const generation = ++analysisGeneration;
-		// Restart the per-row spinners; results stream back in per file.
-		setAnalyses(null);
-		setAnalysesDone(false);
-		analyzeImportedFiles(props.path, (analysis) => {
-			if (generation !== analysisGeneration) return;
-			setAnalyses((prev) => {
-				const next = new Map(prev ?? []);
-				next.set(analysis.fileHash, analysis);
-				return next;
-			});
-		})
-			.then(() => {
-				if (generation !== analysisGeneration) return;
-				setAnalysesDone(true);
-			})
-			.catch(() => {
-				if (generation !== analysisGeneration) return;
-				setAnalyses((prev) => prev ?? new Map());
-				setAnalysesDone(true);
-			});
-	};
-
-	const refresh = () => {
-		return getFileProperties(props.path)
-			.then((properties) => {
-				setData(properties);
-				// Deferred work for databases: heavy checks and per-file
-				// presence, so deletions and reimports are reflected
-				// immediately after any task finishes.
-				if (properties.entryType === "database") {
-					loadDeep();
-					analyze();
-				}
-			})
-			.catch((e) => setError(extractError(e).message));
+	const refresh = async () => {
+		try {
+			const properties = await getFileProperties(props.path);
+			setData(properties);
+			// Deferred work for databases: heavy checks, refreshed after any
+			// task finishes. Per-source game presence is ledger-derived and
+			// arrives with the instant snapshot already.
+			if (properties.entryType === "database") {
+				loadDeep();
+			}
+		} catch (e) {
+			return setError(extractError(e).message);
+		}
 	};
 
 	onMount(() => {
@@ -172,9 +128,6 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 		return compression && compression.records > 0 ? compression : null;
 	};
 
-	const analysisModified = (fileHash: string) =>
-		analyses()?.get(fileHash)?.modifiedSinceImport ?? false;
-
 	/**
 	 * Instant dialog header: the path's basename, shown before the snapshot
 	 * arrives (refined to the backend display name once it does).
@@ -184,21 +137,19 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 		return data()?.name ?? fallback;
 	};
 
+	/** Deep-check stat of one source file, keyed by its import-time hash. */
+	const sourceStat = (fileHash: string) =>
+		deep()?.sources.find((stat) => stat.fileHash === fileHash);
+
 	/**
-	 * Tri-state per-row existence: the streamed analysis result wins once it
+	 * Tri-state per-row existence: the deferred deep stat wins once it
 	 * arrives; until then the quick snapshot's value (null = not checked).
 	 */
-	const importedRowExists = (file: ImportedFileInfo): boolean | null => {
-		const analysis = analyses()?.get(file.fileHash);
-		if (analysis) return analysis.exists;
-		return file.exists;
-	};
+	const importedRowExists = (file: ImportedFileInfo): boolean | null =>
+		sourceStat(file.fileHash)?.exists ?? file.exists;
 
-	const importedRowSize = (file: ImportedFileInfo): number | null => {
-		const analysis = analyses()?.get(file.fileHash);
-		if (analysis) return analysis.sizeBytes;
-		return file.sizeBytes;
-	};
+	const importedRowSize = (file: ImportedFileInfo): number | null =>
+		sourceStat(file.fileHash)?.sizeBytes ?? file.sizeBytes;
 
 	/** Size-cell text; null while existence is unknown (skeleton instead). */
 	const importedSizeLabel = (file: ImportedFileInfo): string | null => {
@@ -209,19 +160,19 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 		return size !== null ? formatBytes(size) : "";
 	};
 
+	const statModified = (fileHash: string): boolean =>
+		sourceStat(fileHash)?.modifiedSinceImport === true;
+
 	/**
-	 * Status icon for one imported file: success when every source game is
-	 * still live, warning when a reimport would restore/re-add something,
-	 * danger when the source is missing or unreadable. Null while no
-	 * analysis result exists for the file yet.
+	 * Status icon for one imported file, from its ledger presence: success
+	 * when every contributed game is still live, warning when a reimport
+	 * would restore/re-add something. Null when the file is untracked
+	 * (registered before attribution existed) and the row falls back to a
+	 * neutral badge.
 	 */
-	const importedFileStatus = (fileHash: string) => {
-		const analysis = analyses()?.get(fileHash);
-		if (!analysis) return null;
-		const presence = analysis.presence;
-		if (!analysis.exists || !presence) {
-			return { kind: "danger" as const };
-		}
+	const importedFileStatus = (file: ImportedFileInfo) => {
+		const presence = file.presence;
+		if (!presence || presence.expected === null) return null;
 		if (presence.restorable === 0 && presence.missing === 0) {
 			return { kind: "success" as const };
 		}
@@ -229,19 +180,15 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 	};
 
 	/** Tooltip for the badge: the counts behind "OK" / "missing games". */
-	const importedFileStatusDetail = (fileHash: string) => {
-		const analysis = analyses()?.get(fileHash);
-		if (!analysis) return undefined;
-		const presence = analysis.presence;
-		if (!analysis.exists) {
-			return "The source file no longer exists on disk; presence unknown";
+	const importedFileStatusDetail = (file: ImportedFileInfo) => {
+		const presence = file.presence;
+		if (!presence || presence.expected === null) {
+			return "Presence not tracked — reimport this file to start tracking its games";
 		}
-		if (!presence) {
-			return "The source file could not be parsed; presence unknown";
-		}
+		const expected = presence.expected;
 		if (presence.restorable === 0 && presence.missing === 0) {
-			return `All ${presence.sourceGames.toLocaleString()} ${
-				presence.sourceGames === 1 ? "game" : "games"
+			return `All ${expected.toLocaleString()} ${
+				expected === 1 ? "game" : "games"
 			} present`;
 		}
 		const parts = [
@@ -254,7 +201,7 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 		]
 			.filter(Boolean)
 			.join(", ");
-		return `${presence.live.toLocaleString()}/${presence.sourceGames.toLocaleString()} present · ${parts} — reimport to restore`;
+		return `${presence.live.toLocaleString()}/${expected.toLocaleString()} present · ${parts} — reimport to restore`;
 	};
 
 	const typeLabel = () =>
@@ -531,8 +478,7 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 												<div class="properties-dialog__table">
 													<For each={p().importedFiles}>
 														{(f) => {
-															const status = () =>
-																importedFileStatus(f.fileHash);
+															const status = () => importedFileStatus(f);
 															return (
 																<div class="properties-dialog__table-row">
 																	<span
@@ -544,9 +490,9 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 																	</span>
 																	<span
 																		class="properties-dialog__table-status"
-																		title={importedFileStatusDetail(f.fileHash)}
+																		title={importedFileStatusDetail(f)}
 																	>
-																		<Show when={analysisModified(f.fileHash)}>
+																		<Show when={statModified(f.fileHash)}>
 																			<span
 																				class="properties-dialog__badge properties-dialog__badge--warning"
 																				title="This file changed on disk after it was imported"
@@ -557,12 +503,12 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 																		<Show
 																			when={status()}
 																			fallback={
-																				<Show when={!analysesDone()}>
-																					<div
-																						class="spinner spinner--mini"
-																						aria-hidden="true"
-																					/>
-																				</Show>
+																				<span
+																					class="properties-dialog__badge properties-dialog__badge--neutral"
+																					title="Presence not tracked"
+																				>
+																					not tracked
+																				</span>
 																			}
 																		>
 																			{(s) => (

@@ -28,7 +28,6 @@ import type {
 	GameRecord,
 	GameTagsView,
 	GameViewData,
-	ImportedFileAnalysis,
 	MoveResultDto,
 	PasteMode,
 	PasteOutcome,
@@ -662,27 +661,9 @@ export function getFileProperties(path: string): Promise<FileProperties> {
 }
 
 /**
- * Streams per-file game presence for every ingested source: `onResult`
- * fires as soon as each source file has been analyzed, so status badges can
- * resolve one by one. Resolves once all files are done. Slow — re-parses
- * each existing source file.
- */
-export function analyzeImportedFiles(
-	path: string,
-	onResult: (analysis: ImportedFileAnalysis) => void,
-): Promise<void> {
-	const channel = new Channel<ImportedFileAnalysis>();
-	channel.onmessage = onResult;
-	return request<void>(
-		"analyze_imported_files",
-		{ path, onResult: channel },
-		{ silent: true },
-	);
-}
-
-/**
  * The O(database size) checks (exact compression stats, structural
- * integrity) that `getFileProperties` skips so the dialog opens instantly.
+ * integrity, source-file stats) that `getFileProperties` skips so the dialog
+ * opens instantly.
  */
 export function getDbDeepProperties(path: string): Promise<DeepChecks> {
 	return request<DeepChecks>(

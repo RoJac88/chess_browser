@@ -294,7 +294,7 @@ where
     } else {
         let mut db = Database::open_writer(Path::new(path).to_path_buf()).map_err(cmd_error)?;
         let report = db
-            .ingest_pgn_text_with_progress(pgn, PathBuf::from("Clipboard"), |progress| {
+            .ingest_pgn_text_with_progress(pgn, PathBuf::from("Clipboard"), None, |progress| {
                 on_progress(progress).map_err(|_| {
                     chess_browser_core::ChessBrowserError::Other(
                         "Import progress channel closed".into(),
@@ -970,10 +970,15 @@ pub fn run_game_transfer_job(
         ensure_active()?;
 
         let source_pgn = texts.join("\n\n");
+        // When the whole source file was transferred, attribute the imported
+        // games to the file's ledger and register it as an import source.
+        let source_file = (source.all_games && source.source_kind == "pgn")
+            .then(|| Path::new(&source.source_path));
         let report = db
             .ingest_pgn_text_with_progress(
                 &source_pgn,
                 PathBuf::from(&source.source_name),
+                source_file,
                 |event| {
                     if cancelled() {
                         return Err(chess_browser_core::ChessBrowserError::Other(
@@ -995,10 +1000,6 @@ pub fn run_game_transfer_job(
                 },
             )
             .map_err(cmd_error)?;
-        if source.all_games && source.source_kind == "pgn" {
-            db.register_source_file(Path::new(&source.source_path))
-                .map_err(cmd_error)?;
-        }
         let mut report = report;
         report.file = PathBuf::from(&source.source_name);
         reports.push(IngestReportDto {

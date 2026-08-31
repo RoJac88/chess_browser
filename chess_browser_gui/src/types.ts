@@ -181,39 +181,50 @@ export interface ImportedFileInfo {
 	 */
 	exists: boolean | null;
 	sizeBytes: number | null;
+	/** Ledger-derived presence of the games this file contributed. */
+	presence: SourcePresence | null;
 }
 
-/** Game presence of one imported source, from the backend analysis pass. */
-export interface ImportedFileStats {
-	/** Unique game identities found in the source file. */
-	sourceGames: number;
-	/** Identities that still have at least one live (non-deleted) game. */
+/**
+ * Per-file game presence computed from the attribution ledger inside
+ * `metadata.db` — no source-file access involved.
+ */
+export interface SourcePresence {
+	/**
+	 * Ledger count of games this file contributed; null when the file is
+	 * untracked (registered by an older build or never imported with
+	 * attribution) — presence cannot be reported without it.
+	 */
+	expected: number | null;
+	/** Contributed games that are still live (not soft-deleted). */
 	live: number;
-	/** Identities whose games are all soft-deleted; reimport restores them. */
+	/** Contributed games that are soft-deleted; reimport restores them. */
 	restorable: number;
-	/** Identities with no games left; reimport adds them back as new games. */
+	/** Contributed games purged or edited away; reimport adds them back. */
 	missing: number;
 }
 
-export interface ImportedFileAnalysis {
+/**
+ * The deferred O(database size) checks (exact compression stats, structural
+ * integrity, source-file stats) that the instant properties snapshot leaves
+ * out.
+ */
+export interface DeepChecks {
+	compression: CompressionStats | null;
+	integrityProblems: IntegrityProblem[];
+	/** Stat of every registered source file (existence, size, modification). */
+	sources: SourceStatInfo[];
+}
+
+/** Deferred stat of one registered source file (deep checks only). */
+export interface SourceStatInfo {
+	/** Registry key the row's `fileHash` matches on, hex-encoded. */
 	fileHash: string;
-	path: string;
 	exists: boolean;
 	/** Size of the source file on disk; null when it is missing. */
 	sizeBytes: number | null;
 	/** The file changed on disk after (or since) this import. */
 	modifiedSinceImport: boolean;
-	/** Null when the source file is missing or could not be parsed. */
-	presence: ImportedFileStats | null;
-}
-
-/**
- * The deferred O(database size) checks (exact compression stats, structural
- * integrity) that the instant properties snapshot leaves out.
- */
-export interface DeepChecks {
-	compression: CompressionStats | null;
-	integrityProblems: IntegrityProblem[];
 }
 
 export interface ComponentVersion {

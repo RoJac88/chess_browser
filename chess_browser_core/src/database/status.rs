@@ -31,13 +31,21 @@ impl Database {
         let format_version = crate::migration::detect_format_version(db_path)?;
         let game_count = Self::game_count_on_disk(db_path)?;
 
-        let deleted_games = if db_path.join("metadata.db").is_file() {
-            MetadataDb::open_existing(db_path)?.deleted_ids()?.len() as u64
+        let metadata = if db_path.join("metadata.db").is_file() {
+            Some(MetadataDb::open_existing(db_path)?)
         } else {
-            0
+            None
+        };
+        let deleted_games = match &metadata {
+            Some(db) => db.deleted_ids()?.len() as u64,
+            None => 0,
+        };
+        let source_counts = match &metadata {
+            Some(db) => db.source_ownership_counts()?,
+            None => Vec::new(),
         };
 
-        let imported_files = Self::imported_files_on_disk(db_path, stat_imported_paths)?;
+        let imported_files = Self::imported_files_on_disk(db_path, stat_imported_paths, &source_counts)?;
 
         let mut indexes = Vec::with_capacity(2);
         for index in [DbIndex::Positions, DbIndex::Mask] {
@@ -147,7 +155,15 @@ impl Database {
     fn imported_files_on_disk(
         db_path: &Path,
         stat_paths: bool,
+        source_counts: &[crate::metadata_db::SourceCountsRow],
     ) -> Result<Vec<ImportedFileInfo>> {
+        // Attribution ledger counts by file hash. Counts for hashes without
+        // a registry entry (registry line lost or hand-edited) have no row
+        // to attach to and are ignored.
+        let counts: HashMap<u64, (u64, u64, Option<u64>)> = source_counts
+            .iter()
+            .map(|&(hash, live, restorable, expected)| (hash, (live, restorable, expected)))
+            .collect();
         let registry = Self::load_file_registry(db_path)?;
         let mut files: Vec<ImportedFileInfo> = registry
             .files
@@ -163,11 +179,23 @@ impl Database {
                 } else {
                     (None, None)
                 };
+                let presence = counts.get(&file_hash).map(|&(live, restorable, expected)| {
+                    let missing = expected
+                        .map(|expected| expected.saturating_sub(live + restorable))
+                        .unwrap_or(0);
+                    SourcePresence {
+                        expected,
+                        live,
+                        restorable,
+                        missing,
+                    }
+                });
                 ImportedFileInfo {
                     file_hash,
                     path: path.unwrap_or_default(),
                     exists,
                     size_bytes,
+                    presence,
                 }
             })
             .collect();

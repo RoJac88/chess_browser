@@ -4,7 +4,8 @@
 //! properties tab) needs to understand the current state of a v4 database
 //! without opening it for writing:
 //!
-//! * the standard [`DatabaseStatus`] snapshot,
+//! * the standard [`DatabaseStatus`] snapshot (which carries the
+//!   attribution-ledger presence of every imported source file),
 //! * a storage breakdown per component,
 //! * exact compression statistics (from record framing headers only — no
 //!   decompression),
@@ -16,15 +17,12 @@
 //! Everything is read-only; the one caveat is that the compression scan does
 //! a sequential pass over `games.dat` record prefixes (25 bytes per game).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::{
-    DatabaseStatus, Result, format, index_maintenance, journal::Journal, metadata_db::MetadataDb,
-    pgn, storage, types::CbdbGameId, verify,
-};
+use crate::{DatabaseStatus, Result, format, index_maintenance, journal::Journal, verify};
 
 /// Exact per-record compression accounting derived from the framing headers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -104,6 +102,10 @@ pub struct MaintenanceReport {
     pub journal: Option<PendingJournal>,
     pub filters: Vec<FilterCoverage>,
     pub integrity: QuickIntegrity,
+    /// Stat of every registered source file (existence, size, modification
+    /// since import). Empty in quick reports; statted in parallel in deep
+    /// reports.
+    pub sources: Vec<SourceStatInfo>,
 }
 
 /// Assembles the report. Read-only; safe while other processes browse.
@@ -115,19 +117,22 @@ pub fn maintenance_report(db_path: &Path) -> Result<MaintenanceReport> {
 /// I/O so interactive callers (the GUI properties dialog) can render
 /// instantly: the exact compression stats over `games.dat`, the structural
 /// integrity pass over `games.idx` and the index segments, and statting the
-/// registered source paths (`exists` stays `None`). Fetch the heavy checks
-/// with [`maintenance_deep_checks`]; per-file presence comes from
-/// [`analyze_imported_files_with`].
+/// registered source paths (`sources` stays empty and `exists` stays
+/// `None`). Fetch the heavy checks with [`maintenance_deep_checks`]; the
+/// per-file game presence is part of the snapshot already, computed from
+/// the attribution ledger inside `metadata.db`.
 pub fn maintenance_report_quick(db_path: &Path) -> Result<MaintenanceReport> {
     build_report(db_path, false)
 }
 
-/// The two expensive checks skipped by [`maintenance_report_quick`], for
+/// The expensive checks skipped by [`maintenance_report_quick`], for
 /// deferred/progressive rendering.
 #[derive(Debug, Clone, Serialize)]
 pub struct DeepChecks {
     pub compression: Option<CompressionStats>,
     pub integrity: QuickIntegrity,
+    /// Stat of every registered source file (see [`SourceStatInfo`]).
+    pub sources: Vec<SourceStatInfo>,
 }
 
 /// Runs the heavy scans [`maintenance_report_quick`] leaves out. Read-only;
@@ -142,6 +147,7 @@ pub fn maintenance_deep_checks(db_path: &Path) -> Result<DeepChecks> {
                 problems,
             }
         },
+        sources: source_stat_infos(db_path)?,
     })
 }
 
@@ -156,6 +162,11 @@ fn build_report(db_path: &Path, deep: bool) -> Result<MaintenanceReport> {
         op: entry.op,
     });
     let filters = filter_coverage(db_path);
+    let sources = if deep {
+        source_stat_infos(db_path)?
+    } else {
+        Vec::new()
+    };
     let (compression, integrity) = if deep {
         let problems = verify::structural_problems(db_path);
         (
@@ -184,49 +195,26 @@ fn build_report(db_path: &Path, deep: bool) -> Result<MaintenanceReport> {
         journal,
         filters,
         integrity,
+        sources,
     })
 }
 
-/// Presence of one registered source file's games in the database.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct SourcePresence {
-    /// Unique game identities found in the source file.
-    pub source_games: u64,
-    /// Identities that still have at least one live (non-deleted) game.
-    pub live: u64,
-    /// Identities whose games are all soft-deleted; reimporting the source
-    /// restores them instead of duplicating.
-    pub restorable: u64,
-    /// Identities with no games left (purged, or edited into a different
-    /// game); reimporting the source adds them back as new games.
-    pub missing: u64,
-}
-
-impl SourcePresence {
-    /// True when every identity of the source still maps to a live game —
-    /// the same predicate the import fast-path uses to reject reimports.
-    pub fn is_complete(&self) -> bool {
-        self.restorable == 0 && self.missing == 0
-    }
-}
-
-/// Analysis of one ingested-files registry entry (see
-/// [`analyze_imported_files`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ImportedFileAnalysis {
+/// Deferred stat of one registered source file, reported by the deep
+/// checks. Game presence is *not* part of this: it comes from the
+/// attribution ledger in `metadata.db` and is included in every status
+/// snapshot (`ImportedFileInfo::presence`).
+#[derive(Debug, Clone, Serialize)]
+pub struct SourceStatInfo {
     /// xxh3-64 of the source file's bytes at import time (registry key).
     pub file_hash: u64,
-    /// Path recorded at import time; empty when the registry entry has none.
-    pub path: PathBuf,
+    /// Whether the path still exists on disk. Purely informational: game
+    /// presence is known from the ledger even when the file is gone.
     pub exists: bool,
     /// Size of the source file on disk; `None` when it is missing.
     pub size_bytes: Option<u64>,
     /// The file on disk no longer matches the size/mtime recorded at import
-    /// time, so parsing it says nothing about the games that were originally
-    /// ingested. Always false for v1 registry entries (no metadata recorded).
+    /// time, so reimporting it would see different content.
     pub modified_since_import: bool,
-    /// `None` when the source file is missing or could not be parsed.
-    pub presence: Option<SourcePresence>,
 }
 
 /// Size/mtime of a stat'd regular file.
@@ -267,34 +255,11 @@ fn stat_source_paths(paths: &[PathBuf]) -> HashMap<PathBuf, Option<SourceStat>> 
     results.into_inner().unwrap()
 }
 
-/// Classifies every registered source file's games as live / restorable /
-/// missing, without opening the database (no locks), so it is safe to run
-/// while the database is being browsed elsewhere. The dominant cost is
-/// re-parsing each existing source file (hashes only), proportional to the
-/// file size — the same work the import fast-path performs.
-pub fn analyze_imported_files(db_path: &Path) -> Result<Vec<ImportedFileAnalysis>> {
-    let mut analyses = Vec::new();
-    analyze_imported_files_with(db_path, &mut |analysis| analyses.push(analysis))?;
-    Ok(analyses)
-}
-
-/// Like [`analyze_imported_files`] but hands each entry's result to
-/// `on_result` as soon as its source file has been parsed, so interactive
-/// callers can resolve per-file status one by one. The shared inputs
-/// (`games.idx` hashes, deleted ids) are computed once up front and the
-/// source paths are stat'd concurrently.
-pub fn analyze_imported_files_with(
-    db_path: &Path,
-    on_result: &mut dyn FnMut(ImportedFileAnalysis),
-) -> Result<()> {
+/// Stats every registered source file: existence, size and whether the file
+/// changed on disk since its import was recorded. Stat-only — the source
+/// files are never parsed.
+fn source_stat_infos(db_path: &Path) -> Result<Vec<SourceStatInfo>> {
     let registry = crate::Database::load_file_registry(db_path)?;
-    let hash_to_ids = stored_hash_ids(db_path)?;
-    let deleted: HashSet<u32> = if db_path.join("metadata.db").is_file() {
-        MetadataDb::open_existing(db_path)?.deleted_ids()?
-    } else {
-        HashSet::new()
-    };
-
     let mut entries: Vec<(u64, PathBuf)> = registry
         .files
         .into_iter()
@@ -303,101 +268,34 @@ pub fn analyze_imported_files_with(
     entries.sort_unstable_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
 
     // Several registry hashes can share one path (the file changed on disk
-    // and was re-imported); stat and parse each distinct path only once.
+    // and was re-imported); stat each distinct path only once.
     let mut unique_paths: Vec<PathBuf> = entries.iter().map(|(_, path)| path.clone()).collect();
     unique_paths.sort();
     unique_paths.dedup();
     let stats = stat_source_paths(&unique_paths);
 
-    let mut parsed: HashMap<PathBuf, Option<HashSet<u64>>> = HashMap::new();
-    for (file_hash, path) in entries {
-        let stat = stats.get(&path).copied().flatten();
-        let exists = stat.is_some();
-        let size_bytes = stat.map(|stat| stat.size);
-        let modified_since_import = match (stat, registry.meta.get(&file_hash)) {
-            (Some(stat), Some(imported)) => {
-                stat.size != imported.size
-                    || match (stat.mtime, imported.mtime) {
-                        (Some(current), Some(recorded)) => current != recorded,
-                        _ => false,
-                    }
-            }
-            _ => false,
-        };
-        let source_hashes = if !exists {
-            None
-        } else {
-            parsed
-                .entry(path.clone())
-                .or_insert_with(|| {
-                    std::fs::File::open(&path)
-                        .map_err(|_| ())
-                        .and_then(|file| pgn::collect_hashes_only_reader(file).map_err(|_| ()))
-                        .ok()
-                })
-                .clone()
-        };
-        let presence = source_hashes
-            .as_ref()
-            .map(|hashes| classify_presence(hashes, &hash_to_ids, &deleted));
-        on_result(ImportedFileAnalysis {
-            file_hash,
-            path,
-            exists,
-            size_bytes,
-            modified_since_import,
-            presence,
-        });
-    }
-    Ok(())
-}
-
-/// Classifies each source identity against the stored hash → ids map and the
-/// deleted-id set, mirroring `Database::source_is_complete` exactly.
-fn classify_presence(
-    hashes: &HashSet<u64>,
-    hash_to_ids: &HashMap<u64, Vec<CbdbGameId>>,
-    deleted: &HashSet<u32>,
-) -> SourcePresence {
-    let mut presence = SourcePresence {
-        source_games: hashes.len() as u64,
-        live: 0,
-        restorable: 0,
-        missing: 0,
-    };
-    for hash in hashes {
-        match hash_to_ids.get(hash) {
-            None => presence.missing += 1,
-            Some(ids) => {
-                if ids.iter().any(|id| !deleted.contains(&id.0)) {
-                    presence.live += 1;
-                } else {
-                    presence.restorable += 1;
+    Ok(entries
+        .into_iter()
+        .map(|(file_hash, path)| {
+            let stat = stats.get(&path).copied().flatten();
+            let modified_since_import = match (stat, registry.meta.get(&file_hash)) {
+                (Some(stat), Some(imported)) => {
+                    stat.size != imported.size
+                        || match (stat.mtime, imported.mtime) {
+                            (Some(current), Some(recorded)) => current != recorded,
+                            _ => false,
+                        }
                 }
+                _ => false,
+            };
+            SourceStatInfo {
+                file_hash,
+                exists: stat.is_some(),
+                size_bytes: stat.map(|stat| stat.size),
+                modified_since_import,
             }
-        }
-    }
-    presence
-}
-
-/// Reads the identity hash → ids map from `games.idx` without opening the
-/// database. Returns an empty map when the index is absent or not in the
-/// current format (legacy databases carry no ingested-files registry either).
-fn stored_hash_ids(db_path: &Path) -> Result<HashMap<u64, Vec<CbdbGameId>>> {
-    let idx_path = db_path.join("games.idx");
-    if !idx_path.is_file() {
-        return Ok(HashMap::new());
-    }
-    let mut file = std::fs::File::open(&idx_path)?;
-    match format::peek_header(&mut file)? {
-        format::RawHeader::Current(header)
-            if header.component_id == format::component::STORAGE_INDEX =>
-        {
-            header.ensure_current()?;
-        }
-        _ => return Ok(HashMap::new()),
-    }
-    storage::read_hash_ids_from_path(&idx_path)
+        })
+        .collect())
 }
 
 /// Sizes for the fixed components plus the two index directories.
@@ -624,25 +522,6 @@ mod tests {
         let full = maintenance_report(&db_path).unwrap();
         assert_eq!(full.compression, deep.compression);
         assert_eq!(full.integrity.problems, deep.integrity.problems);
-
-        let _ = std::fs::remove_dir_all(&db_path);
-    }
-
-    #[test]
-    fn analyze_streams_one_result_per_registry_entry() {
-        let db_path = build_db(4, 2);
-        // build_db imports in.pgn (2 games), so the registry has one entry.
-        let mut streamed = Vec::new();
-        analyze_imported_files_with(&db_path, &mut |analysis| {
-            streamed.push(analysis);
-        })
-        .unwrap();
-        assert_eq!(streamed.len(), 1);
-        assert_eq!(streamed[0].path, db_path.join("in.pgn"));
-        assert_eq!(streamed[0].presence.unwrap().source_games, 2);
-
-        // The collecting API matches the streaming one.
-        assert_eq!(analyze_imported_files(&db_path).unwrap(), streamed);
 
         let _ = std::fs::remove_dir_all(&db_path);
     }

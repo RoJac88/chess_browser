@@ -194,7 +194,6 @@ pub fn run() {
             filesystem::resolve_favorites,
             filesystem::get_file_properties,
             filesystem::get_db_deep_properties,
-            filesystem::analyze_imported_files,
             engine::engine_handshake,
             engine::engine_start,
             engine::engine_pause,
