@@ -539,7 +539,14 @@ mod testing;
 /// tell database directories apart from plain folders in directory listings;
 /// it does not validate file contents.
 pub fn is_database_dir(path: &Path) -> bool {
-    path.is_dir() && path.join("games.idx").exists() && path.join("games.dat").exists()
+    path.is_dir() && has_database_files(path)
+}
+
+/// True when `path` holds the CBDB core file pair. For entries already known
+/// to be directories this skips the redundant `is_dir` stat of
+/// [`is_database_dir`] — one network round-trip less per entry on mounts.
+pub(crate) fn has_database_files(path: &Path) -> bool {
+    path.join("games.idx").exists() && path.join("games.dat").exists()
 }
 
 pub(crate) fn existing_open_error(path: &Path, error: crate::ChessBrowserError) -> crate::ChessBrowserError {

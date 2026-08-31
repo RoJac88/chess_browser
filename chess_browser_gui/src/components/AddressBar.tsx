@@ -10,6 +10,8 @@ import "./AddressBar.css";
 interface AddressBarProps {
 	path: string;
 	error: string | null;
+	/** Bumped whenever a listing fails so the input reverts to `path`. */
+	revertToken: number;
 	onNavigate: (path: string) => void;
 	onBack: () => void;
 	backDisabled: boolean;
@@ -23,6 +25,9 @@ export function AddressBar(props: AddressBarProps) {
 	let inputRef: HTMLInputElement | undefined;
 
 	createEffect(() => {
+		// A failed listing leaves `props.path` (the current directory)
+		// unchanged, so the revert token triggers the reset instead.
+		void props.revertToken;
 		setInputValue(props.path);
 	});
 

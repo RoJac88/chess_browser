@@ -146,6 +146,8 @@ export function FileExplorer(props: FileExplorerProps) {
 	);
 	const [selectedIndex, setSelectedIndex] = createSignal<number | null>(null);
 	const [error, setError] = createSignal<string | null>(null);
+	// Bumped when a listing fails so the address bar reverts to the cwd.
+	const [inputResetToken, setInputResetToken] = createSignal(0);
 	const [favorites, setFavorites] = createSignal<FavoriteEntry[]>([]);
 	const [favoritePaths, setFavoritePaths] = createSignal<string[]>([]);
 	const [contextMenu, setContextMenu] = createSignal<{
@@ -200,9 +202,13 @@ export function FileExplorer(props: FileExplorerProps) {
 		try {
 			const result = await listDirectory(path);
 			setEntries(sortEntries(result, sortConfig()));
-		} catch {
+		} catch (e) {
+			const err = extractError(e);
 			setEntries([]);
-			setError(`Could not list directory: ${path}`);
+			setError(err.message);
+			showError("Could not open folder", err.message);
+			// Revert the address bar to the current directory.
+			setInputResetToken((token) => token + 1);
 			return false;
 		}
 		return true;
@@ -1303,6 +1309,7 @@ export function FileExplorer(props: FileExplorerProps) {
 			<AddressBar
 				path={currentPath()}
 				error={error()}
+				revertToken={inputResetToken()}
 				onNavigate={handleNavigate}
 				onBack={() => dispatch("explorer.navigate-back")}
 				backDisabled={pathHistory().length === 0}

@@ -30,11 +30,13 @@ impl From<String> for CommandError {
 
 /// Picks the code [`cmd_error`] assigns to an I/O problem of this kind, so
 /// ad-hoc error sites can keep their own context text while still emitting
-/// machine-readable codes consistent with the typed classifier.
+/// machine-readable codes consistent with the typed classifier. Database
+/// opening keeps its dedicated `database_access_denied` vocabulary via
+/// [`cmd_error`]; this helper is for generic filesystem operations.
 pub fn io_error_code(kind: std::io::ErrorKind) -> &'static str {
     match kind {
         std::io::ErrorKind::NotFound => "file_not_found",
-        std::io::ErrorKind::PermissionDenied => "database_access_denied",
+        std::io::ErrorKind::PermissionDenied => "access_denied",
         _ => "io_error",
     }
 }
@@ -84,6 +86,16 @@ pub fn cmd_error(e: chess_browser_core::ChessBrowserError) -> CommandError {
         ChessBrowserError::DatabaseAccess(message) => {
             CommandError::new("database_access_denied", message)
         }
+        ChessBrowserError::PathNotFound(message) => {
+            CommandError::new("file_not_found", format!("Path not found: {message}"))
+        }
+        ChessBrowserError::NotADirectory(message) => {
+            CommandError::new("not_a_directory", format!("Not a directory: {message}"))
+        }
+        ChessBrowserError::ListDirectory { path, source } => CommandError::new(
+            "io_error",
+            format!("Could not list directory {path}: {source}"),
+        ),
         ChessBrowserError::Other(message) => CommandError::new("error", message),
         other => CommandError::new("error", other.to_string()),
     }
@@ -154,5 +166,37 @@ mod tests {
             error.message,
             "Required file was not found: some source file"
         );
+    }
+
+    #[test]
+    fn classifies_explorer_listing_errors() {
+        let missing = cmd_error(ChessBrowserError::PathNotFound("/media/jellybox".into()));
+        assert_eq!(missing.code, "file_not_found");
+        assert_eq!(missing.message, "Path not found: /media/jellybox");
+
+        let not_dir = cmd_error(ChessBrowserError::NotADirectory("/tmp/games.pgn".into()));
+        assert_eq!(not_dir.code, "not_a_directory");
+        assert_eq!(not_dir.message, "Not a directory: /tmp/games.pgn");
+
+        let failed = cmd_error(ChessBrowserError::ListDirectory {
+            path: "/media/jellybox".into(),
+            source: std::io::Error::other("host is down"),
+        });
+        assert_eq!(failed.code, "io_error");
+        assert!(failed.message.contains("/media/jellybox"));
+        assert!(failed.message.contains("host is down"));
+    }
+
+    #[test]
+    fn generic_io_operations_use_generic_access_denied_code() {
+        assert_eq!(
+            super::io_error_code(std::io::ErrorKind::PermissionDenied),
+            "access_denied"
+        );
+        assert_eq!(
+            super::io_error_code(std::io::ErrorKind::NotFound),
+            "file_not_found"
+        );
+        assert_eq!(super::io_error_code(std::io::ErrorKind::Other), "io_error");
     }
 }

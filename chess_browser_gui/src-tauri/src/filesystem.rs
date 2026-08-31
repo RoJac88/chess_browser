@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chess_browser_core::{is_database_dir, Database};
+use chess_browser_core::{Database, DirectoryEntryKind, is_database_dir};
 
 use crate::dto::{
     CompressionStatsDto, DeepChecksDto, EntryMoveReport, EntryOperationFailure,
@@ -59,10 +59,11 @@ fn compression_dto(stats: chess_browser_core::CompressionStats) -> CompressionSt
 
 fn database_display_name(name: impl Into<String>) -> String {
     let name = name.into();
-    if name.len() >= 5 && name[name.len() - 5..].eq_ignore_ascii_case(".cbdb") {
-        name[..name.len() - 5].to_string()
-    } else {
-        name
+    // Slicing at `name.len() - 5` would panic when the index lands inside a
+    // multi-byte UTF-8 character, so match the suffix boundary-safely.
+    match name.rsplit_once('.') {
+        Some((stem, extension)) if extension.eq_ignore_ascii_case("cbdb") => stem.to_string(),
+        _ => name,
     }
 }
 
@@ -148,96 +149,47 @@ fn is_dir_empty(path: &Path) -> Result<bool, String> {
     Ok(entries.next().is_none())
 }
 
-async fn run_blocking<T, F>(operation: F) -> Result<T, CommandError>
+async fn run_blocking<T, E, F>(operation: F) -> Result<T, CommandError>
 where
-    F: FnOnce() -> Result<T, String> + Send + 'static,
+    F: FnOnce() -> Result<T, E> + Send + 'static,
     T: Send + 'static,
+    E: Into<CommandError> + Send + 'static,
 {
-    // Worker layers keep `String` plumbing; `From<String>` converts here at
-    // the command boundary.
-    Ok(tauri::async_runtime::spawn_blocking(operation)
+    // Worker layers keep their own error types (`String` plumbing,
+    // `CommandError`, `ChessBrowserError`); conversion happens here at the
+    // command boundary.
+    tauri::async_runtime::spawn_blocking(operation)
         .await
-        .map_err(task_panicked)??)
+        .map_err(task_panicked)?
+        .map_err(Into::into)
 }
 
 #[tauri::command]
-pub fn list_directory(path: String) -> Result<Vec<FsEntry>, CommandError> {
-    let dir = Path::new(&path);
-    if !dir.is_dir() {
-        return Err(CommandError::new(
-            "error",
-            format!("Not a directory: {}", path),
-        ));
-    }
-
-    let mut entries = Vec::new();
-    let read_dir = fs::read_dir(dir).map_err(|e| {
-        CommandError::new(
-            io_error_code(e.kind()),
-            format!("Failed to read directory: {e}"),
-        )
-    })?;
-
-    for entry in read_dir {
-        let entry = entry.map_err(|e| {
-            CommandError::new(
-                io_error_code(e.kind()),
-                format!("Failed to read entry: {e}"),
-            )
-        })?;
-        let name = entry.file_name();
-        let name = name.to_string_lossy().to_string();
-
-        if name.starts_with('.') {
-            continue;
-        }
-
-        let entry_path = entry.path();
-        let full_path = display_path(&entry_path);
-
-        if entry_path.is_dir() {
-            let is_db = is_database_dir(&entry_path);
-            entries.push(FsEntry {
-                name: if is_db {
-                    database_display_name(name)
-                } else {
-                    name
+pub async fn list_directory(path: String) -> Result<Vec<FsEntry>, CommandError> {
+    // Listing runs off the main thread: stats on a slow or dead network mount
+    // (CIFS/autofs) can block for many seconds each and must never freeze the
+    // UI, which used to look like an app crash.
+    tauri::async_runtime::spawn_blocking(move || -> Result<Vec<FsEntry>, CommandError> {
+        let entries = chess_browser_core::list_directory(Path::new(&path)).map_err(cmd_error)?;
+        Ok(entries
+            .into_iter()
+            .map(|entry| FsEntry {
+                name: match entry.kind {
+                    DirectoryEntryKind::Database => database_display_name(entry.name),
+                    _ => entry.name,
                 },
-                path: full_path,
-                entry_type: if is_db {
-                    FsEntryType::Database
-                } else {
-                    FsEntryType::Directory
+                path: display_path(&entry.path),
+                entry_type: match entry.kind {
+                    DirectoryEntryKind::Database => FsEntryType::Database,
+                    DirectoryEntryKind::Directory => FsEntryType::Directory,
+                    DirectoryEntryKind::PgnFile => FsEntryType::PgnFile,
                 },
-                // Recursive directory sizes make every navigation scan the entire subtree.
-                size_bytes: None,
-            });
-        } else if name.ends_with(".pgn") {
-            entries.push(FsEntry {
-                name,
-                path: full_path,
-                entry_type: FsEntryType::PgnFile,
-                size_bytes: Some(entry_size(&entry_path)),
-            });
-        }
-    }
-
-    entries.sort_by(|a, b| {
-        let order = |ty: &FsEntryType| -> u8 {
-            match ty {
-                FsEntryType::Database => 0,
-                FsEntryType::Directory => 1,
-                FsEntryType::PgnFile => 2,
-            }
-        };
-        let cmp = order(&a.entry_type).cmp(&order(&b.entry_type));
-        if cmp != std::cmp::Ordering::Equal {
-            return cmp;
-        }
-        a.name.to_lowercase().cmp(&b.name.to_lowercase())
-    });
-
-    Ok(entries)
+                size_bytes: entry.size_bytes,
+            })
+            .collect())
+    })
+    .await
+    .map_err(task_panicked)?
 }
 
 #[tauri::command]
@@ -318,10 +270,15 @@ pub fn create_pgn_database(parent_path: String, name: String) -> Result<FsEntry,
 }
 
 #[tauri::command]
-pub fn create_folder(parent_path: String, name: String) -> Result<FsEntry, CommandError> {
-    let name = validate_entry_name("Folder", &name)?;
+pub async fn create_folder(parent_path: String, name: String) -> Result<FsEntry, CommandError> {
+    // Off the main thread: the parent may be a slow or dead network mount.
+    run_blocking(move || create_folder_sync(&parent_path, &name)).await
+}
 
-    let dir = Path::new(&parent_path).join(&name);
+fn create_folder_sync(parent_path: &str, name: &str) -> Result<FsEntry, CommandError> {
+    let name = validate_entry_name("Folder", name)?;
+
+    let dir = Path::new(parent_path).join(&name);
     if dir.exists() {
         return Err(CommandError::new(
             "error",
@@ -538,7 +495,16 @@ fn is_within(root: &Path, candidate: &Path) -> bool {
 }
 
 #[tauri::command]
-pub fn resolve_favorites(paths: Vec<String>) -> Vec<FavoriteEntry> {
+pub async fn resolve_favorites(paths: Vec<String>) -> Result<Vec<FavoriteEntry>, CommandError> {
+    // Off the main thread: favorites can live on slow or dead network mounts,
+    // and this runs at startup, where blocking used to freeze the whole app.
+    run_blocking(move || -> Result<Vec<FavoriteEntry>, CommandError> {
+        Ok(resolve_favorites_sync(&paths))
+    })
+    .await
+}
+
+fn resolve_favorites_sync(paths: &[String]) -> Vec<FavoriteEntry> {
     let mut entries = Vec::new();
     for path_str in paths {
         let path = Path::new(&path_str);
@@ -832,6 +798,18 @@ mod tests {
     }
 
     #[test]
+    fn database_display_name_handles_multibyte_names() {
+        // Byte-slicing at len-5 used to panic when the index landed inside a
+        // multi-byte character; boundary-safe matching must not.
+        assert_eq!(database_display_name("データベース"), "データベース");
+        assert_eq!(database_display_name("базы.cbdb"), "базы");
+        assert_eq!(database_display_name("opening.cbdb"), "opening");
+        assert_eq!(database_display_name("OPENING.CBDB"), "OPENING");
+        assert_eq!(database_display_name("my.db"), "my.db");
+        assert_eq!(database_display_name("plain"), "plain");
+    }
+
+    #[test]
     fn listing_does_not_calculate_directory_sizes() {
         let suffix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -842,7 +820,9 @@ mod tests {
         fs::create_dir(root.join("nested")).expect("create nested directory");
         fs::write(root.join("games.pgn"), b"[Event \"Test\"]\n").expect("create test file");
 
-        let entries = list_directory(root.to_string_lossy().into_owned()).expect("list directory");
+        let entries =
+            tauri::async_runtime::block_on(list_directory(root.to_string_lossy().into_owned()))
+                .expect("list directory");
         let nested = entries
             .iter()
             .find(|entry| entry.name == "nested")
@@ -892,7 +872,9 @@ mod tests {
         chess_browser_core::Database::create(root.join("legacy"))
             .expect("create extensionless database");
 
-        let entries = list_directory(root.to_string_lossy().into_owned()).expect("list directory");
+        let entries =
+            tauri::async_runtime::block_on(list_directory(root.to_string_lossy().into_owned()))
+                .expect("list directory");
         let suffixed = entries
             .iter()
             .find(|entry| entry.path.ends_with("/new-db.cbdb"))

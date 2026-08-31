@@ -2,6 +2,7 @@ pub mod annotation;
 pub mod config;
 pub mod database;
 pub mod error;
+pub mod filesystem;
 pub mod game_view;
 pub mod import_pipeline;
 pub mod maintenance;
@@ -37,6 +38,7 @@ pub use database::{
     IndexInfo, IndexStatus, RebuildObserver, RebuildProgress, SourcePresence, is_database_dir,
 };
 pub use error::{ChessBrowserError, Result};
+pub use filesystem::{DirectoryEntry, DirectoryEntryKind, list_directory};
 pub use format::CURRENT_VERSION;
 
 /// Coarse progress report emitted by long-running maintenance operations

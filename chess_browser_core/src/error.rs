@@ -29,6 +29,22 @@ pub enum ChessBrowserError {
     #[error("Data directory error: {0}")]
     DataDir(String),
 
+    /// A path addressed by the file explorer does not exist.
+    #[error("Path not found: {0}")]
+    PathNotFound(String),
+
+    /// A path addressed by the file explorer exists but is not a directory.
+    #[error("Not a directory: {0}")]
+    NotADirectory(String),
+
+    /// A directory listing (open or iteration) failed. Carries the offending
+    /// path so slow/flaky network filesystems produce actionable messages.
+    #[error("Could not list directory {path}: {source}")]
+    ListDirectory {
+        path: String,
+        source: std::io::Error,
+    },
+
     #[error("Invalid format: {0}")]
     InvalidFormat(String),
 
