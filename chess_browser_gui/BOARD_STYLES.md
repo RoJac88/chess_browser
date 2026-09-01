@@ -10,8 +10,9 @@ board_style = "maple"
 
 The available built-in styles are reported by the `get_style_catalog` command.
 The bundled piece sets are `alpha`, `cburnett`, `chessbase`, `classic`,
-`companion`, `diagram`, `dyche`, `fresca`, `leipzig`, and `merida`; the
-`companion` piece set and `maple` board style are the application defaults.
+`companion`, `diagram`, `dyche`, `fresca`, `leipzig`, `merida`, and `neo`;
+the `companion` piece set and `maple` board style are the application
+defaults.
 
 ## Configuration Shape
 

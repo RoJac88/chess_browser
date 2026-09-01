@@ -662,6 +662,7 @@ impl Default for Config {
             ("fresca", "svg"),
             ("leipzig", "png"),
             ("merida", "svg"),
+            ("neo", "png"),
         ] {
             piece_sets.insert(name.into(), bundled_piece_set(name, extension));
         }
@@ -1480,6 +1481,7 @@ pub fn style_catalog() -> StyleCatalog {
             "fresca".into(),
             "leipzig".into(),
             "merida".into(),
+            "neo".into(),
         ],
         board_styles: vec![
             "brown".into(),
@@ -2000,6 +2002,7 @@ mod tests {
             ("fresca", "svg"),
             ("leipzig", "png"),
             ("merida", "svg"),
+            ("neo", "png"),
         ];
 
         for (name, extension) in expected {
@@ -2133,6 +2136,7 @@ mod tests {
             "fresca",
             "leipzig",
             "merida",
+            "neo",
         ] {
             assert!(sets.contains_key(name), "missing bundled piece set {name}");
         }
@@ -2409,6 +2413,7 @@ direction = "asc"
                 "fresca",
                 "leipzig",
                 "merida",
+                "neo",
             ]
         );
     }

@@ -66,6 +66,7 @@ const BUNDLED_PIECE_SETS: Record<string, PieceSetConfig> = {
 	fresca: bundledPieceSet("fresca", "svg"),
 	leipzig: bundledPieceSet("leipzig", "png"),
 	merida: bundledPieceSet("merida", "svg"),
+	neo: bundledPieceSet("neo", "png"),
 };
 
 export interface StyleApplyResult {
