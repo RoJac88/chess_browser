@@ -7,7 +7,11 @@ import {
 	Board as ScgBoard,
 } from "solid-chessboard";
 import { createEffect } from "solid-js";
-import { createLegalMovesSuggester } from "../../lib/heumas";
+import {
+	createLegalMovesSuggester,
+	createStrategicHeuristic,
+} from "../../lib/heumas";
+import { lookupReplies, prefetchReplies } from "../../lib/heumas/replyCache";
 import "./Chessboard.css";
 
 interface ChessboardProps {
@@ -57,11 +61,18 @@ export function Chessboard(props: ChessboardProps) {
 	const DEFAULT_ANIMATION_DURATION = 150;
 	let api: BoardApi | null = null;
 	let prevResetKey: number | undefined;
-	// Created once; reads props.legalMoves reactively on every call.
-	const heumasSuggester: HeumasSuggester = createLegalMovesSuggester(() =>
-		toDests(props.legalMoves),
+	// Created once; reads props.legalMoves reactively on every call. Engine
+	// intel (check flags, SEE losses) is prefetched per position by the
+	// effect below and read synchronously at suggestion time.
+	const heumasSuggester: HeumasSuggester = createLegalMovesSuggester(
+		() => toDests(props.legalMoves),
+		createStrategicHeuristic((fen) => lookupReplies(fen)),
 	);
 	const heumasActive = (): boolean => props.inputMode === "heumas";
+
+	createEffect(() => {
+		if (heumasActive()) prefetchReplies(props.fen);
+	});
 
 	const boardConfig = (): BoardConfig => ({
 		fen: props.fen,

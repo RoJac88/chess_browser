@@ -2,7 +2,7 @@ import type { Dests, HeumasQuery, Square } from "solid-chessboard/core";
 import { describe, expect, it } from "vitest";
 import { createLegalMovesSuggester } from "./index";
 import { createMaterialHeuristic } from "./material";
-import type { HeumasRankContext } from "./types";
+import type { HeumasMove, HeumasRankContext } from "./types";
 
 function destsFrom(entries: [Square, Square[]][]): Dests {
 	return new Map(entries);
@@ -66,9 +66,9 @@ describe("createLegalMovesSuggester adapter", () => {
 		const seen: HeumasRankContext[] = [];
 		const probe = {
 			id: "probe",
-			rank(context: HeumasRankContext) {
+			score(context: HeumasRankContext, move: HeumasMove) {
 				seen.push(context);
-				return [{ orig: "e2", dest: "e4" }];
+				return move.orig === "e2" ? 1 : 0;
 			},
 		};
 		const allDests = destsFrom([["e2", ["e4"]]]);

@@ -180,6 +180,7 @@ pub fn run() {
             paste::append_games_to_scratchpad,
             paste::clear_scratchpad,
             game_viewer::validate_move,
+            game_viewer::reply_moves,
             board_state::set_board_state,
             board_state::remove_board_state,
             board_state::list_board_states,

@@ -1,8 +1,16 @@
 use std::path::Path;
 
-use chess_browser_core::{BoardState, CbdbGameId, Database};
+use chess_browser_core::{BoardState, CbdbGameId, Database, ReplyMoves};
 
 use crate::error::{cmd_error, task_panicked, CommandError};
+
+/// Per-root-move engine intel (check flag, post-move threat, opponent reply
+/// map) for the Heumas suggester's strategic ranking.
+#[tauri::command]
+pub fn reply_moves(fen: String) -> Result<ReplyMoves, CommandError> {
+    let board = BoardState::new(Some(&fen)).map_err(cmd_error)?;
+    Ok(board.reply_moves())
+}
 
 #[tauri::command]
 pub async fn load_game(
