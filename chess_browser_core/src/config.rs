@@ -956,6 +956,9 @@ fn default_autoplay_interval_ms() -> u32 {
 fn default_notation_style() -> String {
     "standard".into()
 }
+fn default_move_input() -> String {
+    "cg".into()
+}
 
 config_pair! {
     wire GameViewerConfig {
@@ -982,6 +985,8 @@ config_pair! {
             #[serde(default = "default_autoplay_interval_ms")] u32 : copy,
         notation_style: String =>
             #[serde(default = "default_notation_style")] String : clone,
+        move_input: String =>
+            #[serde(default = "default_move_input")] String : clone,
     }
 }
 
@@ -995,6 +1000,7 @@ impl Default for GameViewerConfig {
             show_navigation_buttons: false,
             autoplay_interval_ms: default_autoplay_interval_ms(),
             notation_style: default_notation_style(),
+            move_input: default_move_input(),
         }
     }
 }
@@ -1009,6 +1015,7 @@ impl Default for GameViewerConfigFile {
             show_navigation_buttons: false,
             autoplay_interval_ms: default_autoplay_interval_ms(),
             notation_style: default_notation_style(),
+            move_input: default_move_input(),
         }
     }
 }
@@ -1121,6 +1128,7 @@ const VALID_WRITE_EVAL_POLICIES: [&str; 3] = ["overwrite", "write_missing", "nev
 const VALID_EXPLORER_SORT_BY: [&str; 3] = ["name", "type", "size"];
 const VALID_EXPLORER_SORT_DIRECTION: [&str; 2] = ["asc", "desc"];
 const VALID_NOTATION_STYLES: [&str; 2] = ["standard", "figurine"];
+const VALID_MOVE_INPUTS: [&str; 2] = ["cg", "heumas"];
 
 pub fn config_path() -> PathBuf {
     dirs::config_dir()
@@ -1157,6 +1165,12 @@ pub fn sanitize_config(config: &mut Config) -> bool {
             VALID_NOTATION_STYLES.contains(&viewer.notation_style.as_str());
         if !notation_style_is_valid {
             viewer.notation_style = default_notation_style();
+            changed = true;
+        }
+        let move_input_is_valid =
+            VALID_MOVE_INPUTS.contains(&viewer.move_input.as_str());
+        if !move_input_is_valid {
+            viewer.move_input = default_move_input();
             changed = true;
         }
     }
@@ -1795,6 +1809,40 @@ mod tests {
             config.game_viewer.as_ref().unwrap().notation_style,
             "standard"
         );
+    }
+
+    #[test]
+    fn config_toml_round_trips_move_input() {
+        let content = "[game_viewer]\nmove_input = \"heumas\"\n";
+        let parsed: Config = toml::from_str::<ConfigFile>(content)
+            .expect("parse config")
+            .into();
+        assert_eq!(parsed.game_viewer.as_ref().unwrap().move_input, "heumas");
+
+        let serialized = toml::to_string(&ConfigFile::from(&Config::default()))
+            .expect("serialize config");
+        assert!(serialized.contains("[game_viewer]"));
+        assert!(serialized.contains("move_input = \"cg\""));
+    }
+
+    #[test]
+    fn config_toml_missing_move_input_uses_default() {
+        let content = "[game_viewer]\nmouse_wheel = \"prompt\"\n";
+        let parsed: Config = toml::from_str::<ConfigFile>(content)
+            .expect("parse config")
+            .into();
+        let viewer = parsed.game_viewer.as_ref().unwrap();
+        assert_eq!(viewer.mouse_wheel, "prompt");
+        assert_eq!(viewer.move_input, "cg");
+    }
+
+    #[test]
+    fn sanitize_resets_invalid_move_input() {
+        let mut config = Config::default();
+        config.game_viewer.as_mut().unwrap().move_input = "leela".into();
+        let changed = sanitize_config(&mut config);
+        assert!(changed);
+        assert_eq!(config.game_viewer.as_ref().unwrap().move_input, "cg");
     }
 
     #[test]

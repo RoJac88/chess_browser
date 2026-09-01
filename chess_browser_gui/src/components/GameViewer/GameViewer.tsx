@@ -1435,6 +1435,7 @@ export function GameViewer(props: GameViewerProps) {
 										highlightCheck={configStore.highlightCheck()}
 										showCoordinates={configStore.showCoordinates()}
 										animationDuration={configStore.animationDuration()}
+										inputMode={configStore.moveInput()}
 										onPromotionNeeded={(from, to) => {
 											setPromotionFrom(from);
 											setPromotionTo(to);

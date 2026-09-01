@@ -11,16 +11,17 @@
 		"tauri": "tauri",
 		"typecheck": "tsc --noEmit",
 		"lint": "biome check .",
-		"check": "pnpm run typecheck && pnpm run lint"
+		"check": "pnpm run typecheck && pnpm run lint",
+		"test": "vitest run"
 	},
 	"license": "MIT",
 	"dependencies": {
 		"@kobalte/core": "^0.13.11",
-		"solid-chessboard": "file:../solid-chessboard",
 		"@tanstack/solid-virtual": "^3.13.24",
 		"@tauri-apps/api": "^2",
 		"@tauri-apps/plugin-clipboard-manager": "^2",
 		"@tauri-apps/plugin-opener": "^2",
+		"solid-chessboard": "link:../solid-chessboard",
 		"solid-icons": "^1.2.0",
 		"solid-js": "^1.9.3"
 	},
@@ -29,6 +30,7 @@
 		"@tauri-apps/cli": "^2",
 		"typescript": "~5.6.2",
 		"vite": "^6.0.3",
-		"vite-plugin-solid": "^2.11.0"
+		"vite-plugin-solid": "^2.11.0",
+		"vitest": "^4.1.11"
 	}
 }

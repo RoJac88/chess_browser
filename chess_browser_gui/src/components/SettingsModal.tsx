@@ -557,6 +557,7 @@ function GameViewerTab(props: {
 		"standard",
 		"figurine",
 	];
+	const moveInputOptions: GameViewerConfig["moveInput"][] = ["cg", "heumas"];
 
 	return (
 		<div>
@@ -605,6 +606,25 @@ function GameViewerTab(props: {
 						checked={props.config.showNavigationButtons}
 						onChange={(v) => props.onChange({ showNavigationButtons: v })}
 						label="Show navigation buttons below the board"
+					/>
+				</Field>
+			</Section>
+
+			<Section
+				title="Move input"
+				description="How moves are entered on the board."
+			>
+				<Field label="Move input">
+					<SelectField
+						options={moveInputOptions}
+						optionValue={(opt) => opt}
+						optionLabel={(opt) =>
+							opt === "cg" ? "Standard (click & drag)" : "Heumas (tap & hold)"
+						}
+						placeholder="Select move input mode"
+						value={props.config.moveInput}
+						onChange={(v) => v && props.onChange({ moveInput: v })}
+						ariaLabel="Select move input mode"
 					/>
 				</Field>
 			</Section>

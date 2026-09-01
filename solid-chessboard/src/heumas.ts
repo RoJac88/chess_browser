@@ -115,11 +115,11 @@ export function createHeumas(
 		if (isPromotion(piece, suggestion.dest)) {
 			config.events?.promotion?.(suggestion.orig, suggestion.dest);
 		} else {
-			config.events?.move?.(suggestion.orig, suggestion.dest, {
-				premove: false,
-				predrop: false,
-				captured,
-			});
+			// Same contract as cg user moves (interaction.userMove): both
+			// events.move and movable.events.after fire for a played move.
+			const meta = { premove: false, predrop: false, captured };
+			config.events?.move?.(suggestion.orig, suggestion.dest, meta);
+			config.movable.events?.after?.(suggestion.orig, suggestion.dest, meta);
 		}
 		config.events?.change?.();
 		return true;

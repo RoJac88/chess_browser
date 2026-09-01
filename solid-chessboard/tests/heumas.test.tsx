@@ -244,3 +244,95 @@ describe("heumas input mode", () => {
 		expect(squareEl("d4").classList.contains("heumas-dest")).toBe(true);
 	});
 });
+
+// Heumas moves must be event-identical to cg user moves: both events.move and
+// movable.events.after fire (host wrappers typically listen to only one).
+describe("heumas event parity with cg moves", () => {
+	let host: HTMLElement;
+	let onMove: Mock<(orig: string, dest: string, meta: unknown) => void>;
+	let onAfter: Mock<(orig: string, dest: string, meta: unknown) => void>;
+	let onPromotion: Mock<(orig: string, dest: string) => void>;
+
+	beforeEach(() => {
+		host = document.createElement("div");
+		document.body.appendChild(host);
+		onMove = vi.fn();
+		onAfter = vi.fn();
+		onPromotion = vi.fn();
+	});
+
+	afterEach(() => {
+		host.remove();
+	});
+
+	function setup(dests: Dests, fen: string): void {
+		const [store] = createStore<BoardConfig>({
+			fen,
+			inputMode: "heumas",
+			turnColor: "white",
+			animation: { enabled: false },
+			movable: {
+				color: "white",
+				dests,
+				events: { after: onAfter },
+			},
+			heumas: {
+				suggest: createMockSuggester(() => dests),
+				holdThresholdMs: 10,
+			},
+			events: { move: onMove, promotion: onPromotion },
+		});
+		render(() => <Board config={store} />, host);
+	}
+
+	function squareEl(sq: string): HTMLElement {
+		const el = host.querySelector(`.scg-square[data-square="${sq}"]`);
+		if (!el) throw new Error(`missing square ${sq}`);
+		return el as HTMLElement;
+	}
+
+	function release(): void {
+		window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+	}
+
+	it("tap fires movable.events.after with the same metadata as events.move", () => {
+		setup(DESTS, POSITION);
+		pointer("pointerdown", squareEl("e3"));
+		release();
+		const meta = {
+			premove: false,
+			predrop: false,
+			captured: { role: "pawn", color: "black" },
+		};
+		expect(onMove).toHaveBeenCalledTimes(1);
+		expect(onAfter).toHaveBeenCalledTimes(1);
+		expect(onAfter).toHaveBeenCalledWith("e3", "d4", meta);
+		expect(onMove).toHaveBeenCalledWith("e3", "d4", meta);
+	});
+
+	it("hold + cycle + release fires after with the cycled suggestion", async () => {
+		setup(DESTS, POSITION);
+		pointer("pointerdown", squareEl("e3"));
+		await waitMs(50);
+		squareEl("e3")
+			.closest(".scg-board")
+			?.dispatchEvent(
+				new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+			);
+		release();
+		expect(onAfter).toHaveBeenCalledWith("e3", "e4", {
+			premove: false,
+			predrop: false,
+			captured: undefined,
+		});
+	});
+
+	it("promotion tap fires events.promotion but not movable.events.after", () => {
+		setup(new Map([["a7", ["a8"]]]), "8/P7/8/8/8/8/8/8");
+		pointer("pointerdown", squareEl("a7"));
+		release();
+		expect(onPromotion).toHaveBeenCalledWith("a7", "a8");
+		expect(onMove).not.toHaveBeenCalled();
+		expect(onAfter).not.toHaveBeenCalled();
+	});
+});

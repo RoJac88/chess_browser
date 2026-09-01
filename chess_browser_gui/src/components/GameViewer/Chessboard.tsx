@@ -3,9 +3,11 @@ import {
 	type BoardConfig,
 	type Dests,
 	type DrawShape,
+	type HeumasSuggester,
 	Board as ScgBoard,
 } from "solid-chessboard";
 import { createEffect } from "solid-js";
+import { createLegalMovesSuggester } from "../../lib/heumas";
 import "./Chessboard.css";
 
 interface ChessboardProps {
@@ -28,6 +30,7 @@ interface ChessboardProps {
 	onPromotionNeeded?: (from: string, to: string) => void;
 	moveUci: string;
 	animationDuration?: number;
+	inputMode?: "cg" | "heumas";
 }
 
 function toDests(legalMoves: Record<string, string[]>): Dests {
@@ -54,6 +57,11 @@ export function Chessboard(props: ChessboardProps) {
 	const DEFAULT_ANIMATION_DURATION = 150;
 	let api: BoardApi | null = null;
 	let prevResetKey: number | undefined;
+	// Created once; reads props.legalMoves reactively on every call.
+	const heumasSuggester: HeumasSuggester = createLegalMovesSuggester(() =>
+		toDests(props.legalMoves),
+	);
+	const heumasActive = (): boolean => props.inputMode === "heumas";
 
 	const boardConfig = (): BoardConfig => ({
 		fen: props.fen,
@@ -80,7 +88,9 @@ export function Chessboard(props: ChessboardProps) {
 			// the host's move insertion. Promotion moves fire events.promotion
 			// exclusively.
 			events: {
-				after: (orig, dest) => props.onUserMove(orig, dest),
+				after: (orig, dest) => {
+					props.onUserMove(orig, dest);
+				},
 			},
 		},
 		draggable: {
@@ -96,6 +106,8 @@ export function Chessboard(props: ChessboardProps) {
 			promotion: (orig, dest) => props.onPromotionNeeded?.(orig, dest),
 		},
 		moveUci: props.moveUci || undefined,
+		inputMode: heumasActive() ? "heumas" : "cg",
+		heumas: heumasActive() ? { suggest: heumasSuggester } : undefined,
 	});
 
 	// Re-sync the board to `props.fen` (e.g. after a cancelled promotion).

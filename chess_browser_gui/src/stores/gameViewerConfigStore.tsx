@@ -10,7 +10,12 @@ import {
 } from "solid-js";
 import { getConfig } from "../commands";
 import { useTauriEvent } from "../lib/composables";
-import type { EngineConfig, EngineInfo, NotationStyle } from "../types";
+import type {
+	EngineConfig,
+	EngineInfo,
+	MoveInputMode,
+	NotationStyle,
+} from "../types";
 
 export interface GameViewerConfigStoreValue {
 	enginesList: Accessor<EngineConfig[]>;
@@ -70,6 +75,8 @@ export interface GameViewerConfigStoreValue {
 	setAutoplayIntervalMs: Setter<number>;
 	notationStyle: Accessor<NotationStyle>;
 	setNotationStyle: Setter<NotationStyle>;
+	moveInput: Accessor<MoveInputMode>;
+	setMoveInput: Setter<MoveInputMode>;
 	isPlaying: Accessor<boolean>;
 	setIsPlaying: Setter<boolean>;
 
@@ -134,6 +141,7 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 	const [autoplayIntervalMs, setAutoplayIntervalMs] = createSignal(3000);
 	const [notationStyle, setNotationStyle] =
 		createSignal<NotationStyle>("standard");
+	const [moveInput, setMoveInput] = createSignal<MoveInputMode>("cg");
 	const [isPlaying, setIsPlaying] = createSignal(false);
 
 	const selectedEngine = createMemo(() => {
@@ -181,6 +189,7 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 			if (gv?.boardOrientation && gv.boardOrientation !== "last_used") {
 				setBoardOrientation(gv.boardOrientation);
 			}
+			if (gv?.moveInput) setMoveInput(gv.moveInput);
 			const bb = config.boardBehavior;
 			if (bb) {
 				if (bb.showDests != null) setShowDests(bb.showDests);
@@ -218,6 +227,7 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 			if (gv?.showNavigationButtons != null)
 				setShowNavButtons(gv.showNavigationButtons);
 			if (gv?.notationStyle) setNotationStyle(gv.notationStyle);
+			if (gv?.moveInput) setMoveInput(gv.moveInput);
 		} catch {
 			// ignore
 		}
@@ -279,6 +289,8 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 		setAutoplayIntervalMs,
 		notationStyle,
 		setNotationStyle,
+		moveInput,
+		setMoveInput,
 		isPlaying,
 		setIsPlaying,
 		showEnginePane,

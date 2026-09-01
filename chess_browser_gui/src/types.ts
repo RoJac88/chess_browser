@@ -33,6 +33,8 @@ export interface ExplorerSortConfig {
 
 export type NotationStyle = "standard" | "figurine";
 
+export type MoveInputMode = "cg" | "heumas";
+
 export interface GameViewerConfig {
 	mouseWheel: "mainline" | "prompt" | "none";
 	boardOrientation: "white" | "black" | "last_used";
@@ -41,6 +43,7 @@ export interface GameViewerConfig {
 	showNavigationButtons: boolean;
 	autoplayIntervalMs: number;
 	notationStyle: NotationStyle;
+	moveInput: MoveInputMode;
 }
 
 export interface BoardBehaviorConfig {
