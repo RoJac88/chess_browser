@@ -35,6 +35,15 @@ export type NotationStyle = "standard" | "figurine";
 
 export type MoveInputMode = "cg" | "heumas";
 
+export type LastMoveHighlight = "squares" | "arrow";
+
+export const LAST_MOVE_HIGHLIGHTS: LastMoveHighlight[] = ["squares", "arrow"];
+
+export const LAST_MOVE_HIGHLIGHT_LABELS: Record<LastMoveHighlight, string> = {
+	squares: "Highlight squares",
+	arrow: "Draw arrow",
+};
+
 export interface GameViewerConfig {
 	mouseWheel: "mainline" | "prompt" | "none";
 	boardOrientation: "white" | "black" | "last_used";
@@ -52,6 +61,10 @@ export interface BoardBehaviorConfig {
 	highlightLastMove: boolean;
 	highlightCheck: boolean;
 	showCoordinates: boolean;
+	/** Draw dashed engine suggestion arrows (up to three, fading by rank). */
+	showEngineArrows: boolean;
+	/** How the move leading to the current position is highlighted. */
+	lastMoveHighlight: LastMoveHighlight;
 }
 
 export type FavoriteStatus =

@@ -23,6 +23,12 @@ interface ChessboardProps {
 	legalMoves: Record<string, string[]>;
 	drawingShapes: DrawShape[];
 	showDrawingShapes: boolean;
+	/**
+	 * Host-owned overlay arrows (previous move, engine suggestions): rendered
+	 * beneath user drawings, unaffected by the drawings toggle and never fed
+	 * back through onDrawingChange.
+	 */
+	overlayShapes?: DrawShape[];
 	onUserMove: (from: string, to: string) => void;
 	onDrawingChange: (shapes: DrawShape[]) => void;
 	boardResetKey?: number;
@@ -111,6 +117,7 @@ export function Chessboard(props: ChessboardProps) {
 		drawable: {
 			enabled: true,
 			shapes: props.showDrawingShapes ? props.drawingShapes : [],
+			autoShapes: props.overlayShapes ?? [],
 			onChange: (shapes) => props.onDrawingChange(shapes),
 		},
 		events: {

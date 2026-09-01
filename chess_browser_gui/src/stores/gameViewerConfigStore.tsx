@@ -13,6 +13,7 @@ import { useTauriEvent } from "../lib/composables";
 import type {
 	EngineConfig,
 	EngineInfo,
+	LastMoveHighlight,
 	MoveInputMode,
 	NotationStyle,
 } from "../types";
@@ -44,6 +45,10 @@ export interface GameViewerConfigStoreValue {
 	setHighlightCheck: Setter<boolean>;
 	showCoordinates: Accessor<boolean>;
 	setShowCoordinates: Setter<boolean>;
+	showEngineArrows: Accessor<boolean>;
+	setShowEngineArrows: Setter<boolean>;
+	lastMoveHighlight: Accessor<LastMoveHighlight>;
+	setLastMoveHighlight: Setter<LastMoveHighlight>;
 	animationDuration: Accessor<number>;
 	setAnimationDuration: Setter<number>;
 	boardOrientation: Accessor<"white" | "black">;
@@ -113,6 +118,9 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 	const [highlightLastMove, setHighlightLastMove] = createSignal(true);
 	const [highlightCheck, setHighlightCheck] = createSignal(true);
 	const [showCoordinates, setShowCoordinates] = createSignal(true);
+	const [showEngineArrows, setShowEngineArrows] = createSignal(true);
+	const [lastMoveHighlight, setLastMoveHighlight] =
+		createSignal<LastMoveHighlight>("squares");
 	const [animationDuration, setAnimationDuration] = createSignal(150);
 	const [boardOrientation, setBoardOrientation] = createSignal<
 		"white" | "black"
@@ -198,6 +206,10 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 					setHighlightLastMove(bb.highlightLastMove);
 				if (bb.highlightCheck != null) setHighlightCheck(bb.highlightCheck);
 				if (bb.showCoordinates != null) setShowCoordinates(bb.showCoordinates);
+				if (bb.showEngineArrows != null)
+					setShowEngineArrows(bb.showEngineArrows);
+				if (bb.lastMoveHighlight != null)
+					setLastMoveHighlight(bb.lastMoveHighlight);
 			}
 			if (config.boardAnimationDuration != null)
 				setAnimationDuration(config.boardAnimationDuration);
@@ -217,6 +229,10 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 					setHighlightLastMove(bb.highlightLastMove);
 				if (bb.highlightCheck != null) setHighlightCheck(bb.highlightCheck);
 				if (bb.showCoordinates != null) setShowCoordinates(bb.showCoordinates);
+				if (bb.showEngineArrows != null)
+					setShowEngineArrows(bb.showEngineArrows);
+				if (bb.lastMoveHighlight != null)
+					setLastMoveHighlight(bb.lastMoveHighlight);
 			}
 			if (config.boardAnimationDuration != null)
 				setAnimationDuration(config.boardAnimationDuration);
@@ -259,6 +275,10 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 		setHighlightCheck,
 		showCoordinates,
 		setShowCoordinates,
+		showEngineArrows,
+		setShowEngineArrows,
+		lastMoveHighlight,
+		setLastMoveHighlight,
 		animationDuration,
 		setAnimationDuration,
 		boardOrientation,

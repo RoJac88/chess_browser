@@ -41,6 +41,7 @@ import {
 	DATABASES_CHANGED_EVENT,
 	type DatabasesChangedPayload,
 } from "../../fsEvents";
+import { composeOverlayShapes } from "../../lib/boardOverlays";
 import { useTauriEvent } from "../../lib/composables";
 import {
 	applyEvalPolicy,
@@ -168,6 +169,17 @@ export function GameViewer(props: GameViewerProps) {
 	>(null);
 	const showNavButtons = () =>
 		localShowNavButtons() ?? configStore.showNavButtons();
+	// Host-owned board overlays: previous-move arrow (arrow highlight mode)
+	// and dashed engine suggestion arrows, fading by multipv rank. Independent
+	// of the drawings toggle; never persisted as PGN drawing tags.
+	const overlayShapes = () =>
+		composeOverlayShapes({
+			lastMove: gameStore.currentLastMove(),
+			lastMoveHighlight: configStore.lastMoveHighlight(),
+			engineInfo: configStore.latestEngineInfo(),
+			currentFen: gameStore.currentFen(),
+			showEngineArrows: configStore.showEngineArrows(),
+		});
 	const [contextMenu, setContextMenu] = createSignal<{
 		x: number;
 		y: number;
@@ -1448,6 +1460,7 @@ export function GameViewer(props: GameViewerProps) {
 										legalMoves={gameStore.currentLegalMoves()}
 										drawingShapes={gameStore.currentDrawingShapes()}
 										showDrawingShapes={configStore.showDrawingShapes()}
+										overlayShapes={overlayShapes()}
 										onUserMove={(from, to) =>
 											dispatch("move.user-move", { from, to })
 										}
@@ -1457,7 +1470,10 @@ export function GameViewer(props: GameViewerProps) {
 										boardResetKey={boardResetKey()}
 										showDests={configStore.showDests()}
 										draggable={configStore.draggable()}
-										highlightLastMove={configStore.highlightLastMove()}
+										highlightLastMove={
+											configStore.highlightLastMove() &&
+											configStore.lastMoveHighlight() === "squares"
+										}
 										highlightCheck={configStore.highlightCheck()}
 										showCoordinates={configStore.showCoordinates()}
 										animationDuration={configStore.animationDuration()}

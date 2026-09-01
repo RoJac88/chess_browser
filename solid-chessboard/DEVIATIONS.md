@@ -122,8 +122,8 @@ stale override shadow every later host update (e.g. per-move drawings).
 Differences from chessground's drawable:
 
 - **Subset only**: no `label`, no `customSvg` shapes, no `below` plane, no
-  `autoShapes` (separate render list), no `pendingErase` dimming, no
-  arrow-shortening for multi-arrow collisions, no snap-to-valid-move.
+  `pendingErase` dimming, no arrow-shortening for multi-arrow collisions, no
+  snap-to-valid-move.
 - **`visible` defaults to `true`** (chessground defaults to `false`); with
   config-driven shapes, a host that passes shapes wants them rendered.
 - **Gestures share the right button across modes**: in cg mode a right-click
@@ -132,6 +132,26 @@ Differences from chessground's drawable:
 - `shape.color`/`shape.opacity`/`shape.lineWidth` overrides apply, but
   arrowheads are per-brush markers — a shape without `brush` (pure `color`)
   renders without an arrowhead.
+
+### Product additions (not in chessground's drawable)
+
+- **`autoShapes`**: chessground's separate render list, ported as
+  `drawable.autoShapes` — host-owned shapes (previous-move and engine
+  suggestion arrows) painted beneath the user's annotation group at full
+  opacity (the user group carries the 0.6 layer dimming). Gestures cannot
+  erase or recolor them and they never flow through `onChange`, so hosts can
+  feed engine output without polluting persisted PGN drawings.
+- **`lastMove` and `engine` brushes**: semantic brushes beyond chessground's
+  color palette. `engine` is dashed (thinner stroke) to read as
+  machine-generated; per-suggestion opacity ramping is host-side (per-shape
+  `opacity` overrides).
+- **CSS-variable colors**: every brush default color is a
+  `var(--scg-brush-<name>, <hex>)` reference (`--scg-brush-green`, ...,
+  `--scg-brush-last-move`, `--scg-brush-engine`), so hosts retheme arrows and
+  circles from CSS. `drawable.brushes` supplies per-brush programmatic
+  overrides (and can register new brushes — markers are generated per brush).
+  Colors render as inline styles because SVG presentation attributes cannot
+  hold `var()`.
 
 ## Chessground config fields not ported
 

@@ -51,6 +51,17 @@ function App() {
 		selectable: { enabled: true },
 		inputMode: "cg",
 		heumas: { suggest: mockSuggest },
+		drawable: {
+			enabled: true,
+			// Host-owned overlays: previous-move + three engine suggestions
+			// with a declining opacity ramp (multipv rank order).
+			autoShapes: [
+				{ orig: "e2", dest: "e4", brush: "lastMove" },
+				{ orig: "g1", dest: "f3", brush: "engine", opacity: 0.9 },
+				{ orig: "b1", dest: "c3", brush: "engine", opacity: 0.55 },
+				{ orig: "d2", dest: "d4", brush: "engine", opacity: 0.3 },
+			],
+		},
 		assets: {
 			pieceSet: "merida",
 			pieceSetExtension: "svg",
@@ -133,7 +144,9 @@ function App() {
 				Piece elements mounted: <span ref={counter}>0</span> — editing the FEN
 				must only change this count when pieces are actually added or removed,
 				never on moves. In heumas mode: tap plays the best suggestion, hold
-				previews it, right-click cycles.
+				previews it, right-click cycles. Right-drag draws arrows over the dashed
+				engine/last-move overlays; re-drawing an overlay square does not erase
+				it.
 			</p>
 		</main>
 	);

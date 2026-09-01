@@ -3,7 +3,7 @@ import { For, Index, onCleanup, Show } from "solid-js";
 import { PIECE_KEYS, resolvePieceUrls } from "./assets";
 import { createBoardState } from "./boardState";
 import { type ConfigStore, createConfigStore } from "./configStore";
-import { arrowAttrs, circleAttrs, DRAW_BRUSHES } from "./drawable";
+import { arrowAttrs, brushOf, circleAttrs, resolveBrushes } from "./drawable";
 import { write as fenWrite } from "./fen";
 import { type BoardApi, createInteraction } from "./interaction";
 import {
@@ -14,7 +14,7 @@ import {
 	SQUARES,
 	squareTransform,
 } from "./squares";
-import type { BoardConfig, Color, DrawShape, Square } from "./types";
+import type { BoardConfig, Color, DrawBrush, DrawShape, Square } from "./types";
 import "./chessboard.css";
 
 export interface BoardProps {
@@ -60,21 +60,38 @@ function ShapeElement(props: {
 	shape: DrawShape;
 	orientation: Color;
 	current: boolean;
+	brushes: Record<string, DrawBrush>;
 }) {
 	const isArrow = () =>
 		props.shape.dest !== undefined && props.shape.dest !== props.shape.orig;
+	// Brush colors are CSS custom property references (or concrete colors from
+	// per-shape/host overrides); SVG presentation attributes cannot hold
+	// var(), so the color is applied as an inline style.
+	const stroke = () => brushOf(props.shape, props.brushes).color;
 	return (
 		<Show
 			when={isArrow()}
 			fallback={
 				<circle
-					{...circleAttrs(props.shape, props.orientation, props.current)}
+					{...circleAttrs(
+						props.shape,
+						props.orientation,
+						props.current,
+						props.brushes,
+					)}
+					style={{ stroke: stroke() }}
 				/>
 			}
 		>
 			<line
-				{...arrowAttrs(props.shape, props.orientation, props.current)}
+				{...arrowAttrs(
+					props.shape,
+					props.orientation,
+					props.current,
+					props.brushes,
+				)}
 				stroke-linecap="round"
+				style={{ stroke: stroke() }}
 			/>
 		</Show>
 	);
@@ -93,6 +110,9 @@ export function Board(props: BoardProps) {
 	const state = createBoardState(config);
 	let boardEl: HTMLDivElement | undefined;
 	const interaction = createInteraction(config, state, () => boardEl);
+	// Brush table with the host's `drawable.brushes` overrides applied; both
+	// the arrowhead markers and every shape render from this.
+	const brushes = () => resolveBrushes(config.drawable?.brushes);
 
 	props.ref?.({
 		set: setPatch,
@@ -238,14 +258,15 @@ export function Board(props: BoardProps) {
 					<Show
 						when={
 							(config.drawable?.visible ?? true) &&
-							(interaction.drawableShapes().length > 0 ||
+							((config.drawable?.autoShapes?.length ?? 0) > 0 ||
+								interaction.drawableShapes().length > 0 ||
 								interaction.drawableCurrent() !== undefined)
 						}
 					>
 						<svg class="scg-shapes" viewBox="-4 -4 8 8" aria-hidden="true">
 							<defs>
-								<For each={Object.keys(DRAW_BRUSHES)}>
-									{(name) => (
+								<For each={Object.entries(brushes())}>
+									{([name, brush]) => (
 										<marker
 											id={`scg-arrowhead-${name}`}
 											orient="auto"
@@ -255,36 +276,49 @@ export function Board(props: BoardProps) {
 											refX={2.05}
 											refY={2}
 										>
-											<path
-												d="M0,0 V4 L3,2 Z"
-												fill={DRAW_BRUSHES[name].color}
-											/>
+											<path d="M0,0 V4 L3,2 Z" style={{ fill: brush.color }} />
 										</marker>
 									)}
 								</For>
 							</defs>
-							<For each={interaction.drawableShapes()}>
-								{(shape) => (
-									<ShapeElement
-										shape={shape}
-										orientation={config.orientation}
-										current={false}
-									/>
-								)}
-							</For>
-							<Show when={interaction.drawableCurrent()}>
-								{(cur) => (
-									<ShapeElement
-										shape={{
-											orig: cur().orig,
-											dest: cur().dest,
-											brush: cur().brush,
-										}}
-										orientation={config.orientation}
-										current={true}
-									/>
-								)}
-							</Show>
+							<g class="scg-auto-shapes">
+								<For each={config.drawable?.autoShapes ?? []}>
+									{(shape) => (
+										<ShapeElement
+											shape={shape}
+											orientation={config.orientation}
+											current={false}
+											brushes={brushes()}
+										/>
+									)}
+								</For>
+							</g>
+							<g class="scg-user-shapes">
+								<For each={interaction.drawableShapes()}>
+									{(shape) => (
+										<ShapeElement
+											shape={shape}
+											orientation={config.orientation}
+											current={false}
+											brushes={brushes()}
+										/>
+									)}
+								</For>
+								<Show when={interaction.drawableCurrent()}>
+									{(cur) => (
+										<ShapeElement
+											shape={{
+												orig: cur().orig,
+												dest: cur().dest,
+												brush: cur().brush,
+											}}
+											orientation={config.orientation}
+											current={true}
+											brushes={brushes()}
+										/>
+									)}
+								</Show>
+							</g>
 						</svg>
 					</Show>
 				</div>

@@ -6,24 +6,78 @@ import {
 	untrack,
 } from "solid-js";
 import type { ConfigStore } from "./configStore";
-import type { Color, DrawShape, Square } from "./types";
+import type {
+	BrushOverrides,
+	Color,
+	DrawBrush,
+	DrawShape,
+	Square,
+} from "./types";
 
-export interface DrawBrush {
-	color: string;
-	opacity: number;
-	lineWidth: number;
-}
+export type { BrushOverrides, DrawBrush } from "./types";
 
-/** chessground's default brush table (subset used by the GUI's %csl/%cal palette). */
+/**
+ * Default brush table: chessground's annotation subset (green/red/blue/yellow,
+ * the %csl/%cal palette and the modifier-mapping brushes) plus the host-driven
+ * `lastMove` and `engine` brushes. Colors are CSS custom property references
+ * (see `DrawBrush.color`).
+ */
 export const DRAW_BRUSHES: Record<string, DrawBrush> = {
-	green: { color: "#15781B", opacity: 1, lineWidth: 10 },
-	red: { color: "#882020", opacity: 1, lineWidth: 10 },
-	blue: { color: "#003088", opacity: 1, lineWidth: 10 },
-	yellow: { color: "#e68f00", opacity: 1, lineWidth: 10 },
+	green: {
+		color: "var(--scg-brush-green, #15781B)",
+		opacity: 1,
+		lineWidth: 10,
+	},
+	red: { color: "var(--scg-brush-red, #882020)", opacity: 1, lineWidth: 10 },
+	blue: { color: "var(--scg-brush-blue, #003088)", opacity: 1, lineWidth: 10 },
+	yellow: {
+		color: "var(--scg-brush-yellow, #e68f00)",
+		opacity: 1,
+		lineWidth: 10,
+	},
+	// Previous-move arrow: purple to stand apart from every drawable color,
+	// and slightly thinner than the annotation brushes.
+	lastMove: {
+		color: "var(--scg-brush-last-move, #8B5CF6)",
+		opacity: 0.8,
+		lineWidth: 6,
+	},
+	// Engine suggestion arrow: dashed and thinner to read as machine-drawn;
+	// per-suggestion opacity is layered on by the host (rank ramp).
+	engine: {
+		color: "var(--scg-brush-engine, #0092CC)",
+		opacity: 1,
+		lineWidth: 6,
+		dashArray: "0.18 0.14",
+	},
 };
 
 const BRUSH_ORDER = ["green", "red", "blue", "yellow"];
 const FALLBACK_BRUSH: DrawBrush = DRAW_BRUSHES.green;
+
+/**
+ * Merges host brush overrides over `DRAW_BRUSHES`. Unknown names become new
+ * brushes (missing fields fall back to the fallback brush's values); known
+ * names patch field-wise. Override colors are concrete and win over the
+ * built-in `var()` references.
+ */
+export function resolveBrushes(
+	overrides?: BrushOverrides,
+): Record<string, DrawBrush> {
+	if (!overrides) return DRAW_BRUSHES;
+	const merged: Record<string, DrawBrush> = { ...DRAW_BRUSHES };
+	for (const [name, patch] of Object.entries(overrides)) {
+		if (!patch) continue;
+		const base = merged[name] ?? FALLBACK_BRUSH;
+		merged[name] = {
+			color: patch.color ?? base.color,
+			opacity: patch.opacity ?? base.opacity,
+			lineWidth: patch.lineWidth ?? base.lineWidth,
+			dashArray: patch.dashArray ?? base.dashArray,
+		};
+	}
+	return merged;
+}
 
 export interface DrawCurrent {
 	orig: Square;
@@ -180,14 +234,18 @@ export function squareCenter(sq: Square, orientation: Color): [number, number] {
 }
 
 /** Resolves a shape's effective brush (brush table + per-shape overrides). */
-export function brushOf(shape: DrawShape): DrawBrush {
+export function brushOf(
+	shape: DrawShape,
+	brushes: Record<string, DrawBrush> = DRAW_BRUSHES,
+): DrawBrush {
 	const base =
-		(shape.brush !== undefined ? DRAW_BRUSHES[shape.brush] : undefined) ??
+		(shape.brush !== undefined ? brushes[shape.brush] : undefined) ??
 		FALLBACK_BRUSH;
 	return {
 		color: shape.color ?? base.color,
 		opacity: shape.opacity ?? base.opacity,
 		lineWidth: shape.lineWidth ?? base.lineWidth,
+		dashArray: base.dashArray,
 	};
 }
 
@@ -198,7 +256,6 @@ export interface CircleAttrs {
 	cx: number;
 	cy: number;
 	r: number;
-	stroke: string;
 	"stroke-width": number;
 	opacity: number;
 	fill: "none";
@@ -208,15 +265,15 @@ export function circleAttrs(
 	shape: DrawShape,
 	orientation: Color,
 	current: boolean,
+	brushes: Record<string, DrawBrush> = DRAW_BRUSHES,
 ): CircleAttrs {
-	const b = brushOf(shape);
+	const b = brushOf(shape, brushes);
 	const [cx, cy] = squareCenter(shape.orig, orientation);
 	const width = current ? CIRCLE_WIDTHS[0] : CIRCLE_WIDTHS[1];
 	return {
 		cx,
 		cy,
 		r: 0.5 - width / 2,
-		stroke: b.color,
 		"stroke-width": width,
 		opacity: b.opacity * (current ? 0.9 : 1),
 		fill: "none",
@@ -228,18 +285,20 @@ export interface ArrowAttrs {
 	y1: number;
 	x2: number;
 	y2: number;
-	stroke: string;
 	"stroke-width": number;
 	opacity: number;
 	"marker-end": string | undefined;
+	/** SVG stroke-dasharray for dashed brushes (arrows only). */
+	"stroke-dasharray": string | undefined;
 }
 
 export function arrowAttrs(
 	shape: DrawShape,
 	orientation: Color,
 	current: boolean,
+	brushes: Record<string, DrawBrush> = DRAW_BRUSHES,
 ): ArrowAttrs {
-	const b = brushOf(shape);
+	const b = brushOf(shape, brushes);
 	const from = squareCenter(shape.orig, orientation);
 	const to = squareCenter(shape.dest ?? shape.orig, orientation);
 	const angle = Math.atan2(to[1] - from[1], to[0] - from[0]);
@@ -249,12 +308,12 @@ export function arrowAttrs(
 		y1: from[1],
 		x2: to[0] - Math.cos(angle) * margin,
 		y2: to[1] - Math.sin(angle) * margin,
-		stroke: b.color,
 		"stroke-width": ((b.lineWidth || 10) * (current ? 0.85 : 1)) / 64,
 		opacity: b.opacity * (current ? 0.9 : 1),
 		"marker-end":
 			shape.brush !== undefined
 				? `url(#scg-arrowhead-${shape.brush})`
 				: undefined,
+		"stroke-dasharray": b.dashArray,
 	};
 }

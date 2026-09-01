@@ -140,7 +140,7 @@ The full contract is `BoardConfig` in `src/types.ts`, modeled on chessground's
 | `heumas` | `unknown` | — | Opaque until Phase 5 types `HeumasConfig`. |
 | `autoCastle` | `boolean` | `true` | Complete castling by moving the rook. |
 | `moveUci` | `string` | — | Programmatic move, e.g. `"e2e4"`, `"e7e8q"`. |
-| `drawable` | `{ enabled?, visible?, shapes?, onChange? }` | — | Vector annotations (`DrawShape[]`). |
+| `drawable` | `{ enabled?, visible?, shapes?, autoShapes?, brushes?, onChange? }` | — | Vector annotations (`DrawShape[]`); `autoShapes` are host-owned non-interactive shapes (see below), `brushes` overrides brush colors/widths. |
 | `assets` | `AssetsConfig` | `{}` | Piece/board image sources (see below). |
 | `events` | `{ move?, select?, change?, promotion? }` | — | `move(orig, dest, { premove, predrop, captured? })`; `select` fires with the square on selection and `undefined` on deselection. |
 
@@ -178,6 +178,31 @@ Piece markup uses `<div class="scg-piece <color> <role>" data-square="...">`
 so host CSS can target individual pieces, mirroring the existing
 `boardStyles.ts` override pattern used with chessground. Squares render as
 `<div class="scg-square" data-square="...">`.
+
+## Brushes, arrows and circles
+
+Right-click drag draws an arrow and right-click click draws a circle
+(chessground parity) with the brush picked by modifiers (green / shift or
+ctrl → red / alt or meta → blue / both → yellow). Colors resolve in this
+order:
+
+1. per-shape `DrawShape.color`,
+2. host overrides via `config.drawable.brushes` (`Partial<DrawBrush>` per
+   brush name; unknown names become new brushes),
+3. CSS custom property `--scg-brush-<name>` set by the host at any ancestor
+   element,
+4. the built-in default.
+
+| Brush | Default color | Notes |
+| --- | --- | --- |
+| `green` / `red` / `blue` / `yellow` | `#15781B` / `#882020` / `#003088` / `#e68f00` | chessground's annotation palette (`%csl`/`%cal`). |
+| `lastMove` | `#8B5CF6` | Previous-move arrow. Solid, slightly thinner than the annotation brushes. |
+| `engine` | `#0092CC` | Engine suggestion arrows. Dashed, thinner; the host layers a per-suggestion opacity ramp. |
+
+`config.drawable.autoShapes` renders host-owned shapes (previous-move and
+engine arrows) beneath the user's annotation layer at full opacity. They are
+not editable by drawing gestures and never emitted through `onChange` — hosts
+compose them from their own state (engine lines, move history) each turn.
 
 ## Development
 

@@ -921,6 +921,10 @@ config_pair! {
         highlight_check: bool : copy,
         #[serde(default = "default_bool_true")]
         show_coordinates: bool : copy,
+        #[serde(default = "default_bool_true")]
+        show_engine_arrows: bool : copy,
+        last_move_highlight: String =>
+            #[serde(default = "default_last_move_highlight")] String : clone,
     }
 }
 
@@ -932,12 +936,18 @@ impl Default for BoardBehaviorConfig {
             highlight_last_move: true,
             highlight_check: true,
             show_coordinates: true,
+            show_engine_arrows: true,
+            last_move_highlight: "squares".into(),
         }
     }
 }
 
 fn default_bool_true() -> bool {
     true
+}
+
+fn default_last_move_highlight() -> String {
+    "squares".into()
 }
 
 fn default_mouse_wheel() -> String {
@@ -1131,6 +1141,7 @@ const VALID_EXPLORER_SORT_BY: [&str; 3] = ["name", "type", "size"];
 const VALID_EXPLORER_SORT_DIRECTION: [&str; 2] = ["asc", "desc"];
 const VALID_NOTATION_STYLES: [&str; 2] = ["standard", "figurine"];
 const VALID_MOVE_INPUTS: [&str; 2] = ["cg", "heumas"];
+const VALID_LAST_MOVE_HIGHLIGHTS: [&str; 2] = ["squares", "arrow"];
 
 pub fn config_path() -> PathBuf {
     dirs::config_dir()
@@ -1173,6 +1184,14 @@ pub fn sanitize_config(config: &mut Config) -> bool {
             VALID_MOVE_INPUTS.contains(&viewer.move_input.as_str());
         if !move_input_is_valid {
             viewer.move_input = default_move_input();
+            changed = true;
+        }
+    }
+    if let Some(behavior) = config.board_behavior.as_mut() {
+        let last_move_highlight_is_valid = VALID_LAST_MOVE_HIGHLIGHTS
+            .contains(&behavior.last_move_highlight.as_str());
+        if !last_move_highlight_is_valid {
+            behavior.last_move_highlight = default_last_move_highlight();
             changed = true;
         }
     }
@@ -1845,6 +1864,31 @@ mod tests {
         let changed = sanitize_config(&mut config);
         assert!(changed);
         assert_eq!(config.game_viewer.as_ref().unwrap().move_input, "cg");
+    }
+
+    #[test]
+    fn config_toml_missing_board_behavior_arrows_fields_use_defaults() {
+        let content = "[board_behavior]\nshow_dests = false\n";
+        let parsed: Config = toml::from_str::<ConfigFile>(content)
+            .expect("parse config")
+            .into();
+        let behavior = parsed.board_behavior.as_ref().unwrap();
+        assert!(!behavior.show_dests);
+        assert!(behavior.show_engine_arrows);
+        assert_eq!(behavior.last_move_highlight, "squares");
+    }
+
+    #[test]
+    fn sanitize_resets_invalid_last_move_highlight() {
+        let mut config = Config::default();
+        config.board_behavior.as_mut().unwrap().last_move_highlight =
+            "glow".into();
+        let changed = sanitize_config(&mut config);
+        assert!(changed);
+        assert_eq!(
+            config.board_behavior.as_ref().unwrap().last_move_highlight,
+            "squares"
+        );
     }
 
     #[test]

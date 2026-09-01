@@ -70,6 +70,24 @@ export interface MoveMetadata {
 	captured?: Piece;
 }
 
+/** Stroke style for one drawable brush (see `DRAW_BRUSHES`). */
+export interface DrawBrush {
+	/**
+	 * Stroke/fill color. Brush defaults are `var(--scg-brush-<name>, <hex>)`
+	 * references so hosts can retheme every arrow/circle from CSS; the built-in
+	 * hex is the fallback. Concrete colors (shape.color, host brush overrides)
+	 * replace the reference entirely.
+	 */
+	color: string;
+	opacity: number;
+	lineWidth: number;
+	/** SVG `stroke-dasharray` applied to arrows (circles are never dashed). */
+	dashArray?: string;
+}
+
+/** Host brush overrides: per-name partial patches over the built-in table. */
+export type BrushOverrides = Partial<Record<string, Partial<DrawBrush>>>;
+
 /** Vector drawing overlay shape (minimal port of chessground's `DrawShape`; finalized in the drawing phase). */
 export interface DrawShape {
 	orig: Square;
@@ -121,6 +139,14 @@ export interface DrawableConfig {
 	/** Shapes are visible (even when input is disabled). */
 	visible?: boolean;
 	shapes?: DrawShape[];
+	/**
+	 * Host-owned shapes (previous-move and engine suggestion arrows) rendered
+	 * beneath user shapes at full layer opacity. They are not editable by
+	 * drawing gestures and never emitted through `onChange`.
+	 */
+	autoShapes?: DrawShape[];
+	/** Per-brush color/width/dash overrides merged over the built-in table. */
+	brushes?: BrushOverrides;
 	onChange?: (shapes: DrawShape[]) => void;
 }
 

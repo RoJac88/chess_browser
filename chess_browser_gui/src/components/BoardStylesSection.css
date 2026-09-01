@@ -9,3 +9,8 @@
 .board-styles-section__animation {
 	margin-top: var(--spacing-sm);
 }
+
+.board-styles-section__behavior-options {
+	margin-top: var(--spacing-sm);
+	max-width: 320px;
+}

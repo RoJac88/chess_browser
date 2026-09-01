@@ -4,6 +4,7 @@ import { applyBoardStyles } from "../boardStyles";
 import { extractError, saveConfig } from "../commands";
 import { showError } from "../notify";
 import type { BoardBehaviorConfig, Config, StyleCatalog } from "../types";
+import { LAST_MOVE_HIGHLIGHT_LABELS, LAST_MOVE_HIGHLIGHTS } from "../types";
 import { capitalize } from "../utils";
 import { SettingsBoardPreview } from "./SettingsBoardPreview";
 import { CheckboxRow } from "./ui/CheckboxRow";
@@ -193,6 +194,31 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 						onChange={(v) => handleBehaviorChange({ showCoordinates: v })}
 						label="Show file and rank labels on the board"
 					/>
+					<CheckboxRow
+						checked={props.config?.boardBehavior?.showEngineArrows ?? true}
+						onChange={(v) => handleBehaviorChange({ showEngineArrows: v })}
+						label="Draw engine suggestion arrows (up to three, fading by rank)"
+					/>
+				</div>
+
+				<div class="board-styles-section__behavior-options">
+					<Field
+						label="Previous move highlight"
+						hint="How the move leading to the current position is marked"
+					>
+						<SelectField
+							options={LAST_MOVE_HIGHLIGHTS}
+							optionValue={(option) => option}
+							optionLabel={(option) => LAST_MOVE_HIGHLIGHT_LABELS[option]}
+							value={
+								props.config?.boardBehavior?.lastMoveHighlight ?? "squares"
+							}
+							onChange={(value) =>
+								value && void handleBehaviorChange({ lastMoveHighlight: value })
+							}
+							ariaLabel="Previous move highlight style"
+						/>
+					</Field>
 				</div>
 
 				<div class="board-styles-section__animation">

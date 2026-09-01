@@ -227,7 +227,9 @@
 }
 
 /* Drawable shapes overlay (chessground parity: above pieces, below the
-   dragged piece; the whole layer at chessground's 0.6 opacity) */
+   dragged piece). Two groups share the SVG: host-owned `autoShapes`
+   (previous-move / engine arrows) at full opacity beneath the user's
+   annotation group, which carries chessground's 0.6 layer dimming. */
 
 .scg-shapes {
 	position: absolute;
@@ -235,7 +237,10 @@
 	width: 100%;
 	height: 100%;
 	z-index: 3;
-	opacity: 0.6;
 	overflow: hidden;
 	pointer-events: none;
+}
+
+.scg-shapes .scg-user-shapes {
+	opacity: 0.6;
 }

@@ -184,6 +184,32 @@ A board must provide a complete background texture or both valid `light` and
 square names reject the complete board style rather than producing a partially
 broken board.
 
+## Arrow and Circle Colors
+
+The arrows and circles drawn on the board (user annotations plus the
+previous-move and engine suggestion arrows) are themed by solid-chessboard
+brushes. Every brush color is a CSS custom property reference, so themes and
+custom CSS can override any of them by setting the variable on any ancestor of
+the board (for example `:root`):
+
+| CSS variable | Default | Used for |
+| --- | --- | --- |
+| `--scg-brush-green` | `#15781B` | Green annotation arrows/circles (`%cal`/`%csl` `G`) |
+| `--scg-brush-red` | `#882020` | Red annotation arrows/circles (`R`) |
+| `--scg-brush-blue` | `#003088` | Blue annotation arrows/circles (`B`) |
+| `--scg-brush-yellow` | `#e68f00` | Yellow annotation arrows/circles (`Y`) |
+| `--scg-brush-last-move` | `#8B5CF6` | Previous-move arrow (when the previous-move highlight is set to "Draw arrow") |
+| `--scg-brush-engine` | `#0092CC` | Engine suggestion arrows (dashed, up to three, fading by rank) |
+
+```css
+:root {
+	--scg-brush-engine: #c768ff;
+}
+```
+
+These are board-overlay colors, not part of a board style entry: they apply
+globally regardless of the selected board style.
+
 ## Fallbacks and Errors
 
 Styles are loaded atomically. When a selected style cannot be loaded, the

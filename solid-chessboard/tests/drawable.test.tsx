@@ -84,10 +84,101 @@ describe("drawable", () => {
 		});
 		expect(shapeEls()).toHaveLength(2);
 		const circle = host.querySelector(".scg-shapes circle");
-		expect(circle?.getAttribute("stroke")).toBe("#15781B");
+		// Brush colors are var() references applied as inline styles (SVG
+		// presentation attributes cannot hold var()).
+		expect(circle?.getAttribute("style")).toContain("--scg-brush-green");
 		const line = host.querySelector(".scg-shapes line");
-		expect(line?.getAttribute("stroke")).toBe("#882020");
+		expect(line?.getAttribute("style")).toContain("--scg-brush-red");
 		expect(line?.getAttribute("marker-end")).toBe("url(#scg-arrowhead-red)");
+	});
+
+	it("renders host autoShapes beneath user shapes, dashed, excluded from onChange", () => {
+		setup({
+			fen: "8/8/8/8/8/8/8/8",
+			animation: { enabled: false },
+			drawable: {
+				enabled: true,
+				onChange,
+				shapes: [{ orig: "a1", dest: "h8", brush: "green" }],
+				autoShapes: [{ orig: "e2", dest: "e4", brush: "engine" }],
+			},
+		});
+		const els = shapeEls();
+		expect(els).toHaveLength(2);
+		// autoShapes paint first (beneath user drawings) with the engine
+		// brush's dashed stroke.
+		expect(els[0].getAttribute("marker-end")).toBe(
+			"url(#scg-arrowhead-engine)",
+		);
+		expect(els[0].getAttribute("stroke-dasharray")).toBe("0.18 0.14");
+		expect(els[1].getAttribute("marker-end")).toBe("url(#scg-arrowhead-green)");
+		expect(els[1].getAttribute("stroke-dasharray")).toBeNull();
+		// Drawing a fresh shape emits only user shapes — autoShapes never
+		// round-trip through onChange.
+		pointer("pointerdown", squareEl("d2"));
+		elementFromPoint.mockReturnValue(squareEl("d4"));
+		window.dispatchEvent(
+			new MouseEvent("pointermove", {
+				bubbles: true,
+				clientX: 10,
+				clientY: 10,
+			}),
+		);
+		window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+		expect(onChange).toHaveBeenCalledWith([
+			{ orig: "a1", dest: "h8", brush: "green" },
+			{ orig: "d2", dest: "d4", brush: "green" },
+		]);
+	});
+
+	it("renders autoShapes alone (previous-move brush is solid)", () => {
+		setup({
+			fen: "8/8/8/8/8/8/8/8",
+			animation: { enabled: false },
+			drawable: {
+				enabled: true,
+				autoShapes: [{ orig: "e2", dest: "e4", brush: "lastMove" }],
+			},
+		});
+		const els = shapeEls();
+		expect(els).toHaveLength(1);
+		expect(els[0].getAttribute("marker-end")).toBe(
+			"url(#scg-arrowhead-lastMove)",
+		);
+		expect(els[0].getAttribute("stroke-dasharray")).toBeNull();
+	});
+
+	it("applies host brush overrides to shape stroke and arrowhead fill", () => {
+		setup({
+			fen: "8/8/8/8/8/8/8/8",
+			animation: { enabled: false },
+			drawable: {
+				enabled: true,
+				shapes: [{ orig: "a1", dest: "h8", brush: "engine" }],
+				brushes: { engine: { color: "#123456" } },
+			},
+		});
+		const line = host.querySelector(".scg-shapes line");
+		// A concrete override color replaces the var() reference (jsdom
+		// serializes the hex as rgb).
+		expect(line?.getAttribute("style")).toContain("rgb(18, 52, 86)");
+		const markerPath = host.querySelector("#scg-arrowhead-engine path");
+		expect(markerPath?.getAttribute("style")).toContain("rgb(18, 52, 86)");
+	});
+
+	it("per-shape color overrides the brush color but keeps brush dash", () => {
+		setup({
+			fen: "8/8/8/8/8/8/8/8",
+			animation: { enabled: false },
+			drawable: {
+				enabled: true,
+				shapes: [{ orig: "a1", dest: "h8", brush: "engine", color: "#ff8800" }],
+			},
+		});
+		const line = host.querySelector(".scg-shapes line");
+		expect(line?.getAttribute("style")).toContain("rgb(255, 136, 0)");
+		expect(line?.getAttribute("marker-end")).toBe("url(#scg-arrowhead-engine)");
+		expect(line?.getAttribute("stroke-dasharray")).toBe("0.18 0.14");
 	});
 
 	it("hides the layer with visible: false", () => {
@@ -191,7 +282,7 @@ describe("drawable", () => {
 			{ orig: "e4", dest: "e6", brush: "red" },
 		]);
 		const line = host.querySelector(".scg-shapes line");
-		expect(line?.getAttribute("stroke")).toBe("#882020");
+		expect(line?.getAttribute("style")).toContain("--scg-brush-red");
 	});
 
 	it("host echo replaces the override without duplicating shapes", async () => {
@@ -242,8 +333,8 @@ describe("drawable", () => {
 		await tick();
 		expect(shapeEls()).toHaveLength(1);
 		expect(
-			host.querySelector(".scg-shapes circle")?.getAttribute("stroke"),
-		).toBe("#882020");
+			host.querySelector(".scg-shapes circle")?.getAttribute("style"),
+		).toContain("--scg-brush-red");
 	});
 
 	it("navigating to an untagged move clears the drawn shapes", async () => {
