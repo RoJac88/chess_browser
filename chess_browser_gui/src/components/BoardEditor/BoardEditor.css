@@ -1,0 +1,198 @@
+.board-editor {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-sm);
+}
+
+.board-editor__main {
+	display: flex;
+	gap: var(--spacing-md);
+	align-self: center;
+	flex-shrink: 0;
+}
+
+.board-editor__board {
+	display: flex;
+	justify-content: center;
+	align-items: center;
+	flex-shrink: 0;
+	width: 360px;
+	height: 360px;
+}
+
+.board-editor__board .scg-wrap {
+	width: 360px;
+	height: 360px;
+}
+
+.board-editor--tool-hand .board-editor__board {
+	cursor: grab;
+}
+
+.board-editor--tool-piece .board-editor__board {
+	cursor: crosshair;
+}
+
+.board-editor--tool-trash .board-editor__board {
+	cursor: not-allowed;
+}
+
+.board-editor__tools {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-xs);
+	flex-shrink: 0;
+}
+
+.board-editor__tool-row {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-xs);
+}
+
+.board-editor__tool-label {
+	font-size: var(--font-size-sm);
+	color: var(--color-text-secondary);
+	width: 44px;
+	flex-shrink: 0;
+}
+
+.board-editor__tool {
+	width: 44px;
+	height: 44px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border: 1px solid var(--color-border);
+	border-radius: var(--border-radius);
+	background: var(--color-bg-surface);
+	color: var(--color-text-primary);
+	cursor: pointer;
+	padding: 0;
+	transition:
+		background 0.1s,
+		border-color 0.1s;
+	outline: none;
+}
+
+.board-editor__tool:hover {
+	background: var(--color-bg-hover);
+}
+
+.board-editor__tool--selected {
+	border-color: var(--color-accent);
+	background: var(--color-accent-soft);
+}
+
+/* solid-chessboard piece visuals: the images come from the global
+   --scg-piece-* custom properties set by applyBoardStyles, so the palette
+   shows the exact same assets as the board. Overrides the on-board
+   absolute positioning. */
+.board-editor__tool .scg-piece {
+	width: 40px;
+	height: 40px;
+	position: static;
+	top: auto;
+	left: auto;
+	pointer-events: auto;
+}
+
+.board-editor__fen {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-sm);
+	flex-shrink: 0;
+}
+
+.board-editor__fen-label {
+	font-size: var(--font-size-sm);
+	color: var(--color-text-secondary);
+	flex-shrink: 0;
+}
+
+.board-editor__fen-input {
+	flex: 1;
+	min-width: 0;
+	font-family: monospace;
+}
+
+.board-editor__fen-input--invalid {
+	border-color: var(--color-error);
+}
+
+/* Side panel next to the board: stretches to the board's height and splits
+   it between the two subsections so the vertical space is used. */
+.board-editor__side {
+	width: 170px;
+	display: flex;
+	flex-direction: column;
+	flex-shrink: 0;
+}
+
+.board-editor__side-section {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	gap: var(--spacing-sm);
+	min-height: 0;
+}
+
+.board-editor__side-section:first-child {
+	border-bottom: 1px solid var(--color-border);
+}
+
+.board-editor__side-title {
+	font-size: var(--font-size-sm);
+	font-weight: var(--font-weight-semibold);
+	color: var(--color-text-secondary);
+	text-transform: uppercase;
+	letter-spacing: 0.5px;
+}
+
+.board-editor__turn {
+	display: flex;
+	flex-direction: column;
+	border: 1px solid var(--color-border);
+	border-radius: var(--border-radius);
+	overflow: hidden;
+}
+
+.board-editor__turn-btn {
+	border: none;
+	background: var(--color-bg-surface);
+	color: var(--color-text-secondary);
+	font-size: var(--font-size-sm);
+	padding: 6px 12px;
+	cursor: pointer;
+	text-align: center;
+	transition:
+		background 0.1s,
+		color 0.1s;
+}
+
+.board-editor__turn-btn + .board-editor__turn-btn {
+	border-top: 1px solid var(--color-border);
+}
+
+.board-editor__turn-btn:hover {
+	background: var(--color-bg-hover);
+}
+
+.board-editor__turn-btn--selected {
+	background: var(--color-selection-bg-soft);
+	color: var(--color-selection-fg);
+}
+
+.board-editor__castling {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-xs);
+	align-items: flex-start;
+}
+
+.board-editor__actions {
+	display: flex;
+	gap: var(--spacing-sm);
+	flex-shrink: 0;
+}

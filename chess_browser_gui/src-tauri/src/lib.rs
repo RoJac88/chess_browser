@@ -181,6 +181,7 @@ pub fn run() {
             paste::clear_scratchpad,
             game_viewer::validate_move,
             game_viewer::reply_moves,
+            game_viewer::position_info,
             board_state::set_board_state,
             board_state::remove_board_state,
             board_state::list_board_states,

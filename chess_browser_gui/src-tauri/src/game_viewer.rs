@@ -42,11 +42,12 @@ pub async fn save_game(
             req.annotations,
         );
         let custom_tags = req.tags.custom_tags.clone();
-        db.save_game(
+        db.save_game_with_initial_fen(
             CbdbGameId(req.game_id),
             &req.tags.into_tags(),
             custom_tags.as_slice(),
             &annotations,
+            req.initial_fen.as_deref().unwrap_or(""),
         )
         .map_err(cmd_error)
     })
@@ -77,4 +78,13 @@ pub fn validate_move(
 ) -> Result<chess_browser_core::MoveResult, CommandError> {
     let mut board = BoardState::new(Some(&fen)).map_err(cmd_error)?;
     board.try_move(&uci).map_err(cmd_error)
+}
+
+/// Static position description for an arbitrary FEN (tree root for the
+/// "set up position" feature). Also validates the FEN (shakmaty rejects
+/// illegal positions such as missing kings).
+#[tauri::command]
+pub fn position_info(fen: String) -> Result<chess_browser_core::PositionInfo, CommandError> {
+    let board = BoardState::new(Some(&fen)).map_err(cmd_error)?;
+    Ok(board.position_info())
 }

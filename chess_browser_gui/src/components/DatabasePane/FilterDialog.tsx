@@ -375,7 +375,6 @@ export function FilterDialog(props: FilterDialogProps) {
 			</Show>
 			<Show when={activeTab() === "board"}>
 				<BoardFilter
-					activeTab={activeTab()}
 					initialBoard={initialBoardOutput()}
 					onChange={setBoardOutput}
 				/>

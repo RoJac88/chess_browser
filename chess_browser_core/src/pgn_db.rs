@@ -58,8 +58,10 @@ pub struct PgnGame {
 ///
 /// The standard tag roster is taken from [`tags`](Self::tags); `raw_tags` only
 /// supplies custom (non-standard) tags, and any `FEN` entry in it is ignored
-/// because a game's starting position is immutable — it always comes from the
-/// position the game was opened with. [`PgnDatabase::get_game_edit`] assembles
+/// because a game's starting position is immutable through
+/// [`PgnDatabase::save_game`] — it always comes from the position the game was
+/// opened with. [`PgnDatabase::save_game_with_initial_fen`] is the one
+/// explicit override. [`PgnDatabase::get_game_edit`] assembles
 /// this from a stored game so callers can modify and save in place.
 #[derive(Debug, Clone)]
 pub struct GameEdit {
@@ -552,17 +554,44 @@ impl PgnDatabase {
     /// whole file is rewritten atomically (temp file + rename). Afterwards the
     /// database is re-parsed from the rewritten file.
     ///
-    /// A game's starting position is immutable: the `FEN` value written (if
-    /// any) always comes from the stored position, never from `edit.raw_tags`.
+    /// A game's starting position is immutable through [`Self::save_game`]:
+    /// the `FEN` value written (if any) always comes from the stored position,
+    /// never from `edit.raw_tags`. [`Self::save_game_with_initial_fen`] is the
+    /// one explicit override.
     ///
     /// If the file changed on disk since this database was opened (e.g. edited
     /// by another process), saving is refused and nothing is written.
     pub fn save_game(&mut self, index: u32, edit: &GameEdit) -> Result<()> {
+        self.save_game_with_initial_fen(index, edit, "")
+    }
+
+    /// Like [`Self::save_game`], but a non-empty `initial_fen` replaces the
+    /// game's starting position (the GUI's "set up position" feature): the
+    /// edited mainline is replayed from it, the written `FEN` tag comes from
+    /// it, and the re-parse check compares against it. Empty or
+    /// whitespace-only values keep the stored position.
+    pub fn save_game_with_initial_fen(
+        &mut self,
+        index: u32,
+        edit: &GameEdit,
+        initial_fen: &str,
+    ) -> Result<()> {
         self.ensure_file_backed()?;
         let annotations = edit.annotations.normalized();
         let game = self.load_game(index)?;
 
-        let mut board = crate::board::BoardState::new(Some(&game.initial_fen))?;
+        // An explicit, non-empty FEN replaces the stored starting position;
+        // `edit.raw_tags` `FEN` entries never do.
+        let effective_fen = {
+            let trimmed = initial_fen.trim();
+            if trimmed.is_empty() {
+                &game.initial_fen
+            } else {
+                trimmed
+            }
+        };
+
+        let mut board = crate::board::BoardState::new(Some(effective_fen))?;
         for mv in &annotations.moves {
             game_view::validate_annotated_move(&mut board, mv, 0)?;
         }
@@ -571,7 +600,7 @@ impl PgnDatabase {
             &edit.raw_tags,
             &edit.tags,
             game.outcome,
-            &game.initial_fen,
+            effective_fen,
             annotations.initial_comment.as_deref(),
             &annotations.initial_tags,
             &annotations.moves,
@@ -590,7 +619,7 @@ impl PgnDatabase {
         let re_ok = match reparsed.first() {
             Some(g) if reparsed.len() == 1 => {
                 let ucis: Vec<String> = g.moves.iter().map(|m| m.uci.clone()).collect();
-                ucis == intended_ucis && g.initial_fen == game.initial_fen
+                ucis == intended_ucis && g.initial_fen == effective_fen
             }
             _ => false,
         };
@@ -2017,6 +2046,35 @@ mod tests {
         let reopened = PgnDatabase::open(&path).unwrap();
         assert_eq!(reopened.get_game(0).unwrap().initial_fen, original_fen);
         assert_eq!(reopened.get_game(0).unwrap().moves, vec!["g8f6", "d2d3"]);
+    }
+
+    #[test]
+    fn test_save_game_with_initial_fen_replaces_position() {
+        // "Set up position": an explicit initial_fen replaces the stored one.
+        // The GUI sends the position with an empty mainline (all moves were
+        // erased in the viewer), so the saved game keeps the new FEN, no
+        // moves, and gains exactly one FEN/SetUp tag pair. Siblings keep
+        // their original bytes.
+        let path = write_pgn(THREE_GAMES);
+        let mut db = PgnDatabase::open(&path).unwrap();
+
+        let new_fen = "8/8/8/8/8/8/8/K1k5 w - - 0 1".to_string();
+        let sibling_moves = db.get_game(1).unwrap().moves.clone();
+        let mut edit = db.get_game_edit(0).unwrap();
+        edit.annotations.moves.clear();
+        db.save_game_with_initial_fen(0, &edit, &new_fen).unwrap();
+
+        let text = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(text.matches("[FEN").count(), 1, "{text}");
+        assert_eq!(text.matches("[SetUp").count(), 1, "{text}");
+        assert!(text.contains(&format!("[FEN \"{new_fen}\"]")), "{text}");
+        assert!(text.contains("[SetUp \"1\"]"), "{text}");
+
+        let reopened = PgnDatabase::open(&path).unwrap();
+        assert_eq!(reopened.get_game(0).unwrap().initial_fen, new_fen);
+        assert!(reopened.get_game(0).unwrap().moves.is_empty());
+        // Siblings untouched.
+        assert_eq!(reopened.get_game(1).unwrap().moves, sibling_moves);
     }
 
     #[test]

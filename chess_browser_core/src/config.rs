@@ -689,6 +689,8 @@ pub fn default_keybindings() -> HashMap<String, Vec<String>> {
     bind!("game.paste-as-variation" => []);
     bind!("game.cancel-paste" => []);
     bind!("game.save-confirm" => []);
+    bind!("game.set-position" => ["F4"]);
+    bind!("game.set-position-confirm" => []);
     bind!("game-transfer.confirm" => []);
     bind!("game-transfer.cancel" => []);
     bind!("game-transfer.abort" => []);

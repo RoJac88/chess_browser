@@ -58,6 +58,17 @@ impl BoardState {
         })
     }
 
+    /// Static description of the current position without applying a move —
+    /// seeds a game tree root from an arbitrary FEN.
+    pub fn position_info(&self) -> PositionInfo {
+        PositionInfo {
+            fen: self.fen(),
+            turn_color: self.turn_color(),
+            is_check: self.is_check(),
+            legal_moves: self.legal_moves_map(),
+        }
+    }
+
     pub fn hash(&self) -> u64 {
         self.chess
             .zobrist_hash::<shakmaty::zobrist::Zobrist64>(shakmaty::EnPassantMode::Legal)
@@ -213,6 +224,17 @@ pub struct MoveResult {
     pub is_check: bool,
     pub legal_moves: HashMap<String, Vec<String>>,
     pub san: String,
+}
+
+/// Static description of a position (no move applied): canonical FEN, side
+/// to move, check flag and legal-move map for the tree root of an edited
+/// initial position.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PositionInfo {
+    pub fen: String,
+    pub turn_color: Color,
+    pub is_check: bool,
+    pub legal_moves: HashMap<String, Vec<String>>,
 }
 
 /// Engine intel for the Heumas suggester: the standing material threat

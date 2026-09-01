@@ -10,6 +10,7 @@ import {
 	FaSolidArrowUpRightFromSquare,
 	FaSolidBackward,
 	FaSolidBackwardStep,
+	FaSolidChessBoard,
 	FaSolidChessKnight,
 	FaSolidChevronDown,
 	FaSolidCircleExclamation,
@@ -29,6 +30,7 @@ import {
 	FaSolidForward,
 	FaSolidForwardStep,
 	FaSolidGear,
+	FaSolidHandPointer,
 	FaSolidListCheck,
 	FaSolidLock,
 	FaSolidMagnifyingGlass,
@@ -259,4 +261,12 @@ export function ForwardIcon(props: IconProps) {
 
 export function ForwardStepIcon(props: IconProps) {
 	return <FaSolidForwardStep {...props} />;
+}
+
+export function HandIcon(props: IconProps) {
+	return <FaSolidHandPointer {...props} />;
+}
+
+export function BoardEditorIcon(props: IconProps) {
+	return <FaSolidChessBoard {...props} />;
 }

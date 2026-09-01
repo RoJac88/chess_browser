@@ -256,5 +256,5 @@ pub fn apply_pgn_save(
         initial_tags: req.initial_tags,
         moves: req.annotations,
     };
-    db.save_game(game_id, &edit)
+    db.save_game_with_initial_fen(game_id, &edit, req.initial_fen.as_deref().unwrap_or(""))
 }

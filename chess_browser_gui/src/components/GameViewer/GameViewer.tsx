@@ -69,6 +69,7 @@ import type {
 	MoveResultDto,
 	PasteConflict,
 	PasteMode,
+	PositionInfoDto,
 } from "../../types";
 import {
 	hashString,
@@ -110,6 +111,7 @@ import { MoveNavigator } from "./MoveNavigator";
 import { PasteConflictDialog } from "./PasteConflictDialog";
 import { PromotionDialog } from "./PromotionDialog";
 import { SaveGameDialog } from "./SaveGameDialog";
+import { SetPositionDialog } from "./SetPositionDialog";
 import { TrainingTab } from "./TrainingTab";
 import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
 import { VariationSelector } from "./VariationSelector";
@@ -202,6 +204,7 @@ export function GameViewer(props: GameViewerProps) {
 	const [showUnsavedDialog, setShowUnsavedDialog] = createSignal(false);
 	const [closingWindow, setClosingWindow] = createSignal(false);
 	const [showEngineSettings, setShowEngineSettings] = createSignal(false);
+	const [showSetPositionDialog, setShowSetPositionDialog] = createSignal(false);
 
 	/**
 	 * Set when the database backing this game is deleted, moved, or renamed
@@ -808,6 +811,7 @@ export function GameViewer(props: GameViewerProps) {
 				const result = await clipboardSaveGame(
 					props.pane ?? "system",
 					id,
+					data.initial_fen,
 					data.initial_comment,
 					data.initial_tags,
 					annotations.moves,
@@ -824,6 +828,7 @@ export function GameViewer(props: GameViewerProps) {
 				await save(
 					props.dbPath,
 					id,
+					data.initial_fen,
 					data.initial_comment,
 					data.initial_tags,
 					annotations.moves,
@@ -873,6 +878,21 @@ export function GameViewer(props: GameViewerProps) {
 		} else {
 			openSaveDialog();
 		}
+	}
+
+	/** "Set up position": replaces the game's starting position and erases
+	 * all moves. Undo restores the previous state (full GameViewData
+	 * snapshot). */
+	function handleSetPosition(fen: string, info: PositionInfoDto) {
+		const data = gameStore.gameData();
+		if (!data) return;
+		setShowSetPositionDialog(false);
+		if (info.fen === data.initial_fen && data.tree.children.length === 0) {
+			// Nothing would change (same position, no moves to erase).
+			return;
+		}
+		gameStore.setInitialPosition(fen, info);
+		setBoardResetKey((key) => key + 1);
 	}
 
 	async function discardAndClose() {
@@ -1066,7 +1086,8 @@ export function GameViewer(props: GameViewerProps) {
 			showClearDialog() ||
 			showEngineSettings() ||
 			showBoardSettings() ||
-			showUnsavedDialog()
+			showUnsavedDialog() ||
+			showSetPositionDialog()
 		);
 
 	function handleWheel(e: WheelEvent) {
@@ -1225,6 +1246,11 @@ export function GameViewer(props: GameViewerProps) {
 	useAction({ id: "game.redo", when: shortcutsAllowed, run: gameStore.redo });
 	useAction({ id: "game.play-pause", run: togglePlay });
 	useAction({ id: "game.edit-metadata", run: openSaveDialog });
+	useAction({
+		id: "game.set-position",
+		when: () => shortcutsAllowed() && !!gameStore.gameData(),
+		run: () => setShowSetPositionDialog(true),
+	});
 	useAction({
 		id: "game.clear-annotations",
 		run: () => setShowClearDialog(true),
@@ -1843,6 +1869,20 @@ export function GameViewer(props: GameViewerProps) {
 							<ClearAnnotationsDialog
 								onConfirm={handleClearAnnotations}
 								onCancel={() => setShowClearDialog(false)}
+							/>
+						</Show>
+						<Show
+							when={
+								showSetPositionDialog() &&
+								gameStore.gameData() !== null &&
+								!gameStore.loading()
+							}
+						>
+							<SetPositionDialog
+								initialFen={gameStore.currentFen()}
+								hasMoves={(gameStore.gameData()?.tree.children.length ?? 0) > 0}
+								onConfirm={handleSetPosition}
+								onCancel={() => setShowSetPositionDialog(false)}
 							/>
 						</Show>
 						<Show when={showEngineSettings()}>

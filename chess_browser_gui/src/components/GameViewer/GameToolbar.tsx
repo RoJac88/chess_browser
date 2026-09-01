@@ -2,6 +2,7 @@ import type { ActionId } from "../../actions";
 import { useGameStore } from "../../stores/gameStore";
 import { toolbarIconSize } from "../../uiPreferences";
 import {
+	BoardEditorIcon,
 	CopyIcon,
 	EditIcon,
 	EraserIcon,
@@ -44,6 +45,13 @@ export function GameToolbar(props: GameToolbarProps) {
 				onClick={() => props.dispatch("game.edit-metadata")}
 			>
 				<EditIcon size={toolbarIconSize(20)} />
+			</IconButton>
+			<IconButton
+				title="Set up position (F4)"
+				aria-label="Set up position"
+				onClick={() => props.dispatch("game.set-position")}
+			>
+				<BoardEditorIcon size={toolbarIconSize(20)} />
 			</IconButton>
 			<IconButton
 				disabled={!store.canUndo()}

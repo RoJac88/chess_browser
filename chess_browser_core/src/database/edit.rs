@@ -108,6 +108,23 @@ impl Database {
         custom_tags: &[(String, String)],
         annotations: &AnnotatedGame,
     ) -> Result<()> {
+        self.save_game_with_initial_fen(id, tags, custom_tags, annotations, "")
+    }
+
+    /// Like [`Database::save_game`], but `initial_fen` overrides the stored
+    /// starting position (the GUI's "set up position" feature): the
+    /// annotation moves are validated against it, the record is rewritten
+    /// with it, and it becomes part of the dedup identity. A FEN change
+    /// therefore always takes the full-rewrite path. An empty or
+    /// whitespace-only FEN keeps the stored position.
+    pub fn save_game_with_initial_fen(
+        &mut self,
+        id: CbdbGameId,
+        tags: &GameTags,
+        custom_tags: &[(String, String)],
+        annotations: &AnnotatedGame,
+        initial_fen: &str,
+    ) -> Result<()> {
         self.ensure_writable()?;
         if self.metadata_db.is_deleted(id.0)? {
             return Err(game_deleted_error(id));
@@ -118,7 +135,19 @@ impl Database {
             .read_game(id)?
             .ok_or_else(|| crate::ChessBrowserError::Other(format!("Game {} not found", id.0)))?;
 
-        let mut board = BoardState::new(Some(&stored.initial_fen))?;
+        // An explicit, non-empty FEN replaces the stored starting position;
+        // everything else keeps the stored one. The annotation moves are
+        // always validated against the effective FEN.
+        let effective_fen = {
+            let trimmed = initial_fen.trim();
+            if trimmed.is_empty() {
+                &stored.initial_fen
+            } else {
+                trimmed
+            }
+        };
+
+        let mut board = BoardState::new(Some(effective_fen))?;
         let mut new_mainline = Vec::with_capacity(annotations.moves.len());
         for mv in &annotations.moves {
             Self::validate_annotated_move(&mut board, mv, 0)?;
@@ -126,7 +155,7 @@ impl Database {
         }
 
         let new_hash = pgn::game_identity_from_ucis(
-            &stored.initial_fen,
+            effective_fen,
             tags.white.as_deref().unwrap_or_default(),
             tags.black.as_deref().unwrap_or_default(),
             tags.date.and_then(|d| d.year),
@@ -134,6 +163,7 @@ impl Database {
         );
 
         let stored_tags = self.metadata_db.get_by_id(id.0)?.unwrap_or_default();
+        let position_changed = effective_fen != stored.initial_fen;
         let mainline_changed = new_mainline != stored.moves;
         let hash_changed = new_hash != stored.game_hash;
         let tags_changed = &stored_tags != tags;
@@ -166,9 +196,9 @@ impl Database {
             }),
             |txn| {
                 let mut binaries_len: Option<(u64, u64)> = None;
-                if mainline_changed {
+                if mainline_changed || position_changed {
                     self.storage
-                        .rewrite_game(id, &stored.initial_fen, &new_mainline, new_hash)?;
+                        .rewrite_game(id, effective_fen, &new_mainline, new_hash)?;
                     // Incremental maintenance: the game is queued for delta
                     // re-indexing and tombstoned so stale postings vanish from
                     // queries immediately. No full rebuild marker.

@@ -538,6 +538,10 @@ impl SaveGameTagsDto {
 #[serde(rename_all = "camelCase")]
 pub struct SaveGameRequest {
     pub game_id: u32,
+    /// Overrides the stored starting position ("set up position"); absent or
+    /// empty keeps the stored one.
+    #[serde(default)]
+    pub initial_fen: Option<String>,
     pub initial_comment: Option<String>,
     #[serde(default)]
     pub initial_tags: Vec<chess_browser_core::CommentTag>,

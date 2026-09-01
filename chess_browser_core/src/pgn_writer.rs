@@ -39,6 +39,8 @@ pub fn serialize_game_with_initial_tags(
     let standard_position = BoardState::new(None)?.fen() == initial_fen;
     if !standard_position {
         emit_tag(&mut out, "FEN", initial_fen);
+        // PGN standard companion of a non-standard starting position.
+        emit_tag(&mut out, "SetUp", "1");
     }
 
     out.push('\n');
@@ -104,8 +106,10 @@ fn build_tags(raw_tags: &[(String, String)], tags: &GameTags) -> Vec<(String, St
 
     let standard_names: HashSet<&str> = STANDARD_TAGS.into_iter().collect();
     for (name, value) in raw_tags {
-        // `FEN` is emitted by the serializer itself, never duplicated here.
+        // `FEN` and `SetUp` are emitted by the serializer itself, never
+        // duplicated here.
         if name != "FEN"
+            && name != "SetUp"
             && !standard_names.contains(name.as_str())
             && !result.iter().any(|(n, _)| n == name)
         {
@@ -357,6 +361,8 @@ mod tests {
         let out =
             serialize_game_with_initial_tags(&[], &tags, None, fen, None, &[], &moves).unwrap();
         assert!(!out.contains("[FEN"), "{out}");
+        // A standard position carries no SetUp companion either.
+        assert!(!out.contains("[SetUp"), "{out}");
 
         let fen960 = "rk1r3b/pppppppp/8/8/8/8/PPPPPPPP/RK1R3B w KQkq - 0 1";
         let moves2 = vec![mv("O-O", "b1d1")];
@@ -366,15 +372,18 @@ mod tests {
             out2.contains("[FEN \"rk1r3b/pppppppp/8/8/8/8/PPPPPPPP/RK1R3B w KQkq - 0 1\"]\n"),
             "{out2}"
         );
+        assert!(out2.contains("[SetUp \"1\"]\n"), "{out2}");
     }
 
     #[test]
     fn test_serialize_fen_tag_never_duplicated() {
         // A game opened from a file with a FEN tag carries it in `raw_tags`;
-        // the serializer must not write it a second time.
+        // the serializer must not write it (or the SetUp companion) a second
+        // time.
         let fen960 = "rk1r3b/pppppppp/8/8/8/8/PPPPPPPP/RK1R3B w KQkq - 0 1";
         let raw_tags = vec![
             ("FEN".to_string(), fen960.to_string()),
+            ("SetUp".to_string(), "1".to_string()),
             ("Custom".to_string(), "keep me".to_string()),
         ];
         let tags = standard();
@@ -383,6 +392,8 @@ mod tests {
             .unwrap();
         let fen_lines = out.matches("[FEN").count();
         assert_eq!(fen_lines, 1, "{out}");
+        let setup_lines = out.matches("[SetUp").count();
+        assert_eq!(setup_lines, 1, "{out}");
         assert!(out.contains("[Custom \"keep me\"]\n"), "{out}");
     }
 

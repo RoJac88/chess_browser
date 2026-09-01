@@ -33,7 +33,7 @@ pub use annotation::{
     AnnotatedGame, AnnotatedMove, CommentTag, MAX_VARIATION_DEPTH, TRANSPORT_DEPTH_LIMIT,
     normalize_nags,
 };
-pub use board::{BoardState, MoveIntel, MoveResult, ReplyMoves};
+pub use board::{BoardState, MoveIntel, MoveResult, PositionInfo, ReplyMoves};
 pub use database::{
     CompactionReport, Database, DatabaseStatus, DbIndex, ImportedFileInfo, IndexCompactionReport,
     IndexInfo, IndexStatus, RebuildObserver, RebuildProgress, SourcePresence, is_database_dir,

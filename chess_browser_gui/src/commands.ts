@@ -32,6 +32,7 @@ import type {
 	PasteMode,
 	PasteOutcome,
 	PgnParseError,
+	PositionInfoDto,
 	StyleCatalog,
 } from "./types";
 
@@ -268,6 +269,7 @@ export function treeToAnnotations(
 export function saveGame(
 	dbPath: string,
 	gameId: number,
+	initialFen: string,
 	initialComment: string | null,
 	initialTags: GameViewData["initial_tags"],
 	annotations: AnnotatedMoveDto[],
@@ -277,7 +279,14 @@ export function saveGame(
 		"save_game",
 		{
 			path: dbPath,
-			req: { gameId, initialComment, initialTags, annotations, tags },
+			req: {
+				gameId,
+				initialFen,
+				initialComment,
+				initialTags,
+				annotations,
+				tags,
+			},
 		},
 		{ silent: true },
 	);
@@ -468,6 +477,7 @@ export function pgnLoadGame(
 export function pgnSaveGame(
 	dbPath: string,
 	gameId: number,
+	initialFen: string,
 	initialComment: string | null,
 	initialTags: GameViewData["initial_tags"],
 	annotations: AnnotatedMoveDto[],
@@ -477,7 +487,14 @@ export function pgnSaveGame(
 		"pgn_save_game",
 		{
 			path: dbPath,
-			req: { gameId, initialComment, initialTags, annotations, tags },
+			req: {
+				gameId,
+				initialFen,
+				initialComment,
+				initialTags,
+				annotations,
+				tags,
+			},
 		},
 		{ silent: true },
 	);
@@ -507,6 +524,12 @@ export function validateMove(fen: string, uci: string): Promise<MoveResultDto> {
 		{ fen, uci },
 		{ silent: true },
 	);
+}
+
+/** Validates a FEN (shakmaty rejects illegal positions) and returns the
+ * static description needed to seed a game tree root. */
+export function positionInfo(fen: string): Promise<PositionInfoDto> {
+	return request<PositionInfoDto>("position_info", { fen }, { silent: true });
 }
 
 export interface BoardStateInfo {
@@ -732,20 +755,24 @@ export function clipboardLoadGame(
 export function clipboardSaveGame(
 	pane: ClipboardPaneKind,
 	gameId: number,
+	initialFen: string,
 	initialComment: string | null,
 	initialTags: GameViewData["initial_tags"],
 	annotations: AnnotatedMoveDto[],
 	tags: GameTagsView,
 ): Promise<ClipboardWriteBack> {
-	return request<ClipboardWriteBack>(
-		"clipboard_save_game",
-		{
-			pane,
+	return request<ClipboardWriteBack>("clipboard_save_game", {
+		pane,
+		gameId,
+		req: {
 			gameId,
-			req: { gameId, initialComment, initialTags, annotations, tags },
+			initialFen,
+			initialComment,
+			initialTags,
+			annotations,
+			tags,
 		},
-		{ silent: true },
-	);
+	});
 }
 
 export function clipboardCreateGame(

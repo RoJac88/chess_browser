@@ -388,6 +388,14 @@ export interface MoveResultDto {
 	san: string;
 }
 
+/** Static position description for a validated FEN (no move applied). */
+export interface PositionInfoDto {
+	fen: string;
+	turn_color: "white" | "black";
+	is_check: boolean;
+	legal_moves: Record<string, string[]>;
+}
+
 export interface AnnotatedMoveDto {
 	san: string;
 	uci: string;

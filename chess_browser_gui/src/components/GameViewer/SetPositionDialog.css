@@ -1,0 +1,13 @@
+.set-position-dialog__hint {
+	font-size: var(--font-size-sm);
+	color: var(--color-text-secondary);
+	margin: 0 0 var(--spacing-sm);
+}
+
+.set-position-dialog__hint + .board-editor {
+	margin-top: var(--spacing-xs);
+}
+
+.set-position-dialog .status-message--inline {
+	margin-top: var(--spacing-sm);
+}

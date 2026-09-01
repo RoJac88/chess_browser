@@ -317,12 +317,18 @@ pub struct GameTags {
 /// Splits a raw PGN tag list into the non-standard ("custom") subset that
 /// is not represented anywhere else in the database. Order is preserved so
 /// exports can round-trip tags exactly as the source file listed them.
+///
+/// `FEN` (stored as the game's initial position) and `SetUp` (regenerated
+/// alongside it by the exporter) are dropped; keeping them would make
+/// exports emit duplicates.
 pub fn split_custom_tags(raw_tags: &[(String, String)]) -> Vec<(String, String)> {
     let standard: std::collections::HashSet<&str> =
         crate::pgn_writer::STANDARD_TAGS.iter().copied().collect();
     raw_tags
         .iter()
-        .filter(|(name, _)| name != "FEN" && !standard.contains(name.as_str()))
+        .filter(|(name, _)| {
+            name != "FEN" && name != "SetUp" && !standard.contains(name.as_str())
+        })
         .cloned()
         .collect()
 }

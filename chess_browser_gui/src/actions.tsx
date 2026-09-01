@@ -24,6 +24,11 @@ export const actionRegistry = {
 	"game.redo": { id: "game.redo", label: "Redo" },
 	"game.play-pause": { id: "game.play-pause", label: "Play / Pause" },
 	"game.edit-metadata": { id: "game.edit-metadata", label: "Edit metadata" },
+	"game.set-position": { id: "game.set-position", label: "Set up position" },
+	"game.set-position-confirm": {
+		id: "game.set-position-confirm",
+		label: "Confirm set up position",
+	},
 	"game.clear-annotations": {
 		id: "game.clear-annotations",
 		label: "Clear annotations",

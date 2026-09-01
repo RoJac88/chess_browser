@@ -19,6 +19,7 @@ import type {
 	GameTreeNode,
 	GameViewData,
 	MoveResultDto,
+	PositionInfoDto,
 } from "../types";
 
 export interface HistoryEntry {
@@ -90,6 +91,7 @@ export interface GameStoreValue {
 	getNodeAt: (tree: GameTreeNode, path: number[]) => GameTreeNode;
 	insertMoveAsMainline: (uci: string, result: MoveResultDto) => void;
 	insertMoveAsVariation: (uci: string, result: MoveResultDto) => void;
+	setInitialPosition: (fen: string, info: PositionInfoDto) => void;
 	handleDrawingChange: (shapes: DrawShape[]) => void;
 	deleteVariation: (path: number[]) => void;
 	promoteVariation: (path: number[]) => void;
@@ -106,6 +108,7 @@ export interface GameStoreValue {
 
 function editableGameSnapshot(data: GameViewData): string {
 	return JSON.stringify({
+		initial_fen: data.initial_fen,
 		initial_comment: data.initial_comment,
 		initial_tags: data.initial_tags,
 		tree: data.tree,
@@ -365,6 +368,31 @@ export function createGameStore(): GameStoreValue {
 		setCurrentPath([...path, varIndex]);
 	}
 
+	/** "Set up position": replaces the starting position and erases the
+	 * whole tree (all moves, move annotations and variations). The initial
+	 * comment/tags are kept. Undo restores the previous game state because
+	 * the history snapshots the full GameViewData. */
+	function setInitialPosition(fen: string, info: PositionInfoDto) {
+		pushHistory();
+		setGameData((prev) => {
+			if (!prev) return prev;
+			const root: GameTreeNode = {
+				fen: info.fen,
+				turn_color: info.turn_color,
+				is_check: info.is_check,
+				legal_moves: info.legal_moves,
+				san: "",
+				uci: "",
+				nags: [],
+				comment: null,
+				tags: [],
+				children: [],
+			};
+			return { ...prev, initial_fen: fen, tree: root };
+		});
+		setCurrentPath([]);
+	}
+
 	function handleDrawingChange(shapes: DrawShape[]) {
 		const data = gameData();
 		if (!data) return;
@@ -563,6 +591,7 @@ export function createGameStore(): GameStoreValue {
 		getNodeAt,
 		insertMoveAsMainline,
 		insertMoveAsVariation,
+		setInitialPosition,
 		handleDrawingChange,
 		deleteVariation,
 		promoteVariation,

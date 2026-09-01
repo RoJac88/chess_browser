@@ -1016,6 +1016,43 @@ mod tests {
     }
 
     #[test]
+    fn test_save_game_with_initial_fen() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        let pgn_path = db_path.join("setup.pgn");
+        write_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        let new_fen = "8/8/8/8/8/8/8/K1k5 w - - 0 1";
+        // "Set up position": the viewer erases the mainline and replaces the
+        // starting position; the save persists both.
+        let mut cleared = plain_ann();
+        cleared.initial_comment = None;
+        cleared.initial_tags.clear();
+        cleared.moves.clear();
+        db.save_game_with_initial_fen(CbdbGameId(0), &tags, &[], &cleared, new_fen)
+            .unwrap();
+
+        let info = db.get_game(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(info.initial_fen, new_fen);
+        assert!(info.moves.is_empty());
+
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
+        assert_eq!(view.initial_fen, new_fen);
+        assert!(view.tree.children.is_empty());
+
+        // The export emits exactly one FEN/SetUp tag pair for the position.
+        let text = db.game_pgn_text(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(text.matches("[FEN").count(), 1, "{text}");
+        assert!(text.contains("[SetUp \"1\"]"), "{text}");
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
     fn test_save_updated_annotations() {
         let db_path = temp_db();
         let mut db = Database::open(db_path.clone()).unwrap();
