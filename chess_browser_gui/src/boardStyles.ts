@@ -3,11 +3,8 @@ import { showError } from "./notify";
 import type { BoardStyleConfig, Config, PieceSetConfig } from "./types";
 
 const STYLE_ELEMENT_ID = "chess-browser-custom-board-styles";
-// chessground's embedded cburnett SVGs are GPL and cannot ship with this app;
-// configs still referencing cburnett fall back to the bundled merida set.
-const LEGACY_PIECE_SETS: Record<string, string> = { cburnett: "merida" };
-const FALLBACK_PIECE_SET = "merida";
-const FALLBACK_BOARD_STYLE = "brown";
+const FALLBACK_PIECE_SET = "companion";
+const FALLBACK_BOARD_STYLE = "maple";
 const BUILTIN_BOARD_STYLES = new Set([
 	"brown",
 	"blue-marble",
@@ -60,11 +57,15 @@ const BUNDLED_BOARD_STYLES: Record<string, BoardStyleConfig> = {
 };
 const BUNDLED_PIECE_SETS: Record<string, PieceSetConfig> = {
 	alpha: bundledPieceSet("alpha", "svg"),
+	cburnett: bundledPieceSet("cburnett", "svg"),
 	chessbase: bundledPieceSet("chessbase", "png"),
+	classic: bundledPieceSet("classic", "png"),
 	companion: bundledPieceSet("companion", "svg"),
+	diagram: bundledPieceSet("diagram", "png"),
+	dyche: bundledPieceSet("dyche", "png"),
 	fresca: bundledPieceSet("fresca", "svg"),
+	leipzig: bundledPieceSet("leipzig", "png"),
 	merida: bundledPieceSet("merida", "svg"),
-	cburnett: bundledPieceSet("merida", "svg"),
 };
 
 export interface StyleApplyResult {
@@ -276,11 +277,9 @@ export async function applyBoardStyles(
 ): Promise<StyleApplyResult> {
 	const pieceName = config.pieceSet;
 	const boardName = config.boardStyle;
-	const legacyName = pieceName ? LEGACY_PIECE_SETS[pieceName] : undefined;
 	const pieceSet =
-		(pieceName &&
-			(config.pieceSets?.[pieceName] ?? BUNDLED_PIECE_SETS[pieceName])) ??
-		(legacyName && BUNDLED_PIECE_SETS[legacyName]);
+		pieceName &&
+		(config.pieceSets?.[pieceName] ?? BUNDLED_PIECE_SETS[pieceName]);
 	const board = config.boards?.[boardName] ?? BUNDLED_BOARD_STYLES[boardName];
 	const errors: string[] = [];
 	let css = "";
@@ -296,7 +295,7 @@ export async function applyBoardStyles(
 	}
 
 	// solid-chessboard has no built-in piece images: the resolved set is always
-	// emitted (falling back to merida), builtin or custom.
+	// emitted (falling back to companion), builtin or custom.
 	if (pieceSet) {
 		const pieceCss = await resolvePieceCss(pieceSet);
 		if (pieceCss === null) {

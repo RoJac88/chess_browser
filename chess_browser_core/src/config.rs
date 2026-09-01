@@ -617,9 +617,14 @@ impl Default for Config {
         let mut piece_sets = HashMap::new();
         for (name, extension) in [
             ("alpha", "svg"),
+            ("cburnett", "svg"),
             ("chessbase", "png"),
+            ("classic", "png"),
             ("companion", "svg"),
+            ("diagram", "png"),
+            ("dyche", "png"),
             ("fresca", "svg"),
+            ("leipzig", "png"),
             ("merida", "svg"),
         ] {
             piece_sets.insert(name.into(), bundled_piece_set(name, extension));
@@ -654,8 +659,8 @@ impl Default for Config {
             light_theme: None,
             dark_theme: None,
             themes: Some(default_themes()),
-            piece_set: Some("merida".into()),
-            board_style: Some("brown".into()),
+            piece_set: Some("companion".into()),
+            board_style: Some("maple".into()),
             piece_sets: Some(piece_sets),
             boards: Some(boards),
             engines: None,
@@ -963,7 +968,7 @@ fn default_engine_pane() -> String {
     "always".into()
 }
 fn default_autoplay_interval_ms() -> u32 {
-    3000
+    1500
 }
 fn default_notation_style() -> String {
     "standard".into()
@@ -1430,9 +1435,14 @@ pub fn style_catalog() -> StyleCatalog {
         // These are the complete board and piece assets shipped with the app.
         piece_sets: vec![
             "alpha".into(),
+            "cburnett".into(),
             "chessbase".into(),
+            "classic".into(),
             "companion".into(),
+            "diagram".into(),
+            "dyche".into(),
             "fresca".into(),
+            "leipzig".into(),
             "merida".into(),
         ],
         board_styles: vec![
@@ -1464,7 +1474,7 @@ pub fn config_diagnostics(config: &Config) -> Vec<ConfigDiagnostic> {
             category: "pieceSet".into(),
             name: Some(name.into()),
             key: None,
-            message: "Piece set is not defined; using merida.".into(),
+            message: "Piece set is not defined; using companion.".into(),
         });
     }
     if let Some(name) = config.board_style.as_deref()
@@ -1478,7 +1488,7 @@ pub fn config_diagnostics(config: &Config) -> Vec<ConfigDiagnostic> {
             category: "boardStyle".into(),
             name: Some(name.into()),
             key: None,
-            message: "Board style is not defined; using brown.".into(),
+            message: "Board style is not defined; using maple.".into(),
         });
     }
     diagnostics
@@ -1945,9 +1955,14 @@ mod tests {
         let piece_sets = Config::default().piece_sets.expect("default piece sets");
         let expected = [
             ("alpha", "svg"),
+            ("cburnett", "svg"),
             ("chessbase", "png"),
+            ("classic", "png"),
             ("companion", "svg"),
+            ("diagram", "png"),
+            ("dyche", "png"),
             ("fresca", "svg"),
+            ("leipzig", "png"),
             ("merida", "svg"),
         ];
 
@@ -2071,7 +2086,18 @@ mod tests {
         assert!(config_diagnostics(&config).is_empty());
 
         let sets = config.piece_sets.unwrap();
-        for name in ["cburnett", "alpha", "chessbase", "companion", "fresca", "merida"] {
+        for name in [
+            "cburnett",
+            "alpha",
+            "chessbase",
+            "classic",
+            "companion",
+            "diagram",
+            "dyche",
+            "fresca",
+            "leipzig",
+            "merida",
+        ] {
             assert!(sets.contains_key(name), "missing bundled piece set {name}");
         }
         let boards = config.boards.unwrap();
@@ -2336,7 +2362,18 @@ direction = "asc"
         );
         assert_eq!(
             style_catalog().piece_sets,
-            vec!["alpha", "chessbase", "companion", "fresca", "merida"]
+            vec![
+                "alpha",
+                "cburnett",
+                "chessbase",
+                "classic",
+                "companion",
+                "diagram",
+                "dyche",
+                "fresca",
+                "leipzig",
+                "merida",
+            ]
         );
     }
 }

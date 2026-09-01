@@ -7,16 +7,16 @@
  * document order).
  */
 :root {
-	--scg-piece-wp: url("/piece/merida/wP.svg");
-	--scg-piece-wn: url("/piece/merida/wN.svg");
-	--scg-piece-wb: url("/piece/merida/wB.svg");
-	--scg-piece-wr: url("/piece/merida/wR.svg");
-	--scg-piece-wq: url("/piece/merida/wQ.svg");
-	--scg-piece-wk: url("/piece/merida/wK.svg");
-	--scg-piece-bp: url("/piece/merida/bP.svg");
-	--scg-piece-bn: url("/piece/merida/bN.svg");
-	--scg-piece-bb: url("/piece/merida/bB.svg");
-	--scg-piece-br: url("/piece/merida/bR.svg");
-	--scg-piece-bq: url("/piece/merida/bQ.svg");
-	--scg-piece-bk: url("/piece/merida/bK.svg");
+	--scg-piece-wp: url("/piece/companion/wP.svg");
+	--scg-piece-wn: url("/piece/companion/wN.svg");
+	--scg-piece-wb: url("/piece/companion/wB.svg");
+	--scg-piece-wr: url("/piece/companion/wR.svg");
+	--scg-piece-wq: url("/piece/companion/wQ.svg");
+	--scg-piece-wk: url("/piece/companion/wK.svg");
+	--scg-piece-bp: url("/piece/companion/bP.svg");
+	--scg-piece-bn: url("/piece/companion/bN.svg");
+	--scg-piece-bb: url("/piece/companion/bB.svg");
+	--scg-piece-br: url("/piece/companion/bR.svg");
+	--scg-piece-bq: url("/piece/companion/bQ.svg");
+	--scg-piece-bk: url("/piece/companion/bK.svg");
 }

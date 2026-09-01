@@ -4,14 +4,14 @@ Board and piece styles are configured in the user's `config.toml` file. The
 selected names are set at the top level:
 
 ```toml
-piece_set = "merida"
-board_style = "brown"
+piece_set = "companion"
+board_style = "maple"
 ```
 
 The available built-in styles are reported by the `get_style_catalog` command.
-The bundled piece sets are `alpha`, `chessbase`, `companion`, `fresca`, and
-`merida` (the application default); the `brown` board style is the default
-board.
+The bundled piece sets are `alpha`, `cburnett`, `chessbase`, `classic`,
+`companion`, `diagram`, `dyche`, `fresca`, `leipzig`, and `merida`; the
+`companion` piece set and `maple` board style are the application defaults.
 
 ## Configuration Shape
 
@@ -40,11 +40,11 @@ Built-in styles refer to assets bundled with the application. They do not need
 to duplicate their image or CSS data in `config.toml`:
 
 ```toml
-piece_set = "merida"
-board_style = "brown"
+piece_set = "companion"
+board_style = "maple"
 
-[boards.brown]
-builtin = "brown"
+[boards.maple]
+builtin = "maple"
 ```
 
 Piece sets are resolved from their 12 image assets (the bundled sets ship
@@ -213,13 +213,9 @@ globally regardless of the selected board style.
 ## Fallbacks and Errors
 
 Styles are loaded atomically. When a selected style cannot be loaded, the
-application keeps the user's TOML unchanged, uses the bundled `merida`
-piece set or `brown` board, and displays a diagnostic describing the failed
+application keeps the user's TOML unchanged, uses the bundled `companion`
+piece set or `maple` board, and displays a diagnostic describing the failed
 style and asset. The application never applies only part of a piece set.
-
-Config files that still reference the former `cburnett` default (whose assets
-were embedded in the previously used chessground package and cannot be
-redistributed) silently fall back to `merida`.
 
 For local paths, absolute paths are used as written. Relative paths are
 resolved relative to the actual directory containing `config.toml`, not the
