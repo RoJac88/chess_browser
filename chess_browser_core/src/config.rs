@@ -66,6 +66,12 @@ fn default_themes() -> HashMap<String, HashMap<String, String>> {
             ("color_text_success".into(), "#859900".into()),
             ("color_text_warning".into(), "#B58900".into()),
             ("color_warning".into(), "#B58900".into()),
+            ("scg_brush_blue".into(), "#268BD2".into()),
+            ("scg_brush_engine".into(), "#15B5A0".into()),
+            ("scg_brush_green".into(), "#7FAF1D".into()),
+            ("scg_brush_last_move".into(), "#6C71C4".into()),
+            ("scg_brush_red".into(), "#DC322F".into()),
+            ("scg_brush_yellow".into(), "#D4A200".into()),
         ]),
     );
     themes.insert(
@@ -124,6 +130,12 @@ fn default_themes() -> HashMap<String, HashMap<String, String>> {
             ("color_text_success".into(), "#3E8E41".into()),
             ("color_text_warning".into(), "#A6790A".into()),
             ("color_warning".into(), "#E0A800".into()),
+            ("scg_brush_blue".into(), "#3DA0FF".into()),
+            ("scg_brush_engine".into(), "#2AC8C0".into()),
+            ("scg_brush_green".into(), "#35C04B".into()),
+            ("scg_brush_last_move".into(), "#B570E8".into()),
+            ("scg_brush_red".into(), "#E8503C".into()),
+            ("scg_brush_yellow".into(), "#FFC53D".into()),
         ]),
     );
     themes.insert(
@@ -182,6 +194,12 @@ fn default_themes() -> HashMap<String, HashMap<String, String>> {
             ("color_text_success".into(), "#8BC34A".into()),
             ("color_text_warning".into(), "#FFCF40".into()),
             ("color_warning".into(), "#E0A800".into()),
+            ("scg_brush_blue".into(), "#3DA0FF".into()),
+            ("scg_brush_engine".into(), "#2AC8C0".into()),
+            ("scg_brush_green".into(), "#35C04B".into()),
+            ("scg_brush_last_move".into(), "#B570E8".into()),
+            ("scg_brush_red".into(), "#E8503C".into()),
+            ("scg_brush_yellow".into(), "#FFC53D".into()),
         ]),
     );
     themes.insert(
@@ -240,6 +258,12 @@ fn default_themes() -> HashMap<String, HashMap<String, String>> {
             ("color_text_success".into(), "#A3BE8C".into()),
             ("color_text_warning".into(), "#EBCB8B".into()),
             ("color_warning".into(), "#EBCB8B".into()),
+            ("scg_brush_blue".into(), "#8FB8E8".into()),
+            ("scg_brush_engine".into(), "#7BD4E8".into()),
+            ("scg_brush_green".into(), "#A6D18A".into()),
+            ("scg_brush_last_move".into(), "#C49BC7".into()),
+            ("scg_brush_red".into(), "#E06C75".into()),
+            ("scg_brush_yellow".into(), "#F0C674".into()),
         ]),
     );
     themes.insert(
@@ -298,6 +322,12 @@ fn default_themes() -> HashMap<String, HashMap<String, String>> {
             ("color_text_success".into(), "#859900".into()),
             ("color_text_warning".into(), "#B58900".into()),
             ("color_warning".into(), "#B58900".into()),
+            ("scg_brush_blue".into(), "#268BD2".into()),
+            ("scg_brush_engine".into(), "#15B5A0".into()),
+            ("scg_brush_green".into(), "#7FAF1D".into()),
+            ("scg_brush_last_move".into(), "#6C71C4".into()),
+            ("scg_brush_red".into(), "#DC322F".into()),
+            ("scg_brush_yellow".into(), "#D4A200".into()),
         ]),
     );
     themes.insert(
@@ -356,6 +386,12 @@ fn default_themes() -> HashMap<String, HashMap<String, String>> {
             ("color_text_success".into(), "#B8BB26".into()),
             ("color_text_warning".into(), "#FABD2F".into()),
             ("color_warning".into(), "#D79921".into()),
+            ("scg_brush_blue".into(), "#7BA8DD".into()),
+            ("scg_brush_engine".into(), "#6FC8A9".into()),
+            ("scg_brush_green".into(), "#B8BB26".into()),
+            ("scg_brush_last_move".into(), "#D3869B".into()),
+            ("scg_brush_red".into(), "#FB4934".into()),
+            ("scg_brush_yellow".into(), "#FABD2F".into()),
         ]),
     );
     themes
@@ -2141,7 +2177,7 @@ mod tests {
             .expect("at least one theme")
             .keys()
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(schema.len(), 44);
+        assert_eq!(schema.len(), 50);
         for theme in themes.values() {
             assert_eq!(
                 theme.keys().collect::<std::collections::HashSet<_>>(),

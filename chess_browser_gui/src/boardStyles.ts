@@ -277,9 +277,15 @@ export async function applyBoardStyles(
 ): Promise<StyleApplyResult> {
 	const pieceName = config.pieceSet;
 	const boardName = config.boardStyle;
+	// A piece set stored as a `builtin` entry has no concrete piece paths (e.g.
+	// `[piece_sets.cburnett] builtin = "cburnett"`), so resolve it from the
+	// bundled catalog exactly like the board path resolves `!builtin` styles.
+	const configuredPieceSet = config.pieceSets?.[pieceName];
 	const pieceSet =
 		pieceName &&
-		(config.pieceSets?.[pieceName] ?? BUNDLED_PIECE_SETS[pieceName]);
+		(configuredPieceSet && !configuredPieceSet.builtin
+			? configuredPieceSet
+			: BUNDLED_PIECE_SETS[pieceName]);
 	const board = config.boards?.[boardName] ?? BUNDLED_BOARD_STYLES[boardName];
 	const errors: string[] = [];
 	let css = "";

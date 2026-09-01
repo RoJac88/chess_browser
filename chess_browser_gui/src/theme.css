@@ -38,6 +38,16 @@
 	--shadow-dropdown: 0 6px 20px rgba(0, 0, 0, 0.55);
 
 	--focus-ring: 0 0 0 2px var(--color-accent);
+
+	/* Shared brush palette — board skin is independent of theme,
+   so arrow colors stay constant across light/dark and are tuned
+   for legibility on arbitrary board backgrounds, not the UI accent. */
+	--scg-brush-green: #2aa52c;
+	--scg-brush-red: #c22c2c;
+	--scg-brush-blue: #2464c6;
+	--scg-brush-yellow: #e6a700;
+	--scg-brush-last-move: #9d6fff;
+	--scg-brush-engine: #00b8d9;
 }
 /*
   Default Light — inspired by Bluloco Light
