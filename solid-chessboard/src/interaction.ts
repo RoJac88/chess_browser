@@ -197,11 +197,12 @@ export function createInteraction(
 			?.closest?.("[data-square]")
 			?.getAttribute("data-square") ?? undefined;
 
+	let heumas: ReturnType<typeof createHeumas>;
 	const drawable = createDrawable(config, {
 		enabled: () =>
-			config.inputMode !== "heumas" &&
 			!config.viewOnly &&
-			(config.drawable?.enabled ?? false),
+			(config.drawable?.enabled ?? false) &&
+			(config.inputMode !== "heumas" || heumas.phase() === "idle"),
 		squareFromEvent,
 		squareAtPoint,
 	});
@@ -281,7 +282,7 @@ export function createInteraction(
 		config.events?.change?.();
 	};
 
-	const heumas = createHeumas(config, state, {
+	heumas = createHeumas(config, state, {
 		isMovablePiece,
 		isDest,
 		isReachableDest,
@@ -300,6 +301,12 @@ export function createInteraction(
 
 	const onPointerDown = (e: PointerEvent): void => {
 		if (config.inputMode === "heumas") {
+			// Right-click shares the button between mode: it draws while idle
+			// and cycles suggestions during a hold-preview.
+			if (e.button === 2 && heumas.phase() === "idle") {
+				drawable.onPointerDown(e);
+				return;
+			}
 			heumas.onPointerDown(e);
 			return;
 		}
@@ -323,7 +330,18 @@ export function createInteraction(
 
 	const onContextMenu = (e: MouseEvent): void => {
 		if (config.inputMode === "heumas") {
-			// Right-click cycles suggestions; the native menu never shows.
+			if (heumas.phase() === "hold-preview") {
+				// Right-click cycles suggestions; the native menu never shows.
+				heumas.onContextMenu(e);
+				return;
+			}
+			if (!config.viewOnly && (config.drawable?.enabled ?? false)) {
+				// Drawing owns the right button while idle (parity with cg).
+				// Suppressing the native menu also guarantees `pointerup`
+				// fires so the draw gesture completes.
+				e.preventDefault();
+				return;
+			}
 			heumas.onContextMenu(e);
 			return;
 		}

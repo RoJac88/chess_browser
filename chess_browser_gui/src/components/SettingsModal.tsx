@@ -614,7 +614,10 @@ function GameViewerTab(props: {
 				title="Move input"
 				description="How moves are entered on the board."
 			>
-				<Field label="Move input">
+				<Field
+					label="Move input"
+					hint="Right-click draws arrows and circles in both modes."
+				>
 					<SelectField
 						options={moveInputOptions}
 						optionValue={(opt) => opt}

@@ -1,4 +1,4 @@
-import { createStore } from "solid-js/store";
+import { createStore, reconcile, type SetStoreFunction } from "solid-js/store";
 import { render } from "solid-js/web";
 import {
 	afterEach,
@@ -10,7 +10,8 @@ import {
 	vi,
 } from "vitest";
 import { Board } from "../src/Board";
-import type { BoardConfig, DrawShape } from "../src/types";
+import { createMockSuggester } from "../src/heumasMock";
+import type { BoardConfig, Dests, DrawShape } from "../src/types";
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -63,7 +64,7 @@ describe("drawable", () => {
 		return [...host.querySelectorAll(".scg-shapes circle, .scg-shapes line")];
 	}
 
-	function setup(config: BoardConfig): (patch: Partial<BoardConfig>) => void {
+	function setup(config: BoardConfig): SetStoreFunction<BoardConfig> {
 		const [store, setStore] = createStore<BoardConfig>(config);
 		render(() => <Board config={store} />, host);
 		return setStore;
@@ -215,6 +216,71 @@ describe("drawable", () => {
 		expect(shapeEls()).toHaveLength(1);
 	});
 
+	it("host echo via reconcile patch replaces the override", async () => {
+		const setConfig = setup({
+			fen: "8/8/8/8/8/8/8/8",
+			animation: { enabled: false },
+			drawable: { enabled: true, onChange, shapes: [] },
+		});
+		pointer("pointerdown", squareEl("e4"));
+		window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+		expect(shapeEls()).toHaveLength(1);
+		// The GUI reconciles config objects, which patches arrays in place —
+		// the drawable.shapes property reference never changes. The override
+		// must still yield to the host's shapes.
+		setConfig(
+			reconcile({
+				fen: "8/8/8/8/8/8/8/8",
+				animation: { enabled: false },
+				drawable: {
+					enabled: true,
+					onChange,
+					shapes: [{ orig: "d4", brush: "red" }],
+				},
+			}),
+		);
+		await tick();
+		expect(shapeEls()).toHaveLength(1);
+		expect(
+			host.querySelector(".scg-shapes circle")?.getAttribute("stroke"),
+		).toBe("#882020");
+	});
+
+	it("navigating to an untagged move clears the drawn shapes", async () => {
+		const setConfig = setup({
+			fen: "8/8/8/8/8/8/8/8",
+			animation: { enabled: false },
+			drawable: { enabled: true, onChange, shapes: [] },
+		});
+		pointer("pointerdown", squareEl("e4"));
+		window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+		expect(shapeEls()).toHaveLength(1);
+		// The host echoes the drawn tags back (as handleDrawingChange does),
+		// then the user navigates to a move without drawings.
+		setConfig(
+			reconcile({
+				fen: "8/8/8/8/8/8/8/8",
+				animation: { enabled: false },
+				drawable: {
+					enabled: true,
+					onChange,
+					shapes: [{ orig: "e4", brush: "green" }],
+				},
+			}),
+		);
+		await tick();
+		expect(shapeEls()).toHaveLength(1);
+		setConfig(
+			reconcile({
+				fen: "8/8/8/8/8/8/8/8",
+				animation: { enabled: false },
+				drawable: { enabled: true, onChange, shapes: [] },
+			}),
+		);
+		await tick();
+		expect(shapeEls()).toHaveLength(0);
+	});
+
 	it("flips shape coordinates with orientation", () => {
 		setup({
 			fen: "8/8/8/8/8/8/8/8",
@@ -234,11 +300,54 @@ describe("drawable", () => {
 		expect(Number(line?.getAttribute("y2"))).toBeCloseTo(3.5 - 0.110485, 5);
 	});
 
-	it("does not draw in heumas mode (right-click cycles)", () => {
+	it("draws circles on idle right-click in heumas mode", () => {
 		setup({
 			fen: "8/8/8/8/8/8/8/8",
 			animation: { enabled: false },
 			inputMode: "heumas",
+			heumas: {
+				suggest: () => [],
+				holdThresholdMs: 10,
+			},
+			drawable: { enabled: true, onChange },
+		});
+		pointer("pointerdown", squareEl("e4"));
+		window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+		expect(onChange).toHaveBeenCalledWith([{ orig: "e4", brush: "green" }]);
+		const circle = host.querySelector(".scg-shapes circle");
+		expect(circle).not.toBeNull();
+	});
+
+	it("reserves right-click for cycling during a heumas hold-preview", async () => {
+		const dests: Dests = new Map([["e3", ["d4", "e4", "f4"]]]);
+		setup({
+			fen: "8/8/8/8/3p4/4P3/8/8",
+			animation: { enabled: false },
+			movable: { color: "white", dests },
+			inputMode: "heumas",
+			heumas: {
+				suggest: createMockSuggester(() => dests),
+				holdThresholdMs: 10,
+			},
+			drawable: { enabled: true, onChange },
+		});
+		// Hold into the preview; the highlight proves the hold-preview is up.
+		pointer("pointerdown", squareEl("e3"), { button: 0 });
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		expect(squareEl("d4").classList.contains("heumas-dest")).toBe(true);
+		// Right-click during the preview draws nothing (cycling owns the gesture).
+		pointer("pointerdown", squareEl("e4"));
+		window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+		expect(onChange).not.toHaveBeenCalled();
+		expect(shapeEls()).toHaveLength(0);
+	});
+
+	it("does not draw in heumas mode when viewOnly", () => {
+		setup({
+			fen: "8/8/8/8/8/8/8/8",
+			animation: { enabled: false },
+			inputMode: "heumas",
+			viewOnly: true,
 			heumas: {
 				suggest: () => [],
 				holdThresholdMs: 10,

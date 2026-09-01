@@ -85,8 +85,18 @@ export function createDrawable(
 	const [override, setOverride] = createSignal<DrawShape[] | null>(null);
 
 	// A config.shapes change (host echo) makes the config authoritative again.
+	// Track the shapes' content, not just the reference: configStore's
+	// reconcile patches arrays in place, so the property reference may never
+	// change even when the host swaps in a different move's shapes.
 	createEffect(() => {
-		config.drawable?.shapes;
+		const shapes = config.drawable?.shapes;
+		if (shapes) {
+			for (const s of shapes) {
+				void s.orig;
+				void s.dest;
+				void s.brush;
+			}
+		}
 		untrack(() => setOverride(null));
 	});
 

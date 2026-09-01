@@ -18,8 +18,9 @@ is a clean-room SolidJS reimplementation — no chessground code is used.
 
 ## Behavioral deviations
 
-- **Right-click in heumas mode**: reserved for suggestion cycling; the native
-  context menu is prevented for the whole mode regardless of
+- **Right-click in heumas mode**: shared with drawing — while idle a right-click
+  draws (same as cg), and during a hold-preview right-click cycles suggestions.
+  The native context menu is prevented for the whole mode regardless of
   `disableContextMenu`. `disableContextMenu: false` must be honored in cg mode
   (heumas needs right-click, so the two interact — hosts enabling both modes
   should leave `disableContextMenu` false).
@@ -113,7 +114,10 @@ opacity, above static pieces and below the dragged piece. `shapes` are
 host-owned via `config.drawable.shapes`; completed gestures emit the merged
 list through `onChange` and keep local visual precedence until the host echoes
 them via the config (a host that never echoes still sees the drawn shapes
-render — chessground keeps internal state the same way).
+render — chessground keeps internal state the same way). The override yields
+to any change in the host shapes' *content*, not just reference swaps: the
+config sync reconciles arrays in place, so reference-only tracking would let a
+stale override shadow every later host update (e.g. per-move drawings).
 
 Differences from chessground's drawable:
 
@@ -122,8 +126,9 @@ Differences from chessground's drawable:
   arrow-shortening for multi-arrow collisions, no snap-to-valid-move.
 - **`visible` defaults to `true`** (chessground defaults to `false`); with
   config-driven shapes, a host that passes shapes wants them rendered.
-- **Gestures are cg-mode only**: heumas mode reserves right-click for
-  suggestion cycling; viewOnly never draws. Rendering is unaffected by mode.
+- **Gestures share the right button across modes**: in cg mode a right-click
+  always draws; in heumas mode it draws while idle and cycles suggestions
+  during a hold-preview; viewOnly never draws. Rendering is unaffected by mode.
 - `shape.color`/`shape.opacity`/`shape.lineWidth` overrides apply, but
   arrowheads are per-brush markers — a shape without `brush` (pure `color`)
   renders without an arrowhead.
