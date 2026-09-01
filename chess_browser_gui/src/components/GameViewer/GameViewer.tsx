@@ -254,7 +254,6 @@ export function GameViewer(props: GameViewerProps) {
 		Math.max(20, Math.min(75, initialMovesWidth)),
 	);
 	const [isResizing, setIsResizing] = createSignal(false);
-	const [boardResizeKey, setBoardResizeKey] = createSignal(0);
 
 	let playTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -1054,7 +1053,6 @@ export function GameViewer(props: GameViewerProps) {
 
 	function endResize() {
 		setIsResizing(false);
-		setBoardResizeKey((k) => k + 1);
 		saveMovesWidthPercent(movesWidth());
 	}
 
@@ -1430,7 +1428,6 @@ export function GameViewer(props: GameViewerProps) {
 										onDrawingChange={(shapes) =>
 											dispatch("board.change-drawings", { shapes })
 										}
-										boardResizeKey={boardResizeKey()}
 										boardResetKey={boardResetKey()}
 										showDests={configStore.showDests()}
 										draggable={configStore.draggable()}

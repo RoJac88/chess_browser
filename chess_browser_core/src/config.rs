@@ -615,13 +615,6 @@ config_pair! {
 impl Default for Config {
     fn default() -> Self {
         let mut piece_sets = HashMap::new();
-        piece_sets.insert(
-            "cburnett".into(),
-            PieceSetConfig {
-                builtin: Some("cburnett".into()),
-                ..Default::default()
-            },
-        );
         for (name, extension) in [
             ("alpha", "svg"),
             ("chessbase", "png"),
@@ -661,7 +654,7 @@ impl Default for Config {
             light_theme: None,
             dark_theme: None,
             themes: Some(default_themes()),
-            piece_set: Some("cburnett".into()),
+            piece_set: Some("merida".into()),
             board_style: Some("brown".into()),
             piece_sets: Some(piece_sets),
             boards: Some(boards),
@@ -1173,7 +1166,7 @@ pub fn sanitize_config(config: &mut Config) -> bool {
 
 /// Ensures every bundled piece set and board style is present in the config's
 /// `piece_sets`/`boards` maps. Legacy or manually condensed config files may
-/// list only a subset (e.g. `cburnett`/`brown`); bundled styles are always
+/// list only a subset (e.g. `brown`); bundled styles are always
 /// available regardless, so this fills the gaps to keep the maps consistent
 /// with the full catalog. Returns `true` if anything was added.
 fn merge_bundled_styles(config: &mut Config) -> bool {
@@ -1401,7 +1394,6 @@ pub fn style_catalog() -> StyleCatalog {
     StyleCatalog {
         // These are the complete board and piece assets shipped with the app.
         piece_sets: vec![
-            "cburnett".into(),
             "alpha".into(),
             "chessbase".into(),
             "companion".into(),
@@ -1437,7 +1429,7 @@ pub fn config_diagnostics(config: &Config) -> Vec<ConfigDiagnostic> {
             category: "pieceSet".into(),
             name: Some(name.into()),
             key: None,
-            message: "Piece set is not defined; using cburnett.".into(),
+            message: "Piece set is not defined; using merida.".into(),
         });
     }
     if let Some(name) = config.board_style.as_deref()
@@ -1578,7 +1570,7 @@ mod tests {
             light_theme: None,
             dark_theme: None,
             themes: None,
-            piece_set: Some("cburnett".into()),
+            piece_set: Some("merida".into()),
             board_style: Some("brown".into()),
             piece_sets: None,
             boards: None,
@@ -2250,14 +2242,7 @@ direction = "asc"
         );
         assert_eq!(
             style_catalog().piece_sets,
-            vec![
-                "cburnett",
-                "alpha",
-                "chessbase",
-                "companion",
-                "fresca",
-                "merida"
-            ]
+            vec!["alpha", "chessbase", "companion", "fresca", "merida"]
         );
     }
 }

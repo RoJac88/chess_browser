@@ -1,5 +1,13 @@
-import { Chessground } from "@lichess-org/chessground";
-import type { Color, Key, Piece, Role } from "@lichess-org/chessground/types";
+import {
+	Board,
+	type BoardApi,
+	type Color,
+	type Piece,
+	type Role,
+	readFen,
+	type Square,
+	writeFen,
+} from "solid-chessboard";
 import {
 	createEffect,
 	createMemo,
@@ -15,10 +23,7 @@ import { Button } from "../ui/Button";
 import { CheckboxRow } from "../ui/CheckboxRow";
 import { SelectField } from "../ui/SelectField";
 
-const EMPTY_FEN = "8/8/8/8/8/8/8/8 w - - 0 1";
 const INITIAL_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-
-type CgApi = ReturnType<typeof Chessground>;
 
 type PalettePiece = { color: Color; role: Role } | "delete" | null;
 
@@ -52,11 +57,9 @@ function fenCastling(fen: string): { oo: boolean; ooo: boolean; ep: boolean } {
 }
 
 function fenToPieceInfo(
-	fen: string,
-): { piece: Role; color: Color; square: Key }[] {
-	const parts = fen.split(" ");
-	const ranks = parts[0].split("/");
-	const pieces: { piece: Role; color: Color; square: Key }[] = [];
+	placement: string,
+): { piece: Role; color: Color; square: Square }[] {
+	const ranks = placement.split("/");
 	const roleMap: Record<string, Role> = {
 		p: "pawn",
 		n: "knight",
@@ -65,14 +68,16 @@ function fenToPieceInfo(
 		q: "queen",
 		k: "king",
 	};
+	const pieces: { piece: Role; color: Color; square: Square }[] = [];
 	for (let r = 0; r < 8; r++) {
 		const rank = ranks[r];
+		if (!rank) continue;
 		let file = 0;
 		for (const ch of rank) {
 			if (ch >= "1" && ch <= "8") {
-				file += parseInt(ch, 10);
+				file += Number.parseInt(ch, 10);
 			} else {
-				const square = ("abcdefgh"[file] + (8 - r)) as Key;
+				const square = `${"abcdefgh"[file]}${8 - r}`;
 				const color: Color = ch === ch.toUpperCase() ? "white" : "black";
 				const piece = roleMap[ch.toLowerCase()];
 				if (piece) pieces.push({ piece, color, square });
@@ -83,10 +88,21 @@ function fenToPieceInfo(
 	return pieces;
 }
 
+/** Square under the pointer: pieces are pointer-transparent, so the event
+ * target is (or is inside) the square element. */
+function squareFromEvent(e: Event): Square | undefined {
+	return (
+		(e.target as Element | null)
+			?.closest?.("[data-square]")
+			?.getAttribute("data-square") ?? undefined
+	);
+}
+
 export function BoardFilter(props: BoardFilterProps) {
 	let boardEl!: HTMLDivElement;
-	let api: CgApi | null = null;
+	let api: BoardApi | null = null;
 
+	const [boardPieces, setBoardPieces] = createSignal<Record<Square, Piece>>({});
 	const [selectedPalette, setSelectedPalette] =
 		createSignal<PalettePiece>(null);
 	const [mode, setMode] = createSignal<"exact" | "mask">("mask");
@@ -96,6 +112,8 @@ export function BoardFilter(props: BoardFilterProps) {
 	const [boardWindows, setBoardWindows] = createSignal<BoardWindow[]>([]);
 	const [selectedWindow, setSelectedWindow] = createSignal("");
 	const [sourceFen, setSourceFen] = createSignal<string | null>(null);
+
+	const placement = createMemo(() => writeFen(boardPieces()));
 
 	const selectedBoard = createMemo(
 		() => boardWindows().find((w) => w.label === selectedWindow()) ?? null,
@@ -108,67 +126,74 @@ export function BoardFilter(props: BoardFilterProps) {
 	});
 
 	function emitChange() {
-		if (!api) return;
-		const pieces = fenToPieceInfo(api.getFen());
-		const hasPieces = pieces.length > 0;
+		const info = fenToPieceInfo(placement());
+		const hasPieces = info.length > 0;
 
 		if (mode() === "exact" && hasPieces) {
 			const src = sourceFen();
-			const fen = src ?? api.getFen();
-			props.onChange({ mode: "exact", fen, pieces });
+			const fen = src ?? placement();
+			props.onChange({ mode: "exact", fen, pieces: info });
 		} else if (hasPieces) {
-			props.onChange({ mode: "mask", pieces });
+			props.onChange({ mode: "mask", pieces: info });
 		} else {
 			props.onChange(null);
 		}
 	}
 
-	function placePiece(key: Key, color: Color, role: Role) {
+	// Free-mode drags and drop-off deletes are applied optimistically by the
+	// board; the change event syncs the new placement back into our map.
+	function handleBoardChange() {
 		if (!api) return;
-		api.setPieces(new Map<Key, Piece>([[key, { color, role }]]));
+		setBoardPieces(readFen(api.getFen()));
+		emitChange();
+	}
+
+	function placePiece(key: Square, color: Color, role: Role) {
+		setBoardPieces((prev) => ({ ...prev, [key]: { color, role } }));
 		if (mode() === "exact") setMode("mask");
 		setSourceFen(null);
 		emitChange();
 	}
 
-	function removePiece(key: Key) {
-		if (!api) return;
-		api.setPieces(new Map([[key as Key, undefined]]));
+	function removePiece(key: Square) {
+		setBoardPieces((prev) => {
+			const next = { ...prev };
+			delete next[key];
+			return next;
+		});
 		if (mode() === "exact") setMode("mask");
 		setSourceFen(null);
 		emitChange();
 	}
 
-	function handleSquareClick(key: Key) {
+	function handleSquareClick(key: Square) {
 		const sel = selectedPalette();
 		if (!sel) return;
 
 		if (sel === "delete") {
-			if (api?.state.pieces.has(key)) removePiece(key);
+			if (boardPieces()[key]) removePiece(key);
 		} else {
 			placePiece(key, sel.color, sel.role);
 		}
 	}
 
 	function handleBoardClick(e: MouseEvent) {
-		if (!api) return;
-		const key = api.getKeyAtDomPos([e.clientX, e.clientY]);
-		if (key) handleSquareClick(key as Key);
+		const key = squareFromEvent(e);
+		if (key) handleSquareClick(key);
 	}
 
 	function handleRightClick(e: MouseEvent) {
 		e.preventDefault();
 		const sel = selectedPalette();
-		if (!sel || sel === "delete" || !api) return;
-		const key = api.getKeyAtDomPos([e.clientX, e.clientY]);
+		if (!sel || sel === "delete") return;
+		const key = squareFromEvent(e);
 		if (!key) return;
 		const oppColor = sel.color === "white" ? "black" : "white";
 		placePiece(key, oppColor, sel.role);
 	}
 
 	function setBoardFromFen(fen: string) {
-		if (!api) return;
-		api.set({ fen });
+		setBoardPieces(readFen(fen));
 		const c = fenCastling(fen);
 		setOo(c.oo);
 		setOoo(c.ooo);
@@ -179,8 +204,7 @@ export function BoardFilter(props: BoardFilterProps) {
 	}
 
 	function clearBoard() {
-		if (!api) return;
-		api.set({ fen: EMPTY_FEN });
+		setBoardPieces({});
 		setOo(false);
 		setOoo(false);
 		setEp(false);
@@ -191,8 +215,7 @@ export function BoardFilter(props: BoardFilterProps) {
 	}
 
 	function initialPosition() {
-		if (!api) return;
-		api.set({ fen: INITIAL_FEN });
+		setBoardPieces(readFen(INITIAL_FEN));
 		setOo(true);
 		setOoo(true);
 		setEp(false);
@@ -235,9 +258,8 @@ export function BoardFilter(props: BoardFilterProps) {
 	}
 
 	function restoreFromOutput(output: BoardFilterOutput) {
-		if (!api) return;
 		if (output.mode === "exact" && output.fen) {
-			api.set({ fen: output.fen });
+			setBoardPieces(readFen(output.fen));
 			const c = fenCastling(output.fen);
 			setOo(c.oo);
 			setOoo(c.ooo);
@@ -249,35 +271,29 @@ export function BoardFilter(props: BoardFilterProps) {
 			output.pieces &&
 			output.pieces.length > 0
 		) {
-			const piecesMap = new Map<Key, Piece>();
+			// pieces arrive as plain strings from the persisted filter payload; values are produced by this component
+			const map: Record<Square, Piece> = {};
 			for (const p of output.pieces) {
-				// pieces arrive as plain strings from the persisted filter payload; values are produced by this component
-				piecesMap.set(p.square as Key, {
+				map[p.square] = {
 					color: p.color as Color,
 					role: p.piece as Role,
-				});
+				};
 			}
-			api.setPieces(piecesMap);
+			setBoardPieces(map);
 			setMode("mask");
 			setSourceFen(null);
 		}
 	}
 
 	onMount(() => {
-		api = Chessground(boardEl, {
-			fen: EMPTY_FEN,
-			orientation: "white",
-			movable: { free: true, color: "both" },
-			draggable: { enabled: true, deleteOnDropOff: true },
-			selectable: { enabled: false },
-			highlight: { lastMove: false, check: false },
-			drawable: { enabled: false, visible: false },
-			coordinates: true,
-		});
 		boardEl.addEventListener("contextmenu", handleRightClick);
 		boardEl.addEventListener("click", handleBoardClick);
 		boardEl.addEventListener("wheel", (e) => e.preventDefault(), {
 			passive: false,
+		});
+		onCleanup(() => {
+			boardEl.removeEventListener("contextmenu", handleRightClick);
+			boardEl.removeEventListener("click", handleBoardClick);
 		});
 
 		refreshBoardWindows();
@@ -287,15 +303,6 @@ export function BoardFilter(props: BoardFilterProps) {
 		}
 
 		emitChange();
-
-		onCleanup(() => {
-			boardEl.removeEventListener("contextmenu", handleRightClick);
-			boardEl.removeEventListener("click", handleBoardClick);
-			if (api) {
-				api.destroy();
-				api = null;
-			}
-		});
 	});
 
 	useAction({
@@ -305,13 +312,10 @@ export function BoardFilter(props: BoardFilterProps) {
 	});
 
 	createEffect(() => {
-		if (props.activeTab === "board") {
-			requestAnimationFrame(() => api?.redrawAll());
-		}
 		if (props.activeTab !== "board") setSelectedPalette(null);
 	});
 
-	const pieces: { color: Color; role: Role; label: string }[] = [
+	const palette: { color: Color; role: Role; label: string }[] = [
 		{ color: "white", role: "king", label: "♔" },
 		{ color: "white", role: "queen", label: "♕" },
 		{ color: "white", role: "rook", label: "♖" },
@@ -341,12 +345,26 @@ export function BoardFilter(props: BoardFilterProps) {
 				{mode() === "exact" ? "Exact Position Search" : "Mask Search"}
 			</div>
 
-			<div class="board-filter__board" ref={boardEl} />
+			<div class="board-filter__board" ref={boardEl}>
+				<Board
+					config={{
+						fen: placement(),
+						orientation: "white",
+						movable: { free: true, color: "both" },
+						draggable: { enabled: true, deleteOnDropOff: true },
+						selectable: { enabled: false },
+						highlight: { lastMove: false, check: false },
+						coordinates: true,
+						events: { change: handleBoardChange },
+					}}
+					ref={(a) => (api = a)}
+				/>
+			</div>
 
 			<div class="board-filter__palette">
 				<div class="board-filter__palette-row">
 					<span class="board-filter__palette-label">White</span>
-					{pieces.slice(0, 6).map((p) => {
+					{palette.slice(0, 6).map((p) => {
 						const sel = selectedPalette();
 						const isSel =
 							sel !== null &&
@@ -369,7 +387,7 @@ export function BoardFilter(props: BoardFilterProps) {
 				</div>
 				<div class="board-filter__palette-row">
 					<span class="board-filter__palette-label">Black</span>
-					{pieces.slice(6).map((p) => {
+					{palette.slice(6).map((p) => {
 						const sel = selectedPalette();
 						const isSel =
 							sel !== null &&

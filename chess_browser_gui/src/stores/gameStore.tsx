@@ -1,3 +1,4 @@
+import type { DrawShape } from "solid-chessboard";
 import {
 	type Accessor,
 	createContext,
@@ -62,9 +63,7 @@ export interface GameStoreValue {
 	currentIsCheck: Accessor<boolean>;
 	currentLegalMoves: Accessor<Record<string, string[]>>;
 	currentDrawingTags: Accessor<CommentTag[]>;
-	currentDrawingShapes: Accessor<
-		import("@lichess-org/chessground/draw").DrawShape[]
-	>;
+	currentDrawingShapes: Accessor<DrawShape[]>;
 	currentLastMove: Accessor<[string, string] | null>;
 	canGoBack: Accessor<boolean>;
 	canGoForward: Accessor<boolean>;
@@ -91,9 +90,7 @@ export interface GameStoreValue {
 	getNodeAt: (tree: GameTreeNode, path: number[]) => GameTreeNode;
 	insertMoveAsMainline: (uci: string, result: MoveResultDto) => void;
 	insertMoveAsVariation: (uci: string, result: MoveResultDto) => void;
-	handleDrawingChange: (
-		shapes: import("@lichess-org/chessground/draw").DrawShape[],
-	) => void;
+	handleDrawingChange: (shapes: DrawShape[]) => void;
 	deleteVariation: (path: number[]) => void;
 	promoteVariation: (path: number[]) => void;
 	deleteFromHere: (path: number[]) => void;
@@ -368,9 +365,7 @@ export function createGameStore(): GameStoreValue {
 		setCurrentPath([...path, varIndex]);
 	}
 
-	function handleDrawingChange(
-		shapes: import("@lichess-org/chessground/draw").DrawShape[],
-	) {
+	function handleDrawingChange(shapes: DrawShape[]) {
 		const data = gameData();
 		if (!data) return;
 		const path = currentPath();

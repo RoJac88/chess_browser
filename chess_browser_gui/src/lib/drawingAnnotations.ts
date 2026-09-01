@@ -1,5 +1,4 @@
-import type { DrawShape } from "@lichess-org/chessground/draw";
-import type { Key } from "@lichess-org/chessground/types";
+import type { DrawShape } from "solid-chessboard";
 import type { CommentTag } from "../types";
 
 const TAG_CIRCLES = "%csl";
@@ -18,7 +17,7 @@ const COLOR_CODES: Record<string, string> = {
 	yellow: "Y",
 };
 
-function validKey(value: string): value is Key {
+function validKey(value: string): boolean {
 	return /^[a-h][1-8]$/.test(value);
 }
 
@@ -37,8 +36,8 @@ function parseShapes(value: string, arrow: boolean): DrawShape[] {
 		const dest = arrow ? item.slice(3, 5) : undefined;
 		if (!validKey(orig) || (arrow && (!dest || !validKey(dest)))) continue;
 		shapes.push({
-			orig: orig as Key,
-			dest: dest as Key | undefined,
+			orig,
+			dest,
 			brush: BRUSHES[color],
 		});
 	}

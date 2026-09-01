@@ -8,6 +8,14 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(async () => ({
 	plugins: [solid()],
 
+	optimizeDeps: {
+		// solid-chessboard ships JSX source (file: link); esbuild's pre-bundler
+		// would compile it with React's JSX transform, crashing on mount.
+		// Excluding it serves the source directly so vite-plugin-solid
+		// compiles it with the Solid transform.
+		exclude: ["solid-chessboard"],
+	},
+
 	// Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
 	//
 	// 1. prevent Vite from obscuring rust errors

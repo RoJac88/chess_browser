@@ -3,6 +3,7 @@ import { For, Index, onCleanup, Show } from "solid-js";
 import { PIECE_KEYS, resolvePieceUrls } from "./assets";
 import { createBoardState } from "./boardState";
 import { type ConfigStore, createConfigStore } from "./configStore";
+import { arrowAttrs, circleAttrs, DRAW_BRUSHES } from "./drawable";
 import { write as fenWrite } from "./fen";
 import { type BoardApi, createInteraction } from "./interaction";
 import {
@@ -13,7 +14,7 @@ import {
 	SQUARES,
 	squareTransform,
 } from "./squares";
-import type { BoardConfig, Square } from "./types";
+import type { BoardConfig, Color, DrawShape, Square } from "./types";
 import "./chessboard.css";
 
 export interface BoardProps {
@@ -54,6 +55,31 @@ function assetVars(config: ConfigStore): JSX.CSSProperties {
 	return vars;
 }
 
+/** A drawable shape rendered in the 8×8 user-unit SVG overlay. */
+function ShapeElement(props: {
+	shape: DrawShape;
+	orientation: Color;
+	current: boolean;
+}) {
+	const isArrow = () =>
+		props.shape.dest !== undefined && props.shape.dest !== props.shape.orig;
+	return (
+		<Show
+			when={isArrow()}
+			fallback={
+				<circle
+					{...circleAttrs(props.shape, props.orientation, props.current)}
+				/>
+			}
+		>
+			<line
+				{...arrowAttrs(props.shape, props.orientation, props.current)}
+				stroke-linecap="round"
+			/>
+		</Show>
+	);
+}
+
 /**
  * SolidJS chess board component — a clean-room chessground replacement.
  *
@@ -75,6 +101,10 @@ export function Board(props: BoardProps) {
 			state.applyProgrammaticMove(orig, dest, promotion),
 		cycleNext: interaction.cycleNext,
 		cancelMove: interaction.cancelMove,
+		reset: () => {
+			interaction.cancelMove();
+			state.setFromFen(config.fen, { fadeCaptures: false, duration: 0 });
+		},
 	});
 
 	const isLastMove = (sq: Square): boolean => {
@@ -204,6 +234,58 @@ export function Board(props: BoardProps) {
 								)}
 							</Show>
 						)}
+					</Show>
+					<Show
+						when={
+							(config.drawable?.visible ?? true) &&
+							(interaction.drawableShapes().length > 0 ||
+								interaction.drawableCurrent() !== undefined)
+						}
+					>
+						<svg class="scg-shapes" viewBox="-4 -4 8 8" aria-hidden="true">
+							<defs>
+								<For each={Object.keys(DRAW_BRUSHES)}>
+									{(name) => (
+										<marker
+											id={`scg-arrowhead-${name}`}
+											orient="auto"
+											overflow="visible"
+											markerWidth={4}
+											markerHeight={4}
+											refX={2.05}
+											refY={2}
+										>
+											<path
+												d="M0,0 V4 L3,2 Z"
+												fill={DRAW_BRUSHES[name].color}
+											/>
+										</marker>
+									)}
+								</For>
+							</defs>
+							<For each={interaction.drawableShapes()}>
+								{(shape) => (
+									<ShapeElement
+										shape={shape}
+										orientation={config.orientation}
+										current={false}
+									/>
+								)}
+							</For>
+							<Show when={interaction.drawableCurrent()}>
+								{(cur) => (
+									<ShapeElement
+										shape={{
+											orig: cur().orig,
+											dest: cur().dest,
+											brush: cur().brush,
+										}}
+										orientation={config.orientation}
+										current={true}
+									/>
+								)}
+							</Show>
+						</svg>
 					</Show>
 				</div>
 			</div>

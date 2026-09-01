@@ -1,0 +1,22 @@
+/*
+ * Synchronous default piece theming for solid-chessboard.
+ *
+ * applyBoardStyles injects the user's chosen set asynchronously (after the
+ * config load); these defaults guarantee pieces are visible immediately and
+ * are overridden by the injected style element (same specificity, later in
+ * document order).
+ */
+:root {
+	--scg-piece-wp: url("/piece/merida/wP.svg");
+	--scg-piece-wn: url("/piece/merida/wN.svg");
+	--scg-piece-wb: url("/piece/merida/wB.svg");
+	--scg-piece-wr: url("/piece/merida/wR.svg");
+	--scg-piece-wq: url("/piece/merida/wQ.svg");
+	--scg-piece-wk: url("/piece/merida/wK.svg");
+	--scg-piece-bp: url("/piece/merida/bP.svg");
+	--scg-piece-bn: url("/piece/merida/bN.svg");
+	--scg-piece-bb: url("/piece/merida/bB.svg");
+	--scg-piece-br: url("/piece/merida/bR.svg");
+	--scg-piece-bq: url("/piece/merida/bQ.svg");
+	--scg-piece-bk: url("/piece/merida/bK.svg");
+}

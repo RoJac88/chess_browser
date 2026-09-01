@@ -12,6 +12,7 @@ import {
 import { Board } from "../src/Board";
 import { read } from "../src/fen";
 import { createMockSuggester } from "../src/heumasMock";
+import type { BoardApi } from "../src/interaction";
 import type { BoardConfig, Dests } from "../src/types";
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -60,9 +61,12 @@ describe("chessground rules interop: promotion & en passant", () => {
 		host.remove();
 	});
 
-	function setup(config: BoardConfig): (patch: Partial<BoardConfig>) => void {
+	function setup(
+		config: BoardConfig,
+		ref?: (api: BoardApi) => void,
+	): (patch: Partial<BoardConfig>) => void {
 		const [store, setStore] = createStore<BoardConfig>(config);
-		render(() => <Board config={store} />, host);
+		render(() => <Board config={store} ref={ref} />, host);
 		return setStore;
 	}
 
@@ -137,6 +141,30 @@ describe("chessground rules interop: promotion & en passant", () => {
 		expect(onPromotion).toHaveBeenCalledWith("b2", "b1");
 		expect(onMove).not.toHaveBeenCalled();
 		expect(pieceMap().get("b1")?.className).toContain("black pawn");
+	});
+
+	it("BoardApi.reset() restores the pawn after a cancelled promotion", () => {
+		let api: BoardApi | undefined;
+		setup(
+			{
+				fen: PROMO_FEN,
+				animation: { enabled: false },
+				movable: { color: "white", dests: PROMO_DESTS },
+				events: { move: onMove, promotion: onPromotion },
+			},
+			(a) => {
+				api = a;
+			},
+		);
+		pointer("pointerdown", squareEl("a7"));
+		release();
+		pointer("pointerdown", squareEl("a8"));
+		release();
+		expect(pieceMap().get("a8")?.className).toContain("pawn");
+		expect(pieceMap().has("a7")).toBe(false);
+		api?.reset();
+		expect(pieceMap().get("a7")?.className).toContain("pawn");
+		expect(pieceMap().has("a8")).toBe(false);
 	});
 
 	it("heumas tap promotion routes to events.promotion", () => {

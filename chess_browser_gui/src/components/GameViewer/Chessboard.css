@@ -1,13 +1,10 @@
-.chessboard .cg-wrap {
+.chessboard .scg-wrap {
 	width: 100%;
 	height: 100%;
 }
 
-.chessboard .cg-wrap svg {
-	filter: none;
-}
-
-.chessboard .cg-wrap .coords {
+.chessboard .scg-coords span,
+.chessboard .scg-coords span.dark {
 	color: var(--color-text-secondary);
 	font-size: 10px;
 }

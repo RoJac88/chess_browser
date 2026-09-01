@@ -2,9 +2,16 @@ import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import { animateMove, effectiveAnimDuration } from "./anim";
 import { type BoardState, isPromotion } from "./boardState";
 import type { ConfigStore } from "./configStore";
+import { createDrawable, type DrawCurrent } from "./drawable";
 import { createHeumas } from "./heumas";
 import { fileOf, rankOf, squareTransform } from "./squares";
-import type { BoardConfig, MoveMetadata, Piece, Square } from "./types";
+import type {
+	BoardConfig,
+	DrawShape,
+	MoveMetadata,
+	Piece,
+	Square,
+} from "./types";
 
 export interface DragState {
 	orig: Square;
@@ -41,6 +48,12 @@ export interface BoardApi {
 	cycleNext(): void;
 	/** Cancels any in-progress gesture: heumas preview, selection, drag. */
 	cancelMove(): void;
+	/**
+	 * Re-syncs the board to the current `config.fen` and discards any
+	 * optimistic drift, selection or in-progress gesture (chessground
+	 * `api.set({ fen })` parity for "restore the position" flows).
+	 */
+	reset(): void;
 }
 
 export interface Interaction {
@@ -60,6 +73,10 @@ export interface Interaction {
 	heumasPreviewSource: () => Square | undefined;
 	/** Heumas HOLD_PREVIEW: pressed piece square, visually lifted (piece queries). */
 	heumasLiftedSquare: () => Square | undefined;
+	/** Drawable render list (host shapes + locally drawn until the host echo). */
+	drawableShapes: () => DrawShape[];
+	/** Drawable in-progress gesture (live preview). */
+	drawableCurrent: () => DrawCurrent | undefined;
 	cycleNext: () => void;
 	cancelMove: () => void;
 	onPointerDown: (e: PointerEvent) => void;
@@ -180,6 +197,15 @@ export function createInteraction(
 			?.closest?.("[data-square]")
 			?.getAttribute("data-square") ?? undefined;
 
+	const drawable = createDrawable(config, {
+		enabled: () =>
+			config.inputMode !== "heumas" &&
+			!config.viewOnly &&
+			(config.drawable?.enabled ?? false),
+		squareFromEvent,
+		squareAtPoint,
+	});
+
 	const removeWindowListeners = (): void => {
 		window.removeEventListener("pointermove", onPointerMove);
 		window.removeEventListener("pointerup", onPointerUp);
@@ -273,12 +299,16 @@ export function createInteraction(
 	});
 
 	const onPointerDown = (e: PointerEvent): void => {
-		if (config.viewOnly || e.button !== 0) return;
 		if (config.inputMode === "heumas") {
 			heumas.onPointerDown(e);
 			return;
 		}
 		if (config.inputMode !== "cg") return;
+		if (e.button === 2) {
+			drawable.onPointerDown(e);
+			return;
+		}
+		if (config.viewOnly || e.button !== 0) return;
 		if (drag()) return;
 		const sq = squareFromEvent(e);
 		if (sq === undefined) {
@@ -297,6 +327,15 @@ export function createInteraction(
 			heumas.onContextMenu(e);
 			return;
 		}
+		if (
+			!config.viewOnly &&
+			(config.drawable?.enabled ?? false) &&
+			config.inputMode === "cg"
+		) {
+			// Drawing owns the right button (chessground parity).
+			e.preventDefault();
+			return;
+		}
 		if (config.disableContextMenu) e.preventDefault();
 	};
 
@@ -312,6 +351,7 @@ export function createInteraction(
 
 	const cancelMove = (): void => {
 		heumas.reset();
+		drawable.reset();
 		removeWindowListeners();
 		setDrag(undefined);
 		state.setSelected(undefined);
@@ -322,6 +362,7 @@ export function createInteraction(
 		config.inputMode;
 		untrack(() => {
 			heumas.reset();
+			drawable.reset();
 			removeWindowListeners();
 			setDrag(undefined);
 			state.setSelected(undefined);
@@ -380,6 +421,8 @@ export function createInteraction(
 		heumasPreviewDest: heumas.previewDest,
 		heumasPreviewSource: heumas.previewSource,
 		heumasLiftedSquare: heumas.liftedSquare,
+		drawableShapes: drawable.shapes,
+		drawableCurrent: drawable.current,
 		cycleNext: heumas.cycleNext,
 		cancelMove,
 		onPointerDown,

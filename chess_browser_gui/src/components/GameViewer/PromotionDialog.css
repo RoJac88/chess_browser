@@ -36,8 +36,9 @@
 	outline-offset: 2px;
 }
 
-/* biome-ignore lint/correctness/noUnknownTypeSelector: <piece> mirrors chessground's piece markup so its CSS applies inside the dialog */
-.promotion-dialog__piece piece {
+/* solid-chessboard piece visuals; the piece images come from the global
+   --scg-piece-* custom properties set by applyBoardStyles */
+.promotion-dialog__piece .scg-piece {
 	width: 48px;
 	height: 48px;
 	position: static;

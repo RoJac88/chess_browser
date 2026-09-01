@@ -13,7 +13,7 @@ is a clean-room SolidJS reimplementation — no chessground code is used.
 | `events.promotion(orig, dest)` | Called **instead of** `events.move` when a pawn move reaches its last rank (chessground leaves promotion handling entirely to the host with no dedicated hook). |
 | `moveUci` | Config-driven programmatic move (e.g. `"e2e4"`, `"e7e8q"`) with animation — chessground's `api.move()` equivalent, but prop-driven. Also available imperatively as `BoardApi.move(orig, dest, promotion?)`. |
 | `assets: AssetsConfig` | Config-driven piece/board theming applied as CSS custom properties (`--scg-piece-wK`, `--scg-board-bg`, ...). Chessground themes are CSS-only. |
-| `BoardApi` via `ref` prop | `set(config)`, `getFen()`, `move(orig, dest, promotion?)`, `cycleNext()`, `cancelMove()`. Touch devices have no right-click: hosts wire `cycleNext()` to their own UI (the touch gesture itself is deliberately not invented). |
+| `BoardApi` via `ref` prop | `set(config)`, `getFen()`, `move(orig, dest, promotion?)`, `cycleNext()`, `cancelMove()`, `reset()`. Touch devices have no right-click: hosts wire `cycleNext()` to their own UI (the touch gesture itself is deliberately not invented). `reset()` re-syncs the board to the current `config.fen` and clears gestures/optimistic drift (chessground `api.set({ fen })` parity for restore flows). |
 | `events.select(square \| undefined)` | Fires on **every** selection change including deselection; chessground only fires on selection. |
 
 ## Behavioral deviations
@@ -102,6 +102,32 @@ chessground 10.1.1's source and pinned by `tests/rulesInterop.test.tsx`.
 - Junk input is ignored where chessground would accept broken pieces (e.g. a
   `9` run or unknown letters) — ours is stricter by accident, never looser.
 
+## Drawable (subset port)
+
+Right-click drag draws an arrow, right-click click draws a circle; re-drawing
+the same endpoints erases (re-colors when the brush differs). Brushes are
+chessground's green/red/blue/yellow with their colors/opacity/lineWidth, plus
+chessground's modifier mapping (shift/ctrl+right → red, alt/meta → blue, both →
+yellow). The layer renders as a pointer-transparent SVG at chessground's 0.6
+opacity, above static pieces and below the dragged piece. `shapes` are
+host-owned via `config.drawable.shapes`; completed gestures emit the merged
+list through `onChange` and keep local visual precedence until the host echoes
+them via the config (a host that never echoes still sees the drawn shapes
+render — chessground keeps internal state the same way).
+
+Differences from chessground's drawable:
+
+- **Subset only**: no `label`, no `customSvg` shapes, no `below` plane, no
+  `autoShapes` (separate render list), no `pendingErase` dimming, no
+  arrow-shortening for multi-arrow collisions, no snap-to-valid-move.
+- **`visible` defaults to `true`** (chessground defaults to `false`); with
+  config-driven shapes, a host that passes shapes wants them rendered.
+- **Gestures are cg-mode only**: heumas mode reserves right-click for
+  suggestion cycling; viewOnly never draws. Rendering is unaffected by mode.
+- `shape.color`/`shape.opacity`/`shape.lineWidth` overrides apply, but
+  arrowheads are per-brush markers — a shape without `brush` (pure `color`)
+  renders without an arrowhead.
+
 ## Chessground config fields not ported
 
 `coordinatesOnSquares`, `ranksPosition`, `addPieceZIndex`,
@@ -114,9 +140,5 @@ are ignored when reading FENs.
 
 ## Deferred (locked in the contract, unimplemented in v1)
 
-- **`drawable`** (SVG arrows/circles): types locked, rendering/input not
-  implemented. Known conflict: heumas mode reserves right-click for cycling —
-  drawing there would need to be disabled or scoped to a modifier key
-  (e.g. Shift+right-click). Decision pending.
 - **Premoves/predrops**: `MoveMetadata.premove`/`predrop` are always `false`;
   no queueing/validation yet.

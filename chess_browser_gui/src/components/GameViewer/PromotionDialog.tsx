@@ -1,9 +1,6 @@
 import { For } from "solid-js";
-import { Dynamic } from "solid-js/web";
 import { useDispatch } from "../../actions";
 import { Modal } from "../ui/Modal";
-import "@lichess-org/chessground/assets/chessground.base.css";
-import "@lichess-org/chessground/assets/chessground.cburnett.css";
 import "./PromotionDialog.css";
 
 type PromotionRole = "queen" | "rook" | "bishop" | "knight";
@@ -33,7 +30,7 @@ export function PromotionDialog(props: PromotionDialogProps) {
 		>
 			<div class="dialog__body">
 				<h2 class="dialog__title">Promote pawn on {squareLabel} to...</h2>
-				<div class="promotion-dialog__grid cg-wrap">
+				<div class="promotion-dialog__grid">
 					<For each={PIECE_ROLES}>
 						{(piece) => (
 							<button
@@ -45,10 +42,7 @@ export function PromotionDialog(props: PromotionDialogProps) {
 								aria-label={piece.label}
 								title={piece.label}
 							>
-								<Dynamic
-									component="piece"
-									class={`${piece.role} ${props.color}`}
-								/>
+								<div class={`scg-piece ${piece.role} ${props.color}`} />
 							</button>
 						)}
 					</For>

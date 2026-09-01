@@ -3,14 +3,11 @@ import { showError } from "./notify";
 import type { BoardStyleConfig, Config, PieceSetConfig } from "./types";
 
 const STYLE_ELEMENT_ID = "chess-browser-custom-board-styles";
-const BUILTIN_PIECE_SETS = new Set([
-	"cburnett",
-	"alpha",
-	"chessbase",
-	"companion",
-	"fresca",
-	"merida",
-]);
+// chessground's embedded cburnett SVGs are GPL and cannot ship with this app;
+// configs still referencing cburnett fall back to the bundled merida set.
+const LEGACY_PIECE_SETS: Record<string, string> = { cburnett: "merida" };
+const FALLBACK_PIECE_SET = "merida";
+const FALLBACK_BOARD_STYLE = "brown";
 const BUILTIN_BOARD_STYLES = new Set([
 	"brown",
 	"blue-marble",
@@ -67,6 +64,7 @@ const BUNDLED_PIECE_SETS: Record<string, PieceSetConfig> = {
 	companion: bundledPieceSet("companion", "svg"),
 	fresca: bundledPieceSet("fresca", "svg"),
 	merida: bundledPieceSet("merida", "svg"),
+	cburnett: bundledPieceSet("merida", "svg"),
 };
 
 export interface StyleApplyResult {
@@ -152,10 +150,9 @@ function cssImage(source: string): string {
 	return `url(${JSON.stringify(source)})`;
 }
 
+/** solid-chessboard consumes piece images via CSS custom properties. */
 function customPieceCss(set: Record<string, string>): string {
-	return PIECES.map(([key, selector]) => {
-		return `.cg-wrap piece.${selector} { background-image: ${cssImage(set[key])}; }`;
-	}).join("\n");
+	return `:root {\n${PIECES.map(([key]) => `  --scg-piece-${key}: ${cssImage(set[key])};`).join("\n")}\n}`;
 }
 
 function customBoardCss(
@@ -165,26 +162,18 @@ function customBoardCss(
 ): string {
 	const rules: string[] = [];
 	if (background) {
+		// Full-board image: the checker squares must stay transparent beneath it.
 		rules.push(
-			`cg-board { background-image: ${cssImage(background)}; background-size: ${board.backgroundSize ?? "cover"}; background-repeat: no-repeat; }`,
+			`:root { --scg-board-bg: ${cssImage(background)}; --scg-board-bg-size: ${board.backgroundSize ?? "cover"}; --scg-board-dark: transparent; }`,
 		);
 	} else if (board.light && board.dark) {
-		rules.push(`cg-board { background-color: ${board.light}; }`);
-		const darkSquares: string[] = [];
-		for (let rank = 1; rank <= 8; rank++) {
-			for (let file = 0; file < 8; file++) {
-				if ((rank + file) % 2 === 1) {
-					darkSquares.push(`${String.fromCharCode(97 + file)}${rank}`);
-				}
-			}
-		}
 		rules.push(
-			`${darkSquares.map((square) => `cg-board square.${square}`).join(", ")} { background-color: ${board.dark}; }`,
+			`:root { --scg-board-light: ${board.light}; --scg-board-dark: ${board.dark}; }`,
 		);
 	}
 	for (const [square, value] of Object.entries(squares)) {
 		rules.push(
-			`cg-board square.${square} { background-image: ${cssImage(value)}; }`,
+			`.scg-square[data-square="${square}"] { background-image: ${cssImage(value)}; }`,
 		);
 	}
 	return rules.join("\n");
@@ -276,33 +265,60 @@ function setCustomCss(css: string): void {
 	document.head.appendChild(element);
 }
 
+async function resolvePieceCss(set: PieceSetConfig): Promise<string | null> {
+	const result = await resolvePieceSet(set);
+	if (result.error) return null;
+	return customPieceCss(result.sources!);
+}
+
 export async function applyBoardStyles(
 	config: Config,
 ): Promise<StyleApplyResult> {
 	const pieceName = config.pieceSet;
 	const boardName = config.boardStyle;
+	const legacyName = pieceName ? LEGACY_PIECE_SETS[pieceName] : undefined;
 	const pieceSet =
-		config.pieceSets?.[pieceName] ?? BUNDLED_PIECE_SETS[pieceName];
+		(pieceName &&
+			(config.pieceSets?.[pieceName] ?? BUNDLED_PIECE_SETS[pieceName])) ??
+		(legacyName && BUNDLED_PIECE_SETS[legacyName]);
 	const board = config.boards?.[boardName] ?? BUNDLED_BOARD_STYLES[boardName];
 	const errors: string[] = [];
 	let css = "";
-	if (!pieceSet && !BUILTIN_PIECE_SETS.has(pieceName)) {
-		errors.push(`Piece set '${pieceName}' is not defined; using cburnett.`);
+	if (!pieceSet) {
+		errors.push(
+			`Piece set '${pieceName}' is not defined; using ${FALLBACK_PIECE_SET}.`,
+		);
 	}
 	if (!board && !BUILTIN_BOARD_STYLES.has(boardName)) {
-		errors.push(`Board style '${boardName}' is not defined; using brown.`);
+		errors.push(
+			`Board style '${boardName}' is not defined; using ${FALLBACK_BOARD_STYLE}.`,
+		);
 	}
 
-	if (pieceSet && !pieceSet.builtin) {
-		const result = await resolvePieceSet(pieceSet);
-		if (result.error)
-			errors.push(`Piece set '${pieceName}': ${result.error}; using cburnett.`);
-		else css += customPieceCss(result.sources!);
+	// solid-chessboard has no built-in piece images: the resolved set is always
+	// emitted (falling back to merida), builtin or custom.
+	if (pieceSet) {
+		const pieceCss = await resolvePieceCss(pieceSet);
+		if (pieceCss === null) {
+			errors.push(
+				`Piece set '${pieceName}': could not be loaded; using ${FALLBACK_PIECE_SET}.`,
+			);
+		} else {
+			css += pieceCss;
+		}
+	}
+	if (!css) {
+		const fallbackCss = await resolvePieceCss(
+			BUNDLED_PIECE_SETS[FALLBACK_PIECE_SET],
+		);
+		if (fallbackCss !== null) css += fallbackCss;
 	}
 	if (board && !board.builtin) {
 		const result = await validateBoard(board);
 		if (result.error)
-			errors.push(`Board style '${boardName}': ${result.error}; using brown.`);
+			errors.push(
+				`Board style '${boardName}': ${result.error}; using ${FALLBACK_BOARD_STYLE}.`,
+			);
 		else css += customBoardCss(board, result.background, result.squares!);
 	}
 
@@ -316,12 +332,12 @@ export async function applyBoardStyles(
 			pieceSet &&
 			!errors.some((error) => error.startsWith(`Piece set '${pieceName}'`))
 				? pieceName
-				: "cburnett",
+				: FALLBACK_PIECE_SET,
 		boardStyle:
 			board &&
 			!errors.some((error) => error.startsWith(`Board style '${boardName}'`))
 				? boardName
-				: "brown",
+				: FALLBACK_BOARD_STYLE,
 		diagnostics: errors,
 	};
 }

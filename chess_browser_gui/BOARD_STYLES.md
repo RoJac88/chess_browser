@@ -4,13 +4,14 @@ Board and piece styles are configured in the user's `config.toml` file. The
 selected names are set at the top level:
 
 ```toml
-piece_set = "cburnett"
+piece_set = "merida"
 board_style = "brown"
 ```
 
 The available built-in styles are reported by the `get_style_catalog` command.
-The current Chessground package provides the `cburnett` piece set and the
-`brown` board style. These are also the application defaults.
+The bundled piece sets are `alpha`, `chessbase`, `companion`, `fresca`, and
+`merida` (the application default); the `brown` board style is the default
+board.
 
 ## Configuration Shape
 
@@ -39,20 +40,17 @@ Built-in styles refer to assets bundled with the application. They do not need
 to duplicate their image or CSS data in `config.toml`:
 
 ```toml
-piece_set = "cburnett"
+piece_set = "merida"
 board_style = "brown"
-
-[piece_sets.cburnett]
-builtin = "cburnett"
 
 [boards.brown]
 builtin = "brown"
 ```
 
-The `builtin` name must refer to a style included in the application's style
-catalog. Built-in styles are preferred for complex themes because they can
-include complete Chessground CSS, including coordinates and move, check,
-selection, and premove highlights.
+Piece sets are resolved from their 12 image assets (the bundled sets ship
+under the application's `public/piece/<name>/` directories), so no special
+`builtin` table is needed for them. The `builtin` name for a board must refer
+to a style included in the application's style catalog.
 
 ## Custom Piece Sets
 
@@ -189,9 +187,13 @@ broken board.
 ## Fallbacks and Errors
 
 Styles are loaded atomically. When a selected style cannot be loaded, the
-application keeps the user's TOML unchanged, uses the bundled `cburnett`
+application keeps the user's TOML unchanged, uses the bundled `merida`
 piece set or `brown` board, and displays a diagnostic describing the failed
 style and asset. The application never applies only part of a piece set.
+
+Config files that still reference the former `cburnett` default (whose assets
+were embedded in the previously used chessground package and cannot be
+redistributed) silently fall back to `merida`.
 
 For local paths, absolute paths are used as written. Relative paths are
 resolved relative to the actual directory containing `config.toml`, not the

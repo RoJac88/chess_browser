@@ -44,11 +44,10 @@ mode's native behavior (e.g. right-click prevention only applies in heumas
 mode). Verified by a dedicated suite (`tests/modeSwitch.test.tsx`); the
 programmatic reset deliberately does not emit `events.select`.
 
-**Deferred:** drawable annotations (SVG arrows/circles) and premoves are part
-of the locked contract but unimplemented in v1. Note the known conflict: heumas
-mode reserves right-click for suggestion cycling, so drawing in that mode would
-need to be disabled or scoped to a modifier key (e.g. Shift+right-click) —
-see [DEVIATIONS.md](./DEVIATIONS.md).
+**Deferred:** premoves are part of the locked contract but unimplemented in v1.
+Drawable annotations (SVG arrows/circles, right-click gestures) are
+implemented as a chessground-parity subset — see [DEVIATIONS.md](./DEVIATIONS.md)
+for the exact scope.
 
 Phase 4 behavior highlights:
 

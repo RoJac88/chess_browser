@@ -11,9 +11,6 @@ importers:
       '@kobalte/core':
         specifier: ^0.13.11
         version: 0.13.11(solid-js@1.9.12)
-      '@lichess-org/chessground':
-        specifier: ^10.1.1
-        version: 10.1.1
       '@tanstack/solid-virtual':
         specifier: ^3.13.24
         version: 3.13.24(solid-js@1.9.12)
@@ -26,6 +23,9 @@ importers:
       '@tauri-apps/plugin-opener':
         specifier: ^2
         version: 2.5.4
+      solid-chessboard:
+        specifier: file:../solid-chessboard
+        version: file:../solid-chessboard(solid-js@1.9.12)
       solid-icons:
         specifier: ^1.2.0
         version: 1.2.0(solid-js@1.9.12)
@@ -390,9 +390,6 @@ packages:
     resolution: {integrity: sha512-eeU60A3kprIiBDAfv9gUJX1tXGLuZiKMajUfSQURAF2pk4ZoMYiqIzmrMBvzcxP39xnYttgTyQEVLwiTZnrV4w==}
     peerDependencies:
       solid-js: ^1.8.8
-
-  '@lichess-org/chessground@10.1.1':
-    resolution: {integrity: sha512-IBEs8+J64/zE8QB4NXxsvpjm/tHRjfQAdWwUh4xzqqN+RValgthWHemLnxsmtHFwuxvO4lHd+crp1ecgZxKVoQ==}
 
   '@rollup/rollup-android-arm-eabi@4.60.3':
     resolution: {integrity: sha512-x35CNW/ANXG3hE/EZpRU8MXX1JDN86hBb2wMGAtltkz7pc6cxgjpy1OMMfDosOQ+2hWqIkag/fGok1Yady9nGw==}
@@ -845,6 +842,11 @@ packages:
     resolution: {integrity: sha512-46uFvgrXTVxZcUorgSSRZ4y+ieqLLQRMlG4bnCZKW3qI6BZm7Rg4ntMW4p1mILEEBZWrFlcpp0AyIIlM6jD9iw==}
     engines: {node: '>=10'}
 
+  solid-chessboard@file:../solid-chessboard:
+    resolution: {directory: ../solid-chessboard, type: directory}
+    peerDependencies:
+      solid-js: ^1.9.3
+
   solid-icons@1.2.0:
     resolution: {integrity: sha512-yjQxWQMi9l19P5Af9vjsvalTMDFPDL4XD6etrUdNxNVhFp1bMYF0SFwUa5VYDfJ7u0SF3Qkz/F7BZxqcLUwklw==}
     peerDependencies:
@@ -1243,8 +1245,6 @@ snapshots:
       '@solid-primitives/utils': 6.4.0(solid-js@1.9.12)
       solid-js: 1.9.12
 
-  '@lichess-org/chessground@10.1.1': {}
-
   '@rollup/rollup-android-arm-eabi@4.60.3':
     optional: true
 
@@ -1626,6 +1626,10 @@ snapshots:
       seroval: 1.5.4
 
   seroval@1.5.4: {}
+
+  solid-chessboard@file:../solid-chessboard(solid-js@1.9.12):
+    dependencies:
+      solid-js: 1.9.12
 
   solid-icons@1.2.0(solid-js@1.9.12):
     dependencies:

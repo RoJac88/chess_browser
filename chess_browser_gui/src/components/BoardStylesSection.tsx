@@ -21,7 +21,6 @@ interface BoardStylesSectionProps {
 
 export function BoardStylesSection(props: BoardStylesSectionProps) {
 	const [busy, setBusy] = createSignal(false);
-	const [refreshKey, setRefreshKey] = createSignal(0);
 	const [diagnostics, setDiagnostics] = createSignal<string[]>([]);
 
 	const pieceOptions = createMemo(() =>
@@ -57,7 +56,6 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 			try {
 				await saveConfig(next);
 				props.onConfigChange(next);
-				setRefreshKey((value) => value + 1);
 			} catch (error) {
 				await applyBoardStyles(previous);
 				throw error;
@@ -123,7 +121,6 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 				<div class="board-styles-section__layout">
 					<div class="board-styles-section__preview-wrap">
 						<SettingsBoardPreview
-							refreshKey={refreshKey()}
 							boardBehavior={props.config?.boardBehavior ?? undefined}
 						/>
 					</div>
@@ -201,7 +198,7 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 				<div class="board-styles-section__animation">
 					<Field
 						label="Animation duration"
-						hint="Values below 70ms disable animations (chessground skips animation under 70ms)"
+						hint="Values below 70ms disable board animations"
 					>
 						<div class="ui-slider-row">
 							<NumberInput
