@@ -614,6 +614,7 @@ export function GameViewer(props: GameViewerProps) {
 		setShowInsertDialog(false);
 		setPendingInsertUci(null);
 		setPendingInsertResult(null);
+		setBoardResetKey((k) => k + 1);
 	}
 
 	type EngineMoveInsertMode = "prompt" | "mainline" | "variation";
@@ -1766,6 +1767,8 @@ export function GameViewer(props: GameViewerProps) {
 									props.mode === "new" ? (gameStore.createdId() ?? 0) : gameId()
 								}
 								tags={gameStore.gameData()!.tags}
+								initialFen={gameStore.gameData()!.initial_fen}
+								format={props.format ?? "chess_browser"}
 								isNew={props.mode === "new" && gameStore.createdId() === null}
 								onSave={handleSave}
 								onSaved={handleSaved}

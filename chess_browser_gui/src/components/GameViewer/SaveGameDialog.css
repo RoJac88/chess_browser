@@ -1,3 +1,95 @@
 .save-game__select {
 	width: 90px;
 }
+
+/* Header: format icon to the left of the DB/Game indicators */
+.save-game__target {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-sm);
+	min-width: 0;
+}
+
+.save-game__target-icon {
+	display: inline-flex;
+	align-items: center;
+	flex-shrink: 0;
+	color: var(--color-text-secondary);
+}
+
+.save-game__target .dialog-header__info {
+	min-width: 0;
+}
+
+/* Two-tab panels */
+.save-game__panel--hidden {
+	display: none;
+}
+
+/* Main info form: vertical spacing between rows + slightly larger type */
+.save-game__main {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-lg);
+	/* Bump the form's labels and inputs up from the app-default small size. */
+	--font-size-sm: var(--font-size-base);
+}
+
+/* Read-only FEN/SetUp and editable tag rows share the same row layout. The
+   read-only variant dims its (disabled) fields and hides the remove button. */
+.save-game__tags {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-lg);
+}
+
+.save-game__tags .text-input:disabled {
+	color: var(--color-text-muted);
+	background: var(--color-bg-secondary);
+	border-color: var(--color-border);
+	cursor: not-allowed;
+	opacity: 0.7;
+}
+
+.save-game__custom-empty {
+	margin: 0;
+	font-size: var(--font-size-sm);
+	color: var(--color-text-secondary);
+}
+
+.save-game__custom-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-sm);
+}
+
+.save-game__custom-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: var(--spacing-sm);
+}
+
+.save-game__custom-row > .save-game__tag-input {
+	flex: 1 1 120px;
+}
+
+.save-game__custom-row > .save-game__tag-value {
+	flex: 2 1 220px;
+}
+
+.save-game__tag-remove {
+	flex: 0 0 auto;
+}
+
+.save-game__tag-warning {
+	margin: 0;
+	flex-basis: 100%;
+	font-size: var(--font-size-xs);
+	color: var(--color-warning);
+}
+
+.save-game__add-tag {
+	align-self: flex-start;
+	margin-top: var(--spacing-xs);
+}
