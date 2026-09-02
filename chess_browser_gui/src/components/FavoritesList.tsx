@@ -76,7 +76,7 @@ export function FavoritesList(props: FavoritesListProps) {
 								</Show>
 							}
 							name={entry.name}
-							onClick={() => dispatch("explorer.activate", entry)}
+							onClick={() => props.onActivate(entry)}
 							onDblClick={
 								entry.entry_type === "database" ||
 								entry.entry_type === "pgn_file"

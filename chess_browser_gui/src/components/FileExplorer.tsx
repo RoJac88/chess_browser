@@ -373,25 +373,29 @@ export function FileExplorer(props: FileExplorerProps) {
 		setSelectedFavoritePath(null);
 	};
 
-	const handleActivate = async (entry: FsEntry) => {
+	const handleActivate = async (
+		entry: FsEntry,
+		source?: "favorite" | "explorer",
+	) => {
 		if (entry.entry_type === "database") {
 			clearFavoriteStatus(entry.path);
-			setSelectedFavoritePath(entry.path);
-			const idx = entries().findIndex((e) => e.path === entry.path);
-			if (idx >= 0) setSelectedIndex(idx);
+		}
+		if (entry.entry_type === "database" || entry.entry_type === "pgn_file") {
+			if (source === "favorite") {
+				setSelectedFavoritePath(entry.path);
+				setSelectedIndex(null);
+				setSelectedIndices(new Set<number>());
+				setLastClickedIndex(null);
+				setLastExtendedIndex(null);
+			} else {
+				setSelectedFavoritePath(null);
+				const idx = entries().findIndex((e) => e.path === entry.path);
+				if (idx >= 0) setSelectedIndex(idx);
+			}
 			props.onDatabaseOpen?.({
 				path: entry.path,
 				name: entry.name,
-				kind: "chess_browser",
-			});
-		} else if (entry.entry_type === "pgn_file") {
-			setSelectedFavoritePath(entry.path);
-			const idx = entries().findIndex((e) => e.path === entry.path);
-			if (idx >= 0) setSelectedIndex(idx);
-			props.onDatabaseOpen?.({
-				path: entry.path,
-				name: entry.name,
-				kind: "pgn",
+				kind: entry.entry_type === "database" ? "chess_browser" : "pgn",
 			});
 		} else if (entry.entry_type === "directory") {
 			await navigateTo(entry.path);
@@ -1002,7 +1006,7 @@ export function FileExplorer(props: FileExplorerProps) {
 			const entry = favorites().find(
 				(item) => item.path === selectedFavoritePath(),
 			);
-			if (entry) void handleActivate(entry);
+			if (entry) void handleActivate(entry, "favorite");
 		},
 	});
 	useAction({
@@ -1013,7 +1017,7 @@ export function FileExplorer(props: FileExplorerProps) {
 			!!entries()[selectedIndex()!],
 		run: (ctx) => {
 			const entry = (ctx as FsEntry | undefined) ?? entries()[selectedIndex()!];
-			if (entry) void handleActivate(entry);
+			if (entry) void handleActivate(entry, "explorer");
 		},
 	});
 	useAction({
@@ -1295,7 +1299,7 @@ export function FileExplorer(props: FileExplorerProps) {
 				selectedPath={selectedFavoritePath()}
 				activePath={props.activeDbPath}
 				dragOverPath={dragOverPath()}
-				onActivate={handleActivate}
+				onActivate={(entry) => handleActivate(entry, "favorite")}
 				onOpenInWindow={handleOpenInWindow}
 				onContextMenu={handleContextMenu}
 				onDragOver={handleDragEnter}
@@ -1333,7 +1337,7 @@ export function FileExplorer(props: FileExplorerProps) {
 				activePath={props.activeDbPath}
 				busyPaths={[...busyPaths()]}
 				onSelect={handleSelect}
-				onActivate={(entry) => dispatch("explorer.activate", entry)}
+				onActivate={(entry) => handleActivate(entry, "explorer")}
 				onOpenInWindow={(entry) => dispatch("explorer.open-new-window", entry)}
 				onClearSelection={handleClearSelection}
 				onContextMenu={handleContextMenu}
