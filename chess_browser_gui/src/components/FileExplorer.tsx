@@ -370,6 +370,7 @@ export function FileExplorer(props: FileExplorerProps) {
 		setSelectedIndex(index);
 		setLastClickedIndex(index);
 		setLastExtendedIndex(null);
+		setSelectedFavoritePath(null);
 	};
 
 	const handleActivate = async (entry: FsEntry) => {
@@ -1240,6 +1241,9 @@ export function FileExplorer(props: FileExplorerProps) {
 		if (props.activeDbPath == null) {
 			setSelectedIndex(null);
 			setLastClickedIndex(null);
+			setSelectedFavoritePath(null);
+			setSelectedIndices(new Set<number>());
+			setLastExtendedIndex(null);
 		}
 	});
 
