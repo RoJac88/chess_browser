@@ -357,6 +357,7 @@ export interface GameTreeNode {
 	fen: string;
 	turn_color: "white" | "black";
 	is_check: boolean;
+	is_checkmate: boolean;
 	legal_moves: Record<string, string[]>;
 	san: string;
 	uci: string;
@@ -399,6 +400,7 @@ export interface MoveResultDto {
 	fen: string;
 	turn_color: "white" | "black";
 	is_check: boolean;
+	is_checkmate: boolean;
 	legal_moves: Record<string, string[]>;
 	san: string;
 }
@@ -408,6 +410,7 @@ export interface PositionInfoDto {
 	fen: string;
 	turn_color: "white" | "black";
 	is_check: boolean;
+	is_checkmate: boolean;
 	legal_moves: Record<string, string[]>;
 }
 
@@ -457,6 +460,8 @@ export interface MoveEntry {
 	ply: number;
 	san: string;
 	uci: string;
+	is_check: boolean;
+	is_checkmate: boolean;
 	nags: number[];
 	comment: string | null;
 	has_drawings: boolean;

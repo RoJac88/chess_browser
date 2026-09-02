@@ -286,6 +286,15 @@ function AppContent() {
 		}
 	};
 
+	const openDatabases = () => {
+		setMainTab("databases");
+		try {
+			localStorage.setItem(MAIN_TAB_STORAGE_KEY, "databases");
+		} catch {
+			// ignore
+		}
+	};
+
 	onMount(() => {
 		window.addEventListener(OPEN_TASKS_EVENT, openTasks);
 	});
@@ -333,6 +342,8 @@ function AppContent() {
 	const handleDatabaseOpen = (db: OpenDatabase) => {
 		setClipboardOpen(false);
 		setOpenDatabase((prev) => (prev && prev.path === db.path ? prev : db));
+		// Activate the database that was just clicked in the left pane.
+		openDatabases();
 	};
 
 	const handleClipboardOpen = () => {

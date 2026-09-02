@@ -786,11 +786,30 @@ pub async fn inspect_game_transfer(
     .map_err(task_panicked)?
 }
 
+/// Appends one extracted game batch to a PGN destination and builds the
+/// ingest report for it. PGN destinations use plain append (no dedup),
+/// mirroring the clipboard-paste behavior for PGN panes.
+fn append_pgn_batch(
+    db: &mut PgnDatabase,
+    source_name: &str,
+    pgn: &str,
+) -> Result<IngestReportDto, CommandError> {
+    let (added, errors) = db.append_pgn_text(pgn).map_err(cmd_error)?;
+    Ok(IngestReportDto {
+        file: source_name.to_string(),
+        games_added: added,
+        games_restored: 0,
+        games_skipped: 0,
+        errors,
+        error: None,
+    })
+}
+
 /// Synchronous worker for the game-transfer background task. Mirrors the
 /// former `import_game_transfer` command: resolve per-source ids, extract
 /// PGN text source-by-source (with cancellation between every unit) and
 /// either concatenate into a clipboard destination or stream into the target
-/// database one source at a time.
+/// database (cbdb or PGN file) one source at a time.
 pub fn run_game_transfer_job(
     params: &GameTransferParams,
     ctx: &crate::tasks::TaskContext,
@@ -939,9 +958,58 @@ pub fn run_game_transfer_job(
         ));
     }
 
-    // Phase 2b: Database destination – extract and import one source at a
-    // time. This lets the cancel flag be checked between every source and
-    // gives visible progress during the (potentially slow) text extraction.
+    // Phase 2b: PGN file destination – extract and append one source at a
+    // time. Appending is atomic per operation and does not dedup, matching
+    // the clipboard-paste behavior for PGN panes; the cancel flag is checked
+    // between every source.
+    if destination_kind == "pgn" {
+        let mut db = PgnDatabase::open(Path::new(destination_path)).map_err(cmd_error)?;
+        let mut reports = Vec::new();
+        for (index, source) in sources.iter().enumerate() {
+            ensure_active()?;
+
+            if source_games[index] == 0 {
+                continue;
+            }
+
+            ctx.report(
+                source_work_offsets[index],
+                Some(operation_total),
+                format!("{} · preparing", source.source_name),
+            );
+
+            let texts = extract_transfer_texts_cached(
+                &app,
+                &source.source_kind,
+                &source.source_path,
+                source.source_pane.as_deref(),
+                &source_id_lists[index],
+                &pgn_cache,
+            )?;
+
+            ensure_active()?;
+
+            let source_pgn = texts.join("\n\n");
+            ctx.report(
+                source_work_offsets[index] + source_games[index],
+                Some(operation_total),
+                format!("{} · appending to PGN", source.source_name),
+            );
+            reports.push(append_pgn_batch(&mut db, &source.source_name, &source_pgn)?);
+        }
+        let _ = app.emit(
+            "games-changed",
+            GamesChangedDto {
+                path: destination_path.clone(),
+            },
+        );
+        return Ok(reports);
+    }
+
+    // Phase 2c: chess_browser database destination – extract and import one
+    // source at a time. This lets the cancel flag be checked between every
+    // source and gives visible progress during the (potentially slow) text
+    // extraction.
     let mut db =
         Database::open_writer(Path::new(destination_path).to_path_buf()).map_err(cmd_error)?;
     let mut reports = Vec::new();
@@ -1041,8 +1109,64 @@ pub async fn clear_scratchpad(
 
 #[cfg(test)]
 mod tests {
+    use super::append_pgn_batch;
     use super::phase_work;
-    use chess_browser_core::ImportPhase;
+    use chess_browser_core::{ImportPhase, PgnDatabase};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    const SAMPLE_GAME: &str = "[Event \"Transfer Test\"]\n[Site \"?\"]\n[Date \"2024.01.01\"]\n[Round \"1\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"*\"]\n\n1. e4 e5 *\n";
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock before epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("chess-browser-paste-{tag}-{suffix}"));
+        fs::create_dir(&root).expect("create test directory");
+        root
+    }
+
+    fn write_pgn(dir: &Path, name: &str, contents: &str) -> PathBuf {
+        let path = dir.join(name);
+        fs::write(&path, contents).expect("write pgn");
+        path
+    }
+
+    #[test]
+    fn append_pgn_batch_appends_games_and_reports() {
+        let root = temp_root("append");
+        let path = write_pgn(&root, "dest.pgn", SAMPLE_GAME);
+        let mut db = PgnDatabase::open(&path).expect("open destination");
+
+        let report = append_pgn_batch(&mut db, "source.pgn", SAMPLE_GAME).expect("append batch");
+
+        assert_eq!(report.file, "source.pgn");
+        assert_eq!(report.games_added, 1);
+        assert!(report.errors.is_empty());
+        let reopened = PgnDatabase::open_existing(&path).expect("reopen destination");
+        assert_eq!(reopened.game_count(), 2);
+    }
+
+    #[test]
+    fn append_pgn_batch_reports_invalid_games() {
+        let root = temp_root("append-invalid");
+        let path = write_pgn(&root, "dest.pgn", SAMPLE_GAME);
+        let mut db = PgnDatabase::open(&path).expect("open destination");
+
+        let report = append_pgn_batch(
+            &mut db,
+            "broken.pgn",
+            "[Event \"Bad\"]\n[Result \"*\"]\n\n1. e5 *\n",
+        )
+        .expect("append batch");
+
+        assert_eq!(report.games_added, 0);
+        assert_eq!(report.errors.len(), 1);
+        let reopened = PgnDatabase::open_existing(&path).expect("reopen destination");
+        assert_eq!(reopened.game_count(), 1);
+    }
 
     #[test]
     fn phase_work_is_bounded_and_monotonic() {

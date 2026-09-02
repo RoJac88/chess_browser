@@ -4,7 +4,7 @@ import {
 	useDispatch,
 	type VariationSelectionContext,
 } from "../../actions";
-import { formatSan } from "../../lib/sanFormat";
+import { formatSan, sanWithSuffix } from "../../lib/sanFormat";
 import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
 import type { GameTreeNode } from "../../types";
 import { Modal } from "../ui/Modal";
@@ -98,7 +98,14 @@ export function VariationSelector(props: VariationSelectorProps) {
 							>
 								<span class="variation-selector__number">{movePrefix}</span>
 								<span class="variation-selector__san">
-									{formatSan(child.san, gvConfig.notationStyle())}
+									{formatSan(
+										sanWithSuffix(
+											child.san,
+											child.is_check,
+											child.is_checkmate,
+										),
+										gvConfig.notationStyle(),
+									)}
 								</span>
 								<Show when={child.nags.length > 0}>
 									<span class="variation-selector__nags">

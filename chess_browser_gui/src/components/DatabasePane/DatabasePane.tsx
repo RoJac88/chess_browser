@@ -14,7 +14,6 @@ import {
 	appendGamesToScratchpad,
 	cancelIndexRebuild,
 	copyGamesPgn,
-	createGameTransferTask,
 	createMaintenanceTask,
 	extractError,
 	type GameSelector,
@@ -54,7 +53,10 @@ import {
 	type PaneSnapshot,
 	peekSnapshot,
 } from "../../stores/dbPaneCache";
-import { openTasksTab } from "../../stores/tasksStore";
+import {
+	createGameTransferTaskAuto,
+	openTasksTab,
+} from "../../stores/tasksStore";
 import type {
 	EntityEntry,
 	GameFilter,
@@ -982,22 +984,24 @@ export function DatabasePane(props: DatabasePaneProps) {
 							},
 						];
 		setClipboardConflict(null);
-		createGameTransferTask({
-			sources: sources.map((source) => ({
-				sourceKind: source.sourceKind,
-				sourcePath: source.sourcePath,
-				sourcePane: source.sourcePane,
-				sourceIds: source.sourceIds,
-				allGames: source.allGames,
-				selector: null,
-				sourceName: source.sourceName,
-			})),
-			destinationKind: isPgn() ? "pgn" : "chess_browser",
-			destinationPath: props.database.path,
-			destinationPane: null,
-			destinationName: props.database.name,
-			autoConfirmMs: 15_000,
-		})
+		createGameTransferTaskAuto(
+			{
+				sources: sources.map((source) => ({
+					sourceKind: source.sourceKind,
+					sourcePath: source.sourcePath,
+					sourcePane: source.sourcePane,
+					sourceIds: source.sourceIds,
+					allGames: source.allGames,
+					selector: null,
+					sourceName: source.sourceName,
+				})),
+				destinationKind: isPgn() ? "pgn" : "chess_browser",
+				destinationPath: props.database.path,
+				destinationPane: null,
+				destinationName: props.database.name,
+			},
+			sources.reduce((sum, source) => sum + source.count, 0),
+		)
 			.then(() => openTasksTab())
 			.catch((e) =>
 				showError("Could not start import", extractError(e).message),
@@ -1049,22 +1053,24 @@ export function DatabasePane(props: DatabasePaneProps) {
 					sourceName: item.sourceName,
 				})),
 			);
-			await createGameTransferTask({
-				sources: source.sources.map((item, index) => ({
-					sourceKind: item.sourceKind,
-					sourcePath: item.sourcePath,
-					sourcePane: item.sourcePane,
-					sourceIds: inspected[index].sourceIds,
-					allGames: item.allGames,
-					selector: item.selector ?? null,
-					sourceName: item.sourceName,
-				})),
-				destinationKind: isPgn() ? "pgn" : "chess_browser",
-				destinationPath: props.database.path,
-				destinationPane: null,
-				destinationName: props.database.name,
-				autoConfirmMs: 15_000,
-			});
+			await createGameTransferTaskAuto(
+				{
+					sources: source.sources.map((item, index) => ({
+						sourceKind: item.sourceKind,
+						sourcePath: item.sourcePath,
+						sourcePane: item.sourcePane,
+						sourceIds: inspected[index].sourceIds,
+						allGames: item.allGames,
+						selector: item.selector ?? null,
+						sourceName: item.sourceName,
+					})),
+					destinationKind: isPgn() ? "pgn" : "chess_browser",
+					destinationPath: props.database.path,
+					destinationPane: null,
+					destinationName: props.database.name,
+				},
+				inspected.reduce((sum, item) => sum + item.count, 0),
+			);
 			openTasksTab();
 		} catch (error) {
 			showError("Import unavailable", extractError(error).message);

@@ -53,6 +53,7 @@ impl BoardState {
             fen: self.fen(),
             turn_color: self.turn_color(),
             is_check: self.is_check(),
+            is_checkmate: self.is_checkmate(),
             legal_moves: self.legal_moves_map(),
             san,
         })
@@ -65,6 +66,7 @@ impl BoardState {
             fen: self.fen(),
             turn_color: self.turn_color(),
             is_check: self.is_check(),
+            is_checkmate: self.is_checkmate(),
             legal_moves: self.legal_moves_map(),
         }
     }
@@ -94,6 +96,13 @@ impl BoardState {
 
     pub fn is_check(&self) -> bool {
         self.chess.is_check()
+    }
+
+    pub fn is_checkmate(&self) -> bool {
+        matches!(
+            self.chess.outcome(),
+            shakmaty::Outcome::Known(shakmaty::KnownOutcome::Decisive { .. })
+        )
     }
 
     pub fn legal_moves_map(&self) -> HashMap<String, Vec<String>> {
@@ -222,6 +231,7 @@ pub struct MoveResult {
     pub fen: String,
     pub turn_color: Color,
     pub is_check: bool,
+    pub is_checkmate: bool,
     pub legal_moves: HashMap<String, Vec<String>>,
     pub san: String,
 }
@@ -234,6 +244,7 @@ pub struct PositionInfo {
     pub fen: String,
     pub turn_color: Color,
     pub is_check: bool,
+    pub is_checkmate: bool,
     pub legal_moves: HashMap<String, Vec<String>>,
 }
 

@@ -1353,6 +1353,7 @@ mod tests {
             fen: e4.fen.clone(),
             turn_color: e4.turn_color,
             is_check: e4.is_check,
+            is_checkmate: e4.is_checkmate,
             legal_moves: e4.legal_moves.clone(),
             san: "c5".into(),
             uci: "c7c5".into(),

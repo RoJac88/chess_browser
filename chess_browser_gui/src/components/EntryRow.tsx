@@ -1,6 +1,6 @@
 import { Button } from "@kobalte/core/button";
 import { Show } from "solid-js";
-import { FILE_MOVE_MIME } from "../gameTransfer";
+import { FILE_MOVE_MIME, GAME_TRANSFER_MIME } from "../gameTransfer";
 import type { FsEntry } from "../types";
 import { FileEntryIcon } from "./FileEntryIcon";
 
@@ -43,6 +43,9 @@ export function EntryRow(props: EntryRowProps) {
 
 	const acceptsDrop = (e: DragEvent) => {
 		if (props.entry.entry_type === "database") return true;
+		if (props.entry.entry_type === "pgn_file") {
+			return e.dataTransfer?.types.includes(GAME_TRANSFER_MIME) ?? false;
+		}
 		return (
 			props.entry.entry_type === "directory" &&
 			(e.dataTransfer?.types.includes(FILE_MOVE_MIME) ?? false)

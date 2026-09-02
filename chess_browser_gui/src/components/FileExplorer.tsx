@@ -4,12 +4,12 @@ import { useAction, useDispatch } from "../actions";
 import {
 	createDatabase,
 	createFolder,
-	createGameTransferTask,
 	createMaintenanceTask,
 	createPgnDatabase,
 	deleteEntries,
 	extractError,
 	getDefaultDirectory,
+	inspectGameTransfer,
 	listDirectory,
 	moveEntries,
 	renameEntry,
@@ -26,7 +26,11 @@ import {
 import { useTauriEvent } from "../lib/composables";
 import { showError, showSuccess } from "../notify";
 import { useConfig } from "../stores/configStore";
-import { openTasksTab, useTasks } from "../stores/tasksStore";
+import {
+	createGameTransferTaskAuto,
+	openTasksTab,
+	useTasks,
+} from "../stores/tasksStore";
 import type {
 	ExplorerSortBy,
 	ExplorerSortConfig,
@@ -136,7 +140,7 @@ interface FileExplorerProps {
 
 export function FileExplorer(props: FileExplorerProps) {
 	const dispatch = useDispatch();
-	const { busyPaths, isPathBusy: isDbBusy, upsert: upsertTask } = useTasks();
+	const { busyPaths, isPathBusy: isDbBusy } = useTasks();
 	const configStore = useConfig();
 	const [currentPath, setCurrentPath] = createSignal(FALLBACK_PATH);
 	const [pathHistory, setPathHistory] = createSignal<string[]>([]);
@@ -554,7 +558,11 @@ export function FileExplorer(props: FileExplorerProps) {
 	};
 
 	const handleDragEnter = (entry: FsEntry, _e: DragEvent) => {
-		if (entry.entry_type === "database" || entry.entry_type === "directory") {
+		if (
+			entry.entry_type === "database" ||
+			entry.entry_type === "pgn_file" ||
+			entry.entry_type === "directory"
+		) {
 			setDragOverPath(entry.path);
 		}
 	};
@@ -572,38 +580,54 @@ export function FileExplorer(props: FileExplorerProps) {
 			await performMove(movePaths, entry.path);
 			return;
 		}
+		const destinationKind =
+			entry.entry_type === "database"
+				? "chess_browser"
+				: entry.entry_type === "pgn_file"
+					? "pgn"
+					: null;
 		const gameSource = readGameTransfer(e);
-		if (gameSource && entry.entry_type === "database") {
-			e.preventDefault();
-			try {
-				const task = await createGameTransferTask({
-					sources: gameSource.sources.map((source) => ({
+		if (!gameSource || !destinationKind) return;
+		e.preventDefault();
+		// A drop onto the dragged entry itself would re-import a file into
+		// itself; ignore such sources and bail when nothing else remains.
+		const sources = gameSource.sources.filter(
+			(source) => source.sourcePath !== entry.path,
+		);
+		if (sources.length === 0) return;
+		try {
+			const inspected = await inspectGameTransfer(
+				sources.map((source) => ({
+					sourceKind: source.sourceKind,
+					sourcePath: source.sourcePath,
+					sourcePane: source.sourcePane,
+					sourceIds: source.sourceIds,
+					allGames: source.allGames,
+					selector: source.selector ?? null,
+					sourceName: source.sourceName,
+				})),
+			);
+			await createGameTransferTaskAuto(
+				{
+					sources: sources.map((source, index) => ({
 						sourceKind: source.sourceKind,
 						sourcePath: source.sourcePath,
 						sourcePane: source.sourcePane,
-						sourceIds: source.sourceIds,
+						sourceIds: inspected[index].sourceIds,
 						allGames: source.allGames,
 						selector: source.selector ?? null,
 						sourceName: source.sourceName,
 					})),
-					destinationKind: "chess_browser",
+					destinationKind,
 					destinationPath: entry.path,
 					destinationPane: null,
 					destinationName: entry.name,
-					autoConfirmMs: 15_000,
-				});
-				upsertTask(task);
-				openTasksTab();
-			} catch (error) {
-				showError("Import unavailable", extractError(error).message);
-			}
-			return;
-		}
-		if (gameSource && entry.entry_type === "pgn_file") {
-			showError(
-				"Not supported",
-				"Importing a database into a PGN file is not supported.",
+				},
+				inspected.reduce((sum, item) => sum + item.count, 0),
 			);
+			openTasksTab();
+		} catch (error) {
+			showError("Import unavailable", extractError(error).message);
 		}
 	};
 

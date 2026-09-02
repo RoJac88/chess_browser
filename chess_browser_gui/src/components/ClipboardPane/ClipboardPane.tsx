@@ -13,7 +13,6 @@ import {
 	clipboardDeleteGames,
 	clipboardList,
 	clipboardMoveGames,
-	createGameTransferTask,
 	extractError,
 	inspectGameTransfer,
 	readClipboardText,
@@ -26,7 +25,10 @@ import {
 	useTauriEvent,
 } from "../../lib/composables";
 import { showError, showSuccess } from "../../notify";
-import { openTasksTab } from "../../stores/tasksStore";
+import {
+	createGameTransferTaskAuto,
+	openTasksTab,
+} from "../../stores/tasksStore";
 import type {
 	ClipboardDb,
 	ClipboardPaneKind,
@@ -225,22 +227,24 @@ export function ClipboardPane() {
 					sourceName: item.sourceName,
 				})),
 			);
-			await createGameTransferTask({
-				sources: source.sources.map((item, index) => ({
-					sourceKind: item.sourceKind,
-					sourcePath: item.sourcePath,
-					sourcePane: item.sourcePane,
-					sourceIds: inspected[index].sourceIds,
-					allGames: item.allGames,
-					selector: null,
-					sourceName: item.sourceName,
-				})),
-				destinationKind: "clipboard",
-				destinationPath: "",
-				destinationPane: activePane(),
-				destinationName: CLIPBOARD_PANE_LABELS[activePane()],
-				autoConfirmMs: 15_000,
-			});
+			await createGameTransferTaskAuto(
+				{
+					sources: source.sources.map((item, index) => ({
+						sourceKind: item.sourceKind,
+						sourcePath: item.sourcePath,
+						sourcePane: item.sourcePane,
+						sourceIds: inspected[index].sourceIds,
+						allGames: item.allGames,
+						selector: null,
+						sourceName: item.sourceName,
+					})),
+					destinationKind: "clipboard",
+					destinationPath: "",
+					destinationPane: activePane(),
+					destinationName: CLIPBOARD_PANE_LABELS[activePane()],
+				},
+				inspected.reduce((sum, item) => sum + item.count, 0),
+			);
 			openTasksTab();
 		} catch (error) {
 			showError("Import unavailable", extractError(error).message);

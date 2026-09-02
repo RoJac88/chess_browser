@@ -1,6 +1,6 @@
 import { createEffect, createMemo, For, Show } from "solid-js";
 import { useDispatch } from "../../actions";
-import { formatSan } from "../../lib/sanFormat";
+import { formatSan, sanWithSuffix } from "../../lib/sanFormat";
 import { useGameStore } from "../../stores/gameStore";
 import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
 import type { GameTreeNode, MoveEntry } from "../../types";
@@ -35,6 +35,8 @@ function flattenTree(
 		ply: startPly,
 		san: mainlineChild.san,
 		uci: mainlineChild.uci,
+		is_check: mainlineChild.is_check,
+		is_checkmate: mainlineChild.is_checkmate,
 		nags: mainlineChild.nags,
 		comment: mainlineChild.comment,
 		has_drawings: hasDrawingAnnotations(mainlineChild),
@@ -55,6 +57,8 @@ function flattenTree(
 			ply: startPly,
 			san: varChild.san,
 			uci: varChild.uci,
+			is_check: varChild.is_check,
+			is_checkmate: varChild.is_checkmate,
 			nags: varChild.nags,
 			comment: varChild.comment,
 			has_drawings: hasDrawingAnnotations(varChild),
@@ -194,7 +198,14 @@ export function MoveList(props: MoveListProps) {
 										"move-entry__san--current": isCurrentMove(entry),
 									}}
 								>
-									{formatSan(entry.san, gvConfig.notationStyle())}
+									{formatSan(
+										sanWithSuffix(
+											entry.san,
+											entry.is_check,
+											entry.is_checkmate,
+										),
+										gvConfig.notationStyle(),
+									)}
 								</span>
 								<Show when={entry.nags.length > 0}>
 									<span

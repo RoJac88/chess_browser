@@ -27,8 +27,10 @@ interface FavoritesListProps {
 
 export function FavoritesList(props: FavoritesListProps) {
 	const dispatch = useDispatch();
+	const isDropTarget = (entry: FavoriteEntry) =>
+		entry.entry_type === "database" || entry.entry_type === "pgn_file";
 	const handleDragOver = (entry: FavoriteEntry, e: DragEvent) => {
-		if (entry.entry_type === "database") {
+		if (isDropTarget(entry)) {
 			e.preventDefault();
 			e.dataTransfer!.dropEffect = "copy";
 			props.onDragOver?.(entry, e);
@@ -36,7 +38,7 @@ export function FavoritesList(props: FavoritesListProps) {
 	};
 
 	const handleDrop = (entry: FavoriteEntry, e: DragEvent) => {
-		if (entry.entry_type === "database") {
+		if (isDropTarget(entry)) {
 			e.preventDefault();
 			props.onDrop?.(entry, e);
 		}
@@ -84,21 +86,16 @@ export function FavoritesList(props: FavoritesListProps) {
 									: undefined
 							}
 							onContextMenu={(e) => props.onContextMenu(entry, e)}
-							draggable={entry.entry_type === "database"}
-							onDragStart={
-								entry.entry_type === "database"
-									? (e) => props.onDragStart?.(entry, e)
-									: undefined
+							draggable={
+								entry.entry_type === "database" ||
+								entry.entry_type === "pgn_file"
 							}
-							onDragEnd={
-								entry.entry_type === "database"
-									? (e) => props.onDragEnd?.(entry, e)
-									: undefined
-							}
+							onDragStart={(e) => props.onDragStart?.(entry, e)}
+							onDragEnd={(e) => props.onDragEnd?.(entry, e)}
 						/>
 					);
 
-					if (entry.entry_type === "database") {
+					if (isDropTarget(entry)) {
 						return (
 							<div
 								class="favorites-list__drop-wrapper"

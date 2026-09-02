@@ -10,12 +10,14 @@ import {
 import {
 	cancelTask as cancelTaskCommand,
 	clearFinishedTasks,
+	createGameTransferTask,
 	extractError,
 	listTasks,
 	removeTask as removeTaskCommand,
 	startTask as startTaskCommand,
 	type Task,
 	type TaskStatus,
+	type TransferSourceCommand,
 } from "../commands";
 import { summarizeTaskResult } from "../lib/taskSummary";
 import { showError, showInfo, showSuccess } from "../notify";
@@ -25,6 +27,40 @@ export const OPEN_TASKS_EVENT = "cb-open-tasks";
 
 export function openTasksTab(): void {
 	window.dispatchEvent(new CustomEvent(OPEN_TASKS_EVENT));
+}
+
+/** Total-game count above which an import gets the auto-confirm countdown. */
+const AUTO_CONFIRM_THRESHOLD_GAMES = 10_000;
+/** Regret window granted to massive imports before they auto-start. */
+const AUTO_CONFIRM_MS = 15_000;
+
+export interface GameTransferTaskParams {
+	sources: TransferSourceCommand[];
+	destinationKind: string;
+	destinationPath: string;
+	destinationPane: string | null;
+	destinationName: string;
+}
+
+/**
+ * Creates a game-transfer task, sizing the regret window to the import:
+ * massive imports wait for confirmation behind a countdown while smaller
+ * ones start immediately. `totalGames` must reflect the actual number of
+ * games the sources resolve to (e.g. from `inspectGameTransfer`).
+ */
+export async function createGameTransferTaskAuto(
+	params: GameTransferTaskParams,
+	totalGames: number,
+): Promise<Task> {
+	const massive = totalGames > AUTO_CONFIRM_THRESHOLD_GAMES;
+	const task = await createGameTransferTask({
+		...params,
+		autoConfirmMs: massive ? AUTO_CONFIRM_MS : undefined,
+	});
+	if (!massive) {
+		await startTaskCommand(task.id);
+	}
+	return task;
 }
 
 export type TasksFilter = "all" | "active" | "completed" | "errors";
