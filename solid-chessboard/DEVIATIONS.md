@@ -121,9 +121,20 @@ stale override shadow every later host update (e.g. per-move drawings).
 
 Differences from chessground's drawable:
 
-- **Subset only**: no `label`, no `customSvg` shapes, no `below` plane, no
-  `pendingErase` dimming, no arrow-shortening for multi-arrow collisions, no
-  snap-to-valid-move.
+- **Subset only**: no `label`, no `below` plane, no `pendingErase` dimming, no
+  arrow-shortening for multi-arrow collisions, no snap-to-valid-move.
+- **`customSvg` without options**: chessground's `customSvg: { html, center? }`
+  is a plain string here, always anchored to the shape's origin square (no
+  `dest`/`label` centering). Rendering follows chessground's custom-svg
+  convention — the fragment is authored in a 0–100 box mapped onto the square
+  (`<g transform>` to the square's top-left corner wrapping an
+  `<svg width="1" height="1" viewBox="0 0 100 100">` with `overflow: visible`)
+  — but shares the single shapes SVG instead of chessground's separate
+  `cg-custom-svgs` layer (a third `scg-custom-shapes` group paints above
+  arrows/circles; the layer's overflow is visible so content can poke outside
+  squares and the board edge). A shape with `customSvg` and no `brush`
+  renders the fragment instead of an arrow/circle; gestures still treat it
+  like any user shape (same-endpoints redraw erases it).
 - **`visible` defaults to `true`** (chessground defaults to `false`); with
   config-driven shapes, a host that passes shapes wants them rendered.
 - **Gestures share the right button across modes**: in cg mode a right-click

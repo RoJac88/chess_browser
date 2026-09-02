@@ -199,6 +199,11 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 						onChange={(v) => handleBehaviorChange({ showEngineArrows: v })}
 						label="Draw engine suggestion arrows (up to three, fading by rank)"
 					/>
+					<CheckboxRow
+						checked={props.config?.boardBehavior?.showMoveAnnotations ?? true}
+						onChange={(v) => handleBehaviorChange({ showMoveAnnotations: v })}
+						label="Show NAG badges (move annotations) on the board"
+					/>
 				</div>
 
 				<div class="board-styles-section__behavior-options">

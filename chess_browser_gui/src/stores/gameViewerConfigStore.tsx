@@ -47,6 +47,8 @@ export interface GameViewerConfigStoreValue {
 	setShowCoordinates: Setter<boolean>;
 	showEngineArrows: Accessor<boolean>;
 	setShowEngineArrows: Setter<boolean>;
+	showMoveAnnotations: Accessor<boolean>;
+	setShowMoveAnnotations: Setter<boolean>;
 	lastMoveHighlight: Accessor<LastMoveHighlight>;
 	setLastMoveHighlight: Setter<LastMoveHighlight>;
 	animationDuration: Accessor<number>;
@@ -119,6 +121,7 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 	const [highlightCheck, setHighlightCheck] = createSignal(true);
 	const [showCoordinates, setShowCoordinates] = createSignal(true);
 	const [showEngineArrows, setShowEngineArrows] = createSignal(true);
+	const [showMoveAnnotations, setShowMoveAnnotations] = createSignal(true);
 	const [lastMoveHighlight, setLastMoveHighlight] =
 		createSignal<LastMoveHighlight>("squares");
 	const [animationDuration, setAnimationDuration] = createSignal(150);
@@ -208,6 +211,8 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 				if (bb.showCoordinates != null) setShowCoordinates(bb.showCoordinates);
 				if (bb.showEngineArrows != null)
 					setShowEngineArrows(bb.showEngineArrows);
+				if (bb.showMoveAnnotations != null)
+					setShowMoveAnnotations(bb.showMoveAnnotations);
 				if (bb.lastMoveHighlight != null)
 					setLastMoveHighlight(bb.lastMoveHighlight);
 			}
@@ -231,6 +236,8 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 				if (bb.showCoordinates != null) setShowCoordinates(bb.showCoordinates);
 				if (bb.showEngineArrows != null)
 					setShowEngineArrows(bb.showEngineArrows);
+				if (bb.showMoveAnnotations != null)
+					setShowMoveAnnotations(bb.showMoveAnnotations);
 				if (bb.lastMoveHighlight != null)
 					setLastMoveHighlight(bb.lastMoveHighlight);
 			}
@@ -277,6 +284,8 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 		setShowCoordinates,
 		showEngineArrows,
 		setShowEngineArrows,
+		showMoveAnnotations,
+		setShowMoveAnnotations,
 		lastMoveHighlight,
 		setLastMoveHighlight,
 		animationDuration,

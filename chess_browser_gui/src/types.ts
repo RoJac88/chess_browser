@@ -63,6 +63,8 @@ export interface BoardBehaviorConfig {
 	showCoordinates: boolean;
 	/** Draw dashed engine suggestion arrows (up to three, fading by rank). */
 	showEngineArrows: boolean;
+	/** Draw NAG badges (move annotations) on the board's current move. */
+	showMoveAnnotations: boolean;
 	/** How the move leading to the current position is highlighted. */
 	lastMoveHighlight: LastMoveHighlight;
 }

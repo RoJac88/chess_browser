@@ -227,9 +227,12 @@
 }
 
 /* Drawable shapes overlay (chessground parity: above pieces, below the
-   dragged piece). Two groups share the SVG: host-owned `autoShapes`
+   dragged piece). Three groups share the SVG: host-owned `autoShapes`
    (previous-move / engine arrows) at full opacity beneath the user's
-   annotation group, which carries chessground's 0.6 layer dimming. */
+   annotation group (chessground's 0.6 layer dimming), and a custom-svg
+   group painted above both (chessground's `cg-custom-svgs` layer parity).
+   Overflow is visible so custom-svg content can poke outside the board
+   (e.g. NAG badges hanging off a top-rank square's top edge). */
 
 .scg-shapes {
 	position: absolute;
@@ -237,7 +240,7 @@
 	width: 100%;
 	height: 100%;
 	z-index: 3;
-	overflow: hidden;
+	overflow: visible;
 	pointer-events: none;
 }
 

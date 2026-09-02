@@ -3,7 +3,14 @@ import { For, Index, onCleanup, Show } from "solid-js";
 import { PIECE_KEYS, resolvePieceUrls } from "./assets";
 import { createBoardState } from "./boardState";
 import { type ConfigStore, createConfigStore } from "./configStore";
-import { arrowAttrs, brushOf, circleAttrs, resolveBrushes } from "./drawable";
+import {
+	arrowAttrs,
+	brushOf,
+	circleAttrs,
+	customSvgTransform,
+	isCustomSvgShape,
+	resolveBrushes,
+} from "./drawable";
 import { write as fenWrite } from "./fen";
 import { type BoardApi, createInteraction } from "./interaction";
 import {
@@ -68,31 +75,50 @@ function ShapeElement(props: {
 	// per-shape/host overrides); SVG presentation attributes cannot hold
 	// var(), so the color is applied as an inline style.
 	const stroke = () => brushOf(props.shape, props.brushes).color;
+	// Custom-svg shapes render as a positioned 0–100-unit box — chessground's
+	// custom-svg convention (see `customSvgTransform`). `overflow: visible`
+	// lets content poke outside the box (badges hang off the square's top
+	// edge by design).
 	return (
 		<Show
-			when={isArrow()}
+			when={isCustomSvgShape(props.shape)}
 			fallback={
-				<circle
-					{...circleAttrs(
-						props.shape,
-						props.orientation,
-						props.current,
-						props.brushes,
-					)}
-					style={{ stroke: stroke() }}
-				/>
+				<Show
+					when={isArrow()}
+					fallback={
+						<circle
+							{...circleAttrs(
+								props.shape,
+								props.orientation,
+								props.current,
+								props.brushes,
+							)}
+							style={{ stroke: stroke() }}
+						/>
+					}
+				>
+					<line
+						{...arrowAttrs(
+							props.shape,
+							props.orientation,
+							props.current,
+							props.brushes,
+						)}
+						stroke-linecap="round"
+						style={{ stroke: stroke() }}
+					/>
+				</Show>
 			}
 		>
-			<line
-				{...arrowAttrs(
-					props.shape,
-					props.orientation,
-					props.current,
-					props.brushes,
-				)}
-				stroke-linecap="round"
-				style={{ stroke: stroke() }}
-			/>
+			<g transform={customSvgTransform(props.shape.orig, props.orientation)}>
+				<svg
+					width="1"
+					height="1"
+					viewBox="0 0 100 100"
+					style={{ overflow: "visible" }}
+					innerHTML={props.shape.customSvg}
+				/>
+			</g>
 		</Show>
 	);
 }
@@ -282,27 +308,31 @@ export function Board(props: BoardProps) {
 								</For>
 							</defs>
 							<g class="scg-auto-shapes">
-								<For each={config.drawable?.autoShapes ?? []}>
-									{(shape) => (
-										<ShapeElement
-											shape={shape}
-											orientation={config.orientation}
-											current={false}
-											brushes={brushes()}
-										/>
-									)}
+								<For each={config.drawable?.autoShapes}>
+									{(shape) =>
+										isCustomSvgShape(shape) ? undefined : (
+											<ShapeElement
+												shape={shape}
+												orientation={config.orientation}
+												current={false}
+												brushes={brushes()}
+											/>
+										)
+									}
 								</For>
 							</g>
 							<g class="scg-user-shapes">
 								<For each={interaction.drawableShapes()}>
-									{(shape) => (
-										<ShapeElement
-											shape={shape}
-											orientation={config.orientation}
-											current={false}
-											brushes={brushes()}
-										/>
-									)}
+									{(shape) =>
+										isCustomSvgShape(shape) ? undefined : (
+											<ShapeElement
+												shape={shape}
+												orientation={config.orientation}
+												current={false}
+												brushes={brushes()}
+											/>
+										)
+									}
 								</For>
 								<Show when={interaction.drawableCurrent()}>
 									{(cur) => (
@@ -318,6 +348,23 @@ export function Board(props: BoardProps) {
 										/>
 									)}
 								</Show>
+							</g>
+							<g class="scg-custom-shapes">
+								<For
+									each={[
+										...(config.drawable?.autoShapes ?? []),
+										...interaction.drawableShapes(),
+									].filter(isCustomSvgShape)}
+								>
+									{(shape) => (
+										<ShapeElement
+											shape={shape}
+											orientation={config.orientation}
+											current={false}
+											brushes={brushes()}
+										/>
+									)}
+								</For>
 							</g>
 						</svg>
 					</Show>

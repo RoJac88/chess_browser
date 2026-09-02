@@ -965,6 +965,8 @@ config_pair! {
         show_coordinates: bool : copy,
         #[serde(default = "default_bool_true")]
         show_engine_arrows: bool : copy,
+        #[serde(default = "default_bool_true")]
+        show_move_annotations: bool : copy,
         last_move_highlight: String =>
             #[serde(default = "default_last_move_highlight")] String : clone,
     }
@@ -979,6 +981,7 @@ impl Default for BoardBehaviorConfig {
             highlight_check: true,
             show_coordinates: true,
             show_engine_arrows: true,
+            show_move_annotations: true,
             last_move_highlight: "squares".into(),
         }
     }
@@ -1923,6 +1926,7 @@ mod tests {
         let behavior = parsed.board_behavior.as_ref().unwrap();
         assert!(!behavior.show_dests);
         assert!(behavior.show_engine_arrows);
+        assert!(behavior.show_move_annotations);
         assert_eq!(behavior.last_move_highlight, "squares");
     }
 

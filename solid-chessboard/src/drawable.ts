@@ -233,6 +233,27 @@ export function squareCenter(sq: Square, orientation: Color): [number, number] {
 		: [3.5 - file, rank - 3.5];
 }
 
+/**
+ * SVG transform anchoring a square's top-left corner, for `customSvg` shapes:
+ * chessground's custom-svg convention (its custom layer's `-3.5` viewBox makes
+ * `pos2user` centers land on corners) folded into this component's single
+ * `-4 -4 8 8` space. The shape's `customSvg` fragment is authored in a 0–100
+ * box and scaled to one square by the wrapping `<svg width="1" height="1">`.
+ */
+export function customSvgTransform(orig: Square, orientation: Color): string {
+	const [cx, cy] = squareCenter(orig, orientation);
+	return `translate(${cx - 0.5} ${cy - 0.5})`;
+}
+
+/**
+ * A shape that renders as a positioned custom SVG box instead of an
+ * arrow/circle. A `customSvg` set alongside a brush keeps brush rendering
+ * (the fragment is ignored) so the two feature sets stay independent.
+ */
+export function isCustomSvgShape(shape: DrawShape): boolean {
+	return shape.customSvg !== undefined && shape.brush === undefined;
+}
+
 /** Resolves a shape's effective brush (brush table + per-shape overrides). */
 export function brushOf(
 	shape: DrawShape,

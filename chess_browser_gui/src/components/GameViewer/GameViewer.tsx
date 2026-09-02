@@ -48,6 +48,7 @@ import {
 	formatEvalTag,
 	isWriteEvalPolicy,
 } from "../../lib/evaluation";
+import { nagBadgeShapes } from "../../lib/nagBadges";
 import { formatSan } from "../../lib/sanFormat";
 import { showError, showInfo, showSuccess } from "../../notify";
 import {
@@ -169,17 +170,22 @@ export function GameViewer(props: GameViewerProps) {
 	>(null);
 	const showNavButtons = () =>
 		localShowNavButtons() ?? configStore.showNavButtons();
-	// Host-owned board overlays: previous-move arrow (arrow highlight mode)
-	// and dashed engine suggestion arrows, fading by multipv rank. Independent
-	// of the drawings toggle; never persisted as PGN drawing tags.
-	const overlayShapes = () =>
-		composeOverlayShapes({
+	// Host-owned board overlays: previous-move arrow (arrow highlight mode),
+	// dashed engine suggestion arrows, and NAG badges annotating the current
+	// move. Independent of the drawings toggle; never persisted as PGN
+	// drawing tags.
+	const overlayShapes = () => [
+		...composeOverlayShapes({
 			lastMove: gameStore.currentLastMove(),
 			lastMoveHighlight: configStore.lastMoveHighlight(),
 			engineInfo: configStore.latestEngineInfo(),
 			currentFen: gameStore.currentFen(),
 			showEngineArrows: configStore.showEngineArrows(),
-		});
+		}),
+		...(configStore.showMoveAnnotations()
+			? nagBadgeShapes(gameStore.currentNode())
+			: []),
+	];
 	const [contextMenu, setContextMenu] = createSignal<{
 		x: number;
 		y: number;

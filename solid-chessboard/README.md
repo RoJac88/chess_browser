@@ -204,6 +204,20 @@ engine arrows) beneath the user's annotation layer at full opacity. They are
 not editable by drawing gestures and never emitted through `onChange` — hosts
 compose them from their own state (engine lines, move history) each turn.
 
+A `DrawShape` with `customSvg` (and no `brush`) renders an inline SVG fragment
+instead of an arrow/circle, painted above both shape groups. The fragment is
+authored in a 0–100 local box mapped onto the shape's origin square
+(chessground's custom-svg convention; content may poke outside the square),
+which is how hosts draw positioned markers such as NAG badges:
+
+```ts
+drawable: {
+  autoShapes: [
+    { orig: "e4", customSvg: '<circle cx="50" cy="50" r="50" fill="#22ac38"/>' },
+  ],
+}
+```
+
 ## Development
 
 ```sh

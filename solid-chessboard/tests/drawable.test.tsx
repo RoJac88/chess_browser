@@ -506,4 +506,92 @@ describe("drawable", () => {
 		expect(onChange).not.toHaveBeenCalled();
 		expect(shapeEls()).toHaveLength(0);
 	});
+
+	it("renders customSvg autoShapes as positioned 0-100 boxes", () => {
+		setup({
+			fen: "8/8/8/8/8/8/8/8",
+			animation: { enabled: false },
+			drawable: {
+				enabled: true,
+				autoShapes: [
+					{ orig: "e4", customSvg: '<circle cx="50" cy="50" r="40"/>' },
+				],
+			},
+		});
+		// No arrow/circle fallback: the shape renders in the custom layer only
+		// (any circle under `.scg-shapes` belongs to the badge fragment itself).
+		expect(
+			host.querySelectorAll(
+				".scg-auto-shapes circle, .scg-auto-shapes line, .scg-user-shapes circle, .scg-user-shapes line",
+			),
+		).toHaveLength(0);
+		const box = host.querySelector(".scg-custom-shapes svg");
+		expect(box).not.toBeNull();
+		// e4 center is (0.5, 0.5); the box anchors the square's top-left corner.
+		expect(box?.parentElement?.getAttribute("transform")).toBe(
+			"translate(0 0)",
+		);
+		expect(box?.getAttribute("width")).toBe("1");
+		expect(box?.getAttribute("height")).toBe("1");
+		expect(box?.getAttribute("viewBox")).toBe("0 0 100 100");
+		expect(box?.getAttribute("style")?.replace(/\s/g, "")).toContain(
+			"overflow:visible",
+		);
+		expect(box?.innerHTML).toContain('cx="50"');
+	});
+
+	it("anchors customSvg boxes at the square's top-left for both orientations", () => {
+		setup({
+			fen: "8/8/8/8/8/8/8/8",
+			animation: { enabled: false },
+			orientation: "black",
+			drawable: {
+				enabled: true,
+				autoShapes: [{ orig: "a1", customSvg: "<path d='M0 0h100'/>" }],
+			},
+		});
+		const box = host.querySelector(".scg-custom-shapes svg");
+		// Black pov mirrors the board: a1 center is (3.5, -3.5), top-left (3, -4).
+		expect(box?.parentElement?.getAttribute("transform")).toBe(
+			"translate(3 -4)",
+		);
+	});
+
+	it("keeps customSvg shapes out of brush rendering and onChange", () => {
+		setup({
+			fen: "8/8/8/8/8/8/8/8",
+			animation: { enabled: false },
+			drawable: {
+				enabled: true,
+				onChange,
+				shapes: [{ orig: "d4", customSvg: "<g/>" }],
+			},
+		});
+		// User-supplied customSvg shapes render in the custom layer too...
+		expect(host.querySelectorAll(".scg-custom-shapes svg")).toHaveLength(1);
+		// ...and never leak into the drawable gesture pipeline.
+		pointer("pointerdown", squareEl("d4"));
+		window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+		expect(onChange).toHaveBeenCalledWith([{ orig: "d4", brush: "green" }]);
+	});
+
+	it("customSvg shapes paint above arrows and circles", () => {
+		setup({
+			fen: "8/8/8/8/8/8/8/8",
+			animation: { enabled: false },
+			drawable: {
+				enabled: true,
+				shapes: [{ orig: "a1", dest: "h8", brush: "green" }],
+				autoShapes: [{ orig: "e4", customSvg: "<g/>" }],
+			},
+		});
+		const groups = [...host.querySelectorAll(".scg-shapes > g")].map((g) =>
+			g.getAttribute("class"),
+		);
+		expect(groups).toEqual([
+			"scg-auto-shapes",
+			"scg-user-shapes",
+			"scg-custom-shapes",
+		]);
+	});
 });

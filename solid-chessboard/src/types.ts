@@ -101,7 +101,14 @@ export interface DrawShape {
 	lineWidth?: number;
 	/** Piece annotation rendered on the shape's origin square. */
 	piece?: Piece;
-	/** Inline SVG fragment drawn over the shape. */
+	/**
+	 * Inline SVG fragment drawn over the shape's origin square. Authored in a
+	 * 0–100 local box (chessground's custom-svg convention: the box maps onto
+	 * one square anchored at its top-left corner, y down) and rendered in the
+	 * custom-shapes layer above arrows/circles. Requires no `brush`: a shape
+	 * with `customSvg` and no brush renders the fragment instead of an
+	 * arrow/circle, and the fragment may poke outside the square.
+	 */
 	customSvg?: string;
 }
 
