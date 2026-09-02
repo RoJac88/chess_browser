@@ -29,6 +29,7 @@ import {
 	pgnCreateGame,
 	pgnLoadGame,
 	pgnSaveGame,
+	positionInfo,
 	readClipboardText,
 	removeBoardState,
 	saveGame,
@@ -42,6 +43,7 @@ import {
 	type DatabasesChangedPayload,
 } from "../../fsEvents";
 import { composeOverlayShapes } from "../../lib/boardOverlays";
+import { looksLikeFen } from "../../lib/chess/fen";
 import { useTauriEvent } from "../../lib/composables";
 import {
 	applyEvalPolicy,
@@ -94,6 +96,7 @@ import {
 	EraserIcon,
 	EyeSlashIcon,
 } from "../icons";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { ContextMenu } from "../ui/ContextMenu";
 import { LoadingState } from "../ui/LoadingState";
 import { StatusMessage } from "../ui/StatusMessage";
@@ -218,6 +221,9 @@ export function GameViewer(props: GameViewerProps) {
 		pgn: string;
 		conflict: PasteConflict;
 	} | null>(null);
+	/** Set while the destructive warning for a pasted FEN is shown. */
+	const [pendingPastePosition, setPendingPastePosition] =
+		createSignal<PositionInfoDto | null>(null);
 	const [showClearDialog, setShowClearDialog] = createSignal(false);
 	const [showUnsavedDialog, setShowUnsavedDialog] = createSignal(false);
 	const [closingWindow, setClosingWindow] = createSignal(false);
@@ -901,15 +907,23 @@ export function GameViewer(props: GameViewerProps) {
 	/** "Set up position": replaces the game's starting position and erases
 	 * all moves. Undo restores the previous state (full GameViewData
 	 * snapshot). */
-	function handleSetPosition(fen: string, info: PositionInfoDto) {
+	function handleSetPosition(info: PositionInfoDto) {
+		if (!gameStore.gameData()) return;
+		setShowSetPositionDialog(false);
+		applyInitialPosition(info);
+	}
+
+	/** Applies a validated position as the game's starting position,
+	 * erasing all moves. Shared by the "Set up position" dialog and
+	 * pasting a FEN. */
+	function applyInitialPosition(info: PositionInfoDto) {
 		const data = gameStore.gameData();
 		if (!data) return;
-		setShowSetPositionDialog(false);
 		if (info.fen === data.initial_fen && data.tree.children.length === 0) {
 			// Nothing would change (same position, no moves to erase).
 			return;
 		}
-		gameStore.setInitialPosition(fen, info);
+		gameStore.setInitialPosition(info.fen, info);
 		setBoardResetKey((key) => key + 1);
 	}
 
@@ -1020,7 +1034,46 @@ export function GameViewer(props: GameViewerProps) {
 			showInfo("Paste game", "The clipboard is empty.");
 			return;
 		}
+		if (looksLikeFen(trimmed)) {
+			await handlePastePosition(trimmed);
+			return;
+		}
 		await applyPaste(trimmed, "auto");
+	}
+
+	/** Pasted FEN: same effect as confirming the "Set up position" dialog
+	 * with this FEN. Undo restores the previous state. */
+	async function handlePastePosition(fen: string) {
+		const data = gameStore.gameData();
+		if (!data) return;
+		let info: PositionInfoDto;
+		try {
+			// Validates the FEN (shakmaty rejects illegal positions) and
+			// provides the tree-root data for applying it.
+			info = await positionInfo(fen);
+		} catch (e) {
+			showError("Paste position", extractError(e).message);
+			return;
+		}
+		if (data.tree.children.length > 0) {
+			// Destructive: the game has moves that a new starting position
+			// would erase; ask before applying (same warning as the
+			// "Set up position" dialog).
+			setPendingPastePosition(info);
+			return;
+		}
+		applyInitialPosition(info);
+	}
+
+	function confirmPastePosition() {
+		const info = pendingPastePosition();
+		if (!info) return;
+		setPendingPastePosition(null);
+		applyInitialPosition(info);
+	}
+
+	function cancelPastePosition() {
+		setPendingPastePosition(null);
 	}
 
 	async function applyPaste(pgn: string, mode: PasteMode): Promise<void> {
@@ -1101,6 +1154,7 @@ export function GameViewer(props: GameViewerProps) {
 			showSaveDialog() ||
 			editTarget() ||
 			pendingPaste() ||
+			pendingPastePosition() ||
 			showClearDialog() ||
 			showEngineSettings() ||
 			showBoardSettings() ||
@@ -1693,6 +1747,16 @@ export function GameViewer(props: GameViewerProps) {
 								onInsertAsMainline={confirmPasteAsMainline}
 								onInsertAsVariation={confirmPasteAsVariation}
 								onCancel={cancelPasteDialog}
+							/>
+						</Show>
+						<Show when={pendingPastePosition()}>
+							<ConfirmDialog
+								title="Set up initial position"
+								message="Setting up a different initial position erases all moves and related annotations in this game."
+								confirmLabel="Set position"
+								danger
+								onConfirm={confirmPastePosition}
+								onCancel={cancelPastePosition}
 							/>
 						</Show>
 						<Show when={showSaveDialog()}>

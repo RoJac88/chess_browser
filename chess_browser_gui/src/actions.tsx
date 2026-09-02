@@ -19,7 +19,7 @@ export interface ActionDef {
 export const actionRegistry = {
 	"game.save": { id: "game.save", label: "Save game" },
 	"game.copy": { id: "game.copy", label: "Copy game" },
-	"game.paste": { id: "game.paste", label: "Paste game" },
+	"game.paste": { id: "game.paste", label: "Paste game or position" },
 	"game.undo": { id: "game.undo", label: "Undo" },
 	"game.redo": { id: "game.redo", label: "Redo" },
 	"game.play-pause": { id: "game.play-pause", label: "Play / Pause" },
@@ -402,7 +402,7 @@ export const actionRegistry = {
 } as const satisfies Record<string, ActionDef>;
 
 export const confirmMessages: Partial<Record<ActionId, string>> = {
-	"game.paste": "Paste game from clipboard?",
+	"game.paste": "Paste from clipboard?",
 	"table.delete": "Delete selected rows?",
 	"table.paste": "Paste rows from clipboard?",
 };

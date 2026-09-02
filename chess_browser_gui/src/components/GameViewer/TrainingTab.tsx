@@ -68,7 +68,7 @@ export function TrainingTab() {
 					</div>
 				)}
 			</Show>
-			<Show when={atEnd()}>
+			<Show when={atEnd() && store.currentVariationDepth() === 0}>
 				<div class="training-tab__result">{store.gameData()?.tags.result}</div>
 			</Show>
 		</div>

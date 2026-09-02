@@ -109,6 +109,19 @@ export function parseFen(fen: string): FullFen | null {
 	};
 }
 
+/**
+ * Cheap routing heuristic for clipboard paste: FEN-shaped input is sent to the
+ * backend FEN validator, everything else to the PGN parser. Deliberately
+ * lenient (4-6 fields, any castling chars) because the backend is the validity
+ * arbiter; PGN movetext never matches (no "/" in tokens).
+ */
+export function looksLikeFen(fen: string): boolean {
+	const fields = fen.trim().split(/\s+/);
+	if (fields.length < 4 || fields.length > 6) return false;
+	if (fields[0].split("/").length !== 8) return false;
+	return fields[1] === "w" || fields[1] === "b";
+}
+
 /** Canonical serialization: castling in KQkq order, "-" for empty fields. */
 export function formatFen(state: FullFen): string {
 	const c = state.castling;

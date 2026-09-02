@@ -17,7 +17,7 @@ interface SetPositionDialogProps {
 	/** Whether confirming erases moves; the destructive warning is shown
 	 * only in that case. */
 	hasMoves: boolean;
-	onConfirm: (fen: string, info: PositionInfoDto) => void;
+	onConfirm: (info: PositionInfoDto) => void;
 	onCancel: () => void;
 }
 
@@ -40,7 +40,7 @@ export function SetPositionDialog(props: SetPositionDialogProps) {
 			if (props.hasMoves) {
 				setPending(info);
 			} else {
-				props.onConfirm(info.fen, info);
+				props.onConfirm(info);
 			}
 		} catch (e) {
 			setError(extractError(e).message);
@@ -53,7 +53,7 @@ export function SetPositionDialog(props: SetPositionDialogProps) {
 		const info = pending();
 		if (!info) return;
 		setPending(null);
-		props.onConfirm(info.fen, info);
+		props.onConfirm(info);
 	}
 
 	useAction({

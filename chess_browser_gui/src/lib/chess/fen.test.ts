@@ -4,6 +4,7 @@ import {
 	emptyFenState,
 	formatFen,
 	INITIAL_FEN,
+	looksLikeFen,
 	parseFen,
 } from "./fen";
 
@@ -79,6 +80,40 @@ describe("parseFen", () => {
 		expect(parseFen("8/8/8/8/8/8/8/8 w - i3 0 1")).toBeNull(); // bad file
 		expect(parseFen("8/8/8/8/8/8/8/8 w - - x 1")).toBeNull();
 		expect(parseFen("8/8/8/8/8/8/8/8 w - - 0 y")).toBeNull();
+	});
+});
+
+describe("looksLikeFen", () => {
+	it("accepts a standard six-field FEN", () => {
+		expect(looksLikeFen(INITIAL_FEN)).toBe(true);
+		expect(looksLikeFen(EMPTY_FEN)).toBe(true);
+	});
+
+	it("accepts lenient variants the backend may still validate", () => {
+		expect(looksLikeFen("8/8/8/8/8/8/8/8 w - -")).toBe(true); // no counters
+		expect(
+			looksLikeFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w HAha -"),
+		).toBe(true); // Shredder castling
+		expect(looksLikeFen(`  ${INITIAL_FEN}  \n`)).toBe(true); // whitespace
+	});
+
+	it("rejects PGN text and junk", () => {
+		expect(
+			looksLikeFen('[Event "?"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 *'),
+		).toBe(false);
+		expect(looksLikeFen("1. e4 e5 2. Nf3 Nc6 *")).toBe(false);
+		expect(looksLikeFen("e4 e5 Nf3")).toBe(false);
+		expect(looksLikeFen("{a comment with slashes 1/2-1/2}")).toBe(false);
+		expect(looksLikeFen("")).toBe(false);
+		expect(looksLikeFen("   \n  ")).toBe(false);
+		expect(
+			looksLikeFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR x - - 0 1"),
+		).toBe(false); // bad turn
+		expect(
+			looksLikeFen(
+				"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 1 junk extra more",
+			),
+		).toBe(false); // too many fields
 	});
 });
 

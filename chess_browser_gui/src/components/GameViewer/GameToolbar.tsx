@@ -74,7 +74,7 @@ export function GameToolbar(props: GameToolbarProps) {
 				<CopyIcon size={toolbarIconSize(20)} />
 			</IconButton>
 			<IconButton
-				title="Paste game (Ctrl+V)"
+				title="Paste game or position (Ctrl+V)"
 				onClick={() => props.dispatch("game.paste")}
 			>
 				<PasteIcon size={toolbarIconSize(20)} />
