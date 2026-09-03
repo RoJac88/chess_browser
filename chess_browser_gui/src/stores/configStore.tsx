@@ -8,6 +8,7 @@ import {
 } from "solid-js";
 import { ActionProvider } from "../actions";
 import { getConfig, getConfigStartup, saveConfig } from "../commands";
+import { useTauriEvent } from "../lib/composables";
 import type { Config, ConfigLoadStatus } from "../types";
 
 export interface ConfigStoreValue {
@@ -67,6 +68,10 @@ export function createConfigStore(): ConfigStoreValue {
 			// ignore
 		}
 	};
+
+	useTauriEvent("config-changed", () => {
+		void reload();
+	});
 
 	const update = (updater: (prev: Config) => Config) => {
 		const prev = config();
