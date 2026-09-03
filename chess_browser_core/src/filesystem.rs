@@ -32,9 +32,11 @@ pub struct DirectoryEntry {
     /// Full path of the entry.
     pub path: PathBuf,
     pub kind: DirectoryEntryKind,
-    /// File size for `.pgn` entries; `None` for directories (recursive sizes
-    /// would make every listing scan entire subtrees).
+    /// File size: for `.pgn` files the file length, for databases the
+    /// recursive sum of the database directory, `None` for plain folders.
     pub size_bytes: Option<u64>,
+    /// Last modification time as Unix millis (from `metadata.modified()`).
+    pub modified_ms: Option<u64>,
 }
 
 /// Lists the visible entries of `path` for the file explorer.
@@ -85,21 +87,49 @@ pub fn list_directory(path: &Path) -> Result<Vec<DirectoryEntry>> {
             } else {
                 DirectoryEntryKind::Directory
             };
+            // Plain folders: no recursive size (would scan subtrees). Databases
+            // are summed via `directory_size` — their payload is the point.
+            let (size_bytes, modified_ms) = match fs::metadata(&entry_path) {
+                Ok(meta) => {
+                    let size = if kind == DirectoryEntryKind::Database {
+                        Some(directory_size(&entry_path))
+                    } else {
+                        None
+                    };
+                    let mtime = meta
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_millis() as u64);
+                    (size, mtime)
+                }
+                Err(_) => (None, None),
+            };
             entries.push(DirectoryEntry {
                 name,
                 path: entry_path,
                 kind,
-                size_bytes: None,
+                size_bytes,
+                modified_ms,
             });
         } else if name.ends_with(".pgn") {
-            let size_bytes = fs::metadata(&entry_path)
-                .map(|metadata| metadata.len())
-                .unwrap_or(0);
+            let (size_bytes, modified_ms) = match fs::metadata(&entry_path) {
+                Ok(meta) => {
+                    let mtime = meta
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_millis() as u64);
+                    (Some(meta.len()), mtime)
+                }
+                Err(_) => (Some(0), None),
+            };
             entries.push(DirectoryEntry {
                 name,
                 path: entry_path,
                 kind: DirectoryEntryKind::PgnFile,
-                size_bytes: Some(size_bytes),
+                size_bytes,
+                modified_ms,
             });
         }
     }
@@ -120,6 +150,23 @@ pub fn list_directory(path: &Path) -> Result<Vec<DirectoryEntry>> {
     });
 
     Ok(entries)
+}
+
+fn directory_size(path: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    entries
+        .filter_map(|r| r.ok())
+        .map(|entry| {
+            let p = entry.path();
+            if p.is_dir() {
+                directory_size(&p)
+            } else {
+                entry.metadata().map(|m| m.len()).unwrap_or(0)
+            }
+        })
+        .sum()
 }
 
 /// Decides whether a readdir entry is a directory, preferring the `d_type`
@@ -211,11 +258,18 @@ mod tests {
             ]
         );
 
-        assert_eq!(entries[0].size_bytes, None);
+        // Database size is recursive sum (empty idx/dat => 0)
+        assert_eq!(entries[0].size_bytes, Some(0));
+        assert!(entries[0].modified_ms.is_some());
         assert_eq!(entries[0].path, db_dir);
+
+        let plain = &entries[1];
+        assert_eq!(plain.size_bytes, None);
+        assert!(plain.modified_ms.is_some());
 
         let pgn = &entries[2];
         assert_eq!(pgn.size_bytes, Some(15));
+        assert!(pgn.modified_ms.is_some());
         assert_eq!(pgn.path, root.join("zeta.pgn"));
 
         fs::remove_dir_all(root).expect("remove test directory");

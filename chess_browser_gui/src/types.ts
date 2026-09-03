@@ -4,7 +4,8 @@ export interface FsEntry {
 	name: string;
 	path: string;
 	entry_type: FsEntryType;
-	size_bytes?: number;
+	size_bytes?: number | null;
+	modifiedMs?: number | null;
 }
 
 export interface EntryOperationFailure {
@@ -22,7 +23,7 @@ export interface EntryMoveReport {
 	failed: EntryOperationFailure[];
 }
 
-export type ExplorerSortBy = "name" | "type" | "size";
+export type ExplorerSortBy = "name" | "type" | "size" | "mtime";
 
 export type ExplorerSortDirection = "asc" | "desc";
 

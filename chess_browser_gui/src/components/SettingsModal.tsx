@@ -20,8 +20,9 @@ import {
 	isThemeMode,
 } from "../themes";
 import { isIconSize, setToolbarIconSize } from "../uiPreferences";
-import { capitalize } from "../utils";
+import { capitalize, loadLastOpenedDir } from "../utils";
 import { BoardStylesSection } from "./BoardStylesSection";
+import { DatabasePickerDialog } from "./DatabasePickerDialog";
 import { EnginesSection } from "./Engines/EnginesSection";
 import {
 	ChessIcon,
@@ -579,6 +580,7 @@ function DatabasesTab(props: {
 	const [status, setStatus] = createSignal<
 		"checking" | "ok" | "missing" | "unset"
 	>("unset");
+	const [pickerOpen, setPickerOpen] = createSignal(false);
 
 	createEffect(() => {
 		const path = props.referenceDatabase;
@@ -602,59 +604,83 @@ function DatabasesTab(props: {
 		});
 	});
 
+	const handlePick = (path: string) => {
+		setPickerOpen(false);
+		props.onChange(path);
+	};
+
 	return (
 		<div>
 			<Section
-				title="Reference Database"
-				description="The chess browser database (.cbdb) that powers the Book tab — the opening explorer — in the game viewer. Right-click a database in the file explorer to set it."
+				title="Databases"
+				description="Used for the Book tab (opening explorer)."
 			>
-				<Field
-					label="Reference Database"
-					action={
-						props.referenceDatabase && (
+				<Field label="Reference database">
+					<div class="settings-databases__row">
+						<button
+							type="button"
+							class="settings-databases__input"
+							title={props.referenceDatabase ?? "Click to browse"}
+							aria-label="Reference database, click to browse"
+							onClick={() => setPickerOpen(true)}
+						>
+							<Show
+								when={props.referenceDatabase}
+								fallback={
+									<span class="settings-databases__placeholder">
+										Not set — the Book tab will be unavailable
+									</span>
+								}
+							>
+								{(path) => (
+									<>
+										<span class="settings-databases__path" title={path()}>
+											{path()}
+										</span>
+										<span
+											class="settings-databases__status"
+											classList={{
+												"settings-databases__status--ok": status() === "ok",
+												"settings-databases__status--missing":
+													status() === "missing",
+											}}
+										>
+											{status() === "ok"
+												? "OK"
+												: status() === "missing"
+													? "Not found"
+													: "Checking…"}
+										</span>
+									</>
+								)}
+							</Show>
+						</button>
+						<Button
+							class="settings-databases__browse"
+							onClick={() => setPickerOpen(true)}
+						>
+							Browse…
+						</Button>
+						<Show when={props.referenceDatabase}>
 							<Button
-								class="field__action-button"
+								variant="cancel"
+								class="settings-databases__clear"
 								onClick={() => props.onChange(null)}
 							>
 								Clear
 							</Button>
-						)
-					}
-				>
-					<div class="settings-databases__reference">
-						<Show
-							when={props.referenceDatabase}
-							fallback={
-								<span class="settings-databases__placeholder">
-									Not set — the Book tab will be unavailable
-								</span>
-							}
-						>
-							{(path) => (
-								<>
-									<span class="settings-databases__path" title={path()}>
-										{path()}
-									</span>
-									<span
-										class="settings-databases__status"
-										classList={{
-											"settings-databases__status--ok": status() === "ok",
-											"settings-databases__status--missing":
-												status() === "missing",
-										}}
-									>
-										{status() === "ok"
-											? "OK"
-											: status() === "missing"
-												? "Not found"
-												: "Checking…"}
-									</span>
-								</>
-							)}
 						</Show>
 					</div>
 				</Field>
 			</Section>
+			<Show when={pickerOpen()}>
+				<DatabasePickerDialog
+					initialPath={props.referenceDatabase}
+					fallbackPath={loadLastOpenedDir()}
+					onSelect={handlePick}
+					onClose={() => setPickerOpen(false)}
+				/>
+			</Show>
 		</div>
 	);
 }

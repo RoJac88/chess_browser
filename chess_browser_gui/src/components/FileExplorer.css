@@ -5,6 +5,8 @@
 	overflow: hidden;
 	background: var(--color-bg-primary);
 	position: relative;
+	container-type: inline-size;
+	container-name: file-explorer;
 }
 
 .file-explorer__separator {

@@ -356,6 +356,10 @@ export const actionRegistry = {
 		id: "explorer.sort-by-size",
 		label: "Sort by file size",
 	},
+	"explorer.sort-by-mtime": {
+		id: "explorer.sort-by-mtime",
+		label: "Sort by date modified",
+	},
 	"explorer.sort-ascending": {
 		id: "explorer.sort-ascending",
 		label: "Sort ascending",

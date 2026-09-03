@@ -822,6 +822,7 @@ pub fn default_keybindings() -> HashMap<String, Vec<String>> {
     bind!("explorer.sort-by-name" => []);
     bind!("explorer.sort-by-type" => []);
     bind!("explorer.sort-by-size" => []);
+    bind!("explorer.sort-by-mtime" => []);
     bind!("explorer.sort-ascending" => []);
     bind!("explorer.sort-descending" => []);
     bind!("explorer.extend-selection-down" => ["Shift+ArrowDown", "Shift+J"]);
@@ -1184,7 +1185,7 @@ pub struct ConfigLoadResult {
 // ─── Lifecycle: load / parse / migrate / sanitize / write ───────────────────
 
 const VALID_WRITE_EVAL_POLICIES: [&str; 3] = ["overwrite", "write_missing", "never"];
-const VALID_EXPLORER_SORT_BY: [&str; 3] = ["name", "type", "size"];
+const VALID_EXPLORER_SORT_BY: [&str; 4] = ["name", "type", "size", "mtime"];
 const VALID_EXPLORER_SORT_DIRECTION: [&str; 2] = ["asc", "desc"];
 const VALID_NOTATION_STYLES: [&str; 2] = ["standard", "figurine"];
 const VALID_MOVE_INPUTS: [&str; 2] = ["cg", "heumas"];

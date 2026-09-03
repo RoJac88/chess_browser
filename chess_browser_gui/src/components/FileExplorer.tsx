@@ -24,6 +24,11 @@ import {
 	setGameTransfer as setTransferPayload,
 } from "../gameTransfer";
 import { useTauriEvent } from "../lib/composables";
+import {
+	DEFAULT_EXPLORER_SORT,
+	sortEntries,
+	validExplorerSort,
+} from "../lib/explorer";
 import { showError, showSuccess } from "../notify";
 import { useConfig } from "../stores/configStore";
 import {
@@ -50,6 +55,7 @@ import {
 import { AddressBar } from "./AddressBar";
 import { EntryList } from "./EntryList";
 import { FavoritesList } from "./FavoritesList";
+import { ExplorerHeader } from "./FileExplorer/ExplorerHeader";
 import {
 	ArrowDownIcon,
 	ArrowUpIcon,
@@ -80,49 +86,6 @@ import "./FileExplorer.css";
 
 const FALLBACK_PATH = "/";
 const MAX_PATH_HISTORY = 50;
-
-const DEFAULT_EXPLORER_SORT: ExplorerSortConfig = {
-	sortBy: "type",
-	direction: "asc",
-};
-
-function validExplorerSort(value: unknown): value is ExplorerSortConfig {
-	if (value == null || typeof value !== "object") return false;
-	const sort = value as Record<string, unknown>;
-	return (
-		(sort.sortBy === "name" ||
-			sort.sortBy === "type" ||
-			sort.sortBy === "size") &&
-		(sort.direction === "asc" || sort.direction === "desc")
-	);
-}
-
-function sortEntries(
-	entries: FsEntry[],
-	config: ExplorerSortConfig,
-): FsEntry[] {
-	const typeOrder: Record<FsEntry["entry_type"], number> = {
-		database: 0,
-		directory: 1,
-		pgn_file: 2,
-	};
-	const direction = config.direction === "asc" ? 1 : -1;
-
-	return [...entries].sort((a, b) => {
-		let result = 0;
-		if (config.sortBy === "name") {
-			result = a.name
-				.toLocaleLowerCase()
-				.localeCompare(b.name.toLocaleLowerCase());
-		} else if (config.sortBy === "type") {
-			result = typeOrder[a.entry_type] - typeOrder[b.entry_type];
-		} else {
-			result = (a.size_bytes ?? 0) - (b.size_bytes ?? 0);
-		}
-		if (result !== 0) return result * direction;
-		return a.name.toLocaleLowerCase().localeCompare(b.name.toLocaleLowerCase());
-	});
-}
 
 function formatDeleteLabels(labels: string[]): string {
 	if (labels.length === 1) return labels[0];
@@ -1253,6 +1216,10 @@ export function FileExplorer(props: FileExplorerProps) {
 		run: () => updateExplorerSort("size"),
 	});
 	useAction({
+		id: "explorer.sort-by-mtime",
+		run: () => updateExplorerSort("mtime"),
+	});
+	useAction({
 		id: "explorer.sort-ascending",
 		run: () => updateExplorerSort(sortConfig().sortBy, "asc"),
 	});
@@ -1370,6 +1337,19 @@ export function FileExplorer(props: FileExplorerProps) {
 					{error()}
 				</StatusMessage>
 			</Show>
+			<ExplorerHeader
+				sort={sortConfig()}
+				onSort={(key) => {
+					const cur = sortConfig();
+					const nextDir =
+						cur.sortBy === key
+							? cur.direction === "asc"
+								? "desc"
+								: "asc"
+							: cur.direction;
+					updateExplorerSort(key, nextDir);
+				}}
+			/>
 			<EntryList
 				entries={entries()}
 				selectedIndex={selectedIndex()}
@@ -1456,7 +1436,8 @@ export function FileExplorer(props: FileExplorerProps) {
 								[
 									["name", "Name"],
 									["type", "Type"],
-									["size", "File size"],
+									["size", "Size"],
+									["mtime", "Date modified"],
 								] as [ExplorerSortBy, string][]
 							}
 						>
@@ -1469,7 +1450,8 @@ export function FileExplorer(props: FileExplorerProps) {
 											`explorer.sort-by-${sortBy}` as
 												| "explorer.sort-by-name"
 												| "explorer.sort-by-type"
-												| "explorer.sort-by-size",
+												| "explorer.sort-by-size"
+												| "explorer.sort-by-mtime",
 										)
 									}
 								>

@@ -1,7 +1,9 @@
 import { Button } from "@kobalte/core/button";
 import { Show } from "solid-js";
 import { FILE_MOVE_MIME, GAME_TRANSFER_MIME } from "../gameTransfer";
+import { formatMtime } from "../lib/explorer";
 import type { FsEntry } from "../types";
+import { formatBytes } from "../utils";
 import { FileEntryIcon } from "./FileEntryIcon";
 
 interface EntryRowProps {
@@ -73,12 +75,37 @@ export function EntryRow(props: EntryRowProps) {
 		else props.onOpenInWindow?.();
 	};
 
+	const sizeLabel = () => {
+		const v = props.entry.size_bytes;
+		if (v == null) return "—";
+		return formatBytes(v);
+	};
+
+	const mtimeLabel = () => formatMtime(props.entry.modifiedMs);
+
+	const rowTitle = () => {
+		const parts = [props.entry.path];
+		const size = props.entry.size_bytes;
+		if (size != null) parts.push(formatBytes(size));
+		const m = props.entry.modifiedMs;
+		if (m != null) parts.push(formatMtime(m));
+		return parts.join(" · ");
+	};
+
 	const content = (
 		<>
 			<span class="list-row__icon">
 				<FileEntryIcon type={props.entry.entry_type} />
 			</span>
 			<span class="list-row__name">{props.entry.name}</span>
+			<span class="list-row__meta">
+				<span class="list-row__size" title={sizeLabel()}>
+					{sizeLabel()}
+				</span>
+				<span class="list-row__mtime" title={mtimeLabel()}>
+					{mtimeLabel()}
+				</span>
+			</span>
 			<Show when={props.busy}>
 				<span
 					class="list-row__busy"
@@ -88,7 +115,10 @@ export function EntryRow(props: EntryRowProps) {
 		</>
 	);
 
+	const title = rowTitle();
+
 	const common = {
+		title,
 		"data-entry-type": props.entry.entry_type,
 		onContextMenu: props.onContextMenu,
 		onDragOver: handleDragOver,

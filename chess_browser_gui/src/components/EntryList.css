@@ -4,6 +4,8 @@
 	overflow-x: hidden;
 	background: var(--color-bg-surface);
 	outline: none;
+	container-type: inline-size;
+	container-name: entry-list;
 }
 
 .list-row__busy {

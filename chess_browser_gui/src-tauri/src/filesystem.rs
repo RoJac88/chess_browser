@@ -112,6 +112,16 @@ fn entry_type_of(path: &Path) -> FsEntryType {
     }
 }
 
+fn entry_modified_ms(path: &Path) -> Option<u64> {
+    fs::metadata(path)
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_millis() as u64)
+}
+
 fn fs_entry_for(path: &Path) -> FsEntry {
     let raw_name = path
         .file_name()
@@ -130,6 +140,7 @@ fn fs_entry_for(path: &Path) -> FsEntry {
         path: display_path(path),
         entry_type,
         size_bytes,
+        modified_ms: entry_modified_ms(path),
     }
 }
 
@@ -185,6 +196,7 @@ pub async fn list_directory(path: String) -> Result<Vec<FsEntry>, CommandError> 
                     DirectoryEntryKind::PgnFile => FsEntryType::PgnFile,
                 },
                 size_bytes: entry.size_bytes,
+                modified_ms: entry.modified_ms,
             })
             .collect())
     })
@@ -240,6 +252,7 @@ pub fn create_database(parent_path: String, name: String) -> Result<FsEntry, Com
         path: display_path(&dir),
         entry_type: FsEntryType::Database,
         size_bytes: Some(entry_size(&dir)),
+        modified_ms: entry_modified_ms(&dir),
     })
 }
 
@@ -266,6 +279,7 @@ pub fn create_pgn_database(parent_path: String, name: String) -> Result<FsEntry,
         path: display_path(&path),
         entry_type: FsEntryType::PgnFile,
         size_bytes: Some(0),
+        modified_ms: entry_modified_ms(&path),
     })
 }
 
@@ -297,7 +311,8 @@ fn create_folder_sync(parent_path: &str, name: &str) -> Result<FsEntry, CommandE
         name,
         path: display_path(&dir),
         entry_type: FsEntryType::Directory,
-        size_bytes: Some(0),
+        size_bytes: None,
+        modified_ms: entry_modified_ms(&dir),
     })
 }
 

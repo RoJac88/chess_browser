@@ -81,13 +81,44 @@
 	color: var(--color-text-muted);
 }
 
-.settings-databases__reference {
+.settings-databases__row {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-sm);
+	width: 100%;
+	min-width: 0;
+}
+
+.settings-databases__input {
 	display: flex;
 	align-items: center;
 	gap: var(--spacing-sm);
 	flex: 1;
 	min-width: 0;
 	min-height: var(--input-height);
+	padding: 0 var(--spacing-sm);
+	border: 1px solid var(--color-border);
+	border-radius: var(--border-radius);
+	background: var(--color-bg-primary);
+	color: var(--color-text-primary);
+	font-family: inherit;
+	font-size: var(--font-size-sm);
+	text-align: left;
+	cursor: pointer;
+	transition:
+		border-color 0.15s,
+		background 0.15s;
+}
+
+.settings-databases__input:hover {
+	background: var(--color-bg-hover);
+	border-color: var(--color-text-secondary);
+}
+
+.settings-databases__input:focus-visible {
+	outline: none;
+	border-color: var(--color-accent);
+	box-shadow: var(--focus-ring);
 }
 
 .settings-databases__placeholder {
@@ -117,6 +148,11 @@
 
 .settings-databases__status--missing {
 	color: var(--color-error);
+}
+
+.settings-databases__browse,
+.settings-databases__clear {
+	flex-shrink: 0;
 }
 
 .settings-modal .select-field {
