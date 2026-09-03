@@ -506,6 +506,7 @@ export interface Config {
 	gameViewer: GameViewerConfig;
 	boardBehavior: BoardBehaviorConfig;
 	boardAnimationDuration: number;
+	disableStockfishAutodetect?: boolean | null;
 	keybindings: Record<string, string[]>;
 }
 

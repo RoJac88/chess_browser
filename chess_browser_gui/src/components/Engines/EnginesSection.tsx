@@ -3,6 +3,7 @@ import type { EngineConfig } from "../../types";
 import { WRITE_EVAL_POLICIES } from "../../types";
 import { EngineIcon, NewGameIcon, StarIcon } from "../icons";
 import { Button } from "../ui/Button";
+import { CheckboxRow } from "../ui/CheckboxRow";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { EmptyState } from "../ui/EmptyState";
 import { Field } from "../ui/Field";
@@ -25,6 +26,8 @@ interface EnginesSectionProps {
 	writeEvalPolicy: string | null;
 	onMaxDepthChange: (depth: number | null) => void;
 	onWriteEvalPolicyChange: (policy: string | null) => void;
+	disableStockfishAutodetect: boolean | null;
+	onDisableStockfishAutodetectChange: (value: boolean) => void;
 }
 
 export function EnginesSection(props: EnginesSectionProps) {
@@ -215,6 +218,21 @@ export function EnginesSection(props: EnginesSectionProps) {
 					Delete
 				</Button>
 			</div>
+
+			<Section title="Discovery">
+				<CheckboxRow
+					checked={!props.disableStockfishAutodetect}
+					onChange={(checked) =>
+						props.onDisableStockfishAutodetectChange(!checked)
+					}
+					label="Automatically discover Stockfish on startup"
+				/>
+				<p class="engines-section__tip">
+					When no engines are configured, the app searches default install
+					locations and PATH for Stockfish, checks it with a UCI handshake, and
+					adds it automatically. Disable to stay empty.
+				</p>
+			</Section>
 
 			<Section title="Common" description="Settings shared by all engines.">
 				<Field label="Max depth">

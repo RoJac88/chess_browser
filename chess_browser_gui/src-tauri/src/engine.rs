@@ -1,10 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use chess_browser_core::config::EngineConfig;
+use chess_browser_core::config::{self, EngineConfig, EngineSettings};
 use chess_browser_core::uci::{AnalysisCommand, AnalysisLimits, AnalysisSink, UciEngine, UciInfo};
+use tauri::Emitter;
 use tokio::sync::mpsc;
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -264,6 +265,145 @@ pub fn engine_stop(
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Autodetect Stockfish on startup (non-blocking)
+// ---------------------------------------------------------------------------
+
+pub fn stockfish_candidates() -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let mut push = |path: String| {
+        if seen.insert(path.clone()) {
+            out.push(path);
+        }
+    };
+
+    // PATH via `which` (handles PATHEXT on Windows).
+    for name in ["stockfish", "stockfish.exe"] {
+        if let Ok(iter) = which::which_all(name) {
+            for found in iter {
+                push(found.to_string_lossy().into_owned());
+            }
+        }
+        if let Ok(single) = which::which(name) {
+            push(single.to_string_lossy().into_owned());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        for path in [
+            "/usr/bin/stockfish",
+            "/usr/local/bin/stockfish",
+            "/usr/games/stockfish",
+            "/snap/bin/stockfish",
+        ] {
+            push(path.to_string());
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        for path in [
+            "/opt/homebrew/bin/stockfish",
+            "/usr/local/bin/stockfish",
+            "/Applications/Stockfish.app/Contents/MacOS/stockfish",
+        ] {
+            push(path.to_string());
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        for path in [
+            r"C:\Program Files\stockfish\stockfish.exe",
+            r"C:\Program Files (x86)\stockfish\stockfish.exe",
+        ] {
+            push(path.to_string());
+        }
+        if let Ok(pf) = std::env::var("ProgramFiles") {
+            push(format!("{pf}\\stockfish\\stockfish.exe"));
+            push(format!("{pf}\\stockfish (x86)\\stockfish.exe"));
+        }
+        if let Ok(pfx86) = std::env::var("ProgramFiles(x86)") {
+            push(format!("{pfx86}\\stockfish\\stockfish.exe"));
+        }
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            push(format!("{local}\\Programs\\stockfish\\stockfish.exe"));
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        for path in ["/usr/bin/stockfish", "/usr/local/bin/stockfish"] {
+            push(path.to_string());
+        }
+    }
+
+    out
+}
+
+async fn probe_first_successful(candidates: &[String]) -> Option<(String, String)> {
+    for path in candidates {
+        let mut engine = match UciEngine::spawn(path) {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        let ok = engine.handshake().await.is_ok();
+        let name = if ok {
+            engine
+                .name()
+                .map(str::to_string)
+                .unwrap_or_else(|| engine_name_from_path(path))
+        } else {
+            engine.quit().await;
+            continue;
+        };
+        engine.quit().await;
+        return Some((path.clone(), name));
+    }
+    None
+}
+
+#[tauri::command]
+pub async fn autodetect_stockfish(
+    app: tauri::AppHandle,
+) -> Result<Option<EngineConfig>, CommandError> {
+    // Fast re-check under fresh config snapshot; respects opt-out and non-empty.
+    let cfg = config::load_config();
+    if cfg.disable_stockfish_autodetect == Some(true) {
+        return Ok(None);
+    }
+    if cfg.engines.as_ref().is_some_and(|engines| !engines.is_empty()) {
+        return Ok(None);
+    }
+
+    let candidates = stockfish_candidates();
+    let Some((path, name)) = probe_first_successful(&candidates).await else {
+        return Ok(None);
+    };
+
+    // Re-check after potentially long probe to avoid races (two windows).
+    let mut fresh = config::load_config();
+    if fresh.disable_stockfish_autodetect == Some(true) {
+        return Ok(None);
+    }
+    if fresh.engines.as_ref().is_some_and(|engines| !engines.is_empty()) {
+        return Ok(None);
+    }
+
+    let engine = EngineConfig {
+        name: name.clone(),
+        path: path.clone(),
+        settings: EngineSettings::default(),
+        advanced: HashMap::new(),
+    };
+    fresh.engines = Some(vec![engine.clone()]);
+    config::write_config_file(&fresh)?;
+    let _ = app.emit("config-changed", ());
+    Ok(Some(engine))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,5 +412,24 @@ mod tests {
     fn engine_name_from_path_falls_back_to_basename() {
         assert_eq!(engine_name_from_path("/usr/bin/stockfish"), "stockfish");
         assert_eq!(engine_name_from_path("stockfish"), "stockfish");
+    }
+
+    #[test]
+    fn stockfish_candidates_are_deduped() {
+        let candidates = stockfish_candidates();
+        let set: HashSet<_> = candidates.iter().collect();
+        assert_eq!(candidates.len(), set.len(), "candidates must be deduped");
+    }
+
+    #[test]
+    fn stockfish_candidates_include_common_linux_paths() {
+        // On this Linux CI host, fixed fallbacks must be present regardless of PATH.
+        let candidates = stockfish_candidates();
+        for expected in ["/usr/bin/stockfish", "/usr/local/bin/stockfish"] {
+            assert!(
+                candidates.contains(&expected.to_string()),
+                "missing expected candidate {expected}"
+            );
+        }
     }
 }

@@ -203,6 +203,7 @@ pub fn run() {
             db_settings::get_compression_level,
             db_settings::set_compression_level,
             engine::engine_handshake,
+            engine::autodetect_stockfish,
             engine::engine_start,
             engine::engine_pause,
             engine::engine_set_position,

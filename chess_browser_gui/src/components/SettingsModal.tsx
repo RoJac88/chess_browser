@@ -251,6 +251,18 @@ export function SettingsModal(props: SettingsModalProps) {
 		);
 	};
 
+	const handleDisableStockfishAutodetectChange = async (value: boolean) => {
+		const saved = await configStore.save({
+			disableStockfishAutodetect: value,
+		});
+		if (!saved) {
+			showError(
+				"Failed to save engine discovery",
+				"Configuration could not be persisted",
+			);
+		}
+	};
+
 	const handleGameViewerChange = async (
 		patch: Partial<GameViewerConfig>,
 		persist = true,
@@ -413,6 +425,12 @@ export function SettingsModal(props: SettingsModalProps) {
 								}
 								onMaxDepthChange={handleMaxDepthChange}
 								onWriteEvalPolicyChange={handleWriteEvalPolicyChange}
+								disableStockfishAutodetect={
+									configStore.config()?.disableStockfishAutodetect ?? null
+								}
+								onDisableStockfishAutodetectChange={
+									handleDisableStockfishAutodetectChange
+								}
 							/>
 						</Show>
 						<Show

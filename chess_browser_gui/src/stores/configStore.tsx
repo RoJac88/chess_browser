@@ -7,8 +7,14 @@ import {
 	useContext,
 } from "solid-js";
 import { ActionProvider } from "../actions";
-import { getConfig, getConfigStartup, saveConfig } from "../commands";
+import {
+	autodetectStockfish,
+	getConfig,
+	getConfigStartup,
+	saveConfig,
+} from "../commands";
 import { useTauriEvent } from "../lib/composables";
+import { showSuccess } from "../notify";
 import type { Config, ConfigLoadStatus } from "../types";
 
 export interface ConfigStoreValue {
@@ -40,6 +46,21 @@ export function createConfigStore(): ConfigStoreValue {
 			const result = await getConfigStartup();
 			setConfig(result.config);
 			setLoadStatus(result.status);
+			const empty = !result.config.engines?.length;
+			const optedOut = !!result.config.disableStockfishAutodetect;
+			if (empty && !optedOut) {
+				// Totally non-blocking: don't await, don't delay loading=false.
+				void autodetectStockfish()
+					.then((added) => {
+						if (added) {
+							showSuccess(
+								"Stockfish detected",
+								`Automatically added ${added.name} from ${added.path}`,
+							);
+						}
+					})
+					.catch(() => {});
+			}
 		} catch {
 			// use defaults
 		} finally {

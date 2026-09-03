@@ -645,6 +645,8 @@ config_pair! {
         game_viewer: Option<GameViewerConfig> => Option<GameViewerConfigFile> : map_opt,
         board_behavior: Option<BoardBehaviorConfig> => Option<BoardBehaviorConfigFile> : map_opt,
         board_animation_duration: Option<u32> : copy,
+        #[serde(default)]
+        disable_stockfish_autodetect: Option<bool> : copy,
         keybindings: HashMap<String, Vec<String>> : clone,
     }
 }
@@ -709,6 +711,7 @@ impl Default for Config {
             game_viewer: Some(GameViewerConfig::default()),
             board_behavior: Some(BoardBehaviorConfig::default()),
             board_animation_duration: Some(150),
+            disable_stockfish_autodetect: None,
             keybindings: default_keybindings(),
         }
     }
@@ -1707,6 +1710,7 @@ mod tests {
             game_viewer: None,
             board_behavior: None,
             board_animation_duration: Some(150),
+            disable_stockfish_autodetect: None,
             keybindings: HashMap::from([("game.save".into(), vec!["Primary+S".into()])]),
         }
     }

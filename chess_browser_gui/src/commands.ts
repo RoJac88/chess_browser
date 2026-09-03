@@ -792,6 +792,14 @@ export function engineHandshake(path: string): Promise<EngineHandshake> {
 	);
 }
 
+export function autodetectStockfish(): Promise<EngineConfig | null> {
+	return request<EngineConfig | null>(
+		"autodetect_stockfish",
+		{},
+		{ silent: true },
+	);
+}
+
 export function engineStart(
 	label: string,
 	config: EngineConfig,
