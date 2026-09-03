@@ -388,9 +388,13 @@ impl Database {
                     self.metadata_db.restore(id.0)?;
                 }
 
+                let compression_level = match options.compression_level {
+                    Some(level) => level,
+                    None => self.effective_compression_level()?,
+                };
                 let mut appender = self
                     .storage
-                    .begin_append_with_compression(options.compression_level)?;
+                    .begin_append_with_compression(compression_level)?;
 
                 for (i, game) in new_games.iter().enumerate() {
                     if cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
@@ -508,6 +512,28 @@ impl Database {
         })
     }
 
+    /// Like [`Self::ingest_pgn_text_with_options_progress`] with default
+    /// options: the import uses the database's stored per-database
+    /// compression default.
+    pub fn ingest_pgn_text_with_progress<F>(
+        &mut self,
+        text: &str,
+        report_file: PathBuf,
+        source_file: Option<&Path>,
+        on_progress: F,
+    ) -> Result<IngestReport>
+    where
+        F: FnMut(ImportProgress) -> Result<()>,
+    {
+        self.ingest_pgn_text_with_options_progress(
+            text,
+            report_file,
+            source_file,
+            &IngestOptions::default(),
+            on_progress,
+        )
+    }
+
     /// Imports PGN text (e.g. from the clipboard) with the same duplicate
     /// policy as [`Self::ingest_pgn`]: games already present are skipped,
     /// soft-deleted ones are restored, and duplicates within the pasted
@@ -517,11 +543,15 @@ impl Database {
     /// are attributed to the file's ledger (when whole file was transferred)
     /// and the file joins the ingested-files registry. `None` leaves the
     /// pasted games unattributed and registers nothing.
-    pub fn ingest_pgn_text_with_progress<F>(
+    ///
+    /// `options` carries the tunables (`None` compression level = the
+    /// database's stored per-database default).
+    pub fn ingest_pgn_text_with_options_progress<F>(
         &mut self,
         text: &str,
         report_file: PathBuf,
         source_file: Option<&Path>,
+        options: &IngestOptions,
         mut on_progress: F,
     ) -> Result<IngestReport>
     where
@@ -649,7 +679,7 @@ impl Database {
                 &to_restore,
                 None,
                 &mut attribution,
-                &IngestOptions::default(),
+                options,
                 &mut on_progress,
             )?
         };

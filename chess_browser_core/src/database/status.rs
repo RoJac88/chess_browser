@@ -70,6 +70,14 @@ impl Database {
             imported_files,
             total_size_bytes: crate::storage::dir_size(db_path),
             indexes,
+            compression_level_default: match &metadata {
+                Some(db) => db
+                    .db_setting(crate::metadata_db::DB_SETTING_COMPRESSION_LEVEL)?
+                    .and_then(|value| value.parse::<i32>().ok())
+                    .filter(|level| (1..=22).contains(level))
+                    .unwrap_or(crate::storage::DEFAULT_ZSTD_LEVEL),
+                None => crate::storage::DEFAULT_ZSTD_LEVEL,
+            },
         })
     }
 

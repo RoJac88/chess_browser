@@ -194,12 +194,17 @@ change dedup semantics.
 * `annotations(game_id, tree)` — optional annotation trees as JSON.
 * `ops_journal(txn, op)` — sentinel rows written *inside* each operation's
   own SQLite transaction, proving that transaction committed even if the
-  external journal file is ambiguous (see [Cross-File Transactions](#cross-file-transactions)).
+  external journal file is ambiguous (see
+  [Cross-File Transactions](#cross-file-transactions)).
+* `db_settings(key, value)` — generic key-value store of per-database
+  defaults (schema v3). Currently holds the import compression level under
+  `import.compression_level`; unset keys fall back to built-in defaults, so
+  the built-in default (zstd level 3) applies until a tool or the GUI
+  stores one.
 
-Schema evolution uses `PRAGMA user_version` (currently `2`) and idempotent
+Schema evolution uses `PRAGMA user_version` (currently `3`) and idempotent
 `ALTER TABLE` migrations applied on every open. Metadata schema changes do not
 require a binary format change; they are tracked as their own component.
-
 ### Import-source presence (attribution ledger)
 
 Every status/properties snapshot reports, for each registered source file,
@@ -435,8 +440,10 @@ simply rerunning `chess_browser_cli migrate`.
   never-decoded regions.
 - zstd per record shrinks UCI/FEN-heavy databases substantially; tiny records
   stay raw, and the flag byte keeps the choice per-record forever. The level
-  is an encode-time choice only (importable via `--compression-level`), so
-  archival and interactive databases can mix freely.
+  is an encode-time choice only — a per-database default lives in
+  `db_settings` (the GUI edits it; imports use it), the CLI may override it
+  per import via `--compression-level`, and archival and interactive
+  databases can mix freely.
 - Binaries-first ordering plus a small intent journal gives real crash
   consistency across SQLite and flat files without a heavyweight WAL layer.
 - Single-writer/multi-reader locking matches SQLite WAL ergonomics for the
@@ -459,11 +466,12 @@ Remaining ideas, roughly in order of expected value:
 
 ## Format Changelog
 
-### games.ckp sealed checkpoint, compression option, filter backfill (additive, within v4)
+### games.ckp checkpoint, compression defaults, filter backfill (additive, within v4)
 
-No binary component changes, so the format era stays v4: all three additions
-are sidecars or encode-time choices that older v4 builds ignore and newer
-builds recreate or treat permissively whenever they are missing.
+No binary component changes, so the format era stays v4: the additions below
+are sidecars, metadata rows, or encode-time choices that older v4 builds
+ignore and newer builds recreate or treat permissively whenever they are
+missing.
 
 - **Block-chained checksums**: `games.ckp` records the xxh3-64 of every
   4 MiB block of the sealed `games.dat` prefix plus the sealed `games.idx`
@@ -472,9 +480,13 @@ builds recreate or treat permissively whenever they are missing.
   files; journal recovery drops it whenever the pair was truncated or
   replaced. `chess_browser_cli verify` validates the claims at every depth
   above structure-only and reports the offending block offset.
-- **Compression level option**: `chess_browser_cli import
-  --compression-level <1..=22>` chooses the zstd level for imported records
-  (default 3). The level is not persisted — records carry only a
+- **Compression level defaults**: imports without an explicit per-import
+  override use the level stored in the new `db_settings` metadata table
+  (schema `user_version` 3, added idempotently on open; no `migrate` run
+  needed and older v4 builds simply never populate or read it). The CLI
+  sets it with `set-compression-level` and overrides per import with
+  `--compression-level`; the GUI edits it in the database properties
+  dialog. The level is not persisted per record — records carry only a
   "compressed" flag, so levels mix freely within one database.
 - **Filter backfill**: `chess_browser_cli compact` and the post-import
   background maintenance regenerate missing `seg_NNNNN.flt` key filters

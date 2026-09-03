@@ -98,22 +98,18 @@ pub struct IngestReport {
 }
 
 /// Tunables for PGN imports that never affect correctness.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct IngestOptions {
-    /// zstd level used for game-record payloads. Valid range 1..=22; values
-    /// outside it (or a level that fails to shrink a payload) make the
-    /// record fall back to raw storage, so a bad value can never corrupt
-    /// anything. Lower levels favor import/read speed, higher levels favor
-    /// archival size.
-    pub compression_level: i32,
-}
-
-impl Default for IngestOptions {
-    fn default() -> Self {
-        Self {
-            compression_level: crate::storage::DEFAULT_ZSTD_LEVEL,
-        }
-    }
+    /// zstd level used for game-record payloads. `None` means "use the
+    /// database's stored per-database default" (see
+    /// [`Database::set_compression_level_default`]; falls back to the
+    /// built-in default when the database has none). `Some(level)` is an
+    /// explicit per-import override. Valid range 1..=22; values outside it
+    /// (or a level that fails to shrink a payload) make the record fall
+    /// back to raw storage, so a bad value can never corrupt anything.
+    /// Lower levels favor import/read speed, higher levels favor archival
+    /// size.
+    pub compression_level: Option<i32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

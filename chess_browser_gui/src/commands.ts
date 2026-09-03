@@ -696,6 +696,33 @@ export function getDbDeepProperties(path: string): Promise<DeepChecks> {
 	);
 }
 
+/**
+ * The zstd level imports into this database use by default; `null` when the
+ * database has no stored default (the built-in default of 3 applies).
+ */
+export function getCompressionLevel(path: string): Promise<number | null> {
+	return request<number | null>(
+		"get_compression_level",
+		{ dbPath: path },
+		{ silent: true },
+	);
+}
+
+/**
+ * Stores (`level`) or resets (`null`) the database's default compression
+ * level for imports. Returns the effective default afterwards.
+ */
+export function setCompressionLevel(
+	path: string,
+	level: number | null,
+): Promise<number | null> {
+	return request<number | null>(
+		"set_compression_level",
+		{ dbPath: path, level },
+		{ silent: true },
+	);
+}
+
 export function engineHandshake(path: string): Promise<EngineHandshake> {
 	return request<EngineHandshake>(
 		"engine_handshake",

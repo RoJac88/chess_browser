@@ -100,6 +100,10 @@ pub struct DatabaseStatus {
     pub imported_files: Vec<ImportedFileInfo>,
     pub total_size_bytes: u64,
     pub indexes: Vec<IndexStatus>,
+    /// Per-database zstd level imports use when no explicit per-import
+    /// override is given: the stored default if valid, else the built-in
+    /// default.
+    pub compression_level_default: i32,
 }
 
 impl DatabaseStatus {
@@ -518,6 +522,45 @@ impl Database {
         } else {
             Err(DbLock::read_only_error())
         }
+    }
+
+    /// The per-database zstd level stored for imports, or `None` when the
+    /// database has no stored default (imports then use the built-in
+    /// default). Values outside 1..=22 are treated as unset.
+    pub fn compression_level_default(&self) -> Result<Option<i32>> {
+        Ok(self
+            .metadata_db
+            .db_setting(crate::metadata_db::DB_SETTING_COMPRESSION_LEVEL)?
+            .and_then(|value| value.parse::<i32>().ok())
+            .filter(|level| (1..=22).contains(level)))
+    }
+
+    /// The zstd level imports into this database use when no explicit
+    /// per-import override is given: the stored default if valid, else the
+    /// built-in default.
+    pub(crate) fn effective_compression_level(&self) -> Result<i32> {
+        Ok(self
+            .compression_level_default()?
+            .unwrap_or(crate::storage::DEFAULT_ZSTD_LEVEL))
+    }
+
+    /// Stores (`Some`) or clears (`None`) the per-database compression level
+    /// imports use when no explicit per-import override is given. `None`
+    /// restores the built-in default.
+    pub fn set_compression_level_default(&mut self, level: Option<i32>) -> Result<()> {
+        self.ensure_writable()?;
+        if let Some(level) = level
+            && !(1..=22).contains(&level)
+        {
+            return Err(crate::ChessBrowserError::Other(format!(
+                "compression level {level} is out of range 1..=22"
+            )));
+        }
+        self.metadata_db.set_db_setting(
+            crate::metadata_db::DB_SETTING_COMPRESSION_LEVEL,
+            level.map(|level| level.to_string()).as_deref(),
+        )?;
+        Ok(())
     }
 
     pub fn close(self) -> Result<()> {

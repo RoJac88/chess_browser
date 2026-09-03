@@ -82,6 +82,9 @@ pub struct MultiFileImport<'a> {
     pub db: &'a mut Database,
     pub paths: &'a [String],
     pub cancel: Option<&'a AtomicBool>,
+    /// Tunables for every file of the run (`None` compression level = the
+    /// database's stored per-database default).
+    pub options: IngestOptions,
 }
 
 impl MultiFileImport<'_> {
@@ -108,7 +111,7 @@ impl MultiFileImport<'_> {
                 Path::new(pgn_path),
                 self.cancel,
                 &deleted,
-                &IngestOptions::default(),
+                &self.options,
                 |progress| {
                     let fp = FileProgress {
                         index,

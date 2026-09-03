@@ -11,6 +11,7 @@ use crate::tasks::TaskManager;
 mod board_state;
 mod clipboard;
 mod config;
+mod db_settings;
 mod dto;
 mod engine;
 mod entity_cache;
@@ -196,6 +197,8 @@ pub fn run() {
             filesystem::resolve_favorites,
             filesystem::get_file_properties,
             filesystem::get_db_deep_properties,
+            db_settings::get_compression_level,
+            db_settings::set_compression_level,
             engine::engine_handshake,
             engine::engine_start,
             engine::engine_pause,

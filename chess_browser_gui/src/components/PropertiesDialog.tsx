@@ -1,11 +1,14 @@
+import { Slider } from "@kobalte/core/slider";
 import { createSignal, For, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "../actions";
 import {
 	createMaintenanceTask,
 	extractError,
+	getCompressionLevel,
 	getDbDeepProperties,
 	getFileProperties,
 	type MaintenanceTaskKind,
+	setCompressionLevel,
 	type Task,
 } from "../commands";
 import { useTauriEvent } from "../lib/composables";
@@ -22,6 +25,7 @@ import { Modal } from "./ui/Modal";
 import { Skeleton, SkeletonText } from "./ui/Skeleton";
 import { StatusIcon } from "./ui/StatusIcon";
 import { StatusMessage } from "./ui/StatusMessage";
+import "./ui/Slider.css";
 import "./PropertiesDialog.css";
 
 interface PropertiesDialogProps {
@@ -39,6 +43,16 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 	const tasks = useTasks();
 	const [data, setData] = createSignal<FileProperties | null>(null);
 	const [error, setError] = createSignal<string | null>(null);
+	/**
+	 * Per-database default compression level for imports. `null` = not
+	 * customized (the built-in default of 3 applies). Unknown while loading.
+	 */
+	const [storedLevel, setStoredLevel] = createSignal<number | null | undefined>(
+		undefined,
+	);
+	const [levelSaving, setLevelSaving] = createSignal(false);
+	/** The level the slider shows: the stored default, else the built-in 3. */
+	const sliderLevel = () => storedLevel() ?? 3;
 	/**
 	 * Deferred heavy checks (exact compression stats, structural integrity,
 	 * source-file stats). Null while they run — the instant snapshot renders
@@ -91,6 +105,9 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 			// arrives with the instant snapshot already.
 			if (properties.entryType === "database") {
 				loadDeep();
+				getCompressionLevel(props.path)
+					.then((level) => setStoredLevel(level))
+					.catch(() => setStoredLevel(null));
 			}
 		} catch (e) {
 			return setError(extractError(e).message);
@@ -120,6 +137,36 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 			.catch((e) =>
 				showError("Could not start operation", extractError(e).message),
 			);
+	};
+
+	/** Persists the slider position; rolls back visually on failure. */
+	const changeCompressionLevel = (level: number) => {
+		const previous = storedLevel() ?? null;
+		setStoredLevel(level);
+		setLevelSaving(true);
+		setCompressionLevel(props.path, level)
+			.then((effective) => setStoredLevel(effective))
+			.catch((e) => {
+				setStoredLevel(previous);
+				showError(
+					"Could not change compression level",
+					extractError(e).message,
+				);
+			})
+			.finally(() => setLevelSaving(false));
+	};
+
+	/** Clears the stored default so the built-in level applies again. */
+	const resetCompressionLevel = () => {
+		setStoredLevel(null);
+		setLevelSaving(true);
+		setCompressionLevel(props.path, null)
+			.then((level) => setStoredLevel(level))
+			.catch((e) => {
+				setStoredLevel(3);
+				showError("Could not reset compression level", extractError(e).message);
+			})
+			.finally(() => setLevelSaving(false));
 	};
 
 	/** Compression stats for the Storage section, once the deep check lands. */
@@ -604,6 +651,92 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 												</div>
 											</section>
 										</div>
+
+										<Show when={p().entryType === "database"}>
+											<section class="properties-dialog__collection properties-dialog__collection--full">
+												<div class="properties-dialog__collection-header">
+													<div>
+														<h3>Import defaults</h3>
+														<p>
+															Applied to games imported into this database after
+															this change
+														</p>
+													</div>
+													<FileEntryIcon type="database" />
+												</div>
+												<Show
+													when={storedLevel() !== undefined}
+													fallback={
+														<div class="properties-dialog__collection-body">
+															<Skeleton class="properties-dialog__deep-skeleton" />
+														</div>
+													}
+												>
+													<div class="properties-dialog__compression">
+														<div class="properties-dialog__compression-extremes">
+															<span>fast · larger files</span>
+															<span>smaller files · slower</span>
+														</div>
+														<Slider
+															class="ui-slider"
+															minValue={1}
+															maxValue={22}
+															step={1}
+															value={[sliderLevel()]}
+															disabled={levelSaving()}
+															onChange={(v) => setStoredLevel(v[0])}
+															onChangeEnd={(v) => changeCompressionLevel(v[0])}
+															getValueLabel={(params) =>
+																`level ${params.values[0]}`
+															}
+															aria-label="Default compression level for imports"
+														>
+															<Slider.Track class="ui-slider__track">
+																<Slider.Fill class="ui-slider__fill" />
+																<Slider.Thumb class="ui-slider__thumb" />
+															</Slider.Track>
+														</Slider>
+														<div class="properties-dialog__compression-ticks">
+															<For each={[1, 3, 19]}>
+																{(preset) => (
+																	<span
+																		class="properties-dialog__compression-tick"
+																		style={{
+																			left: `${((preset - 1) / 21) * 100}%`,
+																		}}
+																	>
+																		{preset}
+																	</span>
+																)}
+															</For>
+														</div>
+														<div class="properties-dialog__compression-extremes">
+															<span>level 1</span>
+															<span>level 22</span>
+														</div>
+													</div>
+												</Show>
+												<div class="properties-dialog__collection-footer properties-dialog__actions">
+													<span>
+														<Show
+															when={storedLevel() !== null}
+															fallback="Level 3 (built-in default) — not customized"
+														>
+															Level {sliderLevel()} — games imported later use
+															this zstd level; existing records are never
+															re-encoded
+														</Show>
+													</span>
+													<Button
+														onClick={() => resetCompressionLevel()}
+														disabled={levelSaving() || storedLevel() === null}
+														title="Clear the stored default so the built-in level (3) applies again"
+													>
+														Reset to default
+													</Button>
+												</div>
+											</section>
+										</Show>
 
 										<section class="properties-dialog__collection properties-dialog__collection--full">
 											<div class="properties-dialog__collection-header">

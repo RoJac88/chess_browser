@@ -12,7 +12,7 @@ use clap::Parser;
 
 use crate::cli::{Cli, Command, IndexArg};
 
-fn run_import(db_path: &Path, pgn_file: PathBuf, compression_level: i32) -> Result<()> {
+fn run_import(db_path: &Path, pgn_file: PathBuf, compression_level: Option<i32>) -> Result<()> {
     if !pgn_file.exists() {
         return Err(chess_browser_core::ChessBrowserError::Other(format!(
             "File not found: {}",
@@ -367,6 +367,15 @@ fn run_status(db_path: &Path, json: bool) -> Result<()> {
         println!("Games: {}", status.game_count);
     }
     println!("Imported files: {}", status.imported_files.len());
+    println!(
+        "Import compression level: {}{}",
+        status.compression_level_default,
+        if status.compression_level_default == 3 {
+            " (built-in default)"
+        } else {
+            " (database default)"
+        }
+    );
     let source_stats: std::collections::HashMap<u64, &chess_browser_core::SourceStatInfo> = report
         .sources
         .iter()
@@ -625,6 +634,21 @@ fn run_vacuum(db_path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn run_set_compression_level(db_path: &Path, level: Option<i32>) -> Result<()> {
+    let mut db = Database::open_writer(db_path.to_path_buf())?;
+    db.set_compression_level_default(level)?;
+    let current = db.compression_level_default()?.unwrap_or(3);
+    match level {
+        Some(level) => println!(
+            "Default compression level for imports set to {level} (1 = fastest/largest, 22 = slowest/smallest)."
+        ),
+        None => println!(
+            "Default compression level for imports reset to the built-in default ({current})."
+        ),
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
@@ -656,6 +680,9 @@ fn main() -> ExitCode {
             index,
             force,
         } => run_reindex(&db_path, index, force),
+        Command::SetCompressionLevel { db_path, level } => {
+            run_set_compression_level(&db_path, level)
+        }
     };
 
     if let Err(e) = result {

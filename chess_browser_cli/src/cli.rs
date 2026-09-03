@@ -29,10 +29,11 @@ pub enum Command {
         /// Path to the PGN file
         pgn_file: PathBuf,
         /// zstd compression level for stored game records (1 = fastest,
-        /// 22 = smallest; default 3). Tiny or non-shrinking payloads are
-        /// always stored raw regardless of this value.
-        #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(i32).range(1..=22))]
-        compression_level: i32,
+        /// 22 = smallest). Omit to use the database's stored default
+        /// (see set-compression-level; built-in default 3). Tiny or
+        /// non-shrinking payloads are always stored raw regardless.
+        #[arg(long, value_parser = clap::value_parser!(i32).range(1..=22))]
+        compression_level: Option<i32>,
     },
     /// List all games in a database
     List {
@@ -115,5 +116,14 @@ pub enum Command {
         /// Rebuild even when the selected index is not stale
         #[arg(long)]
         force: bool,
+    },
+    /// Show or change the database's default compression level for imports
+    SetCompressionLevel {
+        /// Path to the database directory
+        db_path: PathBuf,
+        /// New zstd level (1 = fastest/largest, 22 = slowest/smallest).
+        /// Omit to reset to the built-in default (3).
+        #[arg(value_parser = clap::value_parser!(i32).range(1..=22))]
+        level: Option<i32>,
     },
 }

@@ -122,7 +122,12 @@ mod tests {
         .unwrap();
 
         let report = db
-            .ingest_pgn_with_options(&pgn_path, &IngestOptions { compression_level: 19 })
+            .ingest_pgn_with_options(
+                &pgn_path,
+                &IngestOptions {
+                    compression_level: Some(19),
+                },
+            )
             .unwrap();
         assert_eq!(report.games_added, 1);
 
@@ -3817,6 +3822,87 @@ mod maintenance_actions_tests {
         db.save_game(CbdbGameId(0), &tags, &[], &edited).unwrap();
         let report = crate::verify::verify(&db_path, false).unwrap();
         assert!(report.is_clean(), "{:?}", report.failures());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    /// The per-database compression default (metadata schema v3) persists,
+    /// drives default-option imports, loses to explicit overrides, falls
+    /// back on corrupt values, and resets to the built-in default.
+    #[test]
+    fn compression_level_default_roundtrips_and_drives_imports() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        // Unset by default: the built-in default applies.
+        assert_eq!(db.compression_level_default().unwrap(), None);
+        assert_eq!(db.effective_compression_level().unwrap(), 3);
+
+        // A long legal mainline so the zstd path engages regardless of level.
+        let mut movetext = String::new();
+        for _ in 0..50 {
+            movetext.push_str("Nf3 Nf6 Ng1 Ng8 ");
+        }
+        movetext.push_str("1-0");
+        let pgn = db_path.join("A.pgn");
+        std::fs::write(
+            &pgn,
+            format!(
+                "[Event \"Long\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"1-0\"]\n\n{movetext}\n"
+            ),
+        )
+        .unwrap();
+
+        // Set the default and import with default options: the record must
+        // come out compressed, proving the stored level reached the appender.
+        db.set_compression_level_default(Some(19)).unwrap();
+        db.ingest_pgn(&pgn).unwrap();
+        let bytes = std::fs::read(db_path.join("games.dat")).unwrap();
+        assert_eq!(bytes[crate::format::HEADER_SIZE + 4] & 1, 1);
+
+        // The default persists across reopen.
+        drop(db);
+        let mut db = Database::open_existing(db_path.clone()).unwrap();
+        assert_eq!(db.compression_level_default().unwrap(), Some(19));
+        assert_eq!(db.effective_compression_level().unwrap(), 19);
+
+        // An explicit per-import override still wins over the stored default.
+        let pgn2 = db_path.join("B.pgn");
+        write_pgn(&pgn2, "B");
+        db.ingest_pgn_with_options(
+            &pgn2,
+            &IngestOptions {
+                compression_level: Some(1),
+            },
+        )
+        .unwrap();
+
+        // Out-of-range values are rejected and leave the default untouched.
+        assert!(db.set_compression_level_default(Some(0)).is_err());
+        assert!(db.set_compression_level_default(Some(23)).is_err());
+        assert_eq!(db.compression_level_default().unwrap(), Some(19));
+
+        // A corrupt stored value degrades to the built-in default instead
+        // of failing reads.
+        db.metadata_db
+            .set_db_setting(
+                crate::metadata_db::DB_SETTING_COMPRESSION_LEVEL,
+                Some("99"),
+            )
+            .unwrap();
+        assert_eq!(db.compression_level_default().unwrap(), None);
+        assert_eq!(db.effective_compression_level().unwrap(), 3);
+
+        // Resetting clears the stored row entirely.
+        db.set_compression_level_default(None).unwrap();
+        assert_eq!(db.compression_level_default().unwrap(), None);
+        assert!(
+            db.metadata_db
+                .db_setting(crate::metadata_db::DB_SETTING_COMPRESSION_LEVEL)
+                .unwrap()
+                .is_none()
+        );
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);

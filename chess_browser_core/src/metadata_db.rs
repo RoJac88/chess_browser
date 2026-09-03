@@ -11,9 +11,15 @@ use crate::types::*;
 /// Current metadata schema version (`PRAGMA user_version`). v1 added the
 /// `custom_tags` column for lossless round-tripping of non-standard PGN
 /// tags; v2 adds import-source attribution (the per-game `source_hash`
-/// column and the `sources` ledger table). Independent of the binary
-/// format's component versions.
-pub(crate) const METADATA_SCHEMA_VERSION: i64 = 2;
+/// column and the `sources` ledger table); v3 adds the `db_settings`
+/// key-value table for per-database defaults (currently the import
+/// compression level). Independent of the binary format's component
+/// versions.
+pub(crate) const METADATA_SCHEMA_VERSION: i64 = 3;
+
+/// `db_settings` key holding the per-database zstd level used by imports
+/// that do not carry an explicit per-import override.
+pub(crate) const DB_SETTING_COMPRESSION_LEVEL: &str = "import.compression_level";
 
 /// SQLite's default bound parameter limit is 999.
 /// We insert candidates in chunks below that limit to stay safe.
@@ -202,6 +208,15 @@ impl MetadataDb {
             "CREATE TABLE IF NOT EXISTS sources (
                 file_hash INTEGER PRIMARY KEY,
                 expected  INTEGER NOT NULL
+            );",
+        )?;
+
+        // v3: per-database defaults as a generic key-value table, so future
+        // defaults do not need another schema bump.
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS db_settings (
+                key   TEXT PRIMARY KEY,
+                value TEXT NOT NULL
             );",
         )?;
 
@@ -759,6 +774,39 @@ impl MetadataDb {
             out.push((hash, 0, 0, Some(expected.max(0) as u64)));
         }
         Ok(out)
+    }
+
+    // --- Per-database defaults (metadata schema v3) ---
+
+    /// Reads one stored per-database default; `Ok(None)` when unset.
+    pub(crate) fn db_setting(&self, key: &str) -> Result<Option<String>> {
+        let value: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM db_settings WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(value)
+    }
+
+    /// Writes or clears (`None`) one per-database default.
+    pub(crate) fn set_db_setting(&self, key: &str, value: Option<&str>) -> Result<()> {
+        match value {
+            Some(value) => {
+                self.conn.execute(
+                    "INSERT INTO db_settings (key, value) VALUES (?1, ?2)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    params![key, value],
+                )?;
+            }
+            None => {
+                self.conn
+                    .execute("DELETE FROM db_settings WHERE key = ?1", params![key])?;
+            }
+        }
+        Ok(())
     }
 
     /// Physically removes soft-deleted games and renumbers the survivors so
