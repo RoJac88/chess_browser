@@ -1,2 +1,7 @@
+packages:
+  - "chess_browser_gui"
+  - "solid-chessboard"
+allowBuilds:
+  esbuild: true
 onlyBuiltDependencies:
   - esbuild

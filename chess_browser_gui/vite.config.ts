@@ -6,14 +6,23 @@ const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(async () => ({
-	plugins: [solid()],
+	plugins: [
+		solid({
+			include: ["src/**/*.{ts,tsx}", "../solid-chessboard/src/**/*.{ts,tsx}"],
+		}),
+	],
 
 	optimizeDeps: {
-		// solid-chessboard ships JSX source (file: link); esbuild's pre-bundler
+		// solid-chessboard ships JSX source (workspace:*); esbuild's pre-bundler
 		// would compile it with React's JSX transform, crashing on mount.
 		// Excluding it serves the source directly so vite-plugin-solid
 		// compiles it with the Solid transform.
 		exclude: ["solid-chessboard"],
+	},
+
+	resolve: {
+		dedupe: ["solid-js"],
+		conditions: ["solid"],
 	},
 
 	// Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
@@ -32,6 +41,9 @@ export default defineConfig(async () => ({
 					port: 1421,
 				}
 			: undefined,
+		fs: {
+			allow: [".."],
+		},
 		watch: {
 			// 3. tell Vite to ignore watching `src-tauri`
 			ignored: ["**/src-tauri/**"],

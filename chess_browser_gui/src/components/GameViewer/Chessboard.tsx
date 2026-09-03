@@ -7,6 +7,7 @@ import {
 	Board as ScgBoard,
 } from "solid-chessboard";
 import { createEffect } from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
 import { BOOK_HOVER_BRUSH } from "../../lib/boardOverlays";
 import {
 	createLegalMovesSuggester,
@@ -137,6 +138,9 @@ export function Chessboard(props: ChessboardProps) {
 		heumas: heumasActive() ? { suggest: heumasSuggester } : undefined,
 	});
 
+	const [config, setConfig] = createStore<BoardConfig>(boardConfig());
+	createEffect(() => setConfig(reconcile(boardConfig())));
+
 	// Re-sync the board to `props.fen` (e.g. after a cancelled promotion).
 	createEffect(() => {
 		const key = props.boardResetKey;
@@ -147,7 +151,7 @@ export function Chessboard(props: ChessboardProps) {
 
 	return (
 		<div class="chessboard">
-			<ScgBoard config={boardConfig()} ref={(a) => (api = a)} />
+			<ScgBoard config={config} ref={(a) => (api = a)} />
 		</div>
 	);
 }
