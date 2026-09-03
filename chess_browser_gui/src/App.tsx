@@ -35,7 +35,12 @@ import {
 } from "./stores/configStore";
 import { dropSnapshot } from "./stores/dbPaneCache";
 import { OPEN_TASKS_EVENT, TasksProvider, useTasks } from "./stores/tasksStore";
-import type { ClipboardPaneKind, DbKind, OpenDatabase } from "./types";
+import type {
+	ClipboardPaneKind,
+	DbKind,
+	GameFilter,
+	OpenDatabase,
+} from "./types";
 import { applyUiPreferences } from "./uiPreferences";
 import {
 	hashString,
@@ -95,6 +100,7 @@ interface DatabaseWindowParams {
 	dbName: string;
 	kind: AppFormat;
 	pane?: ClipboardPaneKind;
+	initialFilter?: GameFilter;
 }
 
 function getGameViewerParams(): GameViewerParams | null {
@@ -140,7 +146,13 @@ function getDatabaseWindowParams(): DatabaseWindowParams | null {
 	const dbPath = params.get("db");
 	if (dbPath && !params.get("game")) {
 		const dbName = dbPath.split(/[\\/]/).pop() ?? dbPath;
-		return { dbPath, dbName, kind: format };
+		let initialFilter: GameFilter | undefined;
+		const boardMode = params.get("boardMode");
+		const boardFen = params.get("boardFen");
+		if (boardMode === "exact" && boardFen) {
+			initialFilter = { boardMode: "exact", boardFen };
+		}
+		return { dbPath, dbName, kind: format, initialFilter };
 	}
 	return null;
 }
@@ -254,6 +266,7 @@ function AppContent() {
 							name: params.dbName,
 							kind: params.kind,
 						}}
+						initialFilter={params.initialFilter}
 						onClose={closeCurrentWindow}
 					/>
 				)}

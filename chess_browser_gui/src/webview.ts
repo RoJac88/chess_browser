@@ -1,6 +1,7 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import type { CloseRequestedEvent } from "@tauri-apps/api/window";
-import { loadGameWindowSize } from "./utils";
+import type { GameFilter } from "./types";
+import { hashString, loadGameWindowSize } from "./utils";
 
 export function openGameWindow(
 	label: string,
@@ -15,6 +16,43 @@ export function openGameWindow(
 			width: size?.width ?? 1000,
 			height: size?.height ?? 700,
 			center: true,
+		});
+	});
+}
+
+export function openDatabaseWindow(
+	path: string,
+	filter?: GameFilter | null,
+): void {
+	const filterPart =
+		filter?.boardFen && filter.boardMode === "exact"
+			? `&boardMode=exact&boardFen=${encodeURIComponent(filter.boardFen)}`
+			: "";
+	const url = `/index.html?db=${encodeURIComponent(path)}${filterPart}`;
+	const labelSuffix = filterPart
+		? hashString(path + filterPart)
+		: hashString(path);
+	const label = `db-${labelSuffix}`;
+	const title = path.split(/[\\/]/).pop() ?? path;
+	import("@tauri-apps/api/webviewWindow").then(async ({ WebviewWindow }) => {
+		try {
+			const existing = await WebviewWindow.getByLabel(label);
+			if (existing) {
+				await existing.setFocus();
+				return;
+			}
+		} catch {
+			// best-effort dedup
+		}
+		const win = new WebviewWindow(label, {
+			url,
+			title,
+			width: 900,
+			height: 600,
+			center: true,
+		});
+		win.once("tauri://error", (event) => {
+			console.error("[openDatabaseWindow] failed", event);
 		});
 	});
 }

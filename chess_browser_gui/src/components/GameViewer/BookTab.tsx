@@ -1,5 +1,12 @@
 import { emit } from "@tauri-apps/api/event";
-import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+import {
+	createEffect,
+	createMemo,
+	createSignal,
+	For,
+	onCleanup,
+	Show,
+} from "solid-js";
 import {
 	type BookIndexStatus,
 	type BookMoveStats,
@@ -9,7 +16,7 @@ import {
 	createMaintenanceTask,
 	extractError,
 } from "../../commands";
-import { OPEN_SETTINGS_EVENT } from "../../fsEvents";
+import { displayNameFromPath, OPEN_SETTINGS_EVENT } from "../../fsEvents";
 import {
 	cachedBookStats,
 	dropBookStatsForPath,
@@ -20,10 +27,16 @@ import { showError } from "../../notify";
 import { useConfig } from "../../stores/configStore";
 import { useGameStore } from "../../stores/gameStore";
 import { isActiveStatus, useTasks } from "../../stores/tasksStore";
+import { openDatabaseWindow } from "../../webview";
 import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
 import { ResultMeter } from "../ui/ResultMeter";
 import "./BookTab.css";
+
+const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+type BookSortColumn = "games" | "results" | "avg" | "perf";
+type SortDirection = "asc" | "desc";
 
 interface BookTabProps {
 	/** Preview the move on the board while a row is hovered/focused. */
@@ -53,12 +66,40 @@ function formatCount(value: number): string {
 	return value.toLocaleString();
 }
 
+function scoreForMove(move: BookMoveStats): number {
+	const decided = move.whiteWins + move.draws + move.blackWins;
+	if (decided === 0) return 0;
+	return (move.whiteWins + 0.5 * move.draws) / decided;
+}
+
+function compareNullable(
+	a: number | null | undefined,
+	b: number | null | undefined,
+): number {
+	const aNull = a == null;
+	const bNull = b == null;
+	if (aNull && bNull) return 0;
+	if (aNull) return 1;
+	if (bNull) return -1;
+	return (a as number) - (b as number);
+}
+
 export function BookTab(props: BookTabProps) {
 	const gameStore = useGameStore();
 	const configStore = useConfig();
 	const tasks = useTasks();
 
 	const referencePath = () => configStore.config()?.referenceDatabase ?? null;
+	const referenceName = () =>
+		referencePath() ? displayNameFromPath(referencePath()!) : null;
+	const isStartPosition = () => gameStore.currentFen() === START_FEN;
+
+	const handleViewGames = () => {
+		const path = referencePath();
+		const fen = gameStore.currentFen();
+		if (!path || !fen || fen === START_FEN) return;
+		openDatabaseWindow(path, { boardMode: "exact", boardFen: fen });
+	};
 
 	// --- Reference-database index status -----------------------------------
 	// Probed whenever the tab mounts (it is only mounted while active), when
@@ -184,6 +225,60 @@ export function BookTab(props: BookTabProps) {
 		});
 	});
 
+	// --- Sorting -------------------------------------------------------------
+	const [sortColumn, setSortColumn] = createSignal<BookSortColumn>("games");
+	const [sortDirection, setSortDirection] = createSignal<SortDirection>("desc");
+
+	const handleSort = (col: BookSortColumn) => {
+		if (sortColumn() === col) {
+			setSortDirection((d) => (d === "asc" ? "desc" : "asc"));
+		} else {
+			setSortColumn(col);
+			setSortDirection("desc");
+		}
+	};
+
+	const sortedMoves = createMemo(() => {
+		const data = stats();
+		if (!data) return [];
+		const col = sortColumn();
+		const dir = sortDirection();
+		const factor = dir === "asc" ? 1 : -1;
+		return [...data.moves].sort((a, b) => {
+			let cmp = 0;
+			switch (col) {
+				case "games":
+					cmp = a.games - b.games;
+					break;
+				case "results":
+					cmp = scoreForMove(a) - scoreForMove(b);
+					break;
+				case "avg":
+					cmp = compareNullable(a.avgRating, b.avgRating);
+					// compareNullable puts nulls last (1); keep that for both dirs
+					// but flip non-null comparison via factor, then fix null ordering
+					if (a.avgRating == null || b.avgRating == null) {
+						// already nulls-last regardless of direction
+						return cmp;
+					}
+					break;
+				case "perf":
+					cmp = compareNullable(a.performance, b.performance);
+					if (a.performance == null || b.performance == null) {
+						return cmp;
+					}
+					break;
+			}
+			if (cmp !== 0) return cmp * factor;
+			// Stable tie-breakers: games desc, then san
+			if (a.games !== b.games) return b.games - a.games;
+			return a.san.localeCompare(b.san);
+		});
+	});
+
+	const sortIndicator = (col: BookSortColumn) =>
+		sortColumn() === col ? (sortDirection() === "asc" ? " ▲" : " ▼") : "";
+
 	// --- View (mutually exclusive states, evaluated in order) ----------------
 	const noticeView = () => {
 		if (rebuildTask()) return null;
@@ -274,6 +369,27 @@ export function BookTab(props: BookTabProps) {
 
 	return (
 		<div class="book-tab">
+			<Show when={referencePath()}>
+				<div class="book-tab__ref-header">
+					<span class="book-tab__ref-label" title={referencePath() ?? ""}>
+						<span class="book-tab__ref-name" title={referencePath() ?? ""}>
+							{referenceName()}
+						</span>
+					</span>
+					<Button
+						class="book-tab__ref-action"
+						disabled={isStartPosition()}
+						onClick={handleViewGames}
+						title={
+							isStartPosition()
+								? "No games to show for the starting position"
+								: `View games for this position in ${referenceName() ?? "reference database"}`
+						}
+					>
+						View Games
+					</Button>
+				</div>
+			</Show>
 			<Show when={noticeView()} keyed>
 				{(view) => (
 					<div class={`book-tab__notice book-tab__notice--${view.notice.kind}`}>
@@ -319,12 +435,40 @@ export function BookTab(props: BookTabProps) {
 						<div class="book-tab__list">
 							<div class="book-tab__row book-tab__row--header">
 								<span>Move</span>
-								<span>Games</span>
-								<span>Results</span>
-								<span class="book-tab__numeric">Avg</span>
-								<span class="book-tab__numeric">Perf</span>
+								<button
+									type="button"
+									class="book-tab__header-btn"
+									aria-label={`Sort by games ${sortColumn() === "games" ? sortDirection() : ""}`}
+									onClick={() => handleSort("games")}
+								>
+									Games{sortIndicator("games")}
+								</button>
+								<button
+									type="button"
+									class="book-tab__header-btn"
+									aria-label={`Sort by results ${sortColumn() === "results" ? sortDirection() : ""}`}
+									onClick={() => handleSort("results")}
+								>
+									Results{sortIndicator("results")}
+								</button>
+								<button
+									type="button"
+									class="book-tab__header-btn book-tab__numeric"
+									aria-label={`Sort by average rating ${sortColumn() === "avg" ? sortDirection() : ""}`}
+									onClick={() => handleSort("avg")}
+								>
+									Avg{sortIndicator("avg")}
+								</button>
+								<button
+									type="button"
+									class="book-tab__header-btn book-tab__numeric"
+									aria-label={`Sort by performance ${sortColumn() === "perf" ? sortDirection() : ""}`}
+									onClick={() => handleSort("perf")}
+								>
+									Perf{sortIndicator("perf")}
+								</button>
 							</div>
-							<For each={view.stats.moves}>
+							<For each={sortedMoves()}>
 								{(move) => (
 									<BookRow
 										move={move}

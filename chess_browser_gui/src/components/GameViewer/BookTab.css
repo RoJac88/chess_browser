@@ -44,6 +44,62 @@
 	letter-spacing: 0.04em;
 }
 
+.book-tab__ref-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--spacing-sm);
+	padding: var(--spacing-xs) var(--spacing-sm);
+	border: 1px solid var(--color-border);
+	border-radius: var(--border-radius);
+	background: var(--color-bg-secondary);
+}
+
+.book-tab__ref-label {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--font-size-sm);
+	font-weight: var(--font-weight-medium);
+	color: var(--color-text-secondary);
+}
+
+.book-tab__ref-name {
+	color: var(--color-text-primary);
+}
+
+.book-tab__ref-action {
+	flex-shrink: 0;
+}
+
+.book-tab__header-btn {
+	border: none;
+	background: transparent;
+	font: inherit;
+	color: inherit;
+	cursor: pointer;
+	padding: 0;
+	text-align: left;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+}
+
+.book-tab__header-btn.book-tab__numeric {
+	text-align: right;
+}
+
+.book-tab__header-btn:hover {
+	color: var(--color-text-primary);
+}
+
+.book-tab__header-btn:focus-visible {
+	outline: 1px solid var(--color-focus);
+	outline-offset: 1px;
+	border-radius: 2px;
+}
+
 .book-tab__row--move {
 	border: none;
 	background: transparent;

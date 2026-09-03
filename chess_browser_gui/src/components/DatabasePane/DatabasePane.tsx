@@ -96,7 +96,22 @@ import "./DatabasePane.css";
 
 interface DatabasePaneProps {
 	database: OpenDatabase;
+	initialFilter?: GameFilter;
 	onClose: () => void;
+}
+
+function parseInitialFilterFromUrl(): GameFilter | null {
+	try {
+		const params = new URLSearchParams(window.location.search);
+		const boardMode = params.get("boardMode");
+		const boardFen = params.get("boardFen");
+		if (boardMode === "exact" && boardFen) {
+			return { boardMode: "exact", boardFen };
+		}
+	} catch {
+		// ignore
+	}
+	return null;
 }
 
 function hasFilter(f: GameFilter): boolean {
@@ -287,10 +302,12 @@ export function DatabasePane(props: DatabasePaneProps) {
 		// value, so a tracked read here would re-trigger this very effect
 		// recursively until the stack overflows. Only the query effect may
 		// track filter/sort.
+		const initialFilter: GameFilter =
+			props.initialFilter ?? parseInitialFilterFromUrl() ?? {};
 		const warm = !!untrack(() =>
-			peekSnapshot(path, gamesFingerprint(activeFilter(), sortState())),
+			peekSnapshot(path, gamesFingerprint(initialFilter, sortState())),
 		);
-		setActiveFilter({});
+		setActiveFilter(initialFilter);
 		setActiveTab("games");
 		setLoading(!warm);
 
