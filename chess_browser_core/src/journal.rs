@@ -266,6 +266,9 @@ fn recover_ingest(db_path: &Path, entry: &Entry) -> Result<()> {
     } else {
         truncate_games_pair(db_path, dat_len, idx_len)?;
         remove_operation_temps(db_path);
+        // The checkpoint's claims outrun the truncated files; drop them so
+        // the next write rebuilds the checkpoint from scratch.
+        crate::games_checkpoint::remove(db_path);
     }
     std::fs::remove_file(Journal::path(db_path)).ok();
     Ok(())
@@ -295,6 +298,9 @@ fn recover_purge(db_path: &Path, entry: &Entry) -> Result<()> {
             crate::position_index::IndexKind::Exact,
         )?;
         crate::Database::write_index_dirty_marker(db_path, crate::position_index::IndexKind::Mask)?;
+        // The pair was rewritten underneath the checkpoint; its claims no
+        // longer describe the live files.
+        crate::games_checkpoint::remove(db_path);
 
         if binaries_swapped && !sqlite_done {
             // Replay the metadata purge exactly, using the journaled remap.
@@ -347,6 +353,9 @@ fn recover_edit(db_path: &Path, entry: &Entry) -> Result<()> {
             crate::position_index::IndexKind::Exact,
         )?;
         crate::Database::write_index_dirty_marker(db_path, crate::position_index::IndexKind::Mask)?;
+        // The binaries were replaced (or just were): stale checkpoint
+        // claims are dropped and rebuilt by the next write.
+        crate::games_checkpoint::remove(db_path);
 
         // Replay the SQLite side when the sentinel says it never landed.
         let metadata = crate::metadata_db::MetadataDb::open_existing(db_path)?;

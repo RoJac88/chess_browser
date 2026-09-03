@@ -767,6 +767,7 @@ pub struct VerifyFileDto {
 pub struct CompactionResultDto {
     pub indexes: Vec<IndexCompactionDto>,
     pub tombstones_cleared: bool,
+    pub filters_backfilled: usize,
 }
 
 #[derive(Serialize)]

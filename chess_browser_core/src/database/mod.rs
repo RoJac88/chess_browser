@@ -128,6 +128,9 @@ pub struct CompactionReport {
     pub indexes: Vec<IndexCompactionReport>,
     /// True when shadowed-posting pruning made the tombstone list obsolete.
     pub tombstones_cleared: bool,
+    /// Key filters (`seg_NNNNN.flt`) regenerated for segments that had none.
+    /// Missing filters are permissive but slow queries down.
+    pub filters_backfilled: usize,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]

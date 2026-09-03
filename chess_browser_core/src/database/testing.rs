@@ -100,6 +100,41 @@ mod tests {
         assert_eq!(events.last().unwrap().0, ImportPhase::Completed);
     }
 
+    /// An import with a non-default compression level must store the game
+    /// compressed (when the payload is big enough to shrink) and read it
+    /// back identically.
+    #[test]
+    fn ingest_with_custom_compression_level_roundtrips() {
+        let db_path = temp_db();
+        let mut db = Database::create(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("archive.pgn");
+        let mut movetext = String::new();
+        for _ in 0..50 {
+            movetext.push_str("Nf3 Nf6 Ng1 Ng8 ");
+        }
+        movetext.push_str("1-0");
+        std::fs::write(
+            &pgn_path,
+            format!(
+                "[Event \"Long\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"1-0\"]\n\n{movetext}\n"
+            ),
+        )
+        .unwrap();
+
+        let report = db
+            .ingest_pgn_with_options(&pgn_path, &IngestOptions { compression_level: 19 })
+            .unwrap();
+        assert_eq!(report.games_added, 1);
+
+        let game = db.get_game(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(game.moves.len(), 200);
+        assert_eq!(game.moves[0], "g1f3");
+
+        // The record's flag byte must mark the payload as zstd-compressed.
+        let bytes = std::fs::read(db_path.join("games.dat")).unwrap();
+        assert_eq!(bytes[crate::format::HEADER_SIZE + 4] & 1, 1);
+    }
+
     #[test]
     fn open_existing_does_not_recreate_missing_index_directory() {
         let db_path = temp_db();
@@ -3275,7 +3310,13 @@ mod tests {
         let deleted = HashSet::new();
 
         let report = db
-            .ingest_pgn_with_progress_cancel(&pgn_path, Some(&cancel), &deleted, |_| Ok(()))
+            .ingest_pgn_with_progress_cancel(
+                &pgn_path,
+                Some(&cancel),
+                &deleted,
+                &IngestOptions::default(),
+                |_| Ok(()),
+            )
             .unwrap();
 
         assert_eq!(report.games_added, 2);
@@ -3286,7 +3327,13 @@ mod tests {
         let pgn2_path = db_path.join("two2.pgn");
         two_game_pgn(&pgn2_path);
         let report2 = db
-            .ingest_pgn_with_progress_cancel(&pgn2_path, Some(&cancel2), &deleted, |_| Ok(()))
+            .ingest_pgn_with_progress_cancel(
+                &pgn2_path,
+                Some(&cancel2),
+                &deleted,
+                &IngestOptions::default(),
+                |_| Ok(()),
+            )
             .unwrap();
         assert_eq!(report2.games_added, 0);
         assert_eq!(db.game_count().unwrap(), 2);
@@ -3626,6 +3673,52 @@ mod maintenance_actions_tests {
         let _ = std::fs::remove_dir_all(&db_path);
     }
 
+    /// Compaction also regenerates key filters missing from older segments;
+    /// queries treat a missing filter as permissive, so this is a pure
+    /// performance repair.
+    #[test]
+    fn compact_backfills_missing_key_filters() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn = db_path.join("A.pgn");
+        write_pgn(&pgn, "A");
+        db.ingest_pgn(&pgn).unwrap();
+        // One segment per index: merging must not interfere with the count.
+        assert_eq!(db.position_index.segment_count(), 1);
+        assert_eq!(db.mask_index.segment_count(), 1);
+
+        let mut removed = 0usize;
+        for dir in ["positions", "mask"] {
+            for entry in std::fs::read_dir(db_path.join(dir)).unwrap().flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) == Some("flt") {
+                    std::fs::remove_file(&path).unwrap();
+                    removed += 1;
+                }
+            }
+        }
+        assert_eq!(removed, 2);
+
+        let report = db.compact_indexes(None).unwrap();
+        assert!(report.indexes.iter().all(|i| !i.merged));
+        assert_eq!(report.filters_backfilled, removed);
+
+        for dir in ["positions", "mask"] {
+            let has_flt = std::fs::read_dir(db_path.join(dir))
+                .unwrap()
+                .flatten()
+                .any(|e| e.path().extension().and_then(|x| x.to_str()) == Some("flt"));
+            assert!(has_flt, "{dir} still lacks a key filter");
+        }
+
+        // A second run has nothing left to backfill.
+        let again = db.compact_indexes(None).unwrap();
+        assert_eq!(again.filters_backfilled, 0);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
     #[test]
     fn compact_prunes_tombstones_and_clears_the_list() {
         let db_path = temp_db();
@@ -3667,6 +3760,63 @@ mod maintenance_actions_tests {
             db.search_position_ids(&c4.fen()).unwrap(),
             vec![CbdbGameId(0)]
         );
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    /// The sealed games-pair checkpoint (`games.ckp`) is maintained across
+    /// appends and rewrites, and `verify` catches rot inside the sealed
+    /// prefix even without `--deep`.
+    #[test]
+    fn sealed_checkpoint_tracks_appends_and_rewrites() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn = db_path.join("a.pgn");
+        write_pgn(&pgn, "A");
+        db.ingest_pgn(&pgn).unwrap();
+
+        let dat_path = db_path.join("games.dat");
+        let original = std::fs::read(&dat_path).unwrap();
+
+        // The append installed claims covering the whole pair; verify is
+        // clean and reports the checkpoint file.
+        let report = crate::verify::verify(&db_path, false).unwrap();
+        assert!(report.is_clean(), "{:?}", report.failures());
+        assert!(report.files.iter().any(|f| f.path == "games.ckp"));
+
+        // Flip a byte inside the sealed prefix: the checkpoint block pass
+        // must catch what structure-only checking cannot.
+        let mut corrupted = original.clone();
+        let mid = corrupted.len() / 2;
+        corrupted[mid] ^= 0xFF;
+        std::fs::write(&dat_path, &corrupted).unwrap();
+        let report = crate::verify::verify(&db_path, false).unwrap();
+        assert!(
+            report.files.iter().any(|f| f.path == "games.ckp" && !f.ok),
+            "checkpoint must flag sealed-prefix rot: {:?}",
+            report.failures()
+        );
+
+        // A mainline edit rewrites the pair and installs fresh claims, so
+        // verify is clean again without any manual checkpoint work.
+        std::fs::write(&dat_path, &original).unwrap();
+        let tags = db.get_game(CbdbGameId(0)).unwrap().unwrap().tags;
+        let edited = AnnotatedGame {
+            initial_comment: None,
+            initial_tags: Vec::new(),
+            moves: vec![AnnotatedMove {
+                san: "c4".into(),
+                uci: "c2c4".into(),
+                nags: vec![],
+                comment: None,
+                tags: vec![],
+                variations: vec![],
+            }],
+        };
+        db.save_game(CbdbGameId(0), &tags, &[], &edited).unwrap();
+        let report = crate::verify::verify(&db_path, false).unwrap();
+        assert!(report.is_clean(), "{:?}", report.failures());
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);

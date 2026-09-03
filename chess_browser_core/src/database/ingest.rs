@@ -41,7 +41,16 @@ impl SourceAttribution {
 /// Upper bound on exact postings buffered before a streaming index rebuild
 impl Database {
     pub fn ingest_pgn(&mut self, path: &Path) -> Result<IngestReport> {
-        self.ingest_pgn_with_progress(path, |_| Ok(()))
+        self.ingest_pgn_with_options(path, &IngestOptions::default())
+    }
+
+    /// Imports a PGN file with custom tunables (see [`IngestOptions`]).
+    pub fn ingest_pgn_with_options(
+        &mut self,
+        path: &Path,
+        options: &IngestOptions,
+    ) -> Result<IngestReport> {
+        self.ingest_pgn_with_options_progress(path, options, |_| Ok(()))
     }
 
     pub fn ingest_pgn_with_progress<F>(
@@ -52,8 +61,21 @@ impl Database {
     where
         F: FnMut(ImportProgress) -> Result<()>,
     {
+        self.ingest_pgn_with_options_progress(path, &IngestOptions::default(), on_progress)
+    }
+
+    /// Like [`Self::ingest_pgn_with_progress`] with custom tunables.
+    pub fn ingest_pgn_with_options_progress<F>(
+        &mut self,
+        path: &Path,
+        options: &IngestOptions,
+        on_progress: F,
+    ) -> Result<IngestReport>
+    where
+        F: FnMut(ImportProgress) -> Result<()>,
+    {
         let deleted = self.deleted_ids()?;
-        self.ingest_pgn_with_progress_cancel(path, None, &deleted, on_progress)
+        self.ingest_pgn_with_progress_cancel(path, None, &deleted, options, on_progress)
     }
     pub fn deleted_ids(&self) -> Result<HashSet<u32>> {
         self.metadata_db.deleted_ids()
@@ -96,6 +118,7 @@ impl Database {
         path: &Path,
         cancel: Option<&AtomicBool>,
         deleted: &HashSet<u32>,
+        options: &IngestOptions,
         mut on_progress: F,
     ) -> Result<IngestReport>
     where
@@ -244,6 +267,7 @@ impl Database {
                     &batch_to_restore,
                     cancel,
                     &mut attribution,
+                    options,
                     &mut on_progress,
                 )?;
                 total_games_added += report.games_added;
@@ -266,6 +290,7 @@ impl Database {
                 &batch_to_restore,
                 cancel,
                 &mut attribution,
+                options,
                 &mut on_progress,
             )?;
             total_games_added += report.games_added;
@@ -316,6 +341,7 @@ impl Database {
         to_restore: &[CbdbGameId],
         cancel: Option<&AtomicBool>,
         attribution: &mut Option<SourceAttribution>,
+        options: &IngestOptions,
         on_progress: &mut F,
     ) -> Result<IngestReport>
     where
@@ -362,7 +388,9 @@ impl Database {
                     self.metadata_db.restore(id.0)?;
                 }
 
-                let mut appender = self.storage.begin_append()?;
+                let mut appender = self
+                    .storage
+                    .begin_append_with_compression(options.compression_level)?;
 
                 for (i, game) in new_games.iter().enumerate() {
                     if cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
@@ -621,6 +649,7 @@ impl Database {
                 &to_restore,
                 None,
                 &mut attribution,
+                &IngestOptions::default(),
                 &mut on_progress,
             )?
         };

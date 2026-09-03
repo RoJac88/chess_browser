@@ -16,6 +16,7 @@ pub(crate) fn open_writer(path: &str) -> Result<chess_browser_core::Database, Ch
 pub(crate) fn into_compaction_dto(report: CompactionReport) -> CompactionResultDto {
     CompactionResultDto {
         tombstones_cleared: report.tombstones_cleared,
+        filters_backfilled: report.filters_backfilled,
         indexes: report
             .indexes
             .into_iter()

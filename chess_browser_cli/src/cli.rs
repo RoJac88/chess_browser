@@ -28,6 +28,11 @@ pub enum Command {
         db_path: PathBuf,
         /// Path to the PGN file
         pgn_file: PathBuf,
+        /// zstd compression level for stored game records (1 = fastest,
+        /// 22 = smallest; default 3). Tiny or non-shrinking payloads are
+        /// always stored raw regardless of this value.
+        #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(i32).range(1..=22))]
+        compression_level: i32,
     },
     /// List all games in a database
     List {

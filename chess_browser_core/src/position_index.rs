@@ -841,6 +841,21 @@ impl PositionIndex {
         segment_filter::write(&self.dir, seg_id, &bytes)
     }
 
+    /// Regenerates missing key filters for active segments. Filters are
+    /// optional sidecars: queries treat a missing file as an unconditional
+    /// pass, so backfilling is purely a performance repair and never affects
+    /// results. Returns how many filters were written.
+    pub fn backfill_filters(&self) -> Result<usize> {
+        let mut written = 0usize;
+        for &seg_id in &self.segments {
+            if !segment_filter::path_for(&self.dir, seg_id).exists() {
+                self.write_filter_from_idx(seg_id, &self.segment_idx_path(seg_id))?;
+                written += 1;
+            }
+        }
+        Ok(written)
+    }
+
     fn push_idx_entry(buf: &mut Vec<u8>, key: u64, offset: u64, count: u32, key_size: usize) {
         if key_size == 8 {
             buf.extend_from_slice(&key.to_le_bytes());

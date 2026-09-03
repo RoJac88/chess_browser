@@ -234,6 +234,10 @@ impl Database {
                 crate::index_maintenance::TOMBSTONES_FILE,
             );
         }
+        // Background maintenance: segments written by older builds may lack
+        // their key filters; queries treat a missing filter as permissive.
+        self.position_index.backfill_filters()?;
+        self.mask_index.backfill_filters()?;
         Ok(())
     }
 
@@ -314,9 +318,15 @@ impl Database {
             false
         };
 
+        // Regenerate any key filters missing from older segments so queries
+        // keep their cheap absence proofs.
+        let filters_backfilled =
+            self.position_index.backfill_filters()? + self.mask_index.backfill_filters()?;
+
         Ok(CompactionReport {
             indexes,
             tombstones_cleared,
+            filters_backfilled,
         })
     }
 

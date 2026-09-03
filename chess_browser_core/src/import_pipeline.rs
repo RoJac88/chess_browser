@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::{Database, ImportPhase, ImportProgress, IngestReport};
+use crate::{Database, ImportPhase, ImportProgress, IngestOptions, IngestReport};
 
 /// True when `cancel` is set. Shared definition of "cooperative cancel" for
 /// every long-running operation.
@@ -108,6 +108,7 @@ impl MultiFileImport<'_> {
                 Path::new(pgn_path),
                 self.cancel,
                 &deleted,
+                &IngestOptions::default(),
                 |progress| {
                     let fp = FileProgress {
                         index,

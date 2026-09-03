@@ -22,9 +22,12 @@ pub(crate) fn record_flag_zstd() -> u8 {
 pub(crate) const IDX_ENTRY_SIZE: u64 = 24;
 const IDX_ENTRY_FIXED: usize = 16; // offset + hash, covered by the entry CRC
 
-/// zstd level used for game records: biased toward read speed while still
-/// shrinking typical UCI/FEN payloads to a fraction of their raw size.
-const ZSTD_LEVEL: i32 = 3;
+/// Default zstd level used for game records: biased toward read speed while
+/// still shrinking typical UCI/FEN payloads to a fraction of their raw size.
+/// Imports may override it per run (see `IngestOptions`); the chosen level is
+/// not persisted — each record only carries a "compressed" flag, so mixed
+/// levels in one database remain valid forever.
+pub(crate) const DEFAULT_ZSTD_LEVEL: i32 = 3;
 /// Records below this size are stored raw; compression overhead would eat
 /// the gains on tiny payloads.
 const COMPRESS_THRESHOLD: usize = 256;
@@ -47,17 +50,23 @@ mod record {
     pub(super) const FIXED_PREFIX: usize = 4 + 1 + 2 + 2 + 4 + 4 + 8;
 }
 
-fn compress_payload(payload: &[u8]) -> Option<Vec<u8>> {
+fn compress_payload(payload: &[u8], level: i32) -> Option<Vec<u8>> {
     if payload.len() < COMPRESS_THRESHOLD {
         return None;
     }
-    let compressed = zstd::bulk::compress(payload, ZSTD_LEVEL).ok()?;
+    let compressed = zstd::bulk::compress(payload, level).ok()?;
     (compressed.len() < payload.len()).then_some(compressed)
 }
 
 /// Appends the wire bytes of one game record to `buf`, choosing compression
 /// when it actually shrinks the payload.
-fn encode_record(buf: &mut Vec<u8>, id: CbdbGameId, initial_fen: &str, moves: &[String]) {
+fn encode_record(
+    buf: &mut Vec<u8>,
+    id: CbdbGameId,
+    initial_fen: &str,
+    moves: &[String],
+    compression_level: i32,
+) {
     buf.clear();
     let mut payload = Vec::with_capacity(initial_fen.len() + moves.len() * 6);
     payload.extend_from_slice(initial_fen.as_bytes());
@@ -67,7 +76,7 @@ fn encode_record(buf: &mut Vec<u8>, id: CbdbGameId, initial_fen: &str, moves: &[
         payload.extend_from_slice(bytes);
     }
 
-    let compressed = compress_payload(&payload);
+    let compressed = compress_payload(&payload, compression_level);
     let flag = if compressed.is_some() {
         record::FLAG_ZSTD
     } else {
@@ -270,7 +279,7 @@ pub(crate) fn write_record_for_migration<W: Write>(
     moves: &[String],
 ) -> Result<u64> {
     let mut buf = Vec::new();
-    encode_record(&mut buf, id, fen, moves);
+    encode_record(&mut buf, id, fen, moves, DEFAULT_ZSTD_LEVEL);
     w.write_all(&buf)?;
     Ok(buf.len() as u64)
 }
@@ -398,13 +407,13 @@ impl Storage {
             supported: format::CURRENT_VERSION,
         }
     }
-    fn write_data_header(f: &mut File) -> Result<()> {
+    fn write_data_header(f: &mut impl Write) -> Result<()> {
         f.write_all(&Header::new(format::component::STORAGE_DATA).encode())?;
         f.flush()?;
         Ok(())
     }
 
-    fn write_idx_header(f: &mut File) -> Result<()> {
+    fn write_idx_header(f: &mut impl Write) -> Result<()> {
         f.write_all(&Header::new(format::component::STORAGE_INDEX).encode())?;
         f.flush()?;
         Ok(())
@@ -462,6 +471,12 @@ impl Storage {
     }
 
     pub fn begin_append(&mut self) -> Result<StorageAppender<'_>> {
+        self.begin_append_with_compression(DEFAULT_ZSTD_LEVEL)
+    }
+
+    /// Like [`Self::begin_append`] but compresses this run's records at the
+    /// given zstd level (see `IngestOptions::compression_level`).
+    pub fn begin_append_with_compression(&mut self, compression_level: i32) -> Result<StorageAppender<'_>> {
         let data_file = BufWriter::new(OpenOptions::new().append(true).open(&self.data_path)?);
         let idx_file = BufWriter::new(OpenOptions::new().append(true).open(&self.idx_path)?);
         let start_data_len = data_file.get_ref().metadata()?.len();
@@ -477,6 +492,7 @@ impl Storage {
             current_idx_offset: start_idx_len,
             added_hashes: Vec::new(),
             committed: false,
+            compression_level,
         })
     }
 
@@ -501,8 +517,11 @@ impl Storage {
         let idx_tmp = self.idx_path.with_extension("idx.tmp");
 
         let mut remap = HashMap::new();
-        {
-            let mut data_file = File::create(&data_tmp)?;
+        // The fresh `games.dat` streams through a block hasher so the
+        // sealed checkpoint (`games.ckp`) can be installed after the
+        // renames without re-reading the file.
+        let (data_len, block_checksums) = {
+            let mut data_file = crate::games_checkpoint::BlockHasher::new(File::create(&data_tmp)?);
             Self::write_data_header(&mut data_file)?;
             let mut idx_file = File::create(&idx_tmp)?;
             Self::write_idx_header(&mut idx_file)?;
@@ -536,7 +555,7 @@ impl Storage {
                     }
                 };
 
-                encode_record(&mut record, id, initial_fen, moves);
+                encode_record(&mut record, id, initial_fen, moves, DEFAULT_ZSTD_LEVEL);
                 data_file.write_all(&record)?;
 
                 let entry = encode_idx_entry(offset, game_hash);
@@ -545,13 +564,26 @@ impl Storage {
                 offset += record.len() as u64;
             }
             data_file.flush()?;
-            data_file.sync_data()?;
+            data_file.get_ref().sync_data()?;
             idx_file.flush()?;
             idx_file.sync_data()?;
-        }
+            data_file.finish()?
+        };
 
         std::fs::rename(&data_tmp, &self.data_path)?;
         std::fs::rename(&idx_tmp, &self.idx_path)?;
+
+        // Claims for the freshly rewritten pair; best-effort — a failed
+        // update removes the checkpoint instead of leaving stale claims.
+        if let Some(db_dir) = self.data_path.parent() {
+            let idx_len = std::fs::metadata(&self.idx_path)?.len();
+            crate::games_checkpoint::store_claims(
+                db_dir,
+                data_len,
+                idx_len,
+                block_checksums,
+            );
+        }
 
         self.known_hashes = Some(Self::load_hashes(&self.idx_path)?);
 
@@ -914,6 +946,9 @@ pub struct StorageAppender<'a> {
     current_idx_offset: u64,
     added_hashes: Vec<u64>,
     committed: bool,
+    /// zstd level for this run's records (`DEFAULT_ZSTD_LEVEL` unless the
+    /// caller opted into `begin_append_with_compression`).
+    compression_level: i32,
 }
 
 impl StorageAppender<'_> {
@@ -923,6 +958,13 @@ impl StorageAppender<'_> {
         self.data_file.get_ref().sync_data()?;
         self.idx_file.flush()?;
         self.idx_file.get_ref().sync_data()?;
+        // Extend the sealed checkpoint over the appended tail. Best-effort:
+        // the checkpoint is a performance/integrity sidecar, never a
+        // correctness dependency, and a failed update removes it rather
+        // than leaving claims that outrun the files.
+        if let Some(db_dir) = self.storage.data_path.parent() {
+            crate::games_checkpoint::extend_after_append(db_dir);
+        }
         self.committed = true;
         Ok(())
     }
@@ -937,7 +979,7 @@ impl StorageAppender<'_> {
         let buffer = &mut self.buffer;
         buffer.clear();
         let ucis: Vec<String> = moves.iter().map(|m| m.uci.clone()).collect();
-        encode_record(buffer, id, initial_fen, &ucis);
+        encode_record(buffer, id, initial_fen, &ucis, self.compression_level);
 
         let offset = self.current_data_offset;
         self.data_file.write_all(buffer)?;
@@ -1196,6 +1238,46 @@ mod tests {
 
         let headers = storage.read_game_headers([CbdbGameId(0)]).unwrap();
         assert_eq!(headers[&CbdbGameId(0)].initial_fen, STD_FEN);
+
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    /// Non-default compression levels are an encode-time choice only:
+    /// records written at another level must round-trip exactly like
+    /// default-level ones.
+    #[test]
+    fn custom_compression_level_roundtrips() {
+        let path = temp_path();
+        let mut storage = Storage::open(&path).unwrap();
+
+        let moves: Vec<String> = (0..300)
+            .map(|i| {
+                if i % 2 == 0 {
+                    "e2e4".to_string()
+                } else {
+                    "e7e5".to_string()
+                }
+            })
+            .collect();
+        {
+            let mut appender = storage.begin_append_with_compression(19).unwrap();
+            let game_moves: Vec<GameMove> =
+                moves.iter().map(|uci| GameMove { uci: uci.clone() }).collect();
+            appender
+                .write_game(CbdbGameId(0), STD_FEN, &game_moves, 0xCC)
+                .unwrap();
+            appender.finish().unwrap();
+        }
+
+        let game = storage.read_game(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(game.moves, moves);
+
+        // Decompression is level-independent, so every reader path sees the
+        // exact original payload.
+        let all = storage.read_all_games().unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].game_hash, 0xCC);
+        assert_eq!(all[0].moves, moves);
 
         let _ = std::fs::remove_dir_all(&path);
     }

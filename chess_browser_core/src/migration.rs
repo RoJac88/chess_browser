@@ -202,6 +202,10 @@ pub fn migrate_with_observer(
         }
     }
 
+    // The pair was rewritten wholesale: install fresh checkpoint claims
+    // (best-effort — a failure simply leaves the database without one).
+    crate::games_checkpoint::rebuild(db_path);
+
     Ok(MigrationOutcome::Migrated(Box::new(report)))
 }
 

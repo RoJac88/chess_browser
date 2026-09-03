@@ -189,6 +189,25 @@ pub fn verify_with_observer(
         }
     }
 
+    // ---- sealed games-pair checkpoint ------------------------------------
+    if cancelled() {
+        return Err(ChessBrowserError::Other("Operation cancelled".into()));
+    }
+    if crate::games_checkpoint::path(db_path).exists() {
+        if let Some(progress) = progress.as_deref_mut() {
+            progress(
+                crate::OperationProgress::new("verify", "Checking games.ckp")
+                    .with_counts(files.len() as u64, None),
+            );
+        }
+        files.push(
+            match crate::games_checkpoint::check(db_path, depth != VerifyDepth::Structure) {
+                Ok(()) => FileReport::ok("games.ckp"),
+                Err(e) => FileReport::bad("games.ckp", e.to_string()),
+            },
+        );
+    }
+
     // ---- segment directories --------------------------------------------
     for (dir, kind, label) in [
         ("positions", IndexKind::Exact, "positions"),

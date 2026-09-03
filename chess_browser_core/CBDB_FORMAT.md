@@ -16,6 +16,8 @@ at the end tracks what changed between versions.
 name.cbdb/
 ├── games.dat                     authoritative game payload (component 0)
 ├── games.idx                     fixed-size offset/hash index (component 1)
+├── games.ckp                     (optional) block-chained checksums sealing
+│                                            the games pair, updated on write
 ├── metadata.db                   SQLite: tags, deletions, annotations,
 │                                            import-source attribution
 ├── db.lock                       cross-process reader/writer lock
@@ -36,10 +38,14 @@ name.cbdb/
     └── seg_NNNNN.{dat,idx,flt}
 ```
 
-Everything except `games.dat`, `games.idx`, `metadata.db` and the two index
-directories is operational state that can be recreated by normal database
-maintenance: locks are OS-managed, the journal is resolved at open time,
-markers/lists self-heal, and orphaned segment files are swept on open.
+Everything except `games.dat`, `games.idx`, `metadata.db`, the two index
+directories and the `ingested_files` registry is operational state that can be
+recreated by normal database maintenance: locks are OS-managed, the journal is
+resolved at open time, markers/lists self-heal, and orphaned segment files are
+swept on open. The registry is the exception because it records import
+history (source hash → path, size, mtime) that no maintenance pass re-derives;
+losing it only costs the "already ingested" fast path and per-source file
+stats.
 
 ## Versioning
 
@@ -86,12 +92,21 @@ Checksum placement follows mutability:
 
 * **Immutable-on-write segment files** carry the `SEALED` flag; their whole
   payload checksum is computed while streaming and patched into the header.
-  Sealed checksums are validated by `chess_browser_cli verify --deep`, not on
-  every open (queries binary-search these files constantly).
+  Sealed checksums are validated by `chess_browser_cli verify` (default and
+  `--deep`), not on every open (queries binary-search these files constantly).
 * **Append-heavy files** rely on finer-grained checksums instead: every
   `games.dat` record embeds its own CRC and every `games.idx` entry carries a
   CRC over its first 16 bytes. Bit rot surfaces as a typed corruption error
   at read time, with the offending record or slot identified.
+* **The games pair** additionally carries an optional sealed checkpoint
+  (`games.ckp`): the xxh3-64 of every 4 MiB block of the sealed `games.dat`
+  prefix plus the sealed `games.idx` length. Appends extend it incrementally
+  (only the new tail is re-hashed) and rewrites recompute it wholesale; a
+  present checkpoint only ever claims a prefix, so a crash between fsync and
+  checkpoint update leaves a benign unsealed tail. `verify` validates the
+  claims at every depth above structure-only, catching truncated tails and
+  rot in regions no read path decodes; a missing, unreadable or stale
+  checkpoint is permissive and rebuilt by the next write.
 
 ### Legacy header recognition
 
@@ -100,8 +115,9 @@ at offset 4 + reserved zero). Detection classifies a stream as v4 only when it
 is at least 32 bytes, carries magic, has epoch `1` at offset 4 and echoes
 header size `32` at offset 10; every legacy version seen in the wild (1–3)
 differs from the epoch value, so classification is unambiguous for real
-databases. Legacy files are rejected on open with an error directing the user
-to `chess_browser_cli migrate`.
+databases. Legacy files are rejected on open with a typed version error
+(`IncompatibleVersion`); the `status` command renders it with a pointer to
+`chess_browser_cli migrate`.
 
 ## Game Storage
 
@@ -145,7 +161,10 @@ Entry count is `(file_size − 32) / 24`. Random-access lookup reads one entry,
 validates its CRC, seeks once into `games.dat` and decodes exactly one record.
 Variable-length records mean mainline edits rewrite the pair through fsynced
 temp files renamed over the originals; abandoned appends roll back to their
-original lengths (and across crashes via the journal, see below).
+original lengths (and across crashes via the journal, see below). Identity-only
+edits (White/Black/year changed while the mainline stays put) take a cheaper
+path: the affected 24-byte entry's hash column is patched in place and
+re-CRC'd, leaving `games.dat` untouched.
 
 The identity hash covers the initial position, players, year and mainline
 moves. It deliberately excludes custom PGN tags so tag edits cannot silently
@@ -243,8 +262,9 @@ Each segment directory holds:
   exact = key `u64` + offset `u32` + count `u32` (16 B); mask = key `u16` +
   offset `u32` + count `u32` (10 B). Queries binary-search these.
 * `seg_NNNNN.flt` — optional key filter sidecar:
-  * exact: bloom filter (`BF1` magic, m ≈ 12 bits/key, k = 4, double hashing
-    from xxh3-64 with and without seed), ≈0.5 % false-positive rate;
+* exact: bloom filter (`BF1` magic, m = next_power_of_two(12 bits/key) with a
+  1024-bit floor, k = 4, double hashing from xxh3-64 with and without seed),
+  ≈0.5 % false-positive rate;
   * mask: plain presence bitmap (`MB1` magic, 96 bytes over the 768 possible
     keys) — zero false positives.
   Filters prove absence before the `.idx` is touched; a missing filter file is
@@ -271,8 +291,10 @@ Mainline edits do not flag full rebuilds anymore. Instead:
 
 When the pending queue exceeds `max(10_000, games/10)`, the incremental path
 defers to a classic full rebuild, which beats unbounded tombstone filtering at
-scale. Full rebuilds (lazy markers, `reindex --force`, purge) clear both
-maintenance lists.
+scale. Full rebuilds triggered by a per-index marker (`reindex --force`) and
+by purge clear both maintenance lists; rebuilds triggered by the legacy
+combined `indexes.dirty` marker leave them in place — tombstones keep
+filtering until the next successful compaction removes them.
 
 Full-rebuild dirty state remains per-index via `positions.dirty` /
 `mask.dirty`; the legacy root-level `indexes.dirty` marker is still honored
@@ -296,8 +318,10 @@ Cross-process access is guarded by `db.lock` using advisory locks (POSIX
 
 * **readers** hold a shared lock for the lifetime of their database handle —
   any number may browse concurrently;
-* **writers** (import, edit, create/delete/restore/purge, reindex, migrate)
-  hold an exclusive lock, so there is never more than one writer.
+* **writers** (import, edit, create/delete/restore/purge, reindex) hold an
+  exclusive lock, so there is never more than one writer. `migrate` is the
+  exception: it is serialized by `indexes.lock` — the same advisory lock as
+  lazy rebuilds — and does not take `db.lock`.
 
 Mutating methods additionally assert writer mode, turning accidental misuse of
 a read-only handle into a clear error instead of silent corruption. Locks are
@@ -307,7 +331,9 @@ full rebuilds) is serialized separately by `indexes.lock`.
 
 Readers observe snapshots through atomic renames; POSIX keeps replaced files
 alive for open handles. Windows rename-over-open-file semantics remain a known
-caveat: orphan cleanup tolerates deletion failures and sweeps again later.
+caveat: compaction deletes replaced segments best-effort — failures leave
+harmless orphans that the open-time sweep removes later — while the sweep
+itself propagates deletion failures rather than tolerating them.
 
 ## Cross-File Transactions
 
@@ -317,24 +343,27 @@ creation, mainline edits, purge) follow a strict ordering recorded in
 
 1. `begin` — operation identity plus undo anchors (e.g. current file lengths,
    journaled tags/annotation payloads for redo);
-2. binary writes complete **and are fsynced** → `binaries` phase (with new
-   lengths, and the id remap for purge);
+2. binary writes complete **and are fsynced** → `binaries` phase (edits and
+   purge record the new file lengths; purge additionally records its id remap
+   in a `remap` phase; ingest records none);
 3. SQLite work runs in one transaction whose last statement inserts a
-   sentinel row into `ops_journal(txn, op)`; commit;
+   sentinel row into `ops_journal(txn, op)`; commit (a `sqlite` phase entry
+   marks the fact);
 4. derived steps (index deltas / dirty markers) complete;
 5. `commit` phase — the journal file is then removed.
 
 Because binaries are durable before SQLite commits, an interrupted operation
 is classified at open time (under a temporary exclusive lock) and resolved:
 
-* **SQLite never committed** → undo: truncate `games.dat`/`games.idx` back to
-  the anchored lengths, delete deterministic temp leftovers. For edits, if the
-  temp files are complete but unrenamed, recovery instead *redoes*: completes
-  the renames, flags the indexes dirty, replays the SQLite writes from the
-  journaled payload, and writes the sentinel.
+* **SQLite never committed** → ingest undo: truncate `games.dat`/`games.idx`
+  back to the anchored lengths and delete deterministic temp leftovers. For
+  edits, if the binaries were swapped or the temp files are complete,
+  recovery instead *redoes*: completes the renames, flags the indexes dirty,
+  replays the SQLite writes from the journaled payload, and writes the
+  sentinel. Purge with swapped binaries but uncommitted SQLite likewise
+  redoes its metadata side exactly from the journaled remap.
 * **SQLite committed** → finish forward: missing index work degrades to a
-  dirty marker; purge replays its metadata side exactly from the journaled
-  remap.
+  dirty marker.
 
 In every case rerunning recovery is safe, and a torn trailing journal line is
 treated as end-of-log.
@@ -348,7 +377,11 @@ nothing. It checks:
 * structural validation of `games.idx`: entry CRCs, monotonic offsets, bounds
   against `games.dat`;
 * sealed payload checksums of all segment files;
-* presence of required components.
+* sealed block checksums of the `games.ckp` checkpoint, when one is present.
+  Missing `games.dat`/`games.idx` abort with an error rather than a report
+  entry, and missing index directories are simply skipped: required-component
+  presence is enforced at open time (see
+  [Index recovery](#index-recovery)).
 
 `--deep` additionally decodes every game record — verifying each record CRC,
 decompressing compressed payloads and reporting the offending record on
@@ -397,9 +430,13 @@ simply rerunning `chess_browser_cli migrate`.
   evolution at the cost of a slightly larger fixed header on every file.
 - Per-record/per-entry checksums trade ~25 bytes per game for immediate,
   precisely located bit-rot detection; sealed segment checksums cover the
-  immutable index payloads without taxing query latency.
+  immutable index payloads without taxing query latency, and a block-chained
+  `games.ckp` checkpoint closes the remaining gap for lost tails and
+  never-decoded regions.
 - zstd per record shrinks UCI/FEN-heavy databases substantially; tiny records
-  stay raw, and the flag byte keeps the choice per-record forever.
+  stay raw, and the flag byte keeps the choice per-record forever. The level
+  is an encode-time choice only (importable via `--compression-level`), so
+  archival and interactive databases can mix freely.
 - Binaries-first ordering plus a small intent journal gives real crash
   consistency across SQLite and flat files without a heavyweight WAL layer.
 - Single-writer/multi-reader locking matches SQLite WAL ergonomics for the
@@ -414,20 +451,35 @@ simply rerunning `chess_browser_cli migrate`.
 
 Remaining ideas, roughly in order of expected value:
 
-- Block-chained checksums (or a sealed-checkpoint field) for the append-only
-  `games.dat`/`games.idx` tails, closing the gap between per-record CRCs and
-  whole-file verification.
-- Backfilling missing `.flt` filters during `verify --deep` or background
-  maintenance instead of only at segment creation.
 - Filtered/blocked mmap prefetch hints and per-segment mmap caching across
   queries to shave remaining open() overhead on huge segment counts.
-- Compression level as an import option (e.g. `--compression-level`) for
-  archival vs interactive databases.
 - Hardened Windows story for concurrent rename/orphan cleanup.
 - Reader-writer fairness tuning (writer starvation guards) if long-running
   read sessions become common.
 
 ## Format Changelog
+
+### games.ckp sealed checkpoint, compression option, filter backfill (additive, within v4)
+
+No binary component changes, so the format era stays v4: all three additions
+are sidecars or encode-time choices that older v4 builds ignore and newer
+builds recreate or treat permissively whenever they are missing.
+
+- **Block-chained checksums**: `games.ckp` records the xxh3-64 of every
+  4 MiB block of the sealed `games.dat` prefix plus the sealed `games.idx`
+  length. Appends extend it incrementally (only the new tail is re-hashed);
+  rewrites (edits, purge, migration) recompute it while streaming the fresh
+  files; journal recovery drops it whenever the pair was truncated or
+  replaced. `chess_browser_cli verify` validates the claims at every depth
+  above structure-only and reports the offending block offset.
+- **Compression level option**: `chess_browser_cli import
+  --compression-level <1..=22>` chooses the zstd level for imported records
+  (default 3). The level is not persisted — records carry only a
+  "compressed" flag, so levels mix freely within one database.
+- **Filter backfill**: `chess_browser_cli compact` and the post-import
+  background maintenance regenerate missing `seg_NNNNN.flt` key filters
+  instead of only writing them at segment creation; `verify` stays
+  read-only and simply tolerates their absence as before.
 
 ### Metadata schema v2 — import source attribution (additive, within v4)
 
@@ -481,9 +533,10 @@ Era constant `CURRENT_VERSION = 4`; migratable from v3.
   generation-based `index_tombstones` instead of triggering full rebuilds;
   searches fold in delta segments lazily; compaction prunes shadowed
   postings. Full-rebuild markers retained for repair/purge paths.
-- **Query performance**: mmap-backed segment reads with buffered fallback;
-  optional per-segment key filters (`seg_NNNNN.flt`: exact bloom, mask
-  presence bitmap) consulted before binary search.
+- **Query performance**: mmap-backed mask id streaming (segment files of at
+  least 64 KiB) with buffered fallback elsewhere; optional per-segment key
+  filters (`seg_NNNNN.flt`: exact bloom, mask presence bitmap) consulted
+  before binary search.
 - **Migration**: `chess_browser_cli migrate` upgrades v3 in place by rewrapping
   records/indexes and reheading segments; index contents survive, so no
   rebuild follows. v1/v2 remain re-import only.

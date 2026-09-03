@@ -59,6 +59,12 @@ function CompactResultView(props: { report: CompactionResult }) {
 			<Show when={props.report.tombstonesCleared}>
 				<p class="task-result__summary">Cleared deleted-game markers.</p>
 			</Show>
+			<Show when={props.report.filtersBackfilled > 0}>
+				<p class="task-result__summary">
+					Backfilled {props.report.filtersBackfilled} missing key filter
+					{props.report.filtersBackfilled === 1 ? "" : "s"}.
+				</p>
+			</Show>
 		</div>
 	);
 }

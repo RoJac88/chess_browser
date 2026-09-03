@@ -295,6 +295,7 @@ export interface IndexCompaction {
 export interface CompactionResult {
 	indexes: IndexCompaction[];
 	tombstonesCleared: boolean;
+	filtersBackfilled: number;
 }
 
 export interface MigrationReport {

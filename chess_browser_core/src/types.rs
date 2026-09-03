@@ -97,6 +97,25 @@ pub struct IngestReport {
     pub errors: Vec<(usize, String)>,
 }
 
+/// Tunables for PGN imports that never affect correctness.
+#[derive(Debug, Clone, Copy)]
+pub struct IngestOptions {
+    /// zstd level used for game-record payloads. Valid range 1..=22; values
+    /// outside it (or a level that fails to shrink a payload) make the
+    /// record fall back to raw storage, so a bad value can never corrupt
+    /// anything. Lower levels favor import/read speed, higher levels favor
+    /// archival size.
+    pub compression_level: i32,
+}
+
+impl Default for IngestOptions {
+    fn default() -> Self {
+        Self {
+            compression_level: crate::storage::DEFAULT_ZSTD_LEVEL,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Color {

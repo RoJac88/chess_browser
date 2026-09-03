@@ -5,13 +5,14 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use chess_browser_core::{
-    CbdbGameId, Color, Database, MaskConstraint, PieceType, PositionMatch, Result, parse_square,
+    CbdbGameId, Color, Database, IngestOptions, MaskConstraint, PieceType, PositionMatch, Result,
+    parse_square,
 };
 use clap::Parser;
 
 use crate::cli::{Cli, Command, IndexArg};
 
-fn run_import(db_path: &Path, pgn_file: PathBuf) -> Result<()> {
+fn run_import(db_path: &Path, pgn_file: PathBuf, compression_level: i32) -> Result<()> {
     if !pgn_file.exists() {
         return Err(chess_browser_core::ChessBrowserError::Other(format!(
             "File not found: {}",
@@ -30,7 +31,10 @@ fn run_import(db_path: &Path, pgn_file: PathBuf) -> Result<()> {
     }
 
     let mut db = Database::open_or_create(db_path.to_path_buf())?;
-    let report = db.ingest_pgn(&pgn_file)?;
+    let options = IngestOptions {
+        compression_level,
+    };
+    let report = db.ingest_pgn_with_options(&pgn_file, &options)?;
 
     if report.errors.is_empty() {
         if report.games_skipped > 0 {
@@ -605,6 +609,12 @@ fn run_compact(db_path: &Path) -> Result<()> {
     if report.tombstones_cleared {
         println!("  tombstone list cleared (stale postings pruned)");
     }
+    if report.filters_backfilled > 0 {
+        println!(
+            "  backfilled {} missing key filter(s)",
+            report.filters_backfilled
+        );
+    }
     Ok(())
 }
 
@@ -619,7 +629,11 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
 
     let result = match cli.command {
-        Command::Import { db_path, pgn_file } => run_import(&db_path, pgn_file),
+        Command::Import {
+            db_path,
+            pgn_file,
+            compression_level,
+        } => run_import(&db_path, pgn_file, compression_level),
         Command::List { db_path } => run_list(&db_path),
         Command::Show { db_path, id } => run_show(&db_path, id),
         Command::QueryPosition { db_path, fen } => run_query_position(&db_path, fen),

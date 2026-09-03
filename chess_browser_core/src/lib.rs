@@ -17,6 +17,7 @@ pub mod verify;
 pub(crate) mod board;
 pub(crate) mod filter_tree;
 pub(crate) mod format;
+pub(crate) mod games_checkpoint;
 pub(crate) mod index_maintenance;
 pub(crate) mod journal;
 pub(crate) mod lock;
@@ -99,9 +100,9 @@ pub use pgn_db::{
 };
 pub use types::{
     BoardFilter, CbdbGameId, Color, EventEntry, FilterSpec, GameDate, GameInfo, GameResult,
-    GameTags, ImportPhase, ImportProgress, IngestReport, ListParams, ListedGame, MaskConstraint,
-    MetadataQuery, PieceType, PlayerEntry, PlayerFilter, PositionMatch, RangeFilter, Square,
-    parse_square, piece_square_key, square_name,
+    GameTags, ImportPhase, ImportProgress, IngestOptions, IngestReport, ListParams, ListedGame,
+    MaskConstraint, MetadataQuery, PieceType, PlayerEntry, PlayerFilter, PositionMatch, RangeFilter,
+    Square, parse_square, piece_square_key, square_name,
 };
 pub use verify::{
     FileReport, VerificationReport, VerifyDepth, verify as verify_database,
