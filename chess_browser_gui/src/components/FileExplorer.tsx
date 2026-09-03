@@ -168,7 +168,9 @@ export function FileExplorer(props: FileExplorerProps) {
 		setError(null);
 		try {
 			const result = await listDirectory(path);
-			setEntries(sortEntries(result, sortConfig()));
+			// Keep current behavior: hide executable binaries in the main explorer
+			const filtered = result.filter((e) => e.entry_type !== "executable");
+			setEntries(sortEntries(filtered, sortConfig()));
 		} catch (e) {
 			const err = extractError(e);
 			setEntries([]);

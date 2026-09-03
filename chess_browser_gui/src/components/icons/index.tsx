@@ -181,6 +181,10 @@ export function PgnFileIcon(props: IconProps) {
 	return <FaSolidFileLines {...props} />;
 }
 
+export function ExecutableIcon(props: IconProps) {
+	return <FaSolidCode {...props} />;
+}
+
 export function StarIcon(props: IconProps) {
 	return <FaSolidStar {...props} />;
 }

@@ -43,6 +43,7 @@ pub enum FsEntryType {
     Directory,
     PgnFile,
     Database,
+    Executable,
 }
 
 #[derive(Serialize)]

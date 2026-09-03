@@ -1,4 +1,4 @@
-export type FsEntryType = "directory" | "pgn_file" | "database";
+export type FsEntryType = "directory" | "pgn_file" | "database" | "executable";
 
 export interface FsEntry {
 	name: string;

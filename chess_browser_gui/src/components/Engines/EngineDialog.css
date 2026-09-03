@@ -10,6 +10,60 @@
 	margin-top: var(--spacing-md);
 }
 
+.engine-dialog__path-row {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-sm);
+	width: 100%;
+	min-width: 0;
+}
+
+.engine-dialog__path-input {
+	display: flex;
+	align-items: center;
+	flex: 1;
+	min-width: 0;
+	min-height: var(--input-height);
+	padding: 0 var(--spacing-sm);
+	border: 1px solid var(--color-border);
+	border-radius: var(--border-radius);
+	background: var(--color-bg-primary);
+	color: var(--color-text-primary);
+	font-family: inherit;
+	font-size: var(--font-size-sm);
+	text-align: left;
+	cursor: pointer;
+	white-space: nowrap;
+	overflow: hidden;
+	transition:
+		border-color 0.15s,
+		background 0.15s;
+}
+
+.engine-dialog__path-input:hover {
+	background: var(--color-bg-hover);
+	border-color: var(--color-text-secondary);
+}
+
+.engine-dialog__path-input:focus-visible {
+	outline: none;
+	border-color: var(--color-accent);
+	box-shadow: var(--focus-ring);
+}
+
+.engine-dialog__path-text {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.engine-dialog__path-placeholder {
+	color: var(--color-text-muted);
+	font-size: var(--font-size-sm);
+}
+
 .engine-dialog__status {
 	display: flex;
 	align-items: center;

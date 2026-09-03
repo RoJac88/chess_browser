@@ -194,6 +194,7 @@ pub async fn list_directory(path: String) -> Result<Vec<FsEntry>, CommandError> 
                     DirectoryEntryKind::Database => FsEntryType::Database,
                     DirectoryEntryKind::Directory => FsEntryType::Directory,
                     DirectoryEntryKind::PgnFile => FsEntryType::PgnFile,
+                    DirectoryEntryKind::Executable => FsEntryType::Executable,
                 },
                 size_bytes: entry.size_bytes,
                 modified_ms: entry.modified_ms,
@@ -347,7 +348,7 @@ fn rename_entry_sync(path: &str, new_name: &str) -> Result<FsEntry, String> {
     let final_name = match entry_type_of(&source) {
         FsEntryType::Database => with_extension_suffix(&raw_name, "cbdb"),
         FsEntryType::PgnFile => with_extension_suffix(&raw_name, "pgn"),
-        FsEntryType::Directory => raw_name,
+        FsEntryType::Directory | FsEntryType::Executable => raw_name,
     };
     let target = parent.join(&final_name);
     if target.exists() && !is_same_file(&source, &target) {
@@ -367,7 +368,7 @@ fn is_same_file(a: &Path, b: &Path) -> bool {
 
 fn remove_entry(path: &Path) -> Result<(), String> {
     match entry_type_of(path) {
-        FsEntryType::PgnFile => fs::remove_file(path)
+        FsEntryType::PgnFile | FsEntryType::Executable => fs::remove_file(path)
             .map_err(|e| format!("Failed to delete {}: {}", display_path(path), e)),
         // Plain folders are validated as empty beforehand; databases are
         // self-contained directories and may be removed recursively.

@@ -22,6 +22,8 @@ pub enum DirectoryEntryKind {
     Directory,
     /// A `.pgn` file.
     PgnFile,
+    /// A regular file that is executable (`+x` on Unix, `.exe` on Windows).
+    Executable,
 }
 
 /// One entry of a directory listing.
@@ -131,6 +133,26 @@ pub fn list_directory(path: &Path) -> Result<Vec<DirectoryEntry>> {
                 size_bytes,
                 modified_ms,
             });
+        } else if let Ok(meta) = fs::metadata(&entry_path)
+            && meta.is_file()
+            && is_executable(&entry_path, &meta)
+        {
+            // Generic regular files: only expose if executable (UCI engine
+            // binaries). This preserves the main explorer's hiding of
+            // non-PGN files while making engine binaries discoverable via
+            // the engine picker. Dotfiles already skipped above.
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64);
+            entries.push(DirectoryEntry {
+                name,
+                path: entry_path,
+                kind: DirectoryEntryKind::Executable,
+                size_bytes: Some(meta.len()),
+                modified_ms: mtime,
+            });
         }
     }
 
@@ -139,7 +161,8 @@ pub fn list_directory(path: &Path) -> Result<Vec<DirectoryEntry>> {
             match kind {
                 DirectoryEntryKind::Database => 0,
                 DirectoryEntryKind::Directory => 1,
-                DirectoryEntryKind::PgnFile => 2,
+                DirectoryEntryKind::Executable => 2,
+                DirectoryEntryKind::PgnFile => 3,
             }
         };
         let cmp = order(&a.kind).cmp(&order(&b.kind));
@@ -150,6 +173,31 @@ pub fn list_directory(path: &Path) -> Result<Vec<DirectoryEntry>> {
     });
 
     Ok(entries)
+}
+
+fn is_executable(path: &Path, meta: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = path;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(windows)]
+    {
+        let _ = meta;
+        path.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+            || path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| !n.contains('.'))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (path, meta);
+        false
+    }
 }
 
 fn directory_size(path: &Path) -> u64 {

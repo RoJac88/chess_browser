@@ -1,7 +1,12 @@
 import type { JSX } from "solid-js";
 import type { FsEntry } from "../types";
 import { toolbarIconSize } from "../uiPreferences";
-import { DatabaseIcon, DirectoryIcon, PgnFileIcon } from "./icons";
+import {
+	DatabaseIcon,
+	DirectoryIcon,
+	ExecutableIcon,
+	PgnFileIcon,
+} from "./icons";
 
 interface FileEntryIconProps {
 	type: FsEntry["entry_type"];
@@ -15,5 +20,7 @@ export function FileEntryIcon(props: FileEntryIconProps): JSX.Element {
 			return <DirectoryIcon size={toolbarIconSize(14)} />;
 		case "pgn_file":
 			return <PgnFileIcon size={toolbarIconSize(14)} />;
+		case "executable":
+			return <ExecutableIcon size={toolbarIconSize(14)} />;
 	}
 }

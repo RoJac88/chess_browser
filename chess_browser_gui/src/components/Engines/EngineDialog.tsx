@@ -1,6 +1,8 @@
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { engineHandshake, extractError } from "../../commands";
 import type { AdvancedOptionValue, UciOption } from "../../types";
+import { loadLastOpenedDir } from "../../utils";
+import { FilePickerDialog } from "../FilePickerDialog";
 import { RefreshIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { CheckboxRow } from "../ui/CheckboxRow";
@@ -56,6 +58,7 @@ export function EngineDialog(props: EngineDialogProps) {
 	const [identifiedName, setIdentifiedName] = createSignal("");
 	const [detectedOptions, setDetectedOptions] = createSignal<UciOption[]>([]);
 	const [showAdvanced, setShowAdvanced] = createSignal(false);
+	const [pickerOpen, setPickerOpen] = createSignal(false);
 	const [advanced, setAdvanced] = createSignal<
 		Record<string, AdvancedOptionValue>
 	>(props.engine?.advanced ?? {});
@@ -271,12 +274,34 @@ export function EngineDialog(props: EngineDialogProps) {
 						placeholder="e.g. Stockfish 17"
 						autofocus
 					/>
-					<LabeledTextField
-						label="Executable path"
-						value={path()}
-						onChange={setPath}
-						placeholder="/usr/bin/stockfish"
-					/>
+					<div class="form-field">
+						<span class="form-field__label">Executable path</span>
+						<div class="engine-dialog__path-row">
+							<button
+								type="button"
+								class="engine-dialog__path-input"
+								title={path() || "Click Browse to locate engine"}
+								aria-label="Executable path, click to browse"
+								onClick={() => setPickerOpen(true)}
+							>
+								<Show
+									when={path()}
+									fallback={
+										<span class="engine-dialog__path-placeholder">
+											Not set — click Browse to locate engine
+										</span>
+									}
+								>
+									{(p) => (
+										<span class="engine-dialog__path-text" title={p()}>
+											{p()}
+										</span>
+									)}
+								</Show>
+							</button>
+							<Button onClick={() => setPickerOpen(true)}>Browse…</Button>
+						</div>
+					</div>
 				</div>
 
 				<div class="engine-dialog__status">
@@ -463,6 +488,20 @@ export function EngineDialog(props: EngineDialogProps) {
 					Save
 				</Button>
 			</DialogFooter>
+			<Show when={pickerOpen()}>
+				<FilePickerDialog
+					mode="executable"
+					initialPath={path() || null}
+					fallbackPath={loadLastOpenedDir()}
+					onSelect={(selected) => {
+						setPickerOpen(false);
+						setPath(selected);
+						// Trigger handshake after picking executable
+						queueMicrotask(() => void retryHandshake());
+					}}
+					onClose={() => setPickerOpen(false)}
+				/>
+			</Show>
 		</Modal>
 	);
 }
