@@ -33,7 +33,11 @@ interface FilePickerDialogProps {
 	filter?: (entry: FsEntry) => boolean;
 	selectableTypes?: FsEntryType[];
 	emptyMessage?: string;
+	multiSelect?: boolean;
+	/** Paths that must not be selectable (hidden). Used to prevent source==dest for import/export. */
+	excludePaths?: string[];
 	onSelect: (path: string) => void;
+	onSelectMultiple?: (paths: string[]) => void;
 	onClose: () => void;
 }
 
@@ -66,8 +70,11 @@ export function FilePickerDialog(rawProps: FilePickerDialogProps) {
 				: "No databases in this folder"),
 		initialPath: rawProps.initialPath,
 		fallbackPath: rawProps.fallbackPath,
+		excludePaths: rawProps.excludePaths ?? [],
 		onSelect: rawProps.onSelect,
+		onSelectMultiple: rawProps.onSelectMultiple,
 		onClose: rawProps.onClose,
+		multiSelect: rawProps.multiSelect ?? false,
 	};
 
 	const filterFn = props.filter ?? defaultFilter(props.mode);
@@ -79,6 +86,12 @@ export function FilePickerDialog(rawProps: FilePickerDialogProps) {
 	const [currentPath, setCurrentPath] = createSignal(FALLBACK_PATH);
 	const [entries, setEntries] = createSignal<FsEntry[]>([]);
 	const [selectedIndex, setSelectedIndex] = createSignal<number | null>(null);
+	const [selectedIndices, setSelectedIndices] = createSignal<Set<number>>(
+		new Set(),
+	);
+	const [lastClickedIndex, setLastClickedIndex] = createSignal<number | null>(
+		null,
+	);
 	const [error, setError] = createSignal<string | null>(null);
 	const [inputResetToken, setInputResetToken] = createSignal(0);
 	const [loading, setLoading] = createSignal(true);
@@ -92,14 +105,24 @@ export function FilePickerDialog(rawProps: FilePickerDialogProps) {
 	const cfg = configStore.config()?.explorerSort;
 	if (cfg && validExplorerSort(cfg)) setSortConfig(cfg);
 
+	const isSelectable = (entry: FsEntry) => selectable.has(entry.entry_type);
+
+	const excludeSet = () =>
+		new Set(props.excludePaths.map((p) => normalizeExplorerPath(p)));
+
 	const loadDirectory = async (path: string) => {
 		path = normalizeExplorerPath(path);
 		setSelectedIndex(null);
+		setSelectedIndices(new Set<number>());
+		setLastClickedIndex(null);
 		setError(null);
 		setLoading(true);
 		try {
 			const result = await listDirectory(path);
-			const filtered = result.filter(filterFn);
+			const excluded = excludeSet();
+			const filtered = result.filter(
+				(e) => filterFn(e) && !excluded.has(normalizeExplorerPath(e.path)),
+			);
 			setEntries(sortEntries(filtered, sortConfig()));
 			return true;
 		} catch (e) {
@@ -180,8 +203,50 @@ export function FilePickerDialog(rawProps: FilePickerDialogProps) {
 	});
 
 	const handleSelect = (index: number) => {
-		setSelectedIndex(index);
+		const entry = entries()[index];
+		if (props.multiSelect && entry && isSelectable(entry)) {
+			setSelectedIndices(new Set([index]));
+			setSelectedIndex(index);
+			setLastClickedIndex(index);
+		} else {
+			setSelectedIndex(index);
+			setSelectedIndices(new Set<number>());
+			setLastClickedIndex(index);
+		}
 	};
+
+	const handleMultiSelect = (index: number) => {
+		const entry = entries()[index];
+		if (!entry || !isSelectable(entry)) return;
+		setSelectedIndices((prev) => {
+			const next = new Set(prev);
+			if (next.has(index)) next.delete(index);
+			else next.add(index);
+			return next;
+		});
+		setLastClickedIndex(index);
+	};
+
+	const handleRangeSelect = (index: number) => {
+		const entriesList = entries();
+		const from = lastClickedIndex() ?? index;
+		const start = Math.min(from, index);
+		const end = Math.max(from, index);
+		const next = new Set<number>();
+		for (let i = start; i <= end; i++) {
+			const e = entriesList[i];
+			if (e && isSelectable(e)) next.add(i);
+		}
+		setSelectedIndices(next);
+	};
+
+	const handleClearSelection = () => {
+		setSelectedIndex(null);
+		setSelectedIndices(new Set<number>());
+		setLastClickedIndex(null);
+	};
+
+	const isMultiSelected = (idx: number) => selectedIndices().has(idx);
 
 	const selectedEntry = () => {
 		const idx = selectedIndex();
@@ -189,23 +254,36 @@ export function FilePickerDialog(rawProps: FilePickerDialogProps) {
 		return entries()[idx] ?? null;
 	};
 
-	const canSelect = () => {
+	const selectedEntries = (): FsEntry[] => {
+		if (props.multiSelect && selectedIndices().size > 0) {
+			return [...selectedIndices()]
+				.map((i) => entries()[i])
+				.filter((e): e is FsEntry => e != null && isSelectable(e));
+		}
 		const e = selectedEntry();
-		return e != null && selectable.has(e.entry_type);
+		return e && isSelectable(e) ? [e] : [];
 	};
+
+	const canSelect = () => selectedEntries().length > 0;
 
 	const handleActivate = async (entry: FsEntry) => {
 		if (entry.entry_type === "directory") {
 			await navigateTo(entry.path);
-		} else if (selectable.has(entry.entry_type)) {
+		} else if (!props.multiSelect && selectable.has(entry.entry_type)) {
 			props.onSelect(entry.path);
 		}
 	};
 
 	const handleConfirm = () => {
-		const entry = selectedEntry();
-		if (entry && selectable.has(entry.entry_type)) {
-			props.onSelect(entry.path);
+		const picked = selectedEntries();
+		if (picked.length === 0) return;
+		if (props.multiSelect && props.onSelectMultiple) {
+			props.onSelectMultiple(picked.map((e) => e.path));
+		} else if (props.multiSelect) {
+			// fallback: join as single if needed, but prefer first
+			props.onSelect(picked[0].path);
+		} else {
+			props.onSelect(picked[0].path);
 		}
 	};
 
@@ -278,8 +356,11 @@ export function FilePickerDialog(rawProps: FilePickerDialogProps) {
 								selectedIndex={selectedIndex()}
 								onSelect={handleSelect}
 								onActivate={handleActivate}
-								onClearSelection={() => setSelectedIndex(null)}
+								onClearSelection={handleClearSelection}
 								onEmptyContextMenu={handleEmptyContextMenu}
+								onMultiSelect={handleMultiSelect}
+								onRangeSelect={handleRangeSelect}
+								multiSelected={isMultiSelected}
 							/>
 						</Show>
 					</Show>
@@ -357,14 +438,28 @@ export function FilePickerDialog(rawProps: FilePickerDialogProps) {
 						</ContextMenu>
 					)}
 				</Show>
-				<Show
-					when={selectedEntry() && selectable.has(selectedEntry()!.entry_type)}
-				>
+				<Show when={canSelect()}>
 					<div
 						class="database-picker__selection"
-						title={selectedEntry()?.path ?? ""}
+						title={selectedEntries()
+							.map((e) => e.path)
+							.join(", ")}
 					>
-						Selected: {selectedEntry()?.path}
+						<Show
+							when={props.multiSelect}
+							fallback={`Selected: ${selectedEntries()[0]?.path ?? ""}`}
+						>
+							Selected: {selectedEntries().length} item
+							{selectedEntries().length === 1 ? "" : "s"} —{" "}
+							{selectedEntries()
+								.map((e) => e.name)
+								.slice(0, 3)
+								.join(", ")}
+							<Show when={selectedEntries().length > 3}>
+								{" "}
+								and {selectedEntries().length - 3} more
+							</Show>
+						</Show>
 					</div>
 				</Show>
 			</div>

@@ -823,6 +823,8 @@ pub fn default_keybindings() -> HashMap<String, Vec<String>> {
     bind!("explorer.sort-by-type" => []);
     bind!("explorer.sort-by-size" => []);
     bind!("explorer.sort-by-mtime" => []);
+    bind!("db.import" => []);
+    bind!("db.export-selection" => []);
     bind!("explorer.sort-ascending" => []);
     bind!("explorer.sort-descending" => []);
     bind!("explorer.extend-selection-down" => ["Shift+ArrowDown", "Shift+J"]);

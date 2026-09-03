@@ -70,12 +70,14 @@ import {
 	hashString,
 	loadActiveTab,
 	loadColumnOrder,
+	loadLastOpenedDir,
 	pluralize,
 	saveActiveTab,
 	saveColumnOrder,
 } from "../../utils";
 import { openGameWindow } from "../../webview";
 import { getWindowKind } from "../../windowKind";
+import { FilePickerDialog } from "../FilePickerDialog";
 import { ClipboardPlusIcon, InfoIcon, NewGameIcon, PasteIcon } from "../icons";
 import { PropertiesDialog } from "../PropertiesDialog";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
@@ -213,6 +215,8 @@ export function DatabasePane(props: DatabasePaneProps) {
 		y: number;
 	} | null>(null);
 	const [propertiesOpen, setPropertiesOpen] = createSignal(false);
+	const [importPickerOpen, setImportPickerOpen] = createSignal(false);
+	const [exportPickerOpen, setExportPickerOpen] = createSignal(false);
 
 	useTauriEvent<{ path: string; gamesDone: number; gamesTotal: number }>(
 		"index-rebuild-progress",
@@ -1100,6 +1104,116 @@ export function DatabasePane(props: DatabasePaneProps) {
 		setEmptyContextMenu({ x: e.clientX, y: e.clientY });
 	};
 
+	const handleImportPick = async (paths: string[]) => {
+		setImportPickerOpen(false);
+		if (paths.length === 0) return;
+		const currentKind = isPgn() ? "pgn" : "chess_browser";
+		const sources = paths
+			.filter((p) => {
+				const lower = p.toLowerCase();
+				const kind = lower.endsWith(".pgn") ? "pgn" : "chess_browser";
+				return !(p === props.database.path && kind === currentKind);
+			})
+			.map((p) => {
+				const lower = p.toLowerCase();
+				const kind = lower.endsWith(".pgn") ? "pgn" : "chess_browser";
+				const name = p.split(/[\\/]/).pop() ?? p;
+				return {
+					sourceKind: kind as "pgn" | "chess_browser",
+					sourcePath: p,
+					sourcePane: null as null,
+					sourceIds: [] as number[],
+					allGames: true,
+					selector: null as null,
+					sourceName: name,
+				};
+			});
+		if (sources.length === 0) return;
+		try {
+			const inspected = await inspectGameTransfer(
+				sources.map((s) => ({
+					sourceKind: s.sourceKind,
+					sourcePath: s.sourcePath,
+					sourcePane: s.sourcePane,
+					sourceIds: s.sourceIds,
+					allGames: s.allGames,
+					selector: s.selector,
+					sourceName: s.sourceName,
+				})),
+			);
+			await createGameTransferTaskAuto(
+				{
+					sources: sources.map((s, i) => ({
+						sourceKind: s.sourceKind,
+						sourcePath: s.sourcePath,
+						sourcePane: s.sourcePane,
+						sourceIds: inspected[i].sourceIds,
+						allGames: s.allGames,
+						selector: s.selector,
+						sourceName: s.sourceName,
+					})),
+					destinationKind: currentKind,
+					destinationPath: props.database.path,
+					destinationPane: null,
+					destinationName: props.database.name,
+				},
+				inspected.reduce((sum, item) => sum + item.count, 0),
+			);
+			openTasksTab();
+		} catch (error) {
+			showError("Import unavailable", extractError(error).message);
+		}
+	};
+
+	const handleExportPick = async (destPath: string) => {
+		setExportPickerOpen(false);
+		const sel = currentSelector();
+		if (!sel) return;
+		const lower = destPath.toLowerCase();
+		const destKind = lower.endsWith(".pgn") ? "pgn" : "chess_browser";
+		const currentKind = isPgn() ? "pgn" : "chess_browser";
+		if (destPath === props.database.path && destKind === currentKind) return;
+		const destName = destPath.split(/[\\/]/).pop() ?? destPath;
+		// Build source from current selection (mirrors transferSource)
+		const transfer = transferSource();
+		const src = transfer.sources[0];
+		const source = {
+			sourceKind: src.sourceKind,
+			sourcePath: src.sourcePath,
+			sourcePane: src.sourcePane,
+			sourceIds: src.sourceIds,
+			allGames: src.allGames,
+			selector: src.selector ?? null,
+			sourceName: src.sourceName,
+		};
+		try {
+			const inspected = await inspectGameTransfer([source]);
+			await createGameTransferTaskAuto(
+				{
+					sources: [
+						{
+							sourceKind: source.sourceKind,
+							sourcePath: source.sourcePath,
+							sourcePane: source.sourcePane,
+							sourceIds: inspected[0].sourceIds,
+							allGames: source.allGames,
+							selector: source.selector,
+							sourceName: source.sourceName,
+						},
+					],
+					destinationKind: destKind,
+					destinationPath: destPath,
+					destinationPane: null,
+					destinationName: destName,
+				},
+				inspected[0].count,
+			);
+			openTasksTab();
+		} catch (error) {
+			showError("Export unavailable", extractError(error).message);
+		}
+	};
+
 	const handleCreate = () => {
 		const dbPath = encodeURIComponent(props.database.path);
 		const format = isPgn() ? "&format=pgn" : "";
@@ -1146,6 +1260,12 @@ export function DatabasePane(props: DatabasePaneProps) {
 	});
 	useAction({ id: "db.append-to-scratch", run: handleAppendToScratch });
 	useAction({ id: "db.delete-games", run: handleDelete });
+	useAction({ id: "db.import", run: () => setImportPickerOpen(true) });
+	useAction({
+		id: "db.export-selection",
+		when: () => !!currentSelector(),
+		run: () => setExportPickerOpen(true),
+	});
 	useAction({ id: "db.open-properties", run: () => setPropertiesOpen(true) });
 
 	const columns = () => {
@@ -1405,6 +1525,42 @@ export function DatabasePane(props: DatabasePaneProps) {
 							<PropertiesDialog
 								path={props.database.path}
 								onClose={() => setPropertiesOpen(false)}
+							/>
+						</Show>
+						<Show when={importPickerOpen()}>
+							<FilePickerDialog
+								title="Import databases"
+								initialPath={null}
+								fallbackPath={loadLastOpenedDir()}
+								filter={(e) =>
+									e.entry_type === "directory" ||
+									e.entry_type === "database" ||
+									e.entry_type === "pgn_file"
+								}
+								selectableTypes={["database", "pgn_file"]}
+								emptyMessage="No databases here"
+								multiSelect
+								excludePaths={[props.database.path]}
+								onSelect={() => {}}
+								onSelectMultiple={handleImportPick}
+								onClose={() => setImportPickerOpen(false)}
+							/>
+						</Show>
+						<Show when={exportPickerOpen()}>
+							<FilePickerDialog
+								title="Export selection"
+								initialPath={null}
+								fallbackPath={loadLastOpenedDir()}
+								filter={(e) =>
+									e.entry_type === "directory" ||
+									e.entry_type === "database" ||
+									e.entry_type === "pgn_file"
+								}
+								selectableTypes={["database", "pgn_file"]}
+								emptyMessage="No destinations here"
+								excludePaths={[props.database.path]}
+								onSelect={handleExportPick}
+								onClose={() => setExportPickerOpen(false)}
 							/>
 						</Show>
 					</div>

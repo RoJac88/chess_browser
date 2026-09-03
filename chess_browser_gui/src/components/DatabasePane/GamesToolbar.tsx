@@ -5,6 +5,8 @@ import {
 	ClearFilterIcon,
 	ClipboardPlusIcon,
 	CopyIcon,
+	DatabaseExportIcon,
+	DatabaseImportIcon,
 	DeleteIcon,
 	FilterIcon,
 	InfoIcon,
@@ -91,6 +93,21 @@ export function GamesToolbar(props: GamesToolbarProps) {
 					aria-label="Paste games from clipboard"
 				>
 					<PasteIcon size={toolbarIconSize(20)} />
+				</IconButton>
+				<IconButton
+					onClick={() => props.dispatch("db.import")}
+					title="Import databases"
+					aria-label="Import databases"
+				>
+					<DatabaseImportIcon size={toolbarIconSize(20)} />
+				</IconButton>
+				<IconButton
+					disabled={props.selectionCount === 0}
+					onClick={() => props.dispatch("db.export-selection")}
+					title="Export selection"
+					aria-label="Export selection"
+				>
+					<DatabaseExportIcon size={toolbarIconSize(20)} />
 				</IconButton>
 				<Show when={props.showDelete !== false}>
 					<IconButton

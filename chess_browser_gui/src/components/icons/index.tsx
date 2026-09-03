@@ -219,6 +219,53 @@ export function ClipboardPlusIcon(props: IconProps) {
 	);
 }
 
+function databaseBadgeIcon(
+	props: IconProps,
+	BadgeIcon: (p: IconProps) => import("solid-js").JSX.Element,
+) {
+	const size = typeof props.size === "number" ? props.size : 20;
+	const badgeSize = Math.round(size * 0.55);
+	return (
+		<span
+			style={{
+				position: "relative",
+				display: "inline-flex",
+				width: `${size}px`,
+				height: `${size}px`,
+				"align-items": "center",
+				"justify-content": "center",
+			}}
+		>
+			<FaSolidDatabase size={size} color="currentColor" />
+			<span
+				style={{
+					position: "absolute",
+					right: "-4px",
+					bottom: "-4px",
+					display: "inline-flex",
+					"align-items": "center",
+					"justify-content": "center",
+					width: `${badgeSize + 4}px`,
+					height: `${badgeSize + 4}px`,
+					"border-radius": "50%",
+					background: "var(--color-bg-secondary)",
+					border: "1px solid var(--color-border)",
+				}}
+			>
+				<BadgeIcon size={badgeSize} color="currentColor" />
+			</span>
+		</span>
+	);
+}
+
+export function DatabaseImportIcon(props: IconProps) {
+	return databaseBadgeIcon(props, FaSolidArrowDown);
+}
+
+export function DatabaseExportIcon(props: IconProps) {
+	return databaseBadgeIcon(props, FaSolidArrowUp);
+}
+
 export function GearIcon(props: IconProps) {
 	return <FaSolidGear {...props} />;
 }

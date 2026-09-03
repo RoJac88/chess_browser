@@ -384,6 +384,11 @@ export const actionRegistry = {
 		label: "Append to app scratch",
 	},
 	"db.delete-games": { id: "db.delete-games", label: "Delete selected games" },
+	"db.import": { id: "db.import", label: "Import databases" },
+	"db.export-selection": {
+		id: "db.export-selection",
+		label: "Export selection",
+	},
 	"db.open-properties": {
 		id: "db.open-properties",
 		label: "Open database properties",
