@@ -54,6 +54,17 @@ pub enum Command {
         /// FEN string of the position to look up
         fen: String,
     },
+    /// Opening-book statistics for a position: which moves were played,
+    /// how often, with which results and rating performance
+    Book {
+        /// Path to the database directory
+        db_path: PathBuf,
+        /// FEN string of the position to look up
+        fen: String,
+        /// Maximum number of continuation moves to show (default 20)
+        #[arg(long)]
+        limit: Option<usize>,
+    },
     /// Query by piece-square mask (e.g. wNf3 bKg8)
     QueryMask {
         /// Path to the database directory

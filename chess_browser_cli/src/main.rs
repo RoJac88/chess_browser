@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use chess_browser_core::{
-    CbdbGameId, Color, Database, IngestOptions, MaskConstraint, PieceType, PositionMatch, Result,
-    parse_square,
+    BookIndexState, CbdbGameId, Color, Database, IngestOptions, MaskConstraint, PieceType,
+    PositionMatch, Result, parse_square,
 };
 use clap::Parser;
 
@@ -203,6 +203,78 @@ fn run_query_position(db_path: &Path, fen: String) -> Result<()> {
     out.flush()?;
 
     println!("Found {count} occurrences");
+    Ok(())
+}
+
+fn run_book(db_path: &Path, fen: String, limit: Option<usize>) -> Result<()> {
+    use chess_browser_core::BookPositionStats;
+
+    let db = Database::open_reader(db_path.to_path_buf())?;
+    match db.book_index_status()?.state {
+        BookIndexState::Missing => {
+            return Err(chess_browser_core::ChessBrowserError::Other(
+                "The position index has not been built yet; import games or run \
+                 'chess_browser_cli reindex --force positions' first"
+                    .into(),
+            ));
+        }
+        BookIndexState::Dirty => println!(
+            "Warning: the position index needs a full rebuild; counts may be stale."
+        ),
+        BookIndexState::Stale { pending } => println!(
+            "Warning: {pending} edited game(s) awaiting re-index; counts may be stale."
+        ),
+        BookIndexState::Ready => {}
+    }
+
+    let stats: BookPositionStats = db.book_position_stats(&fen, limit.unwrap_or(20))?;
+
+    println!("Position: {fen}");
+    if stats.total_games == 0 {
+        println!("Games in this position: 0");
+        return Ok(());
+    }
+    let decided = stats.white_wins + stats.draws + stats.black_wins;
+    println!(
+        "Games in this position: {} (W/D/L {}/{}/{}, unknown {}, avg rating {}, perf {})",
+        stats.total_games,
+        stats.white_wins,
+        stats.draws,
+        stats.black_wins,
+        stats.unknown,
+        stats
+            .avg_rating
+            .map(|r| r.to_string())
+            .unwrap_or_else(|| "-".into()),
+        stats
+            .performance
+            .map(|p| p.to_string())
+            .unwrap_or_else(|| "-".into()),
+    );
+    println!();
+    println!(
+        "{:<8} {:>8} {:>6}  {:>12} {:>6} {:>6}",
+        "Move", "Games", "%", "W/D/L", "Avg", "Perf"
+    );
+    for mv in &stats.moves {
+        let pct = (mv.games * 100 + stats.total_games / 2) / stats.total_games;
+        println!(
+            "{:<8} {:>8} {:>5}%  {:>12} {:>6} {:>6}",
+            mv.san,
+            mv.games,
+            pct,
+            format!("{}/{}/{}", mv.white_wins, mv.draws, mv.black_wins),
+            mv.avg_rating
+                .map(|r| r.to_string())
+                .unwrap_or_else(|| "-".into()),
+            mv.performance
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "-".into()),
+        );
+    }
+    if decided == 0 && stats.unknown > 0 {
+        println!("(all games have an unknown result)");
+    }
     Ok(())
 }
 
@@ -661,6 +733,11 @@ fn main() -> ExitCode {
         Command::List { db_path } => run_list(&db_path),
         Command::Show { db_path, id } => run_show(&db_path, id),
         Command::QueryPosition { db_path, fen } => run_query_position(&db_path, fen),
+        Command::Book {
+            db_path,
+            fen,
+            limit,
+        } => run_book(&db_path, fen, limit),
         Command::QueryMask {
             db_path,
             constraints,

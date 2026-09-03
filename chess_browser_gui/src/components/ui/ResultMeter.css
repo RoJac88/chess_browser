@@ -1,0 +1,57 @@
+.result-meter {
+	display: inline-flex;
+	min-width: 0;
+	flex: 1;
+}
+
+.result-meter__root {
+	display: flex;
+	align-items: center;
+	width: 100%;
+	min-width: 0;
+}
+
+.result-meter__track {
+	display: flex;
+	width: 100%;
+	height: 16px;
+	min-width: 0;
+	overflow: hidden;
+	/* Rounded ends with hard internal section edges. */
+	border-radius: calc(var(--border-radius) + 2px);
+	background: var(--color-bg-hover);
+}
+
+.result-meter__section {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 0;
+	font-size: var(--font-size-2xs);
+	font-weight: var(--font-weight-medium);
+	line-height: 1;
+	user-select: none;
+}
+
+.result-meter__section--white {
+	background: var(--color-result-win-w);
+	color: var(--color-text-on-accent);
+}
+
+.result-meter__section--draw {
+	background: var(--color-result-draw);
+	/* Theme-inverted text: dark on the light draw gray, light on the darker
+     dark-theme gray. */
+	color: var(--color-text-primary);
+}
+
+.result-meter__section--black {
+	background: var(--color-result-win-b);
+	color: var(--color-text-on-accent);
+}
+
+/* No decided games yet: a quiet placeholder bar instead of three zeros. */
+.result-meter__section--empty {
+	width: 100%;
+	background: var(--color-bg-hover);
+}

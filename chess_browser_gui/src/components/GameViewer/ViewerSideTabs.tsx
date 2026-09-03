@@ -8,6 +8,7 @@ import { TabsBar } from "../ui/TabsBar";
 
 const SIDE_TABS: { id: ViewerSideTab; label: string }[] = [
 	{ id: "notation", label: "Notation" },
+	{ id: "book", label: "Book" },
 	{ id: "training", label: "Training" },
 ];
 
@@ -21,7 +22,9 @@ export function ViewerSideTabs(props: ViewerSideTabsProps) {
 		<TabsBar
 			value={props.value}
 			onChange={(id) => {
-				if (id === "notation" || id === "training") props.onChange(id);
+				if (id === "notation" || id === "book" || id === "training") {
+					props.onChange(id);
+				}
 			}}
 			tabs={SIDE_TABS}
 		/>

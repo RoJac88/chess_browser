@@ -723,6 +723,67 @@ export function setCompressionLevel(
 	);
 }
 
+// --- Book tab (opening explorer) ---
+
+export type BookIndexState = "ready" | "stale" | "dirty" | "missing";
+
+export interface BookIndexStatus {
+	state: BookIndexState;
+	/** Edited games awaiting incremental re-indexing (stale state only). */
+	pending: number;
+	exactSegments: number;
+	gameCount: number;
+}
+
+export interface BookMoveStats {
+	uci: string;
+	san: string;
+	games: number;
+	whiteWins: number;
+	draws: number;
+	blackWins: number;
+	unknown: number;
+	avgRating: number | null;
+	performance: number | null;
+}
+
+export interface BookPositionStats {
+	totalGames: number;
+	whiteWins: number;
+	draws: number;
+	blackWins: number;
+	unknown: number;
+	avgRating: number | null;
+	performance: number | null;
+	moves: BookMoveStats[];
+}
+
+/** How usable a cbdb's position index is for book queries right now. */
+export function bookIndexStatus(path: string): Promise<BookIndexStatus> {
+	return request<BookIndexStatus>(
+		"book_index_status",
+		{ path },
+		{ silent: true },
+	);
+}
+
+/**
+ * Opening-book statistics for one position: per-move game counts, result
+ * distribution and rating performance, streamed from the position index.
+ * Never triggers an index rebuild; browse stale data when present.
+ */
+export function bookMoves(
+	path: string,
+	fen: string,
+	limit?: number,
+): Promise<BookPositionStats> {
+	return request<BookPositionStats>(
+		"book_moves",
+		{ path, fen, limit: limit ?? null },
+		{ silent: true },
+	);
+}
+
 export function engineHandshake(path: string): Promise<EngineHandshake> {
 	return request<EngineHandshake>(
 		"engine_handshake",
@@ -944,6 +1005,7 @@ export interface Task {
 		| "compact"
 		| "vacuum"
 		| "reindex"
+		| "build-indexes"
 		| "purge"
 		| "delete-games"
 		| "restore-games"
@@ -1005,6 +1067,7 @@ export type MaintenanceTaskKind =
 	| "compact"
 	| "vacuum"
 	| "reindex"
+	| "build-indexes"
 	| "purge"
 	| "delete-games"
 	| "restore-games";

@@ -10,6 +10,12 @@ import type { EngineInfo } from "../types";
 /** Brush names from solid-chessboard's brush table. */
 export const LAST_MOVE_BRUSH = "lastMove";
 export const ENGINE_BRUSH = "engine";
+/**
+ * Opening-book hover arrow, registered by the host via `drawable.brushes`
+ * (unknown names become new brushes). The color comes from the
+ * `--scg-brush-book-hover` theme variable.
+ */
+export const BOOK_HOVER_BRUSH = "bookHover";
 
 /** At most three engine arrows are drawn (multipv rank order). */
 export const MAX_ENGINE_ARROWS = 3;
@@ -20,6 +26,12 @@ export const MAX_ENGINE_ARROWS = 3;
  * engine brush.
  */
 export const ENGINE_ARROW_OPACITY = [0.9, 0.55, 0.3] as const;
+
+/**
+ * Book-tab hover arrows sit well below the engine ramp: they must be
+ * noticeable without ever competing with the engine's suggestions.
+ */
+export const BOOK_HOVER_ARROW_OPACITY = 0.35;
 
 function isSquare(value: string): boolean {
 	return /^[a-h][1-8]$/.test(value);
@@ -68,6 +80,12 @@ export function engineArrowShapes(
 		if (shape) shapes.push(shape);
 	}
 	return shapes;
+}
+
+/** The faded preview arrow for a hovered opening-book row, if any. */
+export function bookHoverArrowShape(uci: string | null): DrawShape | null {
+	if (!uci) return null;
+	return uciShape(uci, BOOK_HOVER_BRUSH, BOOK_HOVER_ARROW_OPACITY);
 }
 
 export interface OverlayShapeInput {

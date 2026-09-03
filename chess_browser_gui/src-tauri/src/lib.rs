@@ -9,6 +9,7 @@ use crate::engine::EngineTasks;
 use crate::tasks::TaskManager;
 
 mod board_state;
+mod book;
 mod clipboard;
 mod config;
 mod db_settings;
@@ -150,6 +151,8 @@ pub fn run() {
             tasks::remove_task,
             tasks::clear_finished_tasks,
             tasks::request_exit,
+            book::book_index_status,
+            book::book_moves,
             game_viewer::load_game,
             game_viewer::save_game,
             game_viewer::new_game_view,
@@ -219,6 +222,64 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use crate::dto::*;
+
+    #[test]
+    fn book_status_dto_state_serializes_kebab_case() {
+        let cases = [
+            (BookIndexStateDto::Ready, "ready"),
+            (BookIndexStateDto::Stale, "stale"),
+            (BookIndexStateDto::Dirty, "dirty"),
+            (BookIndexStateDto::Missing, "missing"),
+        ];
+        for (state, expected) in cases {
+            assert_eq!(
+                serde_json::to_value(state).unwrap(),
+                serde_json::json!(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn book_dtos_serialize_camel_case() {
+        let status = BookIndexStatusDto {
+            state: BookIndexStateDto::Stale,
+            pending: 3,
+            exact_segments: 12,
+            game_count: 250_000,
+        };
+        let json = serde_json::to_value(status).unwrap();
+        assert_eq!(json["state"], "stale");
+        assert_eq!(json["pending"], 3);
+        assert_eq!(json["exactSegments"], 12);
+        assert_eq!(json["gameCount"], 250_000);
+
+        let stats = BookPositionStatsDto {
+            total_games: 4,
+            white_wins: 2,
+            draws: 1,
+            black_wins: 1,
+            unknown: 0,
+            avg_rating: Some(2217),
+            performance: Some(2300),
+            moves: vec![BookMoveStatsDto {
+                uci: "e2e4".into(),
+                san: "e4".into(),
+                games: 2,
+                white_wins: 1,
+                draws: 0,
+                black_wins: 1,
+                unknown: 0,
+                avg_rating: Some(2125),
+                performance: Some(2125),
+            }],
+        };
+        let json = serde_json::to_value(stats).unwrap();
+        assert_eq!(json["totalGames"], 4);
+        assert_eq!(json["avgRating"], 2217);
+        assert_eq!(json["moves"][0]["whiteWins"], 1);
+        assert_eq!(json["moves"][0]["san"], "e4");
+        assert_eq!(json["moves"][0]["performance"], 2125);
+    }
 
     #[test]
     fn task_dto_serde_shape() {

@@ -1,8 +1,16 @@
 import { Slider } from "@kobalte/core/slider";
-import { createMemo, createSignal, For, onMount, Show } from "solid-js";
+import {
+	createEffect,
+	createMemo,
+	createSignal,
+	For,
+	onCleanup,
+	onMount,
+	Show,
+} from "solid-js";
 import { useAction, useDispatch } from "../actions";
 import type { Config, EngineConfig, GameViewerConfig } from "../commands";
-import { getStyleCatalog } from "../commands";
+import { getFileProperties, getStyleCatalog } from "../commands";
 import { showError } from "../notify";
 import { useConfig } from "../stores/configStore";
 import {
@@ -15,7 +23,13 @@ import { isIconSize, setToolbarIconSize } from "../uiPreferences";
 import { capitalize } from "../utils";
 import { BoardStylesSection } from "./BoardStylesSection";
 import { EnginesSection } from "./Engines/EnginesSection";
-import { ChessIcon, EngineIcon, PaletteIcon, WrenchIcon } from "./icons";
+import {
+	ChessIcon,
+	DatabaseIcon,
+	EngineIcon,
+	PaletteIcon,
+	WrenchIcon,
+} from "./icons";
 import { CheckboxRow } from "./ui/CheckboxRow";
 import { DialogHeader } from "./ui/DialogHeader";
 import { Field } from "./ui/Field";
@@ -31,11 +45,17 @@ interface SettingsModalProps {
 	onClose: () => void;
 }
 
-type SettingsTab = "appearance" | "board" | "engines" | "gameViewer";
+type SettingsTab =
+	| "appearance"
+	| "board"
+	| "engines"
+	| "gameViewer"
+	| "databases";
 
 const SETTINGS_TABS = [
 	{ id: "appearance", label: "Appearance", Icon: PaletteIcon },
 	{ id: "board", label: "Board & Pieces", Icon: ChessIcon },
+	{ id: "databases", label: "Databases", Icon: DatabaseIcon },
 	{ id: "engines", label: "Engines", Icon: EngineIcon },
 	{ id: "gameViewer", label: "Game Viewer", Icon: WrenchIcon },
 ] as const;
@@ -192,6 +212,16 @@ export function SettingsModal(props: SettingsModalProps) {
 		if (!saved) {
 			showError(
 				"Failed to save engines",
+				"Configuration could not be persisted",
+			);
+		}
+	};
+
+	const handleReferenceDatabaseChange = async (path: string | null) => {
+		const saved = await configStore.save({ referenceDatabase: path });
+		if (!saved) {
+			showError(
+				"Failed to save reference database",
 				"Configuration could not be persisted",
 			);
 		}
@@ -364,6 +394,14 @@ export function SettingsModal(props: SettingsModalProps) {
 								onConfigChange={(next) => configStore.update(() => next)}
 							/>
 						</Show>
+						<Show when={activeTab() === "databases"}>
+							<DatabasesTab
+								referenceDatabase={
+									configStore.config()?.referenceDatabase ?? null
+								}
+								onChange={handleReferenceDatabaseChange}
+							/>
+						</Show>
 						<Show when={activeTab() === "engines"}>
 							<EnginesSection
 								engines={configStore.config()?.engines ?? []}
@@ -528,6 +566,93 @@ function AppearanceTab(props: {
 						onChange={props.onIconSizeChange}
 						ariaLabel="Select icon size"
 					/>
+				</Field>
+			</Section>
+		</div>
+	);
+}
+
+function DatabasesTab(props: {
+	referenceDatabase: string | null;
+	onChange: (path: string | null) => void;
+}) {
+	const [status, setStatus] = createSignal<
+		"checking" | "ok" | "missing" | "unset"
+	>("unset");
+
+	createEffect(() => {
+		const path = props.referenceDatabase;
+		if (!path) {
+			setStatus("unset");
+			return;
+		}
+		setStatus("checking");
+		let cancelled = false;
+		getFileProperties(path)
+			.then((properties) => {
+				if (!cancelled) {
+					setStatus(properties.entryType === "database" ? "ok" : "missing");
+				}
+			})
+			.catch(() => {
+				if (!cancelled) setStatus("missing");
+			});
+		onCleanup(() => {
+			cancelled = true;
+		});
+	});
+
+	return (
+		<div>
+			<Section
+				title="Reference Database"
+				description="The chess browser database (.cbdb) that powers the Book tab — the opening explorer — in the game viewer. Right-click a database in the file explorer to set it."
+			>
+				<Field
+					label="Reference Database"
+					action={
+						props.referenceDatabase && (
+							<Button
+								class="field__action-button"
+								onClick={() => props.onChange(null)}
+							>
+								Clear
+							</Button>
+						)
+					}
+				>
+					<div class="settings-databases__reference">
+						<Show
+							when={props.referenceDatabase}
+							fallback={
+								<span class="settings-databases__placeholder">
+									Not set — the Book tab will be unavailable
+								</span>
+							}
+						>
+							{(path) => (
+								<>
+									<span class="settings-databases__path" title={path()}>
+										{path()}
+									</span>
+									<span
+										class="settings-databases__status"
+										classList={{
+											"settings-databases__status--ok": status() === "ok",
+											"settings-databases__status--missing":
+												status() === "missing",
+										}}
+									>
+										{status() === "ok"
+											? "OK"
+											: status() === "missing"
+												? "Not found"
+												: "Checking…"}
+									</span>
+								</>
+							)}
+						</Show>
+					</div>
 				</Field>
 			</Section>
 		</div>

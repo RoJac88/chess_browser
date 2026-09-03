@@ -48,6 +48,10 @@
 	--scg-brush-yellow: #e6a700;
 	--scg-brush-last-move: #9d6fff;
 	--scg-brush-engine: #00b8d9;
+	/* Book-tab hover arrow: olive green so it reads as a database hint and
+     stays distinct from the drawing green, the engine cyan and the purple
+     last-move arrow, at its heavily faded hover opacity. */
+	--scg-brush-book-hover: #6fa835;
 }
 /*
   Default Light — inspired by Bluloco Light

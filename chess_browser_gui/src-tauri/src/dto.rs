@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use chess_browser_core::{
-    parse_square, GameDate, GameResult, ListedGame, MaskConstraint, PgnListedGame,
+    parse_square, BookIndexState, BookIndexStatus, BookPositionStats, GameDate, GameResult,
+    ListedGame, MaskConstraint, PgnListedGame,
 };
 
 #[derive(Serialize)]
@@ -114,6 +115,102 @@ pub struct GamesPageDto {
     pub total: u64,
     pub offset: u64,
     pub games: Vec<GameRecordDto>,
+}
+
+// --- Book tab (opening explorer) ---
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookMoveStatsDto {
+    pub uci: String,
+    pub san: String,
+    pub games: u64,
+    pub white_wins: u64,
+    pub draws: u64,
+    pub black_wins: u64,
+    pub unknown: u64,
+    pub avg_rating: Option<u16>,
+    pub performance: Option<i32>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookPositionStatsDto {
+    pub total_games: u64,
+    pub white_wins: u64,
+    pub draws: u64,
+    pub black_wins: u64,
+    pub unknown: u64,
+    pub avg_rating: Option<u16>,
+    pub performance: Option<i32>,
+    pub moves: Vec<BookMoveStatsDto>,
+}
+
+impl From<BookPositionStats> for BookPositionStatsDto {
+    fn from(stats: BookPositionStats) -> Self {
+        Self {
+            total_games: stats.total_games,
+            white_wins: stats.white_wins,
+            draws: stats.draws,
+            black_wins: stats.black_wins,
+            unknown: stats.unknown,
+            avg_rating: stats.avg_rating,
+            performance: stats.performance,
+            moves: stats
+                .moves
+                .into_iter()
+                .map(|m| BookMoveStatsDto {
+                    uci: m.uci,
+                    san: m.san,
+                    games: m.games,
+                    white_wins: m.white_wins,
+                    draws: m.draws,
+                    black_wins: m.black_wins,
+                    unknown: m.unknown,
+                    avg_rating: m.avg_rating,
+                    performance: m.performance,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BookIndexStateDto {
+    Ready,
+    Stale,
+    Dirty,
+    Missing,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookIndexStatusDto {
+    pub state: BookIndexStateDto,
+    /// Edited games awaiting incremental re-indexing (stale state only).
+    pub pending: u64,
+    pub exact_segments: u64,
+    pub game_count: u64,
+}
+
+impl From<BookIndexStatus> for BookIndexStatusDto {
+    fn from(status: BookIndexStatus) -> Self {
+        Self {
+            state: match status.state {
+                BookIndexState::Ready => BookIndexStateDto::Ready,
+                BookIndexState::Stale { .. } => BookIndexStateDto::Stale,
+                BookIndexState::Dirty => BookIndexStateDto::Dirty,
+                BookIndexState::Missing => BookIndexStateDto::Missing,
+            },
+            pending: match status.state {
+                BookIndexState::Stale { pending } => pending,
+                _ => 0,
+            },
+            exact_segments: status.exact_segments as u64,
+            game_count: status.game_count,
+        }
+    }
 }
 
 /// Selects a set of games either by explicit ids (user clicks, bounded) or as
@@ -1028,8 +1125,8 @@ impl TaskStatusDto {
 pub struct TaskDto {
     pub id: u64,
     /// Machine-readable kind: `import-pgn`, `import-transfer`, `verify`,
-    /// `verify-deep`, `migrate`, `compact`, `vacuum`, `reindex`, `purge`,
-    /// `delete-games`, `restore-games`.
+    /// `verify-deep`, `migrate`, `compact`, `vacuum`, `reindex`,
+    /// `build-indexes`, `purge`, `delete-games`, `restore-games`.
     pub kind: String,
     pub title: String,
     pub target_path: Option<String>,

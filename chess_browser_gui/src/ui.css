@@ -468,6 +468,16 @@
 	color: var(--color-text-primary);
 }
 
+.context-menu__item:disabled {
+	cursor: default;
+	color: var(--color-text-muted);
+}
+
+.context-menu__item:disabled:hover {
+	background: transparent;
+	color: var(--color-text-muted);
+}
+
 .context-menu__separator {
 	border-top: 1px solid var(--color-separator);
 	margin: var(--spacing-xs) 0;

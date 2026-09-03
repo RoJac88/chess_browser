@@ -2,6 +2,12 @@ import { emit } from "@tauri-apps/api/event";
 
 export const DATABASES_CHANGED_EVENT = "databases-changed";
 
+/**
+ * Emitted (cross-window) when a pane asks the main window to open the
+ * Settings modal — e.g. the Book tab prompting for a reference database.
+ */
+export const OPEN_SETTINGS_EVENT = "cb-open-settings";
+
 export interface DatabasesChangedPayload {
 	/** Paths that no longer exist on disk (trashed or permanently deleted). */
 	deletedPaths: string[];

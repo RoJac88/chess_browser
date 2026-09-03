@@ -223,7 +223,7 @@ impl Database {
     }
 
     /// Tombstones for query-time filtering, loaded once per query.
-    fn tombstone_filter(&self) -> Result<Option<std::collections::HashMap<u32, u32>>> {
+    pub(crate) fn tombstone_filter(&self) -> Result<Option<std::collections::HashMap<u32, u32>>> {
         crate::index_maintenance::tombstone_map(&self.path)
     }
 

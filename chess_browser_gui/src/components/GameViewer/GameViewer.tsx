@@ -42,7 +42,10 @@ import {
 	DATABASES_CHANGED_EVENT,
 	type DatabasesChangedPayload,
 } from "../../fsEvents";
-import { composeOverlayShapes } from "../../lib/boardOverlays";
+import {
+	bookHoverArrowShape,
+	composeOverlayShapes,
+} from "../../lib/boardOverlays";
 import { looksLikeFen } from "../../lib/chess/fen";
 import { useTauriEvent } from "../../lib/composables";
 import {
@@ -102,6 +105,7 @@ import { LoadingState } from "../ui/LoadingState";
 import { StatusMessage } from "../ui/StatusMessage";
 import { BoardSettingsModal } from "./BoardSettingsModal";
 import { BoardViewToolbar } from "./BoardViewToolbar";
+import { BookTab } from "./BookTab";
 import { Chessboard } from "./Chessboard";
 import { ClearAnnotationsDialog } from "./ClearAnnotationsDialog";
 import { Clocks } from "./Clocks";
@@ -177,18 +181,31 @@ export function GameViewer(props: GameViewerProps) {
 	// dashed engine suggestion arrows, and NAG badges annotating the current
 	// move. Independent of the drawings toggle; never persisted as PGN
 	// drawing tags.
-	const overlayShapes = () => [
-		...composeOverlayShapes({
-			lastMove: gameStore.currentLastMove(),
-			lastMoveHighlight: configStore.lastMoveHighlight(),
-			engineInfo: configStore.latestEngineInfo(),
-			currentFen: gameStore.currentFen(),
-			showEngineArrows: configStore.showEngineArrows(),
-		}),
-		...(configStore.showMoveAnnotations()
-			? nagBadgeShapes(gameStore.currentNode())
-			: []),
-	];
+	const [hoveredBookMove, setHoveredBookMove] = createSignal<string | null>(
+		null,
+	);
+	const overlayShapes = () => {
+		const shapes = [
+			...composeOverlayShapes({
+				lastMove: gameStore.currentLastMove(),
+				lastMoveHighlight: configStore.lastMoveHighlight(),
+				engineInfo: configStore.latestEngineInfo(),
+				currentFen: gameStore.currentFen(),
+				showEngineArrows: configStore.showEngineArrows(),
+			}),
+			...(configStore.showMoveAnnotations()
+				? nagBadgeShapes(gameStore.currentNode())
+				: []),
+		];
+		// The Book tab previews its hovered row as a heavily faded arrow; the
+		// signal can outlive the row (tab switch), so it only applies while
+		// the Book tab is the active pane.
+		if (sideTab.tab() === "book") {
+			const hover = bookHoverArrowShape(hoveredBookMove());
+			if (hover) shapes.push(hover);
+		}
+		return shapes;
+	};
 	const [contextMenu, setContextMenu] = createSignal<{
 		x: number;
 		y: number;
@@ -615,6 +632,43 @@ export function GameViewer(props: GameViewerProps) {
 		setPendingInsertUci(null);
 		setPendingInsertResult(null);
 		setBoardResetKey((k) => k + 1);
+	}
+
+	/**
+	 * Plays a move picked from the Book tab: advancing to an existing child
+	 * wins, a leaf extends the main line, anything else inserts the move as
+	 * a new variation (no prompt — the user explicitly chose the move).
+	 */
+	async function playBookMove(uci: string) {
+		const data = gameStore.gameData();
+		if (!data) return;
+		const path = gameStore.currentPath();
+		const node = gameStore.getNodeAt(data.tree, path);
+
+		for (let i = 0; i < node.children.length; i++) {
+			if (node.children[i].uci === uci) {
+				stopPlay();
+				gameStore.setCurrentPath([...path, i]);
+				return;
+			}
+		}
+
+		try {
+			const result = await validateMove(node.fen, uci);
+			stopPlay();
+			if (node.children.length === 0) {
+				gameStore.insertMoveAsMainline(uci, result);
+			} else if (gameStore.currentVariationDepth() < MAX_VARIATION_DEPTH) {
+				gameStore.insertMoveAsVariation(uci, result);
+			} else {
+				showError(
+					"Cannot insert variation",
+					`Variations are limited to ${MAX_VARIATION_DEPTH} levels of nesting`,
+				);
+			}
+		} catch {
+			return;
+		}
 	}
 
 	type EngineMoveInsertMode = "prompt" | "mainline" | "variation";
@@ -1568,10 +1622,7 @@ export function GameViewer(props: GameViewerProps) {
 								onWheel={handleWheel}
 							>
 								<div class="game-viewer__tab-panels">
-									<Show
-										when={sideTab.tab() === "notation"}
-										fallback={<TrainingTab />}
-									>
+									<Show when={sideTab.tab() === "notation"}>
 										<div class="game-viewer__game-info">
 											<div class="game-viewer__game-info-row1">
 												<span class="game-viewer__players">
@@ -1623,6 +1674,15 @@ export function GameViewer(props: GameViewerProps) {
 											onContextMenu={handleContextMenu}
 											onDrawingContextMenu={handleDrawingContextMenu}
 										/>
+									</Show>
+									<Show when={sideTab.tab() === "book"}>
+										<BookTab
+											onHoverMove={setHoveredBookMove}
+											onPlayMove={(uci) => void playBookMove(uci)}
+										/>
+									</Show>
+									<Show when={sideTab.tab() === "training"}>
+										<TrainingTab />
 									</Show>
 								</div>
 								<Show when={configStore.showEnginePane()}>

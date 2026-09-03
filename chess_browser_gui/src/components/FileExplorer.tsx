@@ -16,7 +16,7 @@ import {
 	resolveFavorites,
 	trashEntries,
 } from "../commands";
-import { emitDatabasesChanged } from "../fsEvents";
+import { emitDatabasesChanged, OPEN_SETTINGS_EVENT } from "../fsEvents";
 import {
 	readFileMovePaths,
 	readGameTransfer,
@@ -1078,6 +1078,18 @@ export function FileExplorer(props: FileExplorerProps) {
 
 	const isFavorite = (path: string) => favoritePaths().includes(path);
 
+	const setReferenceDatabase = async (path: string) => {
+		const saved = await configStore.save({ referenceDatabase: path });
+		if (saved) {
+			showSuccess("Reference database set", path);
+		} else {
+			showError(
+				"Failed to set reference database",
+				"Configuration could not be persisted",
+			);
+		}
+	};
+
 	const getContextMenuEntries = (): FsEntry[] => {
 		const menuEntry = contextMenu()?.entry;
 		if (!menuEntry) return [];
@@ -1158,6 +1170,9 @@ export function FileExplorer(props: FileExplorerProps) {
 	};
 
 	useAction({ id: "app.open-settings", run: () => setSettingsOpen(true) });
+	// Panes in other windows (e.g. the Book tab asking for a reference
+	// database) can request the settings modal cross-window.
+	useTauriEvent(OPEN_SETTINGS_EVENT, () => setSettingsOpen(true));
 	useAction({
 		id: "explorer.open-clipboard",
 		run: () => props.onClipboardOpen?.(),
@@ -1531,6 +1546,23 @@ export function FileExplorer(props: FileExplorerProps) {
 								</span>
 								<span class="context-menu__item-label">
 									Remove deleted games
+								</span>
+							</button>
+							<button
+								type="button"
+								class="context-menu__item"
+								disabled={
+									configStore.config()?.referenceDatabase === menu().entry.path
+								}
+								onClick={() => void setReferenceDatabase(menu().entry.path)}
+							>
+								<span class="context-menu__item-icon">
+									<DatabaseIcon size={14} />
+								</span>
+								<span class="context-menu__item-label">
+									{configStore.config()?.referenceDatabase === menu().entry.path
+										? "Current reference database"
+										: "Set as reference database"}
 								</span>
 							</button>
 						</Show>

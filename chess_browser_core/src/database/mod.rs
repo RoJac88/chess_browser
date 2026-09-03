@@ -2,8 +2,9 @@
 //!
 //! The concern-specific `impl Database` blocks live in the sibling modules:
 //! [`ingest`] (PGN import), [`edit`] (game editing/deletion), [`search`]
-//! (position/mask queries and listings), [`rebuild`] (index maintenance) and
-//! [`status`] (inspection reports, compaction, vacuum).
+//! (position/mask queries and listings), [`book`] (opening-book
+//! statistics), [`rebuild`] (index maintenance) and [`status`] (inspection
+//! reports, compaction, vacuum).
 
 use crate::journal::{self, Journal};
 use crate::lock::DbLock;
@@ -569,11 +570,13 @@ impl Database {
 
 }
 
+mod book;
 mod edit;
 mod ingest;
 mod rebuild;
 mod search;
 pub mod selection;
+pub use book::{BookIndexState, BookIndexStatus, BookMoveStats, BookPositionStats};
 pub use selection::{GameSelector, SelectionFilter, SelectionStats};
 mod status;
 

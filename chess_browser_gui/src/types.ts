@@ -484,6 +484,8 @@ export type ThemeMode = "light" | "dark" | "system";
 export interface Config {
 	favorites: string[];
 	defaultDirectory: string | null;
+	/** Absolute path of the cbdb directory powering the opening explorer. */
+	referenceDatabase: string | null;
 	maxHistory: number;
 	fontSize: number;
 	iconSize: string;

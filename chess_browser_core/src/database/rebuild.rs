@@ -959,5 +959,32 @@ impl Database {
         self.mark_index_dirty(kind)?;
         self.ensure_indexes_current(kind)
     }
+
+    /// Rebuilds both board-search indexes in a single replay pass, even when
+    /// no marker flags them stale — the opening-explorer "build indexes"
+    /// action for databases whose indexes were never built. Both markers are
+    /// written first so a cancelled or failed rebuild leaves the indexes
+    /// flagged stale (and thus retried by the next query), matching the
+    /// targeted [`Self::reindex_forced`] flow.
+    pub fn reindex_forced_all(&mut self) -> Result<Vec<DbIndex>> {
+        self.ensure_writable()?;
+        Self::write_index_dirty_marker(&self.path, IndexKind::Exact)?;
+        Self::write_index_dirty_marker(&self.path, IndexKind::Mask)?;
+        self.rebuild_indexes_selected(true, true)?;
+        let _ = std::fs::remove_file(self.dirty_marker_path());
+        let _ = std::fs::remove_file(Self::specific_dirty_marker_path(
+            &self.path,
+            IndexKind::Exact,
+        ));
+        let _ = std::fs::remove_file(Self::specific_dirty_marker_path(
+            &self.path,
+            IndexKind::Mask,
+        ));
+        // Both indexes are authoritative again: queued deltas are meaningless
+        // and tombstones (which point at pre-rebuild segment ids) would hide
+        // fresh postings, so drop both lists.
+        crate::index_maintenance::clear_all(&self.path);
+        Ok(vec![DbIndex::Positions, DbIndex::Mask])
+    }
 }
 

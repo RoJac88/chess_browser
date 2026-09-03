@@ -81,6 +81,44 @@
 	color: var(--color-text-muted);
 }
 
+.settings-databases__reference {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-sm);
+	flex: 1;
+	min-width: 0;
+	min-height: var(--input-height);
+}
+
+.settings-databases__placeholder {
+	color: var(--color-text-muted);
+	font-size: var(--font-size-sm);
+}
+
+.settings-databases__path {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--font-size-sm);
+	color: var(--color-text-primary);
+}
+
+.settings-databases__status {
+	flex-shrink: 0;
+	font-size: var(--font-size-xs);
+	font-weight: var(--font-weight-medium);
+}
+
+.settings-databases__status--ok {
+	color: var(--color-success);
+}
+
+.settings-databases__status--missing {
+	color: var(--color-error);
+}
+
 .settings-modal .select-field {
 	flex: 1;
 	min-width: 200px;

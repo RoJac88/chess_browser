@@ -29,6 +29,15 @@ pub(crate) struct MetadataDb {
     conn: Connection,
 }
 
+/// Soft-delete flag, result and Elo of one game, exactly as opening-book
+/// aggregation needs them (see [`MetadataDb::book_row`]).
+pub(crate) struct BookGameMeta {
+    pub deleted: bool,
+    pub result: Option<GameResult>,
+    pub white_elo: Option<u16>,
+    pub black_elo: Option<u16>,
+}
+
 /// RAII guard for a manual `BEGIN`/`COMMIT` transaction. Rolls the
 /// transaction back if it is dropped without being committed.
 pub(crate) struct MetadataTx<'a> {
@@ -508,6 +517,45 @@ impl MetadataDb {
             }
             None => Ok(None),
         }
+    }
+
+    /// Combined soft-delete flag, result and Elo lookup for opening-book
+    /// aggregation. Batched: one query per ≤900-id chunk instead of one
+    /// point query per game, which dominates the scan cost on large
+    /// position matches. Missing ids are simply absent from the map.
+    pub(crate) fn book_rows(&self, ids: &[u32]) -> Result<HashMap<u32, BookGameMeta>> {
+        const CHUNK: usize = 900; // stay under SQLite's bound-parameter limit
+        let mut out: HashMap<u32, BookGameMeta> = HashMap::with_capacity(ids.len());
+        for chunk in ids.chunks(CHUNK) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!("SELECT game_id, deleted, result, white_elo, black_elo FROM metadata WHERE game_id IN ({placeholders})");
+            let mut chunk_stmt = self.conn.prepare_cached(&sql)?;
+            let params: Vec<i64> = chunk.iter().map(|&id| id as i64).collect();
+            let mut rows = chunk_stmt.query(rusqlite::params_from_iter(params))?;
+            while let Some(row) = rows.next()? {
+                let game_id: i64 = row.get(0)?;
+                let deleted: i64 = row.get(1)?;
+                let result_int: Option<i64> = row.get(2)?;
+                let result = result_int.map(|v| match v {
+                    1 => GameResult::WhiteWins,
+                    2 => GameResult::BlackWins,
+                    3 => GameResult::Draw,
+                    _ => GameResult::Unknown,
+                });
+                out.insert(
+                    game_id as u32,
+                    BookGameMeta {
+                        deleted: deleted != 0,
+                        result,
+                        white_elo: row.get::<_, Option<i64>>(3)?.map(|v| v as u16),
+                        black_elo: row.get::<_, Option<i64>>(4)?.map(|v| v as u16),
+                    },
+                );
+            }
+        }
+        Ok(out)
     }
 
     pub fn write_annotations(&self, game_id: u32, annotations: &AnnotatedGame) -> Result<()> {

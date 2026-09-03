@@ -7,6 +7,7 @@ import {
 	Board as ScgBoard,
 } from "solid-chessboard";
 import { createEffect } from "solid-js";
+import { BOOK_HOVER_BRUSH } from "../../lib/boardOverlays";
 import {
 	createLegalMovesSuggester,
 	createStrategicHeuristic,
@@ -119,6 +120,14 @@ export function Chessboard(props: ChessboardProps) {
 			shapes: props.showDrawingShapes ? props.drawingShapes : [],
 			autoShapes: props.overlayShapes ?? [],
 			onChange: (shapes) => props.onDrawingChange(shapes),
+			// The book-hover brush is host-defined (not part of
+			// solid-chessboard's table); its color is themed.
+			brushes: {
+				[BOOK_HOVER_BRUSH]: {
+					color: "var(--scg-brush-book-hover)",
+					lineWidth: 6,
+				},
+			},
 		},
 		events: {
 			promotion: (orig, dest) => props.onPromotionNeeded?.(orig, dest),

@@ -623,6 +623,7 @@ config_pair! {
     fields {
         favorites: Vec<String> : clone,
         default_directory: Option<String> : clone,
+        reference_database: Option<String> : clone,
         max_history: Option<u32> : copy,
         font_size: Option<f64> : copy,
         icon_size: Option<String> : clone,
@@ -688,6 +689,7 @@ impl Default for Config {
         Self {
             favorites: Vec::new(),
             default_directory: None,
+            reference_database: None,
             max_history: Some(100),
             font_size: Some(0.95),
             icon_size: Some("medium".into()),
@@ -1198,6 +1200,17 @@ pub fn config_path() -> PathBuf {
 pub fn sanitize_config(config: &mut Config) -> bool {
     let mut changed = false;
     let defaults = Config::default();
+    // An empty string carries no information: clear it. A path that does not
+    // currently resolve is deliberately kept — the drive may be unmounted or
+    // the database renamed — and is surfaced as a diagnostic instead.
+    if config
+        .reference_database
+        .as_ref()
+        .is_some_and(|path| path.trim().is_empty())
+    {
+        config.reference_database = None;
+        changed = true;
+    }
     if config.max_depth.is_none_or(|depth| depth < 1) {
         config.max_depth = defaults.max_depth;
         changed = true;
@@ -1532,6 +1545,16 @@ pub fn config_diagnostics(config: &Config) -> Vec<ConfigDiagnostic> {
             message: "Board style is not defined; using maple.".into(),
         });
     }
+    if let Some(path) = config.reference_database.as_deref()
+        && !crate::database::is_database_dir(Path::new(path))
+    {
+        diagnostics.push(ConfigDiagnostic {
+            category: "referenceDatabase".into(),
+            name: Some(path.into()),
+            key: None,
+            message: "Reference database is not an accessible chess browser database.".into(),
+        });
+    }
     diagnostics
 }
 
@@ -1648,6 +1671,7 @@ mod tests {
         Config {
             favorites: vec!["/home/chess".into()],
             default_directory: None,
+            reference_database: Some("/home/chess/masters.cbdb".into()),
             max_history: Some(100),
             font_size: Some(0.95),
             icon_size: None,
@@ -2389,6 +2413,75 @@ direction = "asc"
         };
         assert!(!sanitize_config(&mut config));
         assert_eq!(config.write_eval_policy.as_deref(), Some("overwrite"));
+    }
+
+    #[test]
+    fn reference_database_round_trips_through_toml() {
+        let (config, migrated, _) = parse_config(
+            "reference_database = \"/home/chess/masters.cbdb\"\n",
+        )
+        .expect("parse reference database");
+        assert!(!migrated);
+        assert_eq!(
+            config.reference_database.as_deref(),
+            Some("/home/chess/masters.cbdb")
+        );
+
+        let canonical = toml::to_string(&ConfigFile::from(&config)).expect("serialize config");
+        assert!(canonical.contains("reference_database = \"/home/chess/masters.cbdb\""));
+
+        // Omitted on disk -> unset, never defaulted to anything else.
+        let (config, _, _) = parse_config("").expect("parse empty config");
+        assert_eq!(config.reference_database, None);
+    }
+
+    #[test]
+    fn sanitize_config_clears_blank_reference_database() {
+        let mut config = Config {
+            reference_database: Some("   ".into()),
+            ..Default::default()
+        };
+        assert!(sanitize_config(&mut config));
+        assert_eq!(config.reference_database, None);
+
+        // A path that does not currently resolve is kept, not destroyed:
+        // it is reported by config_diagnostics instead.
+        let mut config = Config {
+            reference_database: Some("/gone/masters.cbdb".into()),
+            ..Default::default()
+        };
+        assert!(!sanitize_config(&mut config));
+        assert_eq!(
+            config.reference_database.as_deref(),
+            Some("/gone/masters.cbdb")
+        );
+    }
+
+    #[test]
+    fn config_diagnostics_flag_reference_database_problems() {
+        let mut config = Config {
+            reference_database: Some("/gone/masters.cbdb".into()),
+            ..Default::default()
+        };
+        let diagnostics = config_diagnostics(&config);
+        assert!(diagnostics.iter().any(|d| d.category == "referenceDatabase"));
+
+        // A directory with the database file pair passes.
+        let root = std::env::temp_dir().join(format!(
+            "cbdb-config-ref-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("games.dat"), b"").unwrap();
+        std::fs::write(root.join("games.idx"), b"").unwrap();
+        config.reference_database = Some(root.to_string_lossy().into_owned());
+        let diagnostics = config_diagnostics(&config);
+        assert!(!diagnostics.iter().any(|d| d.category == "referenceDatabase"));
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

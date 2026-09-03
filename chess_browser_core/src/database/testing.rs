@@ -485,6 +485,62 @@ mod tests {
         let _ = std::fs::remove_dir_all(&db_path);
     }
 
+    #[test]
+    fn reindex_forced_all_rebuilds_both_indexes_and_clears_staleness() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+
+        // Every staleness signal at once: combined marker, a queued edit and
+        // its tombstone.
+        db.mark_indexes_dirty().unwrap();
+        let tags = db.get_game(CbdbGameId(1)).unwrap().unwrap().tags;
+        db.save_game_with_initial_fen(
+            CbdbGameId(1),
+            &tags,
+            &[],
+            &crate::AnnotatedGame {
+                initial_comment: None,
+                initial_tags: Vec::new(),
+                moves: vec![crate::AnnotatedMove {
+                    san: "c4".into(),
+                    uci: "c2c4".into(),
+                    nags: vec![],
+                    comment: None,
+                    tags: vec![],
+                    variations: vec![],
+                }],
+            },
+            START_FEN,
+        )
+        .unwrap();
+        assert!(db_path.join("index_dirty_ids").exists());
+        assert!(db_path.join("index_tombstones").exists());
+
+        let rebuilt = db.reindex_forced_all().unwrap();
+        assert_eq!(rebuilt, vec![DbIndex::Positions, DbIndex::Mask]);
+        assert!(db.dirty_indexes().is_empty());
+        assert!(!db_path.join("indexes.dirty").exists());
+        assert!(!db_path.join("positions.dirty").exists());
+        assert!(!db_path.join("mask.dirty").exists());
+        // The queued edit is meaningless after a full replay: both lists go.
+        assert!(!db_path.join("index_dirty_ids").exists());
+        assert!(!db_path.join("index_tombstones").exists());
+
+        // Fresh postings reflect the edited mainline: the start position is
+        // still reached by both games, but the old 1.d4 line is gone.
+        assert_eq!(search_by_position(&mut db, START_FEN).unwrap().len(), 2);
+        let after_d4 = "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq - 0 1";
+        assert!(search_by_position(&mut db, after_d4).unwrap().is_empty());
+        let after_c4 = "rnbqkbnr/pppppppp/8/8/2P5/8/PP1PPPPP/RNBQKBNR b KQkq - 0 1";
+        assert_eq!(search_by_position(&mut db, after_c4).unwrap().len(), 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
     /// Writes a journal line directly, simulating a partially completed
     /// cross-file transaction after a crash.
     fn journal_line(db_path: &Path, value: serde_json::Value) {
