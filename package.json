@@ -1,0 +1,6 @@
+{
+  "name": "chess-browser-workspace",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@11.3.0"
+}

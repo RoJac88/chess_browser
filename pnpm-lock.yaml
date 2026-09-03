@@ -6,6 +6,8 @@ settings:
 
 importers:
 
+  .: {}
+
   chess_browser_gui:
     dependencies:
       '@kobalte/core':
