@@ -4,9 +4,9 @@
 	"version": "0.1.0",
 	"identifier": "com.rodrigo.chess-browser",
 	"build": {
-		"beforeDevCommand": "pnpm dev",
+		"beforeDevCommand": "pnpm --filter chess_browser dev",
 		"devUrl": "http://localhost:1420",
-		"beforeBuildCommand": "pnpm build",
+		"beforeBuildCommand": "pnpm --filter chess_browser build",
 		"frontendDist": "../dist"
 	},
 	"app": {
