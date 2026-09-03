@@ -219,19 +219,17 @@ export function EnginesSection(props: EnginesSectionProps) {
 				</Button>
 			</div>
 
-			<Section title="Discovery">
+			<Section
+				title="Discovery"
+				description="Searches default install locations and PATH for Stockfish when no engines are configured and validates with a UCI handshake."
+			>
 				<CheckboxRow
 					checked={!props.disableStockfishAutodetect}
 					onChange={(checked) =>
 						props.onDisableStockfishAutodetectChange(!checked)
 					}
-					label="Automatically discover Stockfish on startup"
+					label="Discover Stockfish on startup"
 				/>
-				<p class="engines-section__tip">
-					When no engines are configured, the app searches default install
-					locations and PATH for Stockfish, checks it with a UCI handshake, and
-					adds it automatically. Disable to stay empty.
-				</p>
 			</Section>
 
 			<Section title="Common" description="Settings shared by all engines.">
@@ -254,7 +252,10 @@ export function EnginesSection(props: EnginesSectionProps) {
 					/>
 				</Field>
 
-				<Field label="Write eval policy">
+				<Field
+					label="Write eval policy"
+					hint="Controls whether the engine evaluation is written to the move comments once the analysis reaches the max depth."
+				>
 					<SelectField
 						options={[...WRITE_EVAL_POLICIES]}
 						optionValue={(policy) => policy.value}
@@ -269,10 +270,6 @@ export function EnginesSection(props: EnginesSectionProps) {
 						}
 						ariaLabel="Write eval policy"
 					/>
-					<p class="engines-section__tip">
-						Controls whether the engine evaluation is written to the move
-						comments once the analysis reaches the max depth.
-					</p>
 				</Field>
 			</Section>
 

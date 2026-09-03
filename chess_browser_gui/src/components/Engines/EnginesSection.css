@@ -75,10 +75,3 @@
 	display: flex;
 	gap: var(--spacing-sm);
 }
-
-.engines-section__tip {
-	margin: var(--spacing-xs) 0 0;
-	max-width: 420px;
-	font-size: var(--font-size-xs);
-	color: var(--color-text-muted);
-}
