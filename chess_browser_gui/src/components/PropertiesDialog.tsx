@@ -631,7 +631,24 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 												<div class="properties-dialog__collection-footer properties-dialog__actions">
 													<Show
 														when={anyIndexDirty()}
-														fallback={<span>All indexes up to date</span>}
+														fallback={
+															<>
+																<span>All indexes up to date</span>
+																<Button
+																	onClick={() => startTask("build-indexes")}
+																	disabled={busy()}
+																	title={
+																		busy()
+																			? (activeLabel() ?? undefined)
+																			: "Rebuilds both indexes from scratch even though they appear up to date — use when book totals look wrong"
+																	}
+																>
+																	{hasActiveTask("build-indexes")
+																		? "Building… see Tasks"
+																		: "Force rebuild indexes"}
+																</Button>
+															</>
+														}
 													>
 														<Button
 															variant="primary"
