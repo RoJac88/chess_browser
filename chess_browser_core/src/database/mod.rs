@@ -501,6 +501,12 @@ impl Database {
         Ok(self.hash_to_ids.as_ref().unwrap())
     }
 
+    /// Dedup check backed solely by `hash_to_ids`. `Storage::has_game` is
+    /// retained only for storage-level tests; imports use this.
+    pub(crate) fn has_game(&mut self, game_hash: u64) -> Result<bool> {
+        Ok(self.ensure_hash_to_ids()?.contains_key(&game_hash))
+    }
+
     fn source_is_complete(&mut self, hashes: &HashSet<u64>) -> Result<bool> {
         let deleted = self.metadata_db.deleted_ids()?;
         let hash_to_ids = self.ensure_hash_to_ids()?;

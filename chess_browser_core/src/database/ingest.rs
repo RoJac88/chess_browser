@@ -95,7 +95,7 @@ impl Database {
         if !seen_in_source.insert(hash) {
             return Ok(IngestClass::Skip);
         }
-        if self.storage.has_game(hash)? {
+        if self.has_game(hash)? {
             let map = self.ensure_hash_to_ids()?;
             let mut restore_ids = Vec::new();
             if let Some(ids) = map.get(&hash) {

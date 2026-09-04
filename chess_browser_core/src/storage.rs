@@ -287,7 +287,6 @@ pub(crate) fn write_record_for_migration<W: Write>(
 pub struct Storage {
     data_path: PathBuf,
     idx_path: PathBuf,
-    known_hashes: Option<HashSet<u64>>,
 }
 
 #[derive(Debug)]
@@ -343,11 +342,7 @@ impl Storage {
             Self::write_idx_header(&mut f)?;
         }
 
-        Ok(Self {
-            data_path,
-            idx_path,
-            known_hashes: None,
-        })
+        Ok(Self { data_path, idx_path })
     }
 
     pub fn open_existing(db_path: &Path) -> Result<Self> {
@@ -357,11 +352,7 @@ impl Storage {
         Self::check_data_header(&mut data)?;
         let mut idx = File::open(&idx_path)?;
         Self::check_idx_header(&mut idx)?;
-        Ok(Self {
-            data_path,
-            idx_path,
-            known_hashes: None,
-        })
+        Ok(Self { data_path, idx_path })
     }
 
     fn check_data_header(f: &mut File) -> Result<()> {
@@ -424,30 +415,6 @@ impl Storage {
         idx_len.saturating_sub(format::HEADER_SIZE as u64) / IDX_ENTRY_SIZE
     }
 
-    fn load_hashes(idx_path: &Path) -> Result<HashSet<u64>> {
-        let mut hashes = HashSet::new();
-        if !idx_path.exists() {
-            return Ok(hashes);
-        }
-        let idx_file = File::open(idx_path)?;
-        hashes.reserve(Self::idx_entry_count(idx_file.metadata()?.len()) as usize);
-        let mut idx_file = BufReader::new(idx_file);
-        idx_file.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
-        let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
-        let mut slot = 0usize;
-        loop {
-            match idx_file.read_exact(&mut entry) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-                Err(e) => return Err(e.into()),
-            }
-            let (_, hash) = decode_idx_entry(&entry, slot)?;
-            hashes.insert(hash);
-            slot += 1;
-        }
-        Ok(hashes)
-    }
-
     /// Loads the identity hash and game ID for every stored record without
     /// decoding the variable-size game data. This is used by import deduplication.
     pub fn read_hash_ids(&self) -> Result<HashMap<u64, Vec<CbdbGameId>>> {
@@ -460,14 +427,12 @@ impl Storage {
         Ok(Self::idx_entry_count(len) as u32)
     }
 
-    pub fn has_game(&mut self, game_hash: u64) -> Result<bool> {
-        if self.known_hashes.is_none() {
-            self.known_hashes = Some(Self::load_hashes(&self.idx_path)?);
-        }
-        Ok(self
-            .known_hashes
-            .as_ref()
-            .is_some_and(|hashes| hashes.contains(&game_hash)))
+    /// Single-shot existence check without a long-lived cache. The dedup
+    /// fast-path for imports lives in `Database::hash_to_ids`; this helper
+    /// remains for small test/maintenance callers that hold only a `Storage`.
+    #[allow(dead_code)] // used in tests and maintenance callers; imports use Database::has_game
+    pub fn has_game(&self, game_hash: u64) -> Result<bool> {
+        Ok(self.read_hash_ids()?.contains_key(&game_hash))
     }
 
     pub fn begin_append(&mut self) -> Result<StorageAppender<'_>> {
@@ -490,7 +455,6 @@ impl Storage {
             start_idx_len,
             current_data_offset: start_data_len,
             current_idx_offset: start_idx_len,
-            added_hashes: Vec::new(),
             committed: false,
             compression_level,
         })
@@ -585,8 +549,6 @@ impl Storage {
             );
         }
 
-        self.known_hashes = Some(Self::load_hashes(&self.idx_path)?);
-
         Ok(remap)
     }
 
@@ -667,11 +629,6 @@ impl Storage {
         idx_file.write_all(&entry)?;
         idx_file.flush()?;
         idx_file.sync_data()?;
-
-        self.ensure_hashes()?;
-        let hashes = self.known_hashes.as_mut().unwrap();
-        hashes.remove(&old_hash);
-        hashes.insert(new_hash);
         Ok(())
     }
 
@@ -698,13 +655,6 @@ impl Storage {
                 RewriteAction::KeepRenumbered
             }
         })
-    }
-
-    fn ensure_hashes(&mut self) -> Result<()> {
-        if self.known_hashes.is_none() {
-            self.known_hashes = Some(Self::load_hashes(&self.idx_path)?);
-        }
-        Ok(())
     }
 
     pub fn read_game(&self, id: CbdbGameId) -> Result<Option<StoredGame>> {
@@ -931,8 +881,7 @@ impl Iterator for StoredGamesIter {
 ///
 /// If the appender is dropped without calling [`StorageAppender::finish`],
 /// the partially written data and index entries are truncated back to the
-/// lengths captured at [`Storage::begin_append`], and the hashes of any
-/// games written by this appender are removed from the dedup set.
+/// lengths captured at [`Storage::begin_append`].
 /// [`StorageAppender::finish`] syncs both files so a subsequent SQLite
 /// commit can never reference unflushed bytes.
 pub struct StorageAppender<'a> {
@@ -944,7 +893,6 @@ pub struct StorageAppender<'a> {
     start_idx_len: u64,
     current_data_offset: u64,
     current_idx_offset: u64,
-    added_hashes: Vec<u64>,
     committed: bool,
     /// zstd level for this run's records (`DEFAULT_ZSTD_LEVEL` unless the
     /// caller opted into `begin_append_with_compression`).
@@ -989,14 +937,6 @@ impl StorageAppender<'_> {
         self.idx_file.write_all(&entry)?;
         self.current_idx_offset += IDX_ENTRY_SIZE;
 
-        self.storage.ensure_hashes()?;
-        self.storage
-            .known_hashes
-            .as_mut()
-            .unwrap()
-            .insert(game_hash);
-        self.added_hashes.push(game_hash);
-
         Ok(())
     }
 }
@@ -1010,11 +950,6 @@ impl Drop for StorageAppender<'_> {
             // truncate on Windows; reopen with write access instead.
             let _ = truncate_to_len(&self.storage.data_path, self.start_data_len);
             let _ = truncate_to_len(&self.storage.idx_path, self.start_idx_len);
-            for hash in &self.added_hashes {
-                if let Some(hashes) = self.storage.known_hashes.as_mut() {
-                    hashes.remove(hash);
-                }
-            }
         }
     }
 }

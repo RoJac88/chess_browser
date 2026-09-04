@@ -1039,7 +1039,7 @@ mod tests {
             format::CURRENT_VERSION
         );
 
-        let mut storage = crate::storage::Storage::open_existing(&fx.path).unwrap();
+        let storage = crate::storage::Storage::open_existing(&fx.path).unwrap();
         assert_eq!(storage.game_count().unwrap(), 2);
         assert!(storage.has_game(1000).unwrap());
         assert!(storage.has_game(1001).unwrap());
