@@ -3,8 +3,10 @@ import type { ParentComponent } from "solid-js";
 import {
 	type Accessor,
 	createContext,
+	createEffect,
 	createMemo,
 	createSignal,
+	onCleanup,
 	useContext,
 } from "solid-js";
 import {
@@ -104,6 +106,8 @@ export interface TasksStoreValue {
 	/** Database paths with a queued/running/cancelling task. */
 	busyPaths: Accessor<Set<string>>;
 	isPathBusy: (path: string) => boolean;
+	/** Wall-clock ticker, updates every 1s while active tasks exist. */
+	now: Accessor<number>;
 	start: (id: number) => Promise<void>;
 	cancel: (id: number) => Promise<void>;
 	remove: (id: number) => Promise<void>;
@@ -192,6 +196,15 @@ function createTasksStore(): TasksStoreValue {
 	const activeCount = () =>
 		tasks().filter((t) => isActiveStatus(t.status)).length;
 
+	const [now, setNow] = createSignal(Date.now());
+
+	createEffect(() => {
+		if (activeCount() === 0) return;
+		setNow(Date.now());
+		const id = setInterval(() => setNow(Date.now()), 1000);
+		onCleanup(() => clearInterval(id));
+	});
+
 	const busyPaths = createMemo(
 		() =>
 			new Set(
@@ -228,6 +241,7 @@ function createTasksStore(): TasksStoreValue {
 		isPathBusy(path: string) {
 			return busyPaths().has(path);
 		},
+		now,
 		async start(id: number) {
 			try {
 				await startTaskCommand(id);

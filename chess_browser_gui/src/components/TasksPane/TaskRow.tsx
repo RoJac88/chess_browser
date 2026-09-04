@@ -118,7 +118,10 @@ export function TaskRow(props: TaskRowProps) {
 	const elapsed = () => {
 		const t = task();
 		const start = t.startedAt ?? t.createdAt;
-		const end = t.endedAt ?? Date.now();
+		// Terminal tasks use their stored end time; active tasks tick via the
+		// shared 1s wall-clock in tasksStore so the UI updates at least once
+		// per second even between progress events.
+		const end = t.endedAt ?? store.now();
 		return formatDuration(end - start);
 	};
 
