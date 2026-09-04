@@ -126,6 +126,7 @@ mod tests {
                 &pgn_path,
                 &IngestOptions {
                     compression_level: Some(19),
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -3930,6 +3931,7 @@ mod maintenance_actions_tests {
             &pgn2,
             &IngestOptions {
                 compression_level: Some(1),
+                ..Default::default()
             },
         )
         .unwrap();

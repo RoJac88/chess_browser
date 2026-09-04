@@ -100,10 +100,10 @@ pub use pgn_db::{
     GameEdit, PgnDatabase, PgnGame, PgnGameIndex, PgnGameInfo, PgnListedGame, PgnTextStatus,
 };
 pub use types::{
-    BoardFilter, CbdbGameId, Color, EventEntry, FilterSpec, GameDate, GameInfo, GameResult,
-    GameTags, ImportPhase, ImportProgress, IngestOptions, IngestReport, ListParams, ListedGame,
-    MaskConstraint, MetadataQuery, PieceType, PlayerEntry, PlayerFilter, PositionMatch, RangeFilter,
-    Square, parse_square, piece_square_key, square_name,
+    BoardFilter, CbdbGameId, Color, DeferIndexes, EventEntry, FilterSpec, GameDate, GameInfo,
+    GameResult, GameTags, ImportPhase, ImportProgress, IngestOptions, IngestReport, ListParams,
+    ListedGame, MaskConstraint, MetadataQuery, PieceType, PlayerEntry, PlayerFilter, PositionMatch,
+    RangeFilter, Square, parse_square, piece_square_key, square_name,
 };
 pub use verify::{
     FileReport, VerificationReport, VerifyDepth, verify as verify_database,

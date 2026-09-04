@@ -97,6 +97,33 @@ pub struct IngestReport {
     pub errors: Vec<(usize, String)>,
 }
 
+/// Which indexes to skip building during an import. When deferred the
+/// corresponding `positions.dirty`/`mask.dirty` marker is left behind so a
+/// manual `reindex` is required before the index is searchable. This never
+/// affects correctness — only whether searches are immediately available.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DeferIndexes {
+    /// Build both indexes inline (default).
+    #[default]
+    None,
+    /// Skip the exact position index.
+    Positions,
+    /// Skip the piece-square mask index.
+    Mask,
+    /// Skip both indexes.
+    All,
+}
+
+impl DeferIndexes {
+    pub fn defer_positions(self) -> bool {
+        matches!(self, Self::Positions | Self::All)
+    }
+
+    pub fn defer_mask(self) -> bool {
+        matches!(self, Self::Mask | Self::All)
+    }
+}
+
 /// Tunables for PGN imports that never affect correctness.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct IngestOptions {
@@ -110,6 +137,10 @@ pub struct IngestOptions {
     /// Lower levels favor import/read speed, higher levels favor archival
     /// size.
     pub compression_level: Option<i32>,
+    /// Which indexes to leave dirty instead of building inline. Advanced
+    /// / testing knob for `chess_browser_cli --defer-indexes`; the GUI
+    /// always uses `None`.
+    pub defer: DeferIndexes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

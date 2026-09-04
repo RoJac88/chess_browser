@@ -144,27 +144,17 @@ export function BookTab(props: BookTabProps) {
 		);
 	};
 
-	const startBuildIndexes = async () => {
+	const startBuildPositions = async () => {
 		const path = referencePath();
 		if (!path) return;
 		try {
-			await createMaintenanceTask("build-indexes", path);
+			await createMaintenanceTask("build-positions", path);
 		} catch (e) {
-			showError("Could not build indexes", extractError(e).message);
+			showError("Could not build index", extractError(e).message);
 		}
 	};
 
-	const startReindex = async () => {
-		const path = referencePath();
-		if (!path) return;
-		try {
-			await createMaintenanceTask("reindex", path);
-		} catch (e) {
-			showError("Could not rebuild indexes", extractError(e).message);
-		}
-	};
-
-	// Rebuild detection: any active reindex/build-indexes task on the
+	// Rebuild detection: any active reindex/build task on the
 	// reference database puts the tab in a loading state, whatever window
 	// started it (the task store is hydrated globally).
 	const rebuildTask = () =>
@@ -173,7 +163,10 @@ export function BookTab(props: BookTabProps) {
 			.find(
 				(task) =>
 					task.targetPath === referencePath() &&
-					(task.kind === "reindex" || task.kind === "build-indexes") &&
+					(task.kind === "reindex" ||
+						task.kind === "build-indexes" ||
+						task.kind === "build-positions" ||
+						task.kind === "build-mask") &&
 					isActiveStatus(task.status),
 			);
 
@@ -314,8 +307,8 @@ export function BookTab(props: BookTabProps) {
 					message:
 						"The reference database has no position index yet. Building it once makes the explorer fast.",
 				} as NoticeView,
-				actionLabel: "Build indexes",
-				onAction: () => void startBuildIndexes(),
+				actionLabel: "Build index",
+				onAction: () => void startBuildPositions(),
 			};
 		}
 		return null;
@@ -325,7 +318,7 @@ export function BookTab(props: BookTabProps) {
 		if (noticeView()) return null;
 		const task = rebuildTask();
 		if (task) {
-			return task.progress?.message ?? "Building indexes…";
+			return task.progress?.message ?? "Building index…";
 		}
 		if (loading()) return "Loading book statistics…";
 		return null;
@@ -422,13 +415,9 @@ export function BookTab(props: BookTabProps) {
 								</span>
 								<Button
 									class="book-tab__banner-action"
-									onClick={() =>
-										void (view.staleDirty
-											? startReindex()
-											: startBuildIndexes())
-									}
+									onClick={() => void startBuildPositions()}
 								>
-									Rebuild indexes
+									Rebuild index
 								</Button>
 							</div>
 						</Show>

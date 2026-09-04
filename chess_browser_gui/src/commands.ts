@@ -1014,6 +1014,8 @@ export interface Task {
 		| "vacuum"
 		| "reindex"
 		| "build-indexes"
+		| "build-positions"
+		| "build-mask"
 		| "purge"
 		| "delete-games"
 		| "restore-games"
@@ -1076,6 +1078,8 @@ export type MaintenanceTaskKind =
 	| "vacuum"
 	| "reindex"
 	| "build-indexes"
+	| "build-positions"
+	| "build-mask"
 	| "purge"
 	| "delete-games"
 	| "restore-games";

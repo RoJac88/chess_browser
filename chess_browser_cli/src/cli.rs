@@ -20,6 +20,20 @@ pub enum IndexArg {
     Mask,
 }
 
+/// Which indexes to leave dirty during import. Advanced / testing knob.
+#[derive(ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DeferIndexesArg {
+    /// Build both indexes inline (default)
+    #[default]
+    None,
+    /// Skip the exact position index
+    Positions,
+    /// Skip the piece-square mask index
+    Mask,
+    /// Skip both indexes (default when --defer-indexes is present without a value)
+    All,
+}
+
 #[derive(Subcommand)]
 pub enum Command {
     /// Import and process a PGN file into a database
@@ -34,6 +48,18 @@ pub enum Command {
         /// non-shrinking payloads are always stored raw regardless.
         #[arg(long, value_parser = clap::value_parser!(i32).range(1..=22))]
         compression_level: Option<i32>,
+        /// Defer building board-search indexes until a manual reindex.
+        /// When present without a value it defers all indexes; otherwise
+        /// choose which to defer. Advanced / testing knob — the GUI always
+        /// builds both inline.
+        #[arg(
+            long,
+            value_enum,
+            num_args = 0..=1,
+            default_value_t = DeferIndexesArg::None,
+            default_missing_value = "all"
+        )]
+        defer_indexes: DeferIndexesArg,
     },
     /// List all games in a database
     List {

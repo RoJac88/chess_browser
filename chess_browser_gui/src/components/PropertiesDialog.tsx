@@ -328,6 +328,15 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 		);
 	};
 
+	const indexKindFor = (name: string): MaintenanceTaskKind =>
+		name.toLowerCase().includes("mask") ? "build-mask" : "build-positions";
+
+	const indexActionLabel = (i: FileProperties["indexes"][number]) => {
+		const kind = indexKindFor(i.name);
+		if (hasActiveTask(kind)) return "Building…";
+		return i.dirty ? "Rebuild" : "Force rebuild";
+	};
+
 	return (
 		<Modal
 			onClose={() => dispatch("dialog.cancel")}
@@ -599,32 +608,48 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 												<Show when={hasDatabaseIndexes()}>
 													<div class="properties-dialog__table">
 														<For each={p().indexes}>
-															{(i) => (
-																<div class="properties-dialog__index-row">
-																	<div class="properties-dialog__index-main">
-																		<span
-																			class="properties-dialog__index-name"
-																			title={i.name}
-																		>
-																			{i.name}
-																		</span>
-																		{indexStatus(p(), i)}
-																		<span class="properties-dialog__table-size">
-																			{formatBytes(i.sizeBytes)}
-																		</span>
+															{(i) => {
+																const kind = () => indexKindFor(i.name);
+																return (
+																	<div class="properties-dialog__index-row">
+																		<div class="properties-dialog__index-main">
+																			<span
+																				class="properties-dialog__index-name"
+																				title={i.name}
+																			>
+																				{i.name}
+																			</span>
+																			{indexStatus(p(), i)}
+																			<span class="properties-dialog__table-size">
+																				{formatBytes(i.sizeBytes)}
+																			</span>
+																			<Button
+																				onClick={() => startTask(kind())}
+																				disabled={busy()}
+																				title={
+																					busy()
+																						? (activeLabel() ?? undefined)
+																						: i.dirty
+																							? `Rebuild the ${i.name} index from scratch`
+																							: `Rebuild the ${i.name} index even though it appears up to date`
+																				}
+																			>
+																				{indexActionLabel(i)}
+																			</Button>
+																		</div>
+																		<div class="properties-dialog__index-meta">
+																			{i.segmentCount}{" "}
+																			{i.segmentCount === 1
+																				? "segment"
+																				: "segments"}
+																			<Show when={filterNote(i.name)}>
+																				{" · "}
+																				{filterNote(i.name)}
+																			</Show>
+																		</div>
 																	</div>
-																	<div class="properties-dialog__index-meta">
-																		{i.segmentCount}{" "}
-																		{i.segmentCount === 1
-																			? "segment"
-																			: "segments"}
-																		<Show when={filterNote(i.name)}>
-																			{" · "}
-																			{filterNote(i.name)}
-																		</Show>
-																	</div>
-																</div>
-															)}
+																);
+															}}
 														</For>
 													</div>
 												</Show>

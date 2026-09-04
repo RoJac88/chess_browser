@@ -10,9 +10,23 @@ use chess_browser_core::{
 };
 use clap::Parser;
 
-use crate::cli::{Cli, Command, IndexArg};
+use crate::cli::{Cli, Command, DeferIndexesArg, IndexArg};
 
-fn run_import(db_path: &Path, pgn_file: PathBuf, compression_level: Option<i32>) -> Result<()> {
+fn defer_arg_to_defer(arg: DeferIndexesArg) -> chess_browser_core::DeferIndexes {
+    match arg {
+        DeferIndexesArg::None => chess_browser_core::DeferIndexes::None,
+        DeferIndexesArg::Positions => chess_browser_core::DeferIndexes::Positions,
+        DeferIndexesArg::Mask => chess_browser_core::DeferIndexes::Mask,
+        DeferIndexesArg::All => chess_browser_core::DeferIndexes::All,
+    }
+}
+
+fn run_import(
+    db_path: &Path,
+    pgn_file: PathBuf,
+    compression_level: Option<i32>,
+    defer_indexes: DeferIndexesArg,
+) -> Result<()> {
     if !pgn_file.exists() {
         return Err(chess_browser_core::ChessBrowserError::Other(format!(
             "File not found: {}",
@@ -33,6 +47,7 @@ fn run_import(db_path: &Path, pgn_file: PathBuf, compression_level: Option<i32>)
     let mut db = Database::open_or_create(db_path.to_path_buf())?;
     let options = IngestOptions {
         compression_level,
+        defer: defer_arg_to_defer(defer_indexes),
     };
     let report = db.ingest_pgn_with_options(&pgn_file, &options)?;
 
@@ -581,6 +596,18 @@ fn run_reindex(db_path: &Path, index: Option<IndexArg>, force: bool) -> Result<(
     let mut db = Database::open_writer(db_path.to_path_buf())?;
 
     let Some(index) = index else {
+        if force {
+            for target in [chess_browser_core::DbIndex::Positions, chess_browser_core::DbIndex::Mask] {
+                println!("Rebuilding {} index (forced)", target.directory_name());
+            }
+            attach_rebuild_progress(&mut db);
+            let rebuilt = db.reindex_forced_all()?;
+            finish_rebuild_progress();
+            for target in rebuilt {
+                println!("Rebuilt {} index", target.directory_name());
+            }
+            return Ok(());
+        }
         let targets = db.dirty_indexes();
         if targets.is_empty() {
             println!("All indexes are up to date.");
@@ -729,7 +756,8 @@ fn main() -> ExitCode {
             db_path,
             pgn_file,
             compression_level,
-        } => run_import(&db_path, pgn_file, compression_level),
+            defer_indexes,
+        } => run_import(&db_path, pgn_file, compression_level, defer_indexes),
         Command::List { db_path } => run_list(&db_path),
         Command::Show { db_path, id } => run_show(&db_path, id),
         Command::QueryPosition { db_path, fen } => run_query_position(&db_path, fen),

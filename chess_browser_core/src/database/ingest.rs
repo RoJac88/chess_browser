@@ -424,8 +424,12 @@ impl Database {
 
                     let (mut game_exact, mut game_mask) =
                         position_postings_from_replayed(&game.replay, game_id);
-                    exact_postings.append(&mut game_exact);
-                    mask_postings.append(&mut game_mask);
+                    if !options.defer.defer_positions() {
+                        exact_postings.append(&mut game_exact);
+                    }
+                    if !options.defer.defer_mask() {
+                        mask_postings.append(&mut game_mask);
+                    }
 
                     hash_pairs.push((game_hash, game_id));
 
@@ -488,11 +492,18 @@ impl Database {
                     }
                 }
 
-                if !exact_postings.is_empty() {
+                let defer_positions = options.defer.defer_positions();
+                let defer_mask = options.defer.defer_mask();
+
+                if defer_positions && (games_added > 0 || !to_restore.is_empty()) {
+                    Self::write_index_dirty_marker(&self.path, crate::position_index::IndexKind::Exact)?;
+                } else if !exact_postings.is_empty() {
                     self.position_index
                         .append_exact_segment(&mut exact_postings)?;
                 }
-                if !mask_postings.is_empty() {
+                if defer_mask && (games_added > 0 || !to_restore.is_empty()) {
+                    Self::write_index_dirty_marker(&self.path, crate::position_index::IndexKind::Mask)?;
+                } else if !mask_postings.is_empty() {
                     self.mask_index.append_mask_segment(&mut mask_postings)?;
                 }
 

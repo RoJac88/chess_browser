@@ -206,6 +206,10 @@ pub enum MaintenanceKind {
     /// Forced single-pass rebuild of both board-search indexes, for
     /// databases whose indexes were never built (opening explorer).
     BuildIndexes,
+    /// Forced rebuild of only the exact position index.
+    BuildPositions,
+    /// Forced rebuild of only the mask index.
+    BuildMask,
     Purge,
 }
 
@@ -227,6 +231,10 @@ impl MaintenanceKind {
             MaintenanceKind::Vacuum => ("vacuum", "Vacuum database", true),
             MaintenanceKind::Reindex => ("reindex", "Rebuild indexes", true),
             MaintenanceKind::BuildIndexes => ("build-indexes", "Build position indexes", true),
+            MaintenanceKind::BuildPositions => {
+                ("build-positions", "Build position index", true)
+            }
+            MaintenanceKind::BuildMask => ("build-mask", "Build mask index", true),
             MaintenanceKind::Purge => ("purge", "Purge deleted games", true),
         }
     }
@@ -780,6 +788,16 @@ fn run_maintenance(kind: MaintenanceKind, path: &str, ctx: &TaskContext) -> Resu
             let rebuilt = run_build_indexes_task(path, ctx)?;
             serde_json::to_value(rebuilt).map_err(|e| format!("Serialization failed: {e}"))
         }
+        MaintenanceKind::BuildPositions => {
+            ensure_active()?;
+            let rebuilt = run_build_single_task(path, ctx, chess_browser_core::DbIndex::Positions)?;
+            serde_json::to_value(rebuilt).map_err(|e| format!("Serialization failed: {e}"))
+        }
+        MaintenanceKind::BuildMask => {
+            ensure_active()?;
+            let rebuilt = run_build_single_task(path, ctx, chess_browser_core::DbIndex::Mask)?;
+            serde_json::to_value(rebuilt).map_err(|e| format!("Serialization failed: {e}"))
+        }
         MaintenanceKind::Purge => {
             ensure_active()?;
             ctx.report_indeterminate("Purging deleted games…");
@@ -837,6 +855,42 @@ fn run_reindex_task(path: &str, ctx: &TaskContext) -> Result<Vec<String>, String
                 .map(|t| t.directory_name().to_string())
                 .collect::<Vec<_>>()
         });
+    db.set_rebuild_observer(None);
+    let rebuilt = outcome?;
+    ctx.bump_generation();
+    ctx.emit_changed(path);
+    Ok(rebuilt)
+}
+
+fn run_build_single_task(
+    path: &str,
+    ctx: &TaskContext,
+    index: chess_browser_core::DbIndex,
+) -> Result<Vec<String>, String> {
+    let cancel = ctx.cancel_flag();
+    let mut db = crate::maintenance::open_writer(path).map_err(|e| e.to_string())?;
+    db.set_rebuild_cancel(cancel);
+    let app = ctx.app_handle();
+    let shared = ctx.shared();
+    db.set_rebuild_observer(Some(Box::new(move |progress| {
+        report_from_static(
+            &app,
+            &shared,
+            progress.games_done,
+            Some(progress.games_total),
+            format!(
+                "Building {} index · {} / {} games",
+                index.directory_name(),
+                progress.games_done,
+                progress.games_total
+            ),
+        );
+        Ok(())
+    })));
+    let outcome = db
+        .reindex_forced(index)
+        .map_err(|e| e.to_string())
+        .map(|_| vec![index.directory_name().to_string()]);
     db.set_rebuild_observer(None);
     let rebuilt = outcome?;
     ctx.bump_generation();
@@ -1041,6 +1095,8 @@ pub async fn create_maintenance_task(
         "vacuum" => MaintenanceKind::Vacuum,
         "reindex" => MaintenanceKind::Reindex,
         "build-indexes" => MaintenanceKind::BuildIndexes,
+        "build-positions" => MaintenanceKind::BuildPositions,
+        "build-mask" => MaintenanceKind::BuildMask,
         "purge" => MaintenanceKind::Purge,
         "delete-games" | "restore-games" => {
             let selector = selector

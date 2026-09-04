@@ -322,6 +322,12 @@
 	flex-shrink: 0;
 }
 
+.properties-dialog__index-main .btn {
+	margin-left: auto;
+	padding: 2px 8px;
+	font-size: var(--font-size-2xs);
+}
+
 .properties-dialog__badge--success {
 	background: var(--color-bg-success);
 	color: var(--color-text-success);
