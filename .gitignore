@@ -4,5 +4,6 @@
 
 *.pgn
 
+.env
 plan.md
 
