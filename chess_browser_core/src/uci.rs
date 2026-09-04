@@ -41,10 +41,19 @@ pub struct EngineProcess {
 
 impl EngineProcess {
     pub fn spawn(path: &str) -> Result<Self, String> {
-        let mut child = Command::new(path)
-            .stdin(Stdio::piped())
+        // Win32 CREATE_NO_WINDOW flag for `CreateProcess`: prevents the
+        // brief conhost flash when a GUI (no-console) parent spawns the
+        // console-subsystem Stockfish binary.
+        #[cfg(windows)]
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let mut cmd = Command::new(path);
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let mut child = cmd
             .spawn()
             .map_err(|e| format!("Failed to launch engine at {}: {}", path, e))?;
         let stdin = child
