@@ -269,6 +269,24 @@ pub fn engine_stop(
 // Autodetect Stockfish on startup (non-blocking)
 // ---------------------------------------------------------------------------
 
+/// Official Windows builds from stockfishchess.org/download, fastest first.
+/// Each basename matches the exe inside its `stockfish-windows-*.zip`
+/// (`stockfish/<basename>.exe`). Incompatible builds fail the UCI handshake
+/// probe and fall through, so fastest-first picks the best usable build.
+// Allowed on non-Windows builds where only the test below references it.
+#[cfg_attr(not(windows), allow(dead_code))]
+const STOCKFISH_WINDOWS_EXE_NAMES: [&str; 9] = [
+    "stockfish.exe",
+    "stockfish-windows-x86-64-avx512icl.exe",
+    "stockfish-windows-x86-64-vnni512.exe",
+    "stockfish-windows-x86-64-avx512.exe",
+    "stockfish-windows-x86-64-avxvnni.exe",
+    "stockfish-windows-x86-64-bmi2.exe",
+    "stockfish-windows-x86-64-avx2.exe",
+    "stockfish-windows-x86-64-sse41-popcnt.exe",
+    "stockfish-windows-x86-64.exe",
+];
+
 pub fn stockfish_candidates() -> Vec<String> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
@@ -279,6 +297,7 @@ pub fn stockfish_candidates() -> Vec<String> {
     };
 
     // PATH via `which` (handles PATHEXT on Windows).
+    #[cfg(not(windows))]
     for name in ["stockfish", "stockfish.exe"] {
         if let Ok(iter) = which::which_all(name) {
             for found in iter {
@@ -315,21 +334,43 @@ pub fn stockfish_candidates() -> Vec<String> {
 
     #[cfg(windows)]
     {
-        for path in [
-            r"C:\Program Files\stockfish\stockfish.exe",
-            r"C:\Program Files (x86)\stockfish\stockfish.exe",
-        ] {
-            push(path.to_string());
+        // PATH first, covering every official exe name.
+        for name in STOCKFISH_WINDOWS_EXE_NAMES {
+            if let Ok(iter) = which::which_all(name) {
+                for found in iter {
+                    push(found.to_string_lossy().into_owned());
+                }
+            }
+            if let Ok(single) = which::which(name) {
+                push(single.to_string_lossy().into_owned());
+            }
         }
+
+        // Fixed install dirs x every official exe name.
+        let mut dirs: Vec<String> = vec![
+            r"C:\Program Files\stockfish".to_string(),
+            r"C:\Program Files (x86)\stockfish".to_string(),
+        ];
         if let Ok(pf) = std::env::var("ProgramFiles") {
-            push(format!("{pf}\\stockfish\\stockfish.exe"));
-            push(format!("{pf}\\stockfish (x86)\\stockfish.exe"));
+            dirs.push(format!("{pf}\\stockfish"));
+            dirs.push(format!("{pf}\\stockfish (x86)"));
         }
         if let Ok(pfx86) = std::env::var("ProgramFiles(x86)") {
-            push(format!("{pfx86}\\stockfish\\stockfish.exe"));
+            dirs.push(format!("{pfx86}\\stockfish"));
         }
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            push(format!("{local}\\Programs\\stockfish\\stockfish.exe"));
+            dirs.push(format!("{local}\\Programs\\stockfish"));
+        }
+        // Extracted official zips: Extract All preserves the `stockfish/`
+        // subfolder, but users may also flatten the exe one level up.
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            dirs.push(format!("{profile}\\Downloads\\stockfish"));
+            dirs.push(format!("{profile}\\Downloads"));
+        }
+        for dir in &dirs {
+            for exe in STOCKFISH_WINDOWS_EXE_NAMES {
+                push(format!("{dir}\\{exe}"));
+            }
         }
     }
 
@@ -422,6 +463,37 @@ mod tests {
     }
 
     #[test]
+    fn stockfish_windows_exe_names_cover_official_builds() {
+        // Basenames verified against the 8 `stockfish-windows-*.zip` files
+        // from stockfishchess.org/download (exe at `stockfish/<name>.exe`).
+        let expected = [
+            "stockfish.exe",
+            "stockfish-windows-x86-64-avx512icl.exe",
+            "stockfish-windows-x86-64-vnni512.exe",
+            "stockfish-windows-x86-64-avx512.exe",
+            "stockfish-windows-x86-64-avxvnni.exe",
+            "stockfish-windows-x86-64-bmi2.exe",
+            "stockfish-windows-x86-64-avx2.exe",
+            "stockfish-windows-x86-64-sse41-popcnt.exe",
+            "stockfish-windows-x86-64.exe",
+        ];
+        assert_eq!(STOCKFISH_WINDOWS_EXE_NAMES, expected);
+        // Fastest-first so the handshake probe picks the best usable build.
+        let pos = |name: &str| {
+            STOCKFISH_WINDOWS_EXE_NAMES
+                .iter()
+                .position(|n| *n == name)
+                .unwrap()
+        };
+        assert!(
+            pos("stockfish-windows-x86-64-avx512icl.exe")
+                < pos("stockfish-windows-x86-64-avx2.exe")
+        );
+        assert!(pos("stockfish-windows-x86-64-avx2.exe") < pos("stockfish-windows-x86-64.exe"));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
     fn stockfish_candidates_include_common_linux_paths() {
         // On this Linux CI host, fixed fallbacks must be present regardless of PATH.
         let candidates = stockfish_candidates();
