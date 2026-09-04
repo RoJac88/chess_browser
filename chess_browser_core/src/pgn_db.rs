@@ -255,8 +255,9 @@ impl PgnDatabase {
     }
 
     fn from_source(path: PathBuf, file_bytes: FileBytes) -> Result<Self> {
-        let starts = crate::pgn::game_starts(&file_bytes);
-        let (collected, errors) = crate::pgn::collect_game_summaries_bytes(&file_bytes)?;
+        // P2: single-pass fused starts + summaries (one O(n) mem scan vs two).
+        let (starts, (collected, errors)) =
+            crate::pgn::collect_summaries_and_starts(&file_bytes)?;
 
         // The parser consumes one `[`-section per outcome, so the error
         // `game_number` values (1-based section ordinals) tell us which
@@ -764,10 +765,17 @@ impl PgnDatabase {
     ///
     /// Returns the number of games appended and the `(1-based game number,
     /// message)` errors (parse errors plus per-game append failures).
+    ///
+    /// P4: Batched rewrite — validates all games first, then performs a single
+    /// `splice_and_reload` (one `atomic_write` + one `open` + one `stat`) instead
+    /// of `N` per-game rewrites. For `N=8000` this is 8000× RTT vs 1× on CIFS.
     pub fn append_pgn_text(&mut self, text: &str) -> Result<(u32, Vec<(usize, String)>)> {
         self.ensure_file_backed()?;
         let (games, mut errors) = crate::pgn::collect_games_bytes(text.as_bytes())?;
-        let mut added = 0u32;
+        // Validate and serialize all games before touching the file — keeps the
+        // operation atomic: a validation failure for one game does not leave a
+        // partially appended file.
+        let mut serialized = Vec::new();
         for (i, g) in games.iter().enumerate() {
             let annotations = match g.annotations.clone() {
                 Some(a) => a,
@@ -782,18 +790,97 @@ impl PgnDatabase {
                     }
                 }
             };
-            match self.append_validated_game(
-                &g.initial_fen,
+            // Reuse validation path from `append_validated_game` without the per-game splice.
+            let normalized = annotations.normalized();
+            let mut board = match crate::board::BoardState::new(Some(&g.initial_fen)) {
+                Ok(b) => b,
+                Err(e) => {
+                    errors.push((i + 1, format!("Invalid FEN: {e}")));
+                    continue;
+                }
+            };
+            let mut validation_failed = false;
+            for mv in &normalized.moves {
+                if let Err(e) = crate::game_view::validate_annotated_move(&mut board, mv, 0) {
+                    errors.push((i + 1, format!("Illegal move: {e}")));
+                    validation_failed = true;
+                    break;
+                }
+            }
+            if validation_failed {
+                continue;
+            }
+            let new_text = match crate::pgn_writer::serialize_game_with_initial_tags(
+                &g.raw_tags,
                 &g.tags,
                 g.outcome,
-                &g.raw_tags,
-                &annotations,
+                &g.initial_fen,
+                normalized.initial_comment.as_deref(),
+                &normalized.initial_tags,
+                &normalized.moves,
             ) {
-                Ok(_) => added += 1,
-                Err(e) => errors.push((i + 1, e.to_string())),
+                Ok(t) => t,
+                Err(e) => {
+                    errors.push((i + 1, e.to_string()));
+                    continue;
+                }
+            };
+            // Re-parse check — catches writer bugs / SAN drift.
+            let (reparsed, re_errors) = match crate::pgn::collect_games_bytes(new_text.as_bytes()) {
+                Ok(v) => v,
+                Err(e) => {
+                    errors.push((i + 1, e.to_string()));
+                    continue;
+                }
+            };
+            let intended_ucis: Vec<String> = normalized
+                .moves
+                .iter()
+                .filter(|m| !m.uci.is_empty())
+                .map(|m| m.uci.clone())
+                .collect();
+            let re_ok = match reparsed.first() {
+                Some(rg) if reparsed.len() == 1 => {
+                    let ucis: Vec<String> = rg.moves.iter().map(|m| m.uci.clone()).collect();
+                    ucis == intended_ucis && rg.initial_fen == g.initial_fen
+                }
+                _ => false,
+            };
+            if !re_errors.is_empty() || !re_ok {
+                errors.push((
+                    i + 1,
+                    format!(
+                        "Refusing to create: the new game does not re-parse cleanly ({})",
+                        re_errors
+                            .first()
+                            .map(|(_, e)| e.as_str())
+                            .unwrap_or("no game produced")
+                    ),
+                ));
+                continue;
             }
+            serialized.push(new_text);
         }
-        Ok((added, errors))
+        if serialized.is_empty() {
+            return Ok((0, errors));
+        }
+        // Single atomic splice for the whole batch.
+        let start = self.file_bytes.len();
+        let to_add = serialized.len() as u32;
+        let mut new_bytes = Vec::new();
+        for (idx, text) in serialized.into_iter().enumerate() {
+            if idx == 0 {
+                if start != 0 {
+                    new_bytes.push(b'\n');
+                }
+            } else {
+                new_bytes.extend_from_slice(b"\n\n");
+            }
+            new_bytes.extend_from_slice(text.as_bytes());
+            // `serialize_game_with_initial_tags` already ends with newline.
+        }
+        self.splice_and_reload(start, start, &new_bytes)?;
+        Ok((to_add, errors))
     }
 
     /// The exact file bytes of a game (first tag through the final result

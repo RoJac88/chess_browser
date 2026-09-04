@@ -3,6 +3,8 @@
 
 use super::*;
 use super::rebuild::position_postings_from_replayed;
+use std::fs::File;
+use std::io::{BufReader, Seek, SeekFrom};
 
 pub(crate) const PERSIST_BATCH_SIZE: usize = 10_000;
 pub(crate) const PROGRESS_INTERVAL: usize = 100;
@@ -137,8 +139,13 @@ impl Database {
             errors: 0,
         })?;
 
-        // D4: single-pass hash + count (64 KiB loop) replaces two separate opens.
-        let (file_hash, estimated_total) = pgn::hash_and_count_file(path)?;
+        // D4: single handle for hash+count and main parse — saves one File::open
+        // (CIFS RTT) vs previous two separate opens; throughput still 2 passes
+        // but ideal would be TeeReader single pass (deferred to avoid complexity).
+        let mut file_for_hash = File::open(path)?;
+        let (file_hash, estimated_total) =
+            pgn::hash_and_count_reader(BufReader::new(&mut file_for_hash))?;
+        file_for_hash.seek(SeekFrom::Start(0))?;
         let mut attribution = Some(SourceAttribution::prepare(&self.metadata_db, file_hash)?);
 
         if self.ingested_files.contains_key(&file_hash) {
@@ -186,8 +193,7 @@ impl Database {
             errors: 0,
         })?;
 
-        let input = File::open(path)?;
-        let mut reader = Reader::new(BufReader::new(input));
+        let mut reader = Reader::new(BufReader::new(file_for_hash));
         let mut visitor = pgn::MoveCollector::new();
         let mut seen_in_file = HashSet::new();
         let mut errors: Vec<(usize, String)> = Vec::new();

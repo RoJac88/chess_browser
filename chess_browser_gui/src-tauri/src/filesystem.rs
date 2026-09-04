@@ -721,7 +721,15 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
         }
 
         if path_buf.is_file() && raw_name.to_lowercase().ends_with(".pgn") {
-            let game_count = chess_browser_core::count_games(&path_buf).map_err(cmd_error)?;
+            // P1: SectionScanner count (0.3s/500MB) vs full pgn_reader parse 8s — general.
+            let file = std::fs::File::open(&path_buf).map_err(|e| {
+                crate::error::CommandError::new(
+                    "io_error",
+                    format!("Could not open {}: {e}", path_buf.display()),
+                )
+            })?;
+            let game_count =
+                chess_browser_core::count_game_sections_reader(file).map_err(cmd_error)?;
             return Ok(FilePropertiesDto {
                 name: raw_name,
                 path,

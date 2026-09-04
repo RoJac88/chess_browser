@@ -946,12 +946,14 @@ pub fn run_game_transfer_job(
                 Some(operation_total),
                 format!("{} · preparing", source.source_name),
             );
-            let texts = extract_transfer_texts(
+            let texts = extract_transfer_texts_cached(
                 &app,
                 &source.source_kind,
                 &source.source_path,
                 source.source_pane.as_deref(),
                 &source_id_lists[index],
+                &pgn_cache,
+                &mut cbdb_cache,
             )?;
             all_texts.extend(texts);
         }
