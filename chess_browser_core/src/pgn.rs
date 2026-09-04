@@ -22,6 +22,15 @@ pub(crate) struct GameMove {
     pub uci: String,
 }
 
+/// Position data computed by replaying moves from the initial position.
+/// Built incrementally inside `MoveCollector` to avoid a second board replay.
+pub(crate) struct ReplayData {
+    pub initial_hash: u64,
+    pub initial_piece_keys: PieceKeys,
+    /// Per-move (hash, piece_keys) pairs, one entry per mainline move.
+    pub positions: Vec<(u64, PieceKeys)>,
+}
+
 struct CollectedGame {
     pub moves: Vec<GameMove>,
     pub initial_fen: String,
@@ -83,6 +92,11 @@ pub(crate) struct MoveCollector {
     has_annotations: bool,
     clk_count: usize,
     clkc_count: usize,
+    // D5: replay data built during the same SAN walk that creates UCI moves.
+    // This eliminates the second `replay_game` pass that re-applied identical UCIs.
+    replay_initial_hash: Option<u64>,
+    replay_initial_keys: Option<PieceKeys>,
+    replay_positions: Vec<(u64, PieceKeys)>,
 }
 
 #[derive(Default)]
@@ -110,6 +124,9 @@ impl MoveCollector {
             has_annotations: false,
             clk_count: 0,
             clkc_count: 0,
+            replay_initial_hash: None,
+            replay_initial_keys: None,
+            replay_positions: Vec::new(),
         }
     }
 
@@ -228,6 +245,12 @@ impl Visitor for MoveCollector {
         };
 
         let initial_fen = board.fen();
+        // Capture replay start before storing board.
+        let initial_hash = board.hash();
+        let initial_keys = board.piece_keys();
+        self.replay_initial_hash = Some(initial_hash);
+        self.replay_initial_keys = Some(initial_keys);
+        self.replay_positions.clear();
         self.board = Some(board);
         self.tags = tags.game_tags;
         self.move_stack = vec![Vec::new()];
@@ -266,9 +289,15 @@ impl Visitor for MoveCollector {
             }
         };
 
-        // Only mainline moves belong to the stored game line.
-        if self.move_stack.len() == 1 {
+        // Only mainline moves belong to the stored game line and replay.
+        let is_mainline = self.move_stack.len() == 1;
+        if is_mainline {
             game_result.moves.push(GameMove { uci: uci.clone() });
+        }
+        if is_mainline {
+            // Record position after the SAN for incremental index building.
+            self.replay_positions
+                .push((board.hash(), board.piece_keys()));
         }
 
         if let Some(branch) = self.move_stack.last_mut() {
@@ -376,6 +405,10 @@ impl Visitor for MoveCollector {
 
     fn end_game(&mut self, _movetext: Self::Movetext) -> Self::Output {
         if let Some(err) = self.error.take() {
+            // Discard partial replay for failed game; next game reinits in begin_movetext.
+            self.replay_initial_hash = None;
+            self.replay_initial_keys = None;
+            self.replay_positions.clear();
             Err(ChessBrowserError::from(err))
         } else {
             let result = self.game_result.take().unwrap();
@@ -403,6 +436,12 @@ impl Visitor for MoveCollector {
                 &result.moves,
             );
 
+            let replay = ReplayData {
+                initial_hash: self.replay_initial_hash.take().unwrap_or(0),
+                initial_piece_keys: self.replay_initial_keys.take().unwrap_or_default(),
+                positions: std::mem::take(&mut self.replay_positions),
+            };
+
             Ok(GameWithMoves {
                 moves: result.moves,
                 initial_fen: result.initial_fen,
@@ -417,6 +456,7 @@ impl Visitor for MoveCollector {
                 }
                 .to_string(),
                 identity_hash,
+                replay,
             })
         }
     }
@@ -431,6 +471,7 @@ pub(crate) struct GameWithMoves {
     pub annotations: Option<AnnotatedGame>,
     pub clock_tag: String,
     pub identity_hash: u64,
+    pub replay: ReplayData,
 }
 
 /// Parsed games plus per-game parse failures as `(section_index, message)`.
@@ -768,6 +809,30 @@ pub(crate) fn hash_file(path: &Path) -> Result<u64> {
     Ok(hasher.digest())
 }
 
+/// Single-pass file hash + SectionScanner count (D4). Replaces `hash_file` +
+/// `count_game_sections_reader` two separate opens with one 64 KiB loop.
+pub(crate) fn hash_and_count_file(path: &Path) -> Result<(u64, u64)> {
+    use xxhash_rust::xxh3::Xxh3;
+
+    let mut file = BufReader::new(File::open(path)?);
+    let mut hasher = Xxh3::new();
+    let mut scanner = SectionScanner::new();
+    let mut count = 0u64;
+    let mut buffer = [0u8; 64 * 1024];
+    let mut base = 0usize;
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+        scanner.feed(&buffer[..n], base, &mut |_| count += 1);
+        base += n;
+    }
+    scanner.finish(&mut |_| count += 1);
+    Ok((hasher.digest(), count))
+}
+
 pub fn count_game_sections_reader<R: Read>(mut reader: R) -> Result<u64> {
     let mut scanner = SectionScanner::new();
     let mut count = 0u64;
@@ -1047,18 +1112,11 @@ fn feed_field(hasher: &mut xxhash_rust::xxh3::Xxh3, bytes: &[u8]) {
     hasher.update(bytes);
 }
 
-/// Position data computed by replaying moves from the initial position.
-/// Used only for new games (those that passed the dedup check).
-pub(crate) struct ReplayData {
-    pub initial_hash: u64,
-    pub initial_piece_keys: PieceKeys,
-    /// Per-move (hash, piece_keys) pairs, one entry per mainline move.
-    pub positions: Vec<(u64, PieceKeys)>,
-}
-
 /// Replays UCI moves from the initial position, computing the Zobrist hash
-/// and piece-square keys for every position.  This is the expensive step that
-/// is deferred until after the dedup check confirms the game is new.
+/// and piece-square keys for every position. Kept for non-ingest callers
+/// (e.g. tests); file ingest now reuses the `ReplayData` built inside
+/// `MoveCollector` to avoid a second board walk.
+#[allow(dead_code)]
 pub(crate) fn replay_game(initial_fen: &str, ucis: &[GameMove]) -> Result<ReplayData> {
     let mut board = BoardState::new(Some(initial_fen))?;
     let initial_hash = board.hash();

@@ -137,7 +137,8 @@ impl Database {
             errors: 0,
         })?;
 
-        let file_hash = pgn::hash_file(path)?;
+        // D4: single-pass hash + count (64 KiB loop) replaces two separate opens.
+        let (file_hash, estimated_total) = pgn::hash_and_count_file(path)?;
         let mut attribution = Some(SourceAttribution::prepare(&self.metadata_db, file_hash)?);
 
         if self.ingested_files.contains_key(&file_hash) {
@@ -174,8 +175,6 @@ impl Database {
             games_skipped: 0,
             errors: 0,
         })?;
-
-        let estimated_total = pgn::count_game_sections_reader(File::open(path)?)?;
         on_progress(ImportProgress {
             file: file.clone(),
             phase: ImportPhase::Parsing,
@@ -413,9 +412,8 @@ impl Database {
                     }
                     games_added += 1;
 
-                    let replay = pgn::replay_game(&game.initial_fen, &game.moves)?;
                     let (mut game_exact, mut game_mask) =
-                        position_postings_from_replayed(&replay, game_id);
+                        position_postings_from_replayed(&game.replay, game_id);
                     exact_postings.append(&mut game_exact);
                     mask_postings.append(&mut game_mask);
 
