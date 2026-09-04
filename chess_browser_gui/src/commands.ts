@@ -598,7 +598,7 @@ export interface IngestReport {
 export interface CopyGamesPgnResult {
 	bytes: number;
 	count: number;
-	destination: "system" | "scratch";
+	destination: "system" | "app";
 }
 
 export interface PasteSourceCount {
@@ -640,12 +640,12 @@ export function pasteFromClipboard(
 	);
 }
 
-export function pasteGamesScratch(
+export function pasteGamesAppClipboard(
 	path: string,
 	format: string,
 ): Promise<IngestReport> {
 	return request<IngestReport>(
-		"paste_games_scratch",
+		"paste_games_app_clipboard",
 		{ path, format },
 		{ silent: true },
 	);
@@ -923,13 +923,13 @@ export function clipboardCopyGame(
 	);
 }
 
-export function appendGamesToScratchpad(
+export function appendGamesToAppClipboard(
 	path: string,
 	format: "chess_browser" | "pgn",
 	selector: GameSelector,
 ): Promise<number> {
 	return request<number>(
-		"append_games_to_scratchpad",
+		"append_games_to_app_clipboard",
 		{ path, format, selector },
 		{ silent: true },
 	);
@@ -947,7 +947,7 @@ export interface GameTransferReport {
 export interface TransferSourceCommand {
 	sourceKind: "chess_browser" | "pgn" | "clipboard";
 	sourcePath: string;
-	sourcePane: "system" | "scratch" | null;
+	sourcePane: "system" | "app" | null;
 	sourceIds: number[];
 	allGames: boolean;
 	/** Selector refinement for cbdb sources carrying an all-matching selection. */
@@ -970,8 +970,8 @@ export function inspectGameTransfer(
 	);
 }
 
-export function clearScratchpad(): Promise<void> {
-	return request<void>("clear_scratchpad", {}, { silent: true });
+export function clearAppClipboard(): Promise<void> {
+	return request<void>("clear_app_clipboard", {}, { silent: true });
 }
 
 // ---------------------------------------------------------------------------

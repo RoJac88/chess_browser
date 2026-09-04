@@ -379,9 +379,9 @@ export const actionRegistry = {
 	"db.focus-games": { id: "db.focus-games", label: "Focus game list" },
 	"db.toggle-filter": { id: "db.toggle-filter", label: "Toggle game filter" },
 	"db.clear-filter": { id: "db.clear-filter", label: "Clear game filter" },
-	"db.append-to-scratch": {
-		id: "db.append-to-scratch",
-		label: "Append to app scratch",
+	"db.append-to-app-clipboard": {
+		id: "db.append-to-app-clipboard",
+		label: "Append to app clipboard",
 	},
 	"db.delete-games": { id: "db.delete-games", label: "Delete selected games" },
 	"db.import": { id: "db.import", label: "Import databases" },
@@ -397,9 +397,9 @@ export const actionRegistry = {
 		id: "clipboard.move-games",
 		label: "Move to other clipboard",
 	},
-	"clipboard.clear-scratch": {
-		id: "clipboard.clear-scratch",
-		label: "Clear app scratch",
+	"clipboard.clear-app-clipboard": {
+		id: "clipboard.clear-app-clipboard",
+		label: "Clear app clipboard",
 	},
 	"clipboard.delete-games": {
 		id: "clipboard.delete-games",

@@ -314,7 +314,7 @@ export function GameViewer(props: GameViewerProps) {
 
 	const saveDbLabel = () =>
 		props.format === "clipboard"
-			? `Clipboard (${props.pane === "scratch" ? "App scratch" : "System clipboard"})`
+			? `Clipboard (${props.pane === "app" ? "App clipboard" : "System clipboard"})`
 			: props.dbPath;
 
 	const [windowLabel, setWindowLabel] = createSignal<string | null>(null);
@@ -898,8 +898,8 @@ export function GameViewer(props: GameViewerProps) {
 				);
 				if (result.writeBackFailed) {
 					showError(
-						"Saved to app scratch",
-						"The system clipboard could not be rewritten, so the game was preserved in the app scratch.",
+						"Saved to app clipboard",
+						"The system clipboard could not be rewritten, so the game was preserved in the app clipboard.",
 					);
 				}
 			} else {

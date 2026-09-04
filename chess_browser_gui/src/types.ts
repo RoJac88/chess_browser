@@ -142,11 +142,11 @@ export interface GameFilter {
 
 export type DbKind = "chess_browser" | "pgn";
 
-export type ClipboardPaneKind = "system" | "scratch";
+export type ClipboardPaneKind = "system" | "app";
 
 export const CLIPBOARD_PANE_LABELS: Record<ClipboardPaneKind, string> = {
 	system: "System clipboard",
-	scratch: "App scratch",
+	app: "App clipboard",
 };
 
 export interface ClipboardSource {
@@ -158,7 +158,7 @@ export interface ClipboardSource {
 
 export interface ClipboardDb {
 	system: ClipboardSource;
-	scratch: ClipboardSource;
+	app: ClipboardSource;
 }
 
 export interface ClipboardWriteBack {

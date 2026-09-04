@@ -857,10 +857,10 @@ pub fn default_keybindings() -> HashMap<String, Vec<String>> {
     bind!("name-dialog.submit" => ["Enter"]);
     bind!("db.toggle-filter" => ["Alt+F"]);
     bind!("db.clear-filter" => []);
-    bind!("db.append-to-scratch" => []);
+    bind!("db.append-to-app-clipboard" => []);
     bind!("db.delete-games" => []);
     bind!("clipboard.move-games" => []);
-    bind!("clipboard.clear-scratch" => []);
+    bind!("clipboard.clear-app-clipboard" => []);
     bind!("clipboard.delete-games" => []);
     bind!("dialog.confirm" => []);
     bind!("dialog.cancel" => []);

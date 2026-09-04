@@ -81,9 +81,9 @@ export function GamesToolbar(props: GamesToolbarProps) {
 				</IconButton>
 				<IconButton
 					disabled={props.selectionCount === 0}
-					onClick={() => props.dispatch("db.append-to-scratch")}
-					title="Append selected games to app scratch"
-					aria-label="Append selected games to app scratch"
+					onClick={() => props.dispatch("db.append-to-app-clipboard")}
+					title="Append selected games to app clipboard"
+					aria-label="Append selected games to app clipboard"
 				>
 					<ClipboardPlusIcon size={toolbarIconSize(20)} />
 				</IconButton>

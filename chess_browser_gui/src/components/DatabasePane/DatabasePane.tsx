@@ -11,7 +11,7 @@ import {
 import { useAction, useDispatch } from "../../actions";
 import type { CommandError, IngestReport } from "../../commands";
 import {
-	appendGamesToScratchpad,
+	appendGamesToAppClipboard,
 	cancelIndexRebuild,
 	copyGamesPgn,
 	createMaintenanceTask,
@@ -883,11 +883,11 @@ export function DatabasePane(props: DatabasePaneProps) {
 		}
 	};
 
-	const handleAppendToScratch = async () => {
+	const handleAppendToAppClipboard = async () => {
 		const sel = currentSelector();
 		if (!sel) return;
 		try {
-			const count = await appendGamesToScratchpad(
+			const count = await appendGamesToAppClipboard(
 				props.database.path,
 				isPgn() ? "pgn" : "chess_browser",
 				sel,
@@ -897,8 +897,8 @@ export function DatabasePane(props: DatabasePaneProps) {
 				return;
 			}
 			showSuccess(
-				"Appended to app scratch",
-				`${count} ${pluralize(count, "game")} appended to the app scratch.`,
+				"Appended to app clipboard",
+				`${count} ${pluralize(count, "game")} appended to the app clipboard.`,
 			);
 		} catch (e) {
 			showError("Append failed", extractError(e).message);
@@ -978,7 +978,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 							{
 								sourceKind: "clipboard" as const,
 								sourcePath: "",
-								sourcePane: "scratch" as const,
+								sourcePane: "app" as const,
 								sourceIds: [],
 								allGames: true,
 								sourceName: "App clipboard",
@@ -998,7 +998,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 							{
 								sourceKind: "clipboard" as const,
 								sourcePath: "",
-								sourcePane: "scratch" as const,
+								sourcePane: "app" as const,
 								sourceIds: [],
 								allGames: true,
 								sourceName: "App clipboard",
@@ -1275,7 +1275,10 @@ export function DatabasePane(props: DatabasePaneProps) {
 			if (getWindowKind() === "database") handleCreate();
 		},
 	});
-	useAction({ id: "db.append-to-scratch", run: handleAppendToScratch });
+	useAction({
+		id: "db.append-to-app-clipboard",
+		run: handleAppendToAppClipboard,
+	});
 	useAction({ id: "db.delete-games", run: handleDelete });
 	useAction({ id: "db.import", run: () => setImportPickerOpen(true) });
 	useAction({
@@ -1517,7 +1520,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 											<ClipboardPlusIcon size={14} />
 										</span>
 										<span class="context-menu__item-label">
-											Paste from app scratch
+											Paste from app clipboard
 										</span>
 									</button>
 									<button

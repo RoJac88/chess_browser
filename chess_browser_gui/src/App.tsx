@@ -109,7 +109,7 @@ function getGameViewerParams(): GameViewerParams | null {
 	if (!gameId) return null;
 	const format = getFormat();
 	if (format === "clipboard") {
-		const pane = params.get("pane") === "scratch" ? "scratch" : "system";
+		const pane = params.get("pane") === "app" ? "app" : "system";
 		return { dbPath: "", gameId: parseInt(gameId, 10), format, pane };
 	}
 	const dbPath = params.get("db");
@@ -124,7 +124,7 @@ function getNewGameViewerParams(): NewGameViewerParams | null {
 	if (params.get("new") !== "1") return null;
 	const format = getFormat();
 	if (format === "clipboard") {
-		const pane = params.get("pane") === "scratch" ? "scratch" : "system";
+		const pane = params.get("pane") === "app" ? "app" : "system";
 		return { dbPath: "", format, pane };
 	}
 	const dbPath = params.get("db");
@@ -409,10 +409,10 @@ function AppContent() {
 			return;
 		}
 		// The clipboard pane owns new-game while it is open, including its
-		// system/scratch pane selection.
+		// system/app pane selection.
 		if (clipboardOpen()) return;
-		const url = `/index.html?format=clipboard&pane=scratch&new=1`;
-		const label = `game-new-clipboard-scratch-${Date.now()}`;
+		const url = `/index.html?format=clipboard&pane=app&new=1`;
+		const label = `game-new-clipboard-app-${Date.now()}`;
 		openGameWindow(label, url, "New game");
 	};
 	useAction({ id: "game.new-game", run: handleNewGame });
@@ -513,8 +513,8 @@ function AppContent() {
 									variant="primary"
 									class="app-layout__welcome-button"
 									onClick={() => dispatch("game.new-game")}
-									title="Open a new game in the app scratch"
-									aria-label="Open a new game in the app scratch"
+									title="Open a new game in the app clipboard"
+									aria-label="Open a new game in the app clipboard"
 								>
 									<NewGameIcon size={18} />
 									<span>New game</span>

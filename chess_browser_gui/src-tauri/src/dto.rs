@@ -739,7 +739,7 @@ pub struct ClipboardSourceDto {
 #[serde(rename_all = "camelCase")]
 pub struct ClipboardDbDto {
     pub system: ClipboardSourceDto,
-    pub scratch: ClipboardSourceDto,
+    pub app: ClipboardSourceDto,
 }
 
 #[derive(Serialize)]

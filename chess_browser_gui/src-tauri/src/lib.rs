@@ -160,7 +160,7 @@ pub fn run() {
             paste::apply_paste_game,
             paste::copy_games_pgn,
             paste::paste_from_clipboard,
-            paste::paste_games_scratch,
+            paste::paste_games_app_clipboard,
             paste::paste_games_both,
             paste::paste_games,
             paste::inspect_game_transfer,
@@ -181,8 +181,8 @@ pub fn run() {
             clipboard::clipboard_delete_games,
             clipboard::clipboard_move,
             clipboard::clipboard_copy_game,
-            paste::append_games_to_scratchpad,
-            paste::clear_scratchpad,
+            paste::append_games_to_app_clipboard,
+            paste::clear_app_clipboard,
             game_viewer::validate_move,
             game_viewer::reply_moves,
             game_viewer::position_info,
@@ -343,7 +343,7 @@ mod tests {
                 name: "System clipboard".into(),
                 count: 5,
             }],
-            destination_name: "Scratch".into(),
+            destination_name: "App clipboard".into(),
             destination_kind: "clipboard".into(),
         };
         let json = serde_json::to_value(&transfer).unwrap();

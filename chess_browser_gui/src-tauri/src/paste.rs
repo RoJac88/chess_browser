@@ -84,8 +84,8 @@ fn extract_transfer_texts(
 ) -> Result<Vec<String>, CommandError> {
     match source_kind {
         "clipboard" => {
-            if source_pane == Some(crate::clipboard::PANE_SCRATCH) {
-                let db = crate::clipboard::open_scratch_pane(app)?;
+            if source_pane == Some(crate::clipboard::PANE_APP) {
+                let db = crate::clipboard::open_app_clipboard(app)?;
                 return Ok(db.raw_games_text(ids));
             }
             let text = crate::clipboard::read_os_clipboard_blocking();
@@ -149,8 +149,8 @@ fn resolve_transfer_ids(
             }
         }
         "clipboard" => {
-            if source.source_pane.as_deref() == Some(crate::clipboard::PANE_SCRATCH) {
-                Ok(crate::clipboard::open_scratch_pane(app)?
+            if source.source_pane.as_deref() == Some(crate::clipboard::PANE_APP) {
+                Ok(crate::clipboard::open_app_clipboard(app)?
                     .list_games()
                     .into_iter()
                     .map(|g| g.id.0)
@@ -272,8 +272,8 @@ fn resolve_transfer_ids_cached(
             }
         }
         "clipboard" => {
-            if source.source_pane.as_deref() == Some(crate::clipboard::PANE_SCRATCH) {
-                Ok(crate::clipboard::open_scratch_pane(app)?
+            if source.source_pane.as_deref() == Some(crate::clipboard::PANE_APP) {
+                Ok(crate::clipboard::open_app_clipboard(app)?
                     .list_games()
                     .into_iter()
                     .map(|g| g.id.0)
@@ -528,7 +528,7 @@ pub async fn copy_games_pgn(
         return Ok(CopyGamesPgnDto {
             bytes: 0,
             count: 0,
-            destination: "scratch".to_string(),
+            destination: "app".to_string(),
         });
     }
 
@@ -555,7 +555,7 @@ pub async fn copy_games_pgn(
             return Ok(CopyGamesPgnDto {
                 bytes: 0,
                 count: 0,
-                destination: "scratch".to_string(),
+                destination: "app".to_string(),
             });
         }
 
@@ -569,7 +569,7 @@ pub async fn copy_games_pgn(
                 _ => false,
             };
         if verified {
-            crate::clipboard::clear_scratch(&state);
+            crate::clipboard::clear_app_clipboard(&state);
             return Ok(CopyGamesPgnDto {
                 bytes: text.len(),
                 count,
@@ -577,21 +577,21 @@ pub async fn copy_games_pgn(
             });
         }
 
-        let scratch_path = crate::clipboard::scratch_file_path(&app)?;
-        if let Some(parent) = scratch_path.parent() {
+        let app_clipboard_path = crate::clipboard::app_clipboard_file_path(&app)?;
+        if let Some(parent) = app_clipboard_path.parent() {
             fs::create_dir_all(parent).map_err(|e| {
                 CommandError::new("io_error", format!("Failed to create app data dir: {e}"))
             })?;
         }
-        fs::write(&scratch_path, &text).map_err(|e| {
+        fs::write(&app_clipboard_path, &text).map_err(|e| {
             CommandError::new("io_error", format!("Failed to write app clipboard: {e}"))
         })?;
         *state.pgn_clipboard.lock().unwrap() =
-            Some(crate::clipboard::PgnClipboardSlot { path: scratch_path });
+            Some(crate::clipboard::PgnClipboardSlot { path: app_clipboard_path });
         return Ok(CopyGamesPgnDto {
             bytes: text.len(),
             count,
-            destination: "scratch".to_string(),
+            destination: "app".to_string(),
         });
     }
 
@@ -602,14 +602,14 @@ pub async fn copy_games_pgn(
         tauri::async_runtime::spawn_blocking(move || -> Result<CopyGamesPgnDto, CommandError> {
             let mut bytes = 0usize;
             let mut first = true;
-            let scratch_path = crate::clipboard::scratch_file_path(&stream_app)?;
-            if let Some(parent) = scratch_path.parent() {
+            let app_clipboard_path = crate::clipboard::app_clipboard_file_path(&stream_app)?;
+            if let Some(parent) = app_clipboard_path.parent() {
                 fs::create_dir_all(parent).map_err(|e| {
                     CommandError::new("io_error", format!("Failed to create app data dir: {e}"))
                 })?;
             }
             use std::io::Write;
-            let file = fs::File::create(&scratch_path).map_err(|e| {
+            let file = fs::File::create(&app_clipboard_path).map_err(|e| {
                 CommandError::new("io_error", format!("Failed to open app clipboard: {e}"))
             })?;
             let mut writer = std::io::BufWriter::with_capacity(1 << 20, file);
@@ -632,15 +632,15 @@ pub async fn copy_games_pgn(
             Ok(CopyGamesPgnDto {
                 bytes,
                 count,
-                destination: "scratch".to_string(),
+                destination: "app".to_string(),
             })
         })
         .await
         .map_err(task_panicked)??;
 
-    let scratch_slot_path = crate::clipboard::scratch_file_path(&app)?;
+    let app_clipboard_slot_path = crate::clipboard::app_clipboard_file_path(&app)?;
     *state.pgn_clipboard.lock().unwrap() = Some(crate::clipboard::PgnClipboardSlot {
-        path: scratch_slot_path,
+        path: app_clipboard_slot_path,
     });
     Ok(result)
 }
@@ -654,18 +654,18 @@ pub async fn paste_from_clipboard(
     _app: tauri::AppHandle,
 ) -> Result<PasteResolveDto, CommandError> {
     state.bump_generation();
-    let scratch_text = crate::clipboard::read_scratch(&state);
+    let app_clipboard_text = crate::clipboard::read_app_clipboard(&state);
 
     let os_hashes = chess_browser_core::pgn_identity_hashes(&os_text).unwrap_or_default();
-    let scratch_hashes = match &scratch_text {
+    let app_clipboard_hashes = match &app_clipboard_text {
         Some(text) => chess_browser_core::pgn_identity_hashes(text).unwrap_or_default(),
         None => Vec::new(),
     };
 
     let os_valid = !os_hashes.is_empty();
-    let scratch_valid = !scratch_hashes.is_empty();
+    let app_valid = !app_clipboard_hashes.is_empty();
 
-    if !os_valid && !scratch_valid {
+    if !os_valid && !app_valid {
         return Ok(PasteResolveDto {
             status: "empty".to_string(),
             report: None,
@@ -673,15 +673,15 @@ pub async fn paste_from_clipboard(
         });
     }
 
-    let same = os_valid && scratch_valid && {
+    let same = os_valid && app_valid && {
         let mut a = os_hashes.clone();
         a.sort_unstable();
-        let mut b = scratch_hashes.clone();
+        let mut b = app_clipboard_hashes.clone();
         b.sort_unstable();
         a == b
     };
 
-    if os_valid && (!scratch_valid || same) {
+    if os_valid && (!app_valid || same) {
         return Ok(PasteResolveDto {
             status: "conflict".to_string(),
             report: None,
@@ -694,14 +694,14 @@ pub async fn paste_from_clipboard(
         });
     }
 
-    if scratch_valid && !os_valid {
+    if app_valid && !os_valid {
         return Ok(PasteResolveDto {
             status: "conflict".to_string(),
             report: None,
             sources: Some(PasteSourcesDto {
                 system: PasteSourceDto { count: 0 },
                 app: PasteSourceDto {
-                    count: scratch_hashes.len(),
+                    count: app_clipboard_hashes.len(),
                 },
             }),
         });
@@ -715,21 +715,21 @@ pub async fn paste_from_clipboard(
                 count: os_hashes.len(),
             },
             app: PasteSourceDto {
-                count: scratch_hashes.len(),
+                count: app_clipboard_hashes.len(),
             },
         }),
     })
 }
 
 #[tauri::command]
-pub async fn paste_games_scratch(
+pub async fn paste_games_app_clipboard(
     path: String,
     format: String,
     state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
 ) -> Result<IngestReportDto, CommandError> {
     state.bump_generation();
-    let pgn = crate::clipboard::read_scratch(&state)
+    let pgn = crate::clipboard::read_app_clipboard(&state)
         .ok_or_else(|| CommandError::new("clipboard_empty", "The app clipboard is empty"))?;
     let paste_path = path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
@@ -750,12 +750,12 @@ pub async fn paste_games_both(
 ) -> Result<IngestReportDto, CommandError> {
     state.bump_generation();
     let mut combined = os_text;
-    if let Some(scratch) = crate::clipboard::read_scratch(&state) {
-        if !scratch.trim().is_empty() {
+    if let Some(app_text) = crate::clipboard::read_app_clipboard(&state) {
+        if !app_text.trim().is_empty() {
             if !combined.trim().is_empty() {
                 combined.push_str("\n\n");
             }
-            combined.push_str(&scratch);
+            combined.push_str(&app_text);
         }
     }
     if combined.trim().is_empty() {
@@ -792,7 +792,7 @@ pub async fn paste_games(
 }
 
 #[tauri::command]
-pub async fn append_games_to_scratchpad(
+pub async fn append_games_to_app_clipboard(
     path: String,
     format: String,
     selector: crate::dto::GameSelectorDto,
@@ -826,26 +826,26 @@ pub async fn append_games_to_scratchpad(
     }
 
     // Register the slot up front (cheap), then stream batches into the
-    // scratch file without ever building the joined text.
-    let scratch_path = crate::clipboard::ensure_scratch_path(&app)?;
+    // app clipboard file without ever building the joined text.
+    let app_clipboard_path = crate::clipboard::ensure_app_clipboard_path(&app)?;
     *state.pgn_clipboard.lock().unwrap() = Some(crate::clipboard::PgnClipboardSlot {
-        path: scratch_path.clone(),
+        path: app_clipboard_path.clone(),
     });
 
     let append_path = path.clone();
     let count = tauri::async_runtime::spawn_blocking(move || {
-        let mut appender = crate::clipboard::ScratchAppender::open(scratch_path);
+        let mut appender = crate::clipboard::AppClipboardAppender::open(app_clipboard_path);
         for_each_game_text(&append_path, &format, &ids, |text| appender.append(text))
     })
     .await
     .map_err(task_panicked)??;
 
     if count > 0 {
-        crate::clipboard::emit_clipboard_changed(&app, crate::clipboard::PANE_SCRATCH);
+        crate::clipboard::emit_clipboard_changed(&app, crate::clipboard::PANE_APP);
         let _ = app.emit(
             "games-changed",
             GamesChangedDto {
-                path: crate::clipboard::scratch_path_str(&app)?,
+                path: crate::clipboard::app_clipboard_path_str(&app)?,
             },
         );
     }
@@ -973,7 +973,7 @@ pub fn run_game_transfer_job(
     if destination_kind == "clipboard" {
         let pane = destination_pane
             .as_deref()
-            .unwrap_or(crate::clipboard::PANE_SCRATCH);
+            .unwrap_or(crate::clipboard::PANE_APP);
 
         let mut all_texts: Vec<String> = Vec::new();
         for (index, source) in sources.iter().enumerate() {
@@ -1013,11 +1013,11 @@ pub fn run_game_transfer_job(
             "Writing to clipboard…".to_string(),
         );
 
-        if pane == crate::clipboard::PANE_SCRATCH {
+        if pane == crate::clipboard::PANE_APP {
             let state = app.state::<crate::AppState>();
-            crate::clipboard::append_to_scratch(&state, &app, &pgn)?;
+            crate::clipboard::append_to_app_clipboard(&state, &app, &pgn)?;
             crate::clipboard::emit_clipboard_changed(&app, pane);
-            let path = crate::clipboard::scratch_path_str(&app)?;
+            let path = crate::clipboard::app_clipboard_path_str(&app)?;
             let _ = app.emit("games-changed", GamesChangedDto { path: path.clone() });
             return Ok(vec![IngestReportDto {
                 file: "Game transfer".into(),
@@ -1226,19 +1226,19 @@ pub fn run_game_transfer_job(
 }
 
 #[tauri::command]
-pub async fn clear_scratchpad(
+pub async fn clear_app_clipboard(
     state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
 ) -> Result<(), CommandError> {
-    let path = crate::clipboard::ensure_scratch_path(&app)?;
+    let path = crate::clipboard::ensure_app_clipboard_path(&app)?;
     fs::write(&path, "")
-        .map_err(|e| CommandError::new("io_error", format!("Failed to clear app scratch: {e}")))?;
+        .map_err(|e| CommandError::new("io_error", format!("Failed to clear app clipboard: {e}")))?;
     *state.pgn_clipboard.lock().unwrap() = Some(crate::clipboard::PgnClipboardSlot { path });
-    crate::clipboard::emit_clipboard_changed(&app, crate::clipboard::PANE_SCRATCH);
+    crate::clipboard::emit_clipboard_changed(&app, crate::clipboard::PANE_APP);
     let _ = app.emit(
         "games-changed",
         GamesChangedDto {
-            path: crate::clipboard::scratch_path_str(&app)?,
+            path: crate::clipboard::app_clipboard_path_str(&app)?,
         },
     );
     Ok(())

@@ -9,7 +9,7 @@ import {
 import { useAction, useDispatch } from "../../actions";
 import type { CommandError } from "../../commands";
 import {
-	clearScratchpad,
+	clearAppClipboard,
 	clipboardDeleteGames,
 	clipboardList,
 	clipboardMoveGames,
@@ -70,7 +70,7 @@ export function ClipboardPane() {
 	const [db, setDb] = createSignal<ClipboardDb | null>(null);
 	const savedPane = loadClipboardPane();
 	const [activePane, setActivePane] = createSignal<ClipboardPaneKind>(
-		savedPane === "system" || savedPane === "scratch" ? savedPane : "system",
+		savedPane === "system" || savedPane === "app" ? savedPane : "system",
 	);
 	const [loading, setLoading] = createSignal(true);
 	const [loadError, setLoadError] = createSignal<CommandError | null>(null);
@@ -264,7 +264,7 @@ export function ClipboardPane() {
 		const pane = activePane();
 		const ids = [...selection()];
 		if (ids.length === 0 || moving()) return;
-		const target = pane === "system" ? "scratch" : "system";
+		const target = pane === "system" ? "app" : "system";
 		setMoving(true);
 		try {
 			const result = await clipboardMoveGames(pane, ids);
@@ -272,8 +272,8 @@ export function ClipboardPane() {
 				showError(
 					"Move incomplete",
 					pane === "system"
-						? `${result.moved} ${pluralize(result.moved, "game")} copied to the app scratch, but the system clipboard could not be rewritten. Nothing was lost.`
-						: `${result.moved} ${pluralize(result.moved, "game")} could not be moved to the system clipboard, so they were left in the app scratch.`,
+						? `${result.moved} ${pluralize(result.moved, "game")} copied to the app clipboard, but the system clipboard could not be rewritten. Nothing was lost.`
+						: `${result.moved} ${pluralize(result.moved, "game")} could not be moved to the system clipboard, so they were left in the app clipboard.`,
 				);
 			} else {
 				showSuccess(
@@ -297,7 +297,7 @@ export function ClipboardPane() {
 		const ids = games.filter((g) => selection().has(g.id)).map((g) => g.id);
 		if (ids.length === 0) return;
 
-		if (pane === "scratch" && ids.length === games.length) {
+		if (pane === "app" && ids.length === games.length) {
 			setClearTarget(true);
 			return;
 		}
@@ -329,7 +329,7 @@ export function ClipboardPane() {
 	};
 
 	const handleClear = () => {
-		if (activePane() !== "scratch" || allGames().length === 0) return;
+		if (activePane() !== "app" || allGames().length === 0) return;
 		setClearTarget(true);
 	};
 
@@ -337,10 +337,10 @@ export function ClipboardPane() {
 		if (!clearTarget() || clearing()) return;
 		setClearing(true);
 		try {
-			await clearScratchpad();
+			await clearAppClipboard();
 			setClearTarget(false);
 			clearSelection();
-			showSuccess("Cleared", "The app scratch has been cleared.");
+			showSuccess("Cleared", "The app clipboard has been cleared.");
 			await refresh();
 		} catch (e) {
 			showError("Clear failed", extractError(e).message);
@@ -353,7 +353,7 @@ export function ClipboardPane() {
 
 	useAction({ id: "game.new-game", run: handleNewGame });
 	useAction({ id: "clipboard.move-games", run: handleMove });
-	useAction({ id: "clipboard.clear-scratch", run: handleClear });
+	useAction({ id: "clipboard.clear-app-clipboard", run: handleClear });
 	useAction({ id: "clipboard.delete-games", run: handleDelete });
 
 	const columns = () => {
@@ -396,7 +396,7 @@ export function ClipboardPane() {
 			<TabsBar
 				value={activePane()}
 				onChange={handlePaneChange}
-				tabs={(["system", "scratch"] as const).map((id) => ({
+				tabs={(["system", "app"] as const).map((id) => ({
 					id,
 					label: CLIPBOARD_PANE_LABELS[id],
 				}))}
@@ -422,22 +422,22 @@ export function ClipboardPane() {
 					variant="primary"
 					disabled={selectedCount() === 0 || moving()}
 					onClick={() => dispatch("clipboard.move-games")}
-					title={`Move selected games to the ${activePane() === "system" ? "app scratch" : "system clipboard"}`}
+					title={`Move selected games to the ${activePane() === "system" ? "app clipboard" : "system clipboard"}`}
 					aria-label="Move selected games to the other clipboard"
 				>
 					<MoveIcon size={toolbarIconSize(20)} />
 					<span class="clipboard-pane__move-label">
 						Move to{" "}
-						{activePane() === "system" ? "app scratch" : "system clipboard"}
+						{activePane() === "system" ? "app clipboard" : "system clipboard"}
 					</span>
 				</Button>
 				<ToolbarSpacer />
-				<Show when={activePane() === "scratch"}>
+				<Show when={activePane() === "app"}>
 					<IconButton
 						disabled={allGames().length === 0 || clearing()}
-						onClick={() => dispatch("clipboard.clear-scratch")}
-						title="Clear app scratch"
-						aria-label="Clear app scratch"
+						onClick={() => dispatch("clipboard.clear-app-clipboard")}
+						title="Clear app clipboard"
+						aria-label="Clear app clipboard"
 					>
 						<EraserIcon size={toolbarIconSize(20)} />
 					</IconButton>
@@ -528,12 +528,12 @@ export function ClipboardPane() {
 					</Show>
 					<Show when={clearTarget()}>
 						<ConfirmDialog
-							title="Clear app scratch"
-							message="This will permanently remove all games from the app scratch. This cannot be undone."
+							title="Clear app clipboard"
+							message="This will permanently remove all games from the app clipboard. This cannot be undone."
 							confirmLabel="Clear"
 							busy={clearing()}
 							busyTitle="Clearing..."
-							busyMessage="Emptying the app scratch..."
+							busyMessage="Emptying the app clipboard..."
 							danger
 							onConfirm={handleConfirmClear}
 							onCancel={() => setClearTarget(false)}

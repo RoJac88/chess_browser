@@ -5,7 +5,7 @@ import type { GameSelector } from "./commands";
 export interface GameTransferSource {
 	sourceKind: "chess_browser" | "pgn" | "clipboard";
 	sourcePath: string;
-	sourcePane: "system" | "scratch" | null;
+	sourcePane: "system" | "app" | null;
 	sourceIds: number[];
 	allGames: boolean;
 	/** All-matching selection descriptor for cbdb sources. */
@@ -22,7 +22,7 @@ export interface GameTransferPayload {
 export interface GameTransferDestination {
 	kind: "chess_browser" | "pgn" | "clipboard";
 	path: string;
-	pane: "system" | "scratch" | null;
+	pane: "system" | "app" | null;
 	name: string;
 }
 
