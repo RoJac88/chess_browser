@@ -2,8 +2,6 @@
 /node_modules
 /.opencode
 
-*.pgn
-
 .env
 plan.md
 
