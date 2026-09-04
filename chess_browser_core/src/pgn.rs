@@ -768,7 +768,7 @@ pub(crate) fn hash_file(path: &Path) -> Result<u64> {
     Ok(hasher.digest())
 }
 
-pub(crate) fn count_game_sections_reader<R: Read>(mut reader: R) -> Result<u64> {
+pub fn count_game_sections_reader<R: Read>(mut reader: R) -> Result<u64> {
     let mut scanner = SectionScanner::new();
     let mut count = 0u64;
     let mut buffer = [0u8; 64 * 1024];

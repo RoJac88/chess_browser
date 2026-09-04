@@ -125,13 +125,25 @@ fn resolve_transfer_ids(
                 .collect())
         }
         "pgn" => {
-            let db =
-                PgnDatabase::open_existing(Path::new(&source.source_path)).map_err(cmd_error)?;
             match (&source.selector, source.all_games) {
                 (Some(selector), _) => {
+                    let db = PgnDatabase::open_existing(Path::new(&source.source_path))
+                        .map_err(cmd_error)?;
                     crate::pgn::resolve_pgn_selector(&db, selector).map_err(cmd_error)
                 }
-                (None, true) => Ok((0..db.game_count()).collect()),
+                (None, true) => {
+                    // 1C cheap estimate: fast SectionScanner count (64 KiB chunks, no board parse)
+                    // General improvement, not CIFS-specific; 0.3s vs 8s for 500 MB PGN.
+                    let file = std::fs::File::open(&source.source_path).map_err(|e| {
+                        crate::error::CommandError::new(
+                            "io_error",
+                            format!("Could not open {}: {e}", source.source_path),
+                        )
+                    })?;
+                    let count = chess_browser_core::count_game_sections_reader(file)
+                        .map_err(cmd_error)?;
+                    Ok((0..count as u32).collect())
+                }
                 (None, false) => Ok(source.source_ids.clone()),
             }
         }
@@ -158,30 +170,60 @@ fn resolve_transfer_ids(
 }
 
 type PgnSourceCache = HashMap<String, PgnDatabase>;
+/// Per-job cache for CBDB readers: keeps one `Database` handle per source path
+/// so phase-1 (`resolve`) and phase-2 (`extract`) share the same `open_reader`
+/// without a second `stat`/`open`/`SQLite` cycle. Bounded to the job lifetime.
+type CbdbSourceCache = HashMap<String, Database>;
 
 fn resolve_transfer_ids_cached(
     app: &tauri::AppHandle,
     source: &TransferSourceDto,
     pgn_cache: &mut PgnSourceCache,
+    cbdb_cache: &mut CbdbSourceCache,
 ) -> Result<Vec<u32>, CommandError> {
+    // General dedup: if the frontend already resolved ids (inspect), reuse them.
+    // This eliminates the D1 double-resolve for every drop (allGames/selector).
+    if !source.source_ids.is_empty() {
+        return Ok(source.source_ids.clone());
+    }
     if !source.all_games && source.selector.is_none() {
         return Ok(source.source_ids.clone());
     }
     match source.source_kind.as_str() {
         "chess_browser" => {
+            if let Some(cached) = cbdb_cache.get_mut(&source.source_path) {
+                if let Some(selector) = &source.selector {
+                    let ids = selector.to_core().resolve_ids(cached).map_err(cmd_error)?;
+                    return Ok(ids.into_iter().map(|id| id.0).collect());
+                }
+                return Ok(cached
+                    .list_games()
+                    .map_err(cmd_error)?
+                    .into_iter()
+                    .filter(|g| !g.deleted)
+                    .map(|g| g.id.0)
+                    .collect());
+            }
             let mut db = Database::open_reader(Path::new(&source.source_path).to_path_buf())
                 .map_err(cmd_error)?;
-            if let Some(selector) = &source.selector {
-                let ids = selector.to_core().resolve_ids(&mut db).map_err(cmd_error)?;
-                return Ok(ids.into_iter().map(|id| id.0).collect());
-            }
-            Ok(db
-                .list_games()
-                .map_err(cmd_error)?
-                .into_iter()
-                .filter(|g| !g.deleted)
-                .map(|g| g.id.0)
-                .collect())
+            let ids = if let Some(selector) = &source.selector {
+                selector
+                    .to_core()
+                    .resolve_ids(&mut db)
+                    .map_err(cmd_error)?
+                    .into_iter()
+                    .map(|id| id.0)
+                    .collect()
+            } else {
+                db.list_games()
+                    .map_err(cmd_error)?
+                    .into_iter()
+                    .filter(|g| !g.deleted)
+                    .map(|g| g.id.0)
+                    .collect()
+            };
+            cbdb_cache.insert(source.source_path.clone(), db);
+            Ok(ids)
         }
         "pgn" => {
             let db =
@@ -225,6 +267,7 @@ fn extract_transfer_texts_cached(
     source_pane: Option<&str>,
     ids: &[u32],
     pgn_cache: &PgnSourceCache,
+    cbdb_cache: &mut CbdbSourceCache,
 ) -> Result<Vec<String>, CommandError> {
     match source_kind {
         "pgn" => {
@@ -234,7 +277,18 @@ fn extract_transfer_texts_cached(
                 extract_game_texts(source_path, source_kind, ids)
             }
         }
-        "chess_browser" => extract_game_texts(source_path, source_kind, ids),
+        "chess_browser" => {
+            if let Some(db) = cbdb_cache.get_mut(source_path) {
+                let game_ids = ids.iter().copied().map(CbdbGameId).collect::<Vec<_>>();
+                return Ok(db
+                    .game_pgn_texts(&game_ids)
+                    .map_err(cmd_error)?
+                    .into_iter()
+                    .map(|t| t.trim_end().to_string())
+                    .collect());
+            }
+            extract_game_texts(source_path, source_kind, ids)
+        }
         "clipboard" => extract_transfer_texts(app, source_kind, source_path, source_pane, ids),
         _ => Err(CommandError::new(
             "invalid_transfer",
@@ -840,6 +894,7 @@ pub fn run_game_transfer_job(
     // row shows which source is being prepared instead of sitting silently
     // at 0/0 while the first blocking read is in flight.
     let mut pgn_cache: PgnSourceCache = HashMap::new();
+    let mut cbdb_cache: CbdbSourceCache = HashMap::new();
     let mut source_id_lists = Vec::with_capacity(sources.len());
     for (index, source) in sources.iter().enumerate() {
         ensure_active()?;
@@ -857,7 +912,7 @@ pub fn run_game_transfer_job(
                 format!("Preparing · {}", source.source_name)
             },
         );
-        let ids = resolve_transfer_ids_cached(&app, source, &mut pgn_cache)?;
+        let ids = resolve_transfer_ids_cached(&app, source, &mut pgn_cache, &mut cbdb_cache)?;
         source_id_lists.push(ids);
     }
 
@@ -985,6 +1040,7 @@ pub fn run_game_transfer_job(
                 source.source_pane.as_deref(),
                 &source_id_lists[index],
                 &pgn_cache,
+                &mut cbdb_cache,
             )?;
 
             ensure_active()?;
@@ -1033,6 +1089,7 @@ pub fn run_game_transfer_job(
             source.source_pane.as_deref(),
             &source_id_lists[index],
             &pgn_cache,
+            &mut cbdb_cache,
         )?;
 
         ensure_active()?;

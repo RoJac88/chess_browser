@@ -24,7 +24,7 @@ import {
 	useSelectionState,
 	useTauriEvent,
 } from "../../lib/composables";
-import { showError, showSuccess } from "../../notify";
+import { showError, showInfo, showSuccess } from "../../notify";
 import {
 	createGameTransferTaskAuto,
 	openTasksTab,
@@ -92,6 +92,7 @@ export function ClipboardPane() {
 	const [clearTarget, setClearTarget] = createSignal(false);
 	const [clearing, setClearing] = createSignal(false);
 	const [moving, setMoving] = createSignal(false);
+	const [transferPending, setTransferPending] = createSignal(false);
 
 	let refreshGen = 0;
 	let lastSystemText = "";
@@ -216,6 +217,12 @@ export function ClipboardPane() {
 		)
 			return;
 		e.preventDefault();
+		if (transferPending()) return;
+		setTransferPending(true);
+		showInfo(
+			"Preparing import…",
+			`${source.sources.length} source(s) → ${CLIPBOARD_PANE_LABELS[activePane()]}`,
+		);
 		try {
 			const inspected = await inspectGameTransfer(
 				source.sources.map((item) => ({
@@ -248,6 +255,8 @@ export function ClipboardPane() {
 			openTasksTab();
 		} catch (error) {
 			showError("Import unavailable", extractError(error).message);
+		} finally {
+			setTransferPending(false);
 		}
 	};
 

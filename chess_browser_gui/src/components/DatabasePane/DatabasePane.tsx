@@ -45,7 +45,7 @@ import {
 	useSelectionState,
 	useTauriEvent,
 } from "../../lib/composables";
-import { showError, showSuccess } from "../../notify";
+import { showError, showInfo, showSuccess } from "../../notify";
 import {
 	adoptSnapshot,
 	dropSnapshot,
@@ -217,6 +217,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 	const [propertiesOpen, setPropertiesOpen] = createSignal(false);
 	const [importPickerOpen, setImportPickerOpen] = createSignal(false);
 	const [exportPickerOpen, setExportPickerOpen] = createSignal(false);
+	const [transferPending, setTransferPending] = createSignal(false);
 
 	useTauriEvent<{ path: string; gamesDone: number; gamesTotal: number }>(
 		"index-rebuild-progress",
@@ -1062,6 +1063,12 @@ export function DatabasePane(props: DatabasePaneProps) {
 		)
 			return;
 		e.preventDefault();
+		if (transferPending()) return;
+		setTransferPending(true);
+		showInfo(
+			"Preparing import…",
+			`${source.sources.length} source(s) → ${props.database.name}`,
+		);
 		try {
 			const inspected = await inspectGameTransfer(
 				source.sources.map((item) => ({
@@ -1095,6 +1102,8 @@ export function DatabasePane(props: DatabasePaneProps) {
 			openTasksTab();
 		} catch (error) {
 			showError("Import unavailable", extractError(error).message);
+		} finally {
+			setTransferPending(false);
 		}
 	};
 
@@ -1107,6 +1116,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 	const handleImportPick = async (paths: string[]) => {
 		setImportPickerOpen(false);
 		if (paths.length === 0) return;
+		if (transferPending()) return;
 		const currentKind = isPgn() ? "pgn" : "chess_browser";
 		const sources = paths
 			.filter((p) => {
@@ -1129,6 +1139,11 @@ export function DatabasePane(props: DatabasePaneProps) {
 				};
 			});
 		if (sources.length === 0) return;
+		setTransferPending(true);
+		showInfo(
+			"Preparing import…",
+			`${sources.length} source(s) → ${props.database.name}`,
+		);
 		try {
 			const inspected = await inspectGameTransfer(
 				sources.map((s) => ({
@@ -1162,6 +1177,8 @@ export function DatabasePane(props: DatabasePaneProps) {
 			openTasksTab();
 		} catch (error) {
 			showError("Import unavailable", extractError(error).message);
+		} finally {
+			setTransferPending(false);
 		}
 	};
 

@@ -29,7 +29,7 @@ import {
 	sortEntries,
 	validExplorerSort,
 } from "../lib/explorer";
-import { showError, showSuccess } from "../notify";
+import { showError, showInfo, showSuccess } from "../notify";
 import { useConfig } from "../stores/configStore";
 import {
 	createGameTransferTaskAuto,
@@ -151,6 +151,7 @@ export function FileExplorer(props: FileExplorerProps) {
 	);
 	const [dragOverPath, setDragOverPath] = createSignal<string | null>(null);
 	const [draggingPath, setDraggingPath] = createSignal<string | null>(null);
+	const [transferPending, setTransferPending] = createSignal(false);
 	let favoritesInitialized = false;
 	const [purgeTarget, setPurgeTarget] = createSignal<FsEntry | null>(null);
 	const [renameTarget, setRenameTarget] = createSignal<FsEntry | null>(null);
@@ -560,6 +561,14 @@ export function FileExplorer(props: FileExplorerProps) {
 			(source) => source.sourcePath !== entry.path,
 		);
 		if (sources.length === 0) return;
+		if (transferPending()) return;
+		setTransferPending(true);
+		// Immediate feedback for network mounts (CIFS stat+q may take seconds);
+		// prevents the "not registered" retry that queues duplicates.
+		showInfo(
+			"Preparing import…",
+			`${sources.length} source(s) → ${entry.name}`,
+		);
 		try {
 			const inspected = await inspectGameTransfer(
 				sources.map((source) => ({
@@ -593,6 +602,8 @@ export function FileExplorer(props: FileExplorerProps) {
 			openTasksTab();
 		} catch (error) {
 			showError("Import unavailable", extractError(error).message);
+		} finally {
+			setTransferPending(false);
 		}
 	};
 
