@@ -8,16 +8,29 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(async () => ({
 	plugins: [
 		solid({
-			include: ["src/**/*.{ts,tsx}", "../solid-chessboard/src/**/*.{ts,tsx}"],
+			include: [
+				"src/**/*.{ts,tsx}",
+				"../solid-chessboard/src/**/*.{ts,tsx}",
+				// Deps below ship raw JSX under their `solid` export
+				// condition (solid-icons fa/*.js imports ../lib/index.jsx;
+				// @kobalte/core dist chunks are .jsx). They need the Solid
+				// transform too, otherwise Vite/esbuild falls back to the
+				// React JSX transform and the app crashes on mount with
+				// `React is not defined`.
+				// RegExps (not globs) so they also match Windows backslash
+				// paths. Any new Solid dep shipping raw JSX needs adding here.
+				/solid-icons/,
+				/@kobalte/,
+			],
 		}),
 	],
 
 	optimizeDeps: {
-		// solid-chessboard ships JSX source (workspace:*); esbuild's pre-bundler
-		// would compile it with React's JSX transform, crashing on mount.
-		// Excluding it serves the source directly so vite-plugin-solid
-		// compiles it with the Solid transform.
-		exclude: ["solid-chessboard"],
+		// Same deps ship JSX source; esbuild's pre-bundler would compile it
+		// with React's JSX transform, crashing on mount (React is not
+		// defined). Excluding them serves the source directly so
+		// vite-plugin-solid compiles it with the Solid transform.
+		exclude: ["solid-chessboard", "solid-icons", "@kobalte/core"],
 	},
 
 	resolve: {
