@@ -1,9 +1,10 @@
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-use chess_browser_core::{CbdbGameId, Database, ImportPhase, ImportProgress, PgnDatabase};
+use chess_browser_core::{CbdbGameId, Database, ImportPhase, ImportProgress, IngestOptions, PgnDatabase};
 use tauri::{Emitter, Manager};
 
 use crate::dto::{
@@ -174,16 +175,31 @@ type PgnSourceCache = HashMap<String, PgnDatabase>;
 /// so phase-1 (`resolve`) and phase-2 (`extract`) share the same `open_reader`
 /// without a second `stat`/`open`/`SQLite` cycle. Bounded to the job lifetime.
 type CbdbSourceCache = HashMap<String, Database>;
+/// Per-job cache for source file hashes (xxh3 of file bytes) to avoid a second
+/// `File::open` + streaming `xxh3` (500 MB read) when `ingest_pgn_text` needs
+/// the hash for ledger attribution. Populated in phase-1 cheap `hash_and_count`.
+type FileHashCache = HashMap<String, u64>;
 
 fn resolve_transfer_ids_cached(
     app: &tauri::AppHandle,
     source: &TransferSourceDto,
     pgn_cache: &mut PgnSourceCache,
     cbdb_cache: &mut CbdbSourceCache,
+    file_hash_cache: &mut FileHashCache,
 ) -> Result<Vec<u32>, CommandError> {
     // General dedup: if the frontend already resolved ids (inspect), reuse them.
     // This eliminates the D1 double-resolve for every drop (allGames/selector).
     if !source.source_ids.is_empty() {
+        // Ensure file hash is cached for later ingest ledger (P2) without extra open later.
+        if source.source_kind == "pgn" && !file_hash_cache.contains_key(&source.source_path) {
+            if let Ok(mut file) = File::open(&source.source_path) {
+                if let Ok((hash, _)) =
+                    chess_browser_core::hash_and_count_reader(BufReader::new(&mut file))
+                {
+                    file_hash_cache.insert(source.source_path.clone(), hash);
+                }
+            }
+        }
         return Ok(source.source_ids.clone());
     }
     if !source.all_games && source.selector.is_none() {
@@ -226,17 +242,34 @@ fn resolve_transfer_ids_cached(
             Ok(ids)
         }
         "pgn" => {
-            let db =
-                PgnDatabase::open_existing(Path::new(&source.source_path)).map_err(cmd_error)?;
-            let ids = match (&source.selector, source.all_games) {
+            match (&source.selector, source.all_games) {
                 (Some(selector), _) => {
-                    crate::pgn::resolve_pgn_selector(&db, selector).map_err(cmd_error)?
+                    let db = PgnDatabase::open_existing(Path::new(&source.source_path))
+                        .map_err(cmd_error)?;
+                    let ids =
+                        crate::pgn::resolve_pgn_selector(&db, selector).map_err(cmd_error)?;
+                    let h = db.file_hash();
+                    file_hash_cache.insert(source.source_path.clone(), h);
+                    pgn_cache.insert(source.source_path.clone(), db);
+                    Ok(ids)
                 }
-                (None, true) => (0..db.game_count()).collect(),
-                (None, false) => source.source_ids.clone(),
-            };
-            pgn_cache.insert(source.source_path.clone(), db);
-            Ok(ids)
+                (None, true) => {
+                    // P3: cheap count+hash (0.3s/500 MB) vs heavy PgnDatabase open 8s; heavy
+                    // deferred to extract phase where FileBytes is actually needed.
+                    let mut file = File::open(&source.source_path).map_err(|e| {
+                        CommandError::new(
+                            "io_error",
+                            format!("Could not open {}: {e}", source.source_path),
+                        )
+                    })?;
+                    let (hash, count) =
+                        chess_browser_core::hash_and_count_reader(BufReader::new(&mut file))
+                            .map_err(cmd_error)?;
+                    file_hash_cache.insert(source.source_path.clone(), hash);
+                    Ok((0..count as u32).collect())
+                }
+                (None, false) => Ok(source.source_ids.clone()),
+            }
         }
         "clipboard" => {
             if source.source_pane.as_deref() == Some(crate::clipboard::PANE_SCRATCH) {
@@ -895,6 +928,7 @@ pub fn run_game_transfer_job(
     // at 0/0 while the first blocking read is in flight.
     let mut pgn_cache: PgnSourceCache = HashMap::new();
     let mut cbdb_cache: CbdbSourceCache = HashMap::new();
+    let mut file_hash_cache: FileHashCache = HashMap::new();
     let mut source_id_lists = Vec::with_capacity(sources.len());
     for (index, source) in sources.iter().enumerate() {
         ensure_active()?;
@@ -912,7 +946,13 @@ pub fn run_game_transfer_job(
                 format!("Preparing · {}", source.source_name)
             },
         );
-        let ids = resolve_transfer_ids_cached(&app, source, &mut pgn_cache, &mut cbdb_cache)?;
+        let ids = resolve_transfer_ids_cached(
+            &app,
+            source,
+            &mut pgn_cache,
+            &mut cbdb_cache,
+            &mut file_hash_cache,
+        )?;
         source_id_lists.push(ids);
     }
 
@@ -1099,10 +1139,47 @@ pub fn run_game_transfer_job(
         let source_pgn = texts.join("\n\n");
         // When the whole source file was transferred, attribute the imported
         // games to the file's ledger and register it as an import source.
+        // P2: use precomputed file hash from phase-1 cheap hash_and_count to
+        // avoid a second File::open + streaming xxh3 (500 MB read) in
+        // `ingest_pgn_text` (general, not CIFS-specific).
         let source_file = (source.all_games && source.source_kind == "pgn")
             .then(|| Path::new(&source.source_path));
-        let report = db
-            .ingest_pgn_text_with_progress(
+        let source_file_hash = source_file.and_then(|_| {
+            file_hash_cache
+                .get(source.source_path.as_str())
+                .copied()
+                .or_else(|| pgn_cache.get(source.source_path.as_str()).map(|db| db.file_hash()))
+        });
+        let report = if let Some(hash) = source_file_hash {
+            db.ingest_pgn_text_with_options_and_hash_progress(
+                &source_pgn,
+                PathBuf::from(&source.source_name),
+                source_file,
+                Some(hash),
+                &IngestOptions::default(),
+                |event| {
+                    if cancelled() {
+                        return Err(chess_browser_core::ChessBrowserError::Other(
+                            TASK_CANCELLED.to_string(),
+                        ));
+                    }
+                    let phase = event.phase.as_str();
+                    let work = source_work_offsets[index]
+                        + phase_work(event.phase, event.completed, source_games[index]);
+                    ctx.report(
+                        work,
+                        Some(operation_total),
+                        format!(
+                            "{} · {} · {} added",
+                            source.source_name, phase, event.games_added
+                        ),
+                    );
+                    Ok(())
+                },
+            )
+            .map_err(cmd_error)?
+        } else {
+            db.ingest_pgn_text_with_progress(
                 &source_pgn,
                 PathBuf::from(&source.source_name),
                 source_file,
@@ -1126,7 +1203,8 @@ pub fn run_game_transfer_job(
                     Ok(())
                 },
             )
-            .map_err(cmd_error)?;
+            .map_err(cmd_error)?
+        };
         let mut report = report;
         report.file = PathBuf::from(&source.source_name);
         reports.push(IngestReportDto {

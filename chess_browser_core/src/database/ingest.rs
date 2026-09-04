@@ -149,7 +149,11 @@ impl Database {
         let mut attribution = Some(SourceAttribution::prepare(&self.metadata_db, file_hash)?);
 
         if self.ingested_files.contains_key(&file_hash) {
-            let source_hashes = pgn::collect_hashes_only_reader(File::open(path)?)?;
+            // P0: reuse same handle + seek instead of second File::open (1 RTT saved on re-import).
+            file_for_hash.seek(SeekFrom::Start(0))?;
+            let source_hashes =
+                pgn::collect_hashes_only_reader(BufReader::new(&mut file_for_hash))?;
+            file_for_hash.seek(SeekFrom::Start(0))?;
             if self.source_is_complete(&source_hashes)? {
                 let report = IngestReport {
                     file: path.to_path_buf(),
@@ -556,11 +560,42 @@ impl Database {
         report_file: PathBuf,
         source_file: Option<&Path>,
         options: &IngestOptions,
+        on_progress: F,
+    ) -> Result<IngestReport>
+    where
+        F: FnMut(ImportProgress) -> Result<()>,
+    {
+        self.ingest_pgn_text_with_options_and_hash_progress(
+            text,
+            report_file,
+            source_file,
+            None,
+            options,
+            on_progress,
+        )
+    }
+
+    /// Like `ingest_pgn_text_with_options_progress` but accepts a precomputed
+    /// `source_file_hash` to avoid a second `File::open` + streaming `xxh3`
+    /// (500 MB read) when the hash was already computed from the same file
+    /// (e.g. per-job `PgnSourceCache` / `hash_and_count_reader`). General
+    /// dedup, not CIFS-specific; saves one full 500 MB read per PGN allGames
+    /// → CBDB transfer.
+    pub fn ingest_pgn_text_with_options_and_hash_progress<F>(
+        &mut self,
+        text: &str,
+        report_file: PathBuf,
+        source_file: Option<&Path>,
+        source_file_hash: Option<u64>,
+        options: &IngestOptions,
         mut on_progress: F,
     ) -> Result<IngestReport>
     where
         F: FnMut(ImportProgress) -> Result<()>,
     {
+        // `mut` on `on_progress` is needed for `FnMut` calls; clippy's `unused_mut`
+        // is a false positive when the closure is only borrowed as `&mut`.
+        let _ = &mut on_progress;
         self.ensure_writable()?;
         let file = report_file.clone();
         on_progress(ImportProgress {
@@ -598,10 +633,13 @@ impl Database {
         let mut section = 0usize;
         let deleted = self.metadata_db.deleted_ids()?;
         let mut attribution = match source_file {
-            Some(path) => Some(SourceAttribution::prepare(
-                &self.metadata_db,
-                pgn::hash_file(path)?,
-            )?),
+            Some(path) => {
+                let hash = match source_file_hash {
+                    Some(h) => h,
+                    None => pgn::hash_file(path)?,
+                };
+                Some(SourceAttribution::prepare(&self.metadata_db, hash)?)
+            }
             None => None,
         };
 

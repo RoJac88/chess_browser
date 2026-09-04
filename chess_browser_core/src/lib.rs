@@ -95,7 +95,7 @@ pub use paste::{
 };
 pub use database::{GameSelector, SelectionFilter, SelectionStats};
 pub use import_pipeline::{phase_percent, transfer_units};
-pub use pgn::{count_game_sections_reader, count_games};
+pub use pgn::{count_game_sections_reader, count_games, hash_and_count_reader, hash_bytes};
 pub use pgn_db::{
     GameEdit, PgnDatabase, PgnGame, PgnGameIndex, PgnGameInfo, PgnListedGame, PgnTextStatus,
 };

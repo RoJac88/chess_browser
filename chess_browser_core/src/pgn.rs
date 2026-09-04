@@ -875,6 +875,10 @@ pub(crate) fn hash_file(path: &Path) -> Result<u64> {
     Ok(hasher.digest())
 }
 
+pub fn hash_bytes(bytes: &[u8]) -> u64 {
+    xxhash_rust::xxh3::xxh3_64(bytes)
+}
+
 /// Single-pass file hash + SectionScanner count (D4). Replaces `hash_file` +
 /// `count_game_sections_reader` two separate opens with one 64 KiB loop.
 #[allow(dead_code)]
@@ -883,7 +887,7 @@ pub(crate) fn hash_and_count_file(path: &Path) -> Result<(u64, u64)> {
     hash_and_count_reader(&mut file)
 }
 
-pub(crate) fn hash_and_count_reader<R: Read>(mut reader: R) -> Result<(u64, u64)> {
+pub fn hash_and_count_reader<R: Read>(mut reader: R) -> Result<(u64, u64)> {
     use xxhash_rust::xxh3::Xxh3;
 
     let mut hasher = Xxh3::new();

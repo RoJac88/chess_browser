@@ -294,6 +294,13 @@ impl PgnDatabase {
         &self.path
     }
 
+    /// File hash of the underlying bytes (xxh3 of `file_bytes`). Used to avoid
+    /// a second `File::open` + streaming hash when the database is already
+    /// materialized (e.g. per-job `PgnSourceCache`).
+    pub fn file_hash(&self) -> u64 {
+        crate::pgn::hash_bytes(&self.file_bytes)
+    }
+
     fn game_bytes(&self, index: u32) -> Result<&[u8]> {
         let game = self
             .games
