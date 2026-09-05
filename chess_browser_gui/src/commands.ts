@@ -52,6 +52,7 @@ import type {
 	Config,
 	ConfigDiagnostic,
 	ConfigLoadResult,
+	ConfigPatch,
 	CopyGameRequest,
 	DbCacheInfo,
 	DeepChecks,
@@ -531,8 +532,8 @@ export function getConfigDiagnostics(): Promise<ConfigDiagnostic[]> {
 	return call<ConfigDiagnostic[]>("getConfigDiagnostics", {});
 }
 
-export function saveConfig(config: Config): Promise<void> {
-	return call<void>("saveConfig", { config }, { silent: true });
+export function saveConfig(patch: ConfigPatch): Promise<void> {
+	return call<void>("saveConfig", { patch }, { silent: true });
 }
 
 export function resolveFavorites(paths: string[]): Promise<FavoriteEntry[]> {

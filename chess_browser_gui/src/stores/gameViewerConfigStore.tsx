@@ -11,6 +11,7 @@ import {
 import { getConfig } from "../commands";
 import type {
 	BoardBehaviorConfig,
+	ConfigPatch,
 	EngineConfig,
 	EngineInfo,
 	GameViewerConfig,
@@ -215,6 +216,38 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 		}
 	}
 
+	/** Live-sync subset: engines, eval policy, depth. Shared by the initial
+	 * load and by `config-changed` patches. */
+	function applyEngineSync(
+		live: {
+			engines?: EngineConfig[] | null;
+			writeEvalPolicy?: string | null;
+			maxDepth?: number | null;
+		},
+		initial: boolean,
+	) {
+		if (initial) {
+			const engines = live.engines ?? [];
+			setEnginesList(engines);
+			setSelectedEngineIndex(engines.length > 0 ? 0 : null);
+			setWriteEvalPolicy(live.writeEvalPolicy ?? "never");
+			const primaryMultiPv = engines[0]?.settings.multiPv ?? 1;
+			setLines(Math.max(1, Math.min(12, primaryMultiPv)));
+		} else {
+			// keep live sync for engine config as well (fix stale bug)
+			if (live.engines) {
+				setEnginesList(live.engines);
+				if (live.engines.length === 0) setSelectedEngineIndex(null);
+				else if (selectedEngineIndex() == null) setSelectedEngineIndex(0);
+				const primaryMultiPv = live.engines[0]?.settings.multiPv ?? 1;
+				setLines(Math.max(1, Math.min(12, primaryMultiPv)));
+			}
+			if (live.writeEvalPolicy) setWriteEvalPolicy(live.writeEvalPolicy);
+			if (live.maxDepth != null && live.maxDepth > 0)
+				setMaxDepth(live.maxDepth);
+		}
+	}
+
 	function applyConfig(
 		config: Awaited<ReturnType<typeof getConfig>>,
 		initial: boolean,
@@ -222,26 +255,7 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 		if (config.maxDepth != null && config.maxDepth > 0) {
 			setMaxDepth(config.maxDepth);
 		}
-		if (initial) {
-			const engines = config.engines ?? [];
-			setEnginesList(engines);
-			setSelectedEngineIndex(engines.length > 0 ? 0 : null);
-			setWriteEvalPolicy(config.writeEvalPolicy ?? "never");
-			const primaryMultiPv = engines[0]?.settings.multiPv ?? 1;
-			setLines(Math.max(1, Math.min(12, primaryMultiPv)));
-		} else {
-			// keep live sync for engine config as well (fix stale bug)
-			if (config.engines) {
-				setEnginesList(config.engines);
-				if (config.engines.length === 0) setSelectedEngineIndex(null);
-				else if (selectedEngineIndex() == null) setSelectedEngineIndex(0);
-				const primaryMultiPv = config.engines[0]?.settings.multiPv ?? 1;
-				setLines(Math.max(1, Math.min(12, primaryMultiPv)));
-			}
-			if (config.writeEvalPolicy) setWriteEvalPolicy(config.writeEvalPolicy);
-			if (config.maxDepth != null && config.maxDepth > 0)
-				setMaxDepth(config.maxDepth);
-		}
+		applyEngineSync(config, initial);
 		applyBoardBehavior(config.boardBehavior);
 		applyGameViewer(config.gameViewer, initial);
 		if (config.boardAnimationDuration != null)
@@ -257,12 +271,12 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 		}
 	});
 
-	useTauriEvent("config-changed", async () => {
-		try {
-			const config = await getConfig();
-			applyConfig(config, false);
-		} catch {
-			// ignore
+	useTauriEvent<ConfigPatch>("config-changed", (patch) => {
+		applyEngineSync(patch, false);
+		applyBoardBehavior(patch.boardBehavior);
+		applyGameViewer(patch.gameViewer, false);
+		if (patch.boardAnimationDuration != null) {
+			setAnimationDuration(patch.boardAnimationDuration);
 		}
 	});
 

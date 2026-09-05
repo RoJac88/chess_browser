@@ -7,7 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use chess_browser_core::config::{self, Config, ConfigDiagnostic, ConfigLoadResult, StyleCatalog};
+use chess_browser_core::config::{
+    self, Config, ConfigDiagnostic, ConfigLoadResult, ConfigPatch, StyleCatalog,
+};
 use tauri::Emitter;
 
 use crate::error::{io_error_code, CommandError};
@@ -115,12 +117,18 @@ pub fn get_config_diagnostics() -> Vec<ConfigDiagnostic> {
 }
 
 #[tauri::command]
-pub fn save_config(config: Config, app: tauri::AppHandle) -> Result<(), CommandError> {
+pub fn save_config(patch: ConfigPatch, app: tauri::AppHandle) -> Result<(), CommandError> {
+    // The patch is applied on top of the config as currently on disk, so a
+    // save never resurrects state from a stale frontend snapshot.
+    let mut config = chess_browser_core::config::load_config();
+    config::apply_patch(&mut config, &patch);
     // Core config APIs return `String` errors; `From<String>` keeps their
     // display text intact while wrapping them in the shared contract.
     config::validate_style_structure(&config)?;
     config::write_config_file(&config)?;
-    let _ = app.emit("config-changed", ());
+    // Listeners (every window) mutate only the changed keys; the saving
+    // window already holds these values and skips the equal patch.
+    let _ = app.emit("config-changed", patch);
     Ok(())
 }
 
@@ -129,8 +137,14 @@ pub fn save_keybindings(
     keybindings: HashMap<String, Vec<String>>,
     app: tauri::AppHandle,
 ) -> Result<(), CommandError> {
-    config::write_keybindings_preserving_comments(&config::config_path(), keybindings)?;
-    let _ = app.emit("config-changed", ());
+    config::write_keybindings_preserving_comments(&config::config_path(), keybindings.clone())?;
+    let _ = app.emit(
+        "config-changed",
+        ConfigPatch {
+            keybindings: Some(keybindings),
+            ..ConfigPatch::default()
+        },
+    );
     Ok(())
 }
 

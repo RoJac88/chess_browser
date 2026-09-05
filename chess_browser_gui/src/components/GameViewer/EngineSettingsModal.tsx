@@ -1,9 +1,9 @@
 import { createMemo, createSignal, Show } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
-import { getConfig, saveConfig } from "../../commands";
 import type { EngineConfig } from "../../dto";
 import { WRITE_EVAL_POLICIES } from "../../lib/evaluation";
 import { showError } from "../../notify";
+import { useConfig } from "../../stores/configStore";
 import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
 import { EngineDialog } from "../Engines/EngineDialog";
 import type { Engine } from "../Engines/types";
@@ -52,6 +52,7 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 	const dispatch = useDispatch();
 	useAction({ id: "dialog.cancel", run: props.onClose });
 	const configStore = useGameViewerConfig();
+	const globalConfig = useConfig();
 	const [showConfigDialog, setShowConfigDialog] = createSignal(false);
 
 	const [selectedDraftIndex, setSelectedDraftIndex] = createSignal(
@@ -92,19 +93,18 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 	const handleConfigSave = async (data: Omit<Engine, "id">) => {
 		const index = selectedDraftIndex();
 		if (index == null) return;
-		try {
-			const cfg = await getConfig();
-			const engines = cfg.engines ?? [];
-			const next = engines.map((engine, i) => (i === index ? data : engine));
-			await saveConfig({ ...cfg, engines: next });
-			configStore.setEnginesList(next);
-			props.onEngineConfigSaved(data, index);
-		} catch (err) {
+		const engines = globalConfig.config()?.engines ?? [];
+		const next = engines.map((engine, i) => (i === index ? data : engine));
+		const saved = await globalConfig.save({ engines: next });
+		if (!saved) {
 			showError(
 				"Failed to save engine config",
-				err instanceof Error ? err.message : String(err),
+				"Configuration could not be persisted",
 			);
+			return;
 		}
+		configStore.setEnginesList(next);
+		props.onEngineConfigSaved(data, index);
 	};
 
 	return (

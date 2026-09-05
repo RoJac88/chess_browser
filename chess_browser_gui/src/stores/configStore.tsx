@@ -7,13 +7,8 @@ import {
 	useContext,
 } from "solid-js";
 import { ActionProvider } from "../actions";
-import {
-	autodetectStockfish,
-	getConfig,
-	getConfigStartup,
-	saveConfig,
-} from "../commands";
-import type { Config, ConfigLoadStatus } from "../dto";
+import { autodetectStockfish, getConfigStartup, saveConfig } from "../commands";
+import type { Config, ConfigLoadStatus, ConfigPatch } from "../dto";
 import { useTauriEvent } from "../lib/composables";
 import { showSuccess } from "../notify";
 
@@ -21,8 +16,7 @@ export interface ConfigStoreValue {
 	config: Accessor<Config | null>;
 	loadStatus: Accessor<ConfigLoadStatus | null>;
 	loading: Accessor<boolean>;
-	save: (patch: Partial<Config>) => Promise<boolean>;
-	reload: () => Promise<void>;
+	save: (patch: ConfigPatch) => Promise<boolean>;
 	update: (updater: (prev: Config) => Config) => void;
 }
 
@@ -68,13 +62,13 @@ export function createConfigStore(): ConfigStoreValue {
 		}
 	});
 
-	const save = async (patch: Partial<Config>): Promise<boolean> => {
+	const save = async (patch: ConfigPatch): Promise<boolean> => {
 		const prev = config();
 		if (!prev) return false;
 		const next = { ...prev, ...patch };
 		setConfig(next);
 		try {
-			await saveConfig(next);
+			await saveConfig(patch);
 			return true;
 		} catch {
 			setConfig(prev);
@@ -82,16 +76,19 @@ export function createConfigStore(): ConfigStoreValue {
 		}
 	};
 
-	const reload = async () => {
-		try {
-			setConfig(await getConfig());
-		} catch {
-			// ignore
-		}
-	};
-
-	useTauriEvent("config-changed", () => {
-		void reload();
+	// Live/cross-window sync: the event carries only the changed keys. The
+	// saving window already holds these values, so an all-equal patch leaves
+	// the store untouched — no refetch, no identity churn.
+	useTauriEvent<ConfigPatch>("config-changed", (patch) => {
+		setConfig((prev) => {
+			if (!prev) return prev;
+			const entries = Object.entries(patch) as [
+				keyof Config,
+				Config[keyof Config],
+			][];
+			const changed = entries.some(([key, value]) => prev[key] !== value);
+			return changed ? { ...prev, ...patch } : prev;
+		});
 	});
 
 	const update = (updater: (prev: Config) => Config) => {
@@ -100,7 +97,7 @@ export function createConfigStore(): ConfigStoreValue {
 		setConfig(updater(prev));
 	};
 
-	return { config, loadStatus, loading, save, reload, update };
+	return { config, loadStatus, loading, save, update };
 }
 
 export function ConfigProvider(props: {

@@ -467,6 +467,10 @@ export interface ColumnConfig {
 
 export type ThemeMode = "light" | "dark" | "system";
 
+/** Partial configuration update: present keys are applied, absent keys are
+ * left untouched, and an explicit `null` clears tri-state fields. */
+export type ConfigPatch = Partial<Config>;
+
 export interface Config {
 	favorites: string[];
 	defaultDirectory: string | null;

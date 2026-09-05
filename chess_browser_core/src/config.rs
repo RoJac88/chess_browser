@@ -1200,6 +1200,164 @@ pub fn config_path() -> PathBuf {
     crate::paths::config_path()
 }
 
+/// A partial configuration update: only the fields present in the payload are
+/// applied. The frontend sends it with every settings change and it is
+/// broadcast back on the `config-changed` event, so listeners can mutate
+/// exactly the changed keys without refetching the whole configuration.
+///
+/// Most fields are plain `Option`s: absent key leaves the field untouched, a
+/// value replaces it. The fields the UI clears with `null` (`theme_mode`,
+/// `light_theme`, `dark_theme`, `reference_database`) are tri-state
+/// `Option<Option<T>>`: absent key leaves the field untouched, an explicit
+/// JSON `null` clears it, a value sets it.
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ConfigPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub favorites: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_directory: Option<String>,
+    #[serde(deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    pub reference_database: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_history: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon_size: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub columns: Option<Vec<ColumnConfig>>,
+    #[serde(deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    pub theme_mode: Option<Option<String>>,
+    #[serde(deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    pub light_theme: Option<Option<String>>,
+    #[serde(deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    pub dark_theme: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub themes: Option<HashMap<String, HashMap<String, String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub piece_set: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub board_style: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub piece_sets: Option<HashMap<String, PieceSetConfig>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boards: Option<HashMap<String, BoardStyleConfig>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engines: Option<Vec<EngineConfig>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_depth: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub write_eval_policy: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub explorer_sort: Option<ExplorerSortConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_viewer: Option<GameViewerConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub board_behavior: Option<BoardBehaviorConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub board_animation_duration: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disable_stockfish_autodetect: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keybindings: Option<HashMap<String, Vec<String>>>,
+}
+
+/// Deserializes a tri-state patch field: JSON `null` → `Some(None)` (clear),
+/// a value → `Some(Some(..))` (set); an absent key stays `None` (untouched)
+/// via the struct's `#[serde(default)]`.
+fn double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+/// Applies only the fields present in `patch` onto `config`.
+pub fn apply_patch(config: &mut Config, patch: &ConfigPatch) {
+    if let Some(value) = &patch.favorites {
+        config.favorites = value.clone();
+    }
+    if let Some(value) = &patch.default_directory {
+        config.default_directory = Some(value.clone());
+    }
+    match &patch.reference_database {
+        None => {}
+        Some(None) => config.reference_database = None,
+        Some(Some(value)) => config.reference_database = Some(value.clone()),
+    }
+    if let Some(value) = patch.max_history {
+        config.max_history = Some(value);
+    }
+    if let Some(value) = patch.font_size {
+        config.font_size = Some(value);
+    }
+    if let Some(value) = &patch.icon_size {
+        config.icon_size = Some(value.clone());
+    }
+    if let Some(value) = &patch.columns {
+        config.columns = Some(value.clone());
+    }
+    match &patch.theme_mode {
+        None => {}
+        Some(None) => config.theme_mode = None,
+        Some(Some(value)) => config.theme_mode = Some(value.clone()),
+    }
+    match &patch.light_theme {
+        None => {}
+        Some(None) => config.light_theme = None,
+        Some(Some(value)) => config.light_theme = Some(value.clone()),
+    }
+    match &patch.dark_theme {
+        None => {}
+        Some(None) => config.dark_theme = None,
+        Some(Some(value)) => config.dark_theme = Some(value.clone()),
+    }
+    if let Some(value) = &patch.themes {
+        config.themes = Some(value.clone());
+    }
+    if let Some(value) = &patch.piece_set {
+        config.piece_set = Some(value.clone());
+    }
+    if let Some(value) = &patch.board_style {
+        config.board_style = Some(value.clone());
+    }
+    if let Some(value) = &patch.piece_sets {
+        config.piece_sets = Some(value.clone());
+    }
+    if let Some(value) = &patch.boards {
+        config.boards = Some(value.clone());
+    }
+    if let Some(value) = &patch.engines {
+        config.engines = Some(value.clone());
+    }
+    if let Some(value) = patch.max_depth {
+        config.max_depth = Some(value);
+    }
+    if let Some(value) = &patch.write_eval_policy {
+        config.write_eval_policy = Some(value.clone());
+    }
+    if let Some(value) = &patch.explorer_sort {
+        config.explorer_sort = Some(value.clone());
+    }
+    if let Some(value) = &patch.game_viewer {
+        config.game_viewer = Some(value.clone());
+    }
+    if let Some(value) = &patch.board_behavior {
+        config.board_behavior = Some(value.clone());
+    }
+    if let Some(value) = patch.board_animation_duration {
+        config.board_animation_duration = Some(value);
+    }
+    if let Some(value) = patch.disable_stockfish_autodetect {
+        config.disable_stockfish_autodetect = Some(value);
+    }
+    if let Some(value) = &patch.keybindings {
+        config.keybindings = value.clone();
+    }
+}
+
 pub fn sanitize_config(config: &mut Config) -> bool {
     let mut changed = false;
     let defaults = Config::default();
@@ -1654,6 +1812,80 @@ pub fn write_keybindings_preserving_comments(
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn apply_patch_sets_only_present_fields() {
+        let mut config = Config::default();
+        let patch: ConfigPatch = serde_json::from_str(
+            r#"{
+                "fontSize": 1.1,
+                "pieceSet": "merida",
+                "engines": [{"name": "sf", "path": "/usr/bin/stockfish",
+                             "settings": {}, "advanced": {}}],
+                "favorites": ["/home/user/notes.pgn"]
+            }"#,
+        )
+        .unwrap();
+        apply_patch(&mut config, &patch);
+        assert_eq!(config.font_size, Some(1.1));
+        assert_eq!(config.piece_set.as_deref(), Some("merida"));
+        assert_eq!(
+            config.engines.as_ref().unwrap()[0].path.as_str(),
+            "/usr/bin/stockfish"
+        );
+        assert_eq!(config.favorites, vec!["/home/user/notes.pgn".to_string()]);
+        // Untouched fields keep their defaults.
+        assert_eq!(config.board_style.as_deref(), Some("maple"));
+        assert_eq!(config.max_depth, Some(18));
+    }
+
+    #[test]
+    fn apply_patch_triple_state_clears_on_null() {
+        let mut config = Config {
+            light_theme: Some("solarized_light".into()),
+            reference_database: Some("/db".into()),
+            ..Config::default()
+        };
+        // JSON null clears; absent keys leave untouched.
+        let patch: ConfigPatch =
+            serde_json::from_str(r#"{"lightTheme": null, "fontSize": 0.9}"#).unwrap();
+        apply_patch(&mut config, &patch);
+        assert_eq!(config.light_theme, None);
+        assert_eq!(config.reference_database.as_deref(), Some("/db"));
+        assert_eq!(config.font_size, Some(0.9));
+        assert_eq!(config.theme_mode.as_deref(), Some("system"));
+    }
+
+    #[test]
+    fn apply_patch_triple_state_sets_value() {
+        let mut config = Config::default();
+        let patch: ConfigPatch = serde_json::from_str(
+            r#"{
+                "themeMode": "dark",
+                "darkTheme": "nord",
+                "referenceDatabase": "/databases/big"
+            }"#,
+        )
+        .unwrap();
+        apply_patch(&mut config, &patch);
+        assert_eq!(config.theme_mode.as_deref(), Some("dark"));
+        assert_eq!(config.dark_theme.as_deref(), Some("nord"));
+        assert_eq!(config.reference_database.as_deref(), Some("/databases/big"));
+    }
+
+    #[test]
+    fn config_patch_serializes_only_present_keys() {
+        let patch = ConfigPatch {
+            font_size: Some(0.95),
+            light_theme: Some(None),
+            ..ConfigPatch::default()
+        };
+        let json = serde_json::to_value(&patch).unwrap();
+        let object = json.as_object().unwrap();
+        assert_eq!(object.len(), 2);
+        assert_eq!(object["fontSize"], serde_json::json!(0.95));
+        assert!(object["lightTheme"].is_null());
+    }
 
     fn test_config_path(label: &str) -> PathBuf {
         let suffix = SystemTime::now()

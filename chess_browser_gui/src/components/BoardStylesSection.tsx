@@ -1,10 +1,10 @@
 import { Slider } from "@kobalte/core/slider";
 import { createMemo, createSignal, Show } from "solid-js";
 import { applyBoardStyles } from "../boardStyles";
-import { extractError, saveConfig } from "../commands";
+import { extractError } from "../commands";
 import type { BoardBehaviorConfig, Config, StyleCatalog } from "../dto";
-import { optimisticSave } from "../lib/optimisticSave";
 import { showError } from "../notify";
+import { useConfig } from "../stores/configStore";
 import {
 	LAST_MOVE_HIGHLIGHT_LABELS,
 	LAST_MOVE_HIGHLIGHTS,
@@ -25,6 +25,7 @@ interface BoardStylesSectionProps {
 }
 
 export function BoardStylesSection(props: BoardStylesSectionProps) {
+	const configStore = useConfig();
 	const [busy, setBusy] = createSignal(false);
 	const [diagnostics, setDiagnostics] = createSignal<string[]>([]);
 
@@ -59,8 +60,8 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 			}
 
 			try {
-				await saveConfig(next);
-				props.onConfigChange(next);
+				const saved = await configStore.save(patch);
+				if (!saved) throw new Error("Configuration could not be persisted");
 			} catch (error) {
 				await applyBoardStyles(previous);
 				throw error;
@@ -77,17 +78,15 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 	const handleBehaviorChange = async (patch: Partial<BoardBehaviorConfig>) => {
 		const previous = props.config;
 		if (!previous) return;
-		const next = {
-			...previous,
+		const saved = await configStore.save({
 			boardBehavior: { ...previous.boardBehavior, ...patch },
-		};
-		await optimisticSave(
-			previous,
-			next,
-			saveConfig,
-			props.onConfigChange,
-			"Failed to save board behavior settings",
-		);
+		});
+		if (!saved) {
+			showError(
+				"Failed to save board behavior settings",
+				"Configuration could not be persisted",
+			);
+		}
 	};
 
 	const handleAnimationDurationChange = async (
@@ -96,18 +95,17 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 	) => {
 		const previous = props.config;
 		if (!previous) return;
-		const next = { ...previous, boardAnimationDuration: value };
 		if (!persist) {
-			props.onConfigChange(next);
+			props.onConfigChange({ ...previous, boardAnimationDuration: value });
 			return;
 		}
-		await optimisticSave(
-			previous,
-			next,
-			saveConfig,
-			props.onConfigChange,
-			"Failed to save animation duration",
-		);
+		const saved = await configStore.save({ boardAnimationDuration: value });
+		if (!saved) {
+			showError(
+				"Failed to save animation duration",
+				"Configuration could not be persisted",
+			);
+		}
 	};
 
 	return (
