@@ -1,8 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
-import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
-import { getConfig } from "../commands";
-import type { GameRecord } from "../dto";
-import type { ColumnDefault } from "../utils";
+import { type Accessor, createEffect, createSignal, onCleanup } from "solid-js";
+import type { Config, GameRecord } from "../dto";
 import {
 	loadColumnOrder,
 	loadColumnWidths,
@@ -140,19 +138,10 @@ export function applyColumnOrder<T extends { key: string }>(
 	return [...sorted, ...remaining];
 }
 
-export function useColumnDefaults() {
-	const [columnDefaults, setColumnDefaults] = createSignal<ColumnDefault[]>([]);
-
-	onMount(() => {
-		getConfig()
-			.then((config) => {
-				if (config.columns) {
-					setColumnDefaults(config.columns);
-				}
-			})
-			.catch(() => {});
-	});
-
+/** Column visibility/width overrides derived from the config store — no
+ * extra config-file read, and `columns` patches propagate live. */
+export function useColumnDefaults(config: Accessor<Config | null>) {
+	const columnDefaults = () => config()?.columns ?? [];
 	return { columnDefaults };
 }
 export interface SortState<TColumn extends string = keyof GameRecord> {

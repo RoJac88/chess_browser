@@ -3,6 +3,9 @@ import type { BoardStyleConfig, Config, PieceSetConfig } from "./dto";
 import { showError } from "./notify";
 
 const STYLE_ELEMENT_ID = "chess-browser-custom-board-styles";
+// Increments per applyBoardStyles invocation; a slower earlier apply must
+// not overwrite the CSS written by a newer one (rapid style changes).
+let applySequence = 0;
 const FALLBACK_PIECE_SET = "companion";
 const FALLBACK_BOARD_STYLE = "maple";
 const BUILTIN_BOARD_STYLES = new Set([
@@ -276,6 +279,7 @@ async function resolvePieceCss(set: PieceSetConfig): Promise<string | null> {
 export async function applyBoardStyles(
 	config: Config,
 ): Promise<StyleApplyResult> {
+	const sequence = ++applySequence;
 	const pieceName = config.pieceSet;
 	const boardName = config.boardStyle;
 	// A piece set stored as a `builtin` entry has no concrete piece paths (e.g.
@@ -328,11 +332,7 @@ export async function applyBoardStyles(
 		else css += customBoardCss(board, result.background, result.squares!);
 	}
 
-	setCustomCss(css);
-	if (errors.length > 0) {
-		showError("Board style fallback", errors.join("\n"));
-	}
-	return {
+	const result: StyleApplyResult = {
 		applied: errors.length === 0,
 		pieceSet:
 			pieceSet &&
@@ -346,4 +346,14 @@ export async function applyBoardStyles(
 				: FALLBACK_BOARD_STYLE,
 		diagnostics: errors,
 	};
+
+	// A newer invocation superseded this one; skip the write so a slow
+	// earlier apply cannot clobber the newer state.
+	if (sequence !== applySequence) return result;
+
+	setCustomCss(css);
+	if (errors.length > 0) {
+		showError("Board style fallback", errors.join("\n"));
+	}
+	return result;
 }

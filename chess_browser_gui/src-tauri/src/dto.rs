@@ -1,9 +1,20 @@
 use serde::{Deserialize, Serialize};
 
 use chess_browser_core::{
+    config::{Config, ConfigDiagnostic, ConfigLoadStatus},
     parse_square, BookIndexState, BookIndexStatus, BookPositionStats, GameDate, GameResult,
     ListedGame, MaskConstraint, PgnListedGame,
 };
+
+/// The startup configuration payload: one config file read per window, with
+/// diagnostics computed from the already-loaded config.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigStartupResult {
+    pub config: Config,
+    pub status: ConfigLoadStatus,
+    pub diagnostics: Vec<ConfigDiagnostic>,
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

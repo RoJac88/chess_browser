@@ -2,7 +2,8 @@ import { List as ToastList, Region as ToastRegion } from "@kobalte/core/toast";
 import type { JSX } from "solid-js";
 import { createEffect, createSignal, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "./actions";
-import { extractError, getConfigDiagnostics, requestExit } from "./commands";
+import { applyBoardStyles } from "./boardStyles";
+import { extractError, requestExit } from "./commands";
 import { ClipboardPane } from "./components/ClipboardPane/ClipboardPane";
 import { DatabaseHeader } from "./components/DatabasePane/DatabaseHeader";
 import { DatabasePane } from "./components/DatabasePane/DatabasePane";
@@ -43,7 +44,7 @@ import {
 } from "./stores/configStore";
 import { dropSnapshot } from "./stores/dbPaneCache";
 import { OPEN_TASKS_EVENT, TasksProvider, useTasks } from "./stores/tasksStore";
-import { applyUiPreferences } from "./uiPreferences";
+import { applyPresentation } from "./uiPreferences";
 import { loadSidebarWidth } from "./utils";
 import {
 	closeCurrentWindow,
@@ -108,11 +109,10 @@ function AppContent() {
 	const gameViewerParams = getGameViewerParams();
 	const dbWindowParams = getDatabaseWindowParams();
 
-	let uiPreferencesApplied = false;
 	let configStatusShown = false;
+	let diagnosticsShown = false;
 
 	createEffect(() => {
-		const config = configStore.config();
 		const loadStatus = configStore.loadStatus();
 		if (loadStatus && !configStatusShown) {
 			configStatusShown = true;
@@ -128,22 +128,41 @@ function AppContent() {
 				);
 			}
 		}
-		if (config && !uiPreferencesApplied) {
-			uiPreferencesApplied = true;
-			void (async () => {
-				await applyUiPreferences(config);
-				try {
-					const diagnostics = await getConfigDiagnostics();
-					for (const diagnostic of diagnostics.filter(
-						(item) => item.category !== "parse",
-					)) {
-						showError("Configuration fallback", diagnostic.message);
-					}
-				} catch {
-					// ignore
-				}
-			})();
+		// Startup-only: diagnostics arrive with the load status from the
+		// single config read.
+		const diagnostics = configStore.diagnostics();
+		if (diagnostics.length > 0 && !diagnosticsShown) {
+			diagnosticsShown = true;
+			for (const diagnostic of diagnostics.filter(
+				(item) => item.category !== "parse",
+			)) {
+				showError("Configuration fallback", diagnostic.message);
+			}
 		}
+	});
+
+	// Presentation (theme, font, icon size) re-applies on every config
+	// change in every window so settings saved anywhere propagate live.
+	createEffect(() => {
+		const config = configStore.config();
+		if (config) applyPresentation(config);
+	});
+
+	// Board and piece assets resolve asynchronously (image probing); only
+	// re-apply when the relevant slice actually changes.
+	let appliedBoardKey: string | null = null;
+	createEffect(() => {
+		const config = configStore.config();
+		if (!config) return;
+		const key = JSON.stringify([
+			config.pieceSet,
+			config.boardStyle,
+			config.pieceSets,
+			config.boards,
+		]);
+		if (key === appliedBoardKey) return;
+		appliedBoardKey = key;
+		void applyBoardStyles(config);
 	});
 
 	if (newGameParams) {

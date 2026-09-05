@@ -4,8 +4,8 @@ import type { Config, EngineConfig, GameViewerConfig } from "../commands";
 import { getStyleCatalog } from "../commands";
 import { showError } from "../notify";
 import { useConfig } from "../stores/configStore";
-import { applyThemeConfig, getThemeNames, isThemeMode } from "../themes";
-import { isIconSize, setToolbarIconSize } from "../uiPreferences";
+import { getThemeNames, isThemeMode } from "../themes";
+import { isIconSize } from "../uiPreferences";
 import { BoardStylesSection } from "./BoardStylesSection";
 import { EnginesSection } from "./Engines/EnginesSection";
 import {
@@ -93,19 +93,14 @@ export function SettingsModal(props: SettingsModalProps) {
 		const prev = configStore.config();
 		if (!prev) return;
 
-		const next = { ...prev, ...patch };
-		applyThemeConfig(next);
-
 		if (!persist) {
-			configStore.update(() => next);
+			configStore.update(() => ({ ...prev, ...patch }));
 			return;
 		}
 
 		const saved = await configStore.save(patch);
 		if (!saved) {
 			showError("Failed to save theme", "Configuration could not be persisted");
-			const rollback = { ...prev, ...originalTheme() };
-			applyThemeConfig(rollback);
 		}
 	};
 
@@ -132,15 +127,10 @@ export function SettingsModal(props: SettingsModalProps) {
 		const prev = configStore.config();
 		if (!prev || fontSize == null) return;
 
-		const next = { ...prev, fontSize };
-		configStore.update(() => next);
-
-		document.documentElement.style.setProperty(
-			"--font-size-base",
-			`${fontSize}rem`,
-		);
-
-		if (!persist) return;
+		if (!persist) {
+			configStore.update(() => ({ ...prev, fontSize }));
+			return;
+		}
 
 		const saved = await configStore.save({ fontSize });
 		if (!saved) {
@@ -148,12 +138,6 @@ export function SettingsModal(props: SettingsModalProps) {
 				"Failed to save font size",
 				"Configuration could not be persisted",
 			);
-			if (originalFontSize() != null) {
-				document.documentElement.style.setProperty(
-					"--font-size-base",
-					`${originalFontSize()}rem`,
-				);
-			}
 		}
 	};
 
@@ -161,18 +145,12 @@ export function SettingsModal(props: SettingsModalProps) {
 		const prev = configStore.config();
 		if (!prev || !isIconSize(iconSize)) return;
 
-		const next = { ...prev, iconSize };
-		configStore.update(() => next);
-		setToolbarIconSize(iconSize);
-
 		const saved = await configStore.save({ iconSize });
 		if (!saved) {
 			showError(
 				"Failed to save icon size",
 				"Configuration could not be persisted",
 			);
-			const originalSize = originalIconSize();
-			if (isIconSize(originalSize)) setToolbarIconSize(originalSize);
 		}
 	};
 

@@ -7,21 +7,20 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use chess_browser_core::config::{
-    self, Config, ConfigDiagnostic, ConfigLoadResult, ConfigPatch, StyleCatalog,
-};
+use chess_browser_core::config::{self, ConfigPatch, StyleCatalog};
 use tauri::Emitter;
 
+use crate::dto::ConfigStartupResult;
 use crate::error::{io_error_code, CommandError};
 
 #[tauri::command]
-pub fn get_config() -> Config {
-    config::load_config()
-}
-
-#[tauri::command]
-pub fn get_config_startup() -> ConfigLoadResult {
-    config::load_config_from_path(&config::config_path(), true)
+pub fn get_config_startup() -> ConfigStartupResult {
+    let result = config::load_config_from_path(&config::config_path(), true);
+    ConfigStartupResult {
+        diagnostics: config::config_diagnostics(&result.config),
+        config: result.config,
+        status: result.status,
+    }
 }
 
 #[tauri::command]
@@ -97,23 +96,6 @@ pub fn resolve_config_asset(path: String) -> Result<String, CommandError> {
 #[tauri::command]
 pub fn get_style_catalog() -> StyleCatalog {
     config::style_catalog()
-}
-
-#[tauri::command]
-pub fn get_config_diagnostics() -> Vec<ConfigDiagnostic> {
-    let path = config::config_path();
-    let Some(content) = fs::read_to_string(path).ok() else {
-        return Vec::new();
-    };
-    match config::parse_config(&content) {
-        Ok((config, _, _)) => config::config_diagnostics(&config),
-        Err(error) => vec![ConfigDiagnostic {
-            category: "parse".into(),
-            name: None,
-            key: None,
-            message: format!("config.toml could not be parsed: {error}; using defaults."),
-        }],
-    }
 }
 
 #[tauri::command]

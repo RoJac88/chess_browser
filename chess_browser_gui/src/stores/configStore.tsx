@@ -8,13 +8,19 @@ import {
 } from "solid-js";
 import { ActionProvider } from "../actions";
 import { autodetectStockfish, getConfigStartup, saveConfig } from "../commands";
-import type { Config, ConfigLoadStatus, ConfigPatch } from "../dto";
+import type {
+	Config,
+	ConfigDiagnostic,
+	ConfigLoadStatus,
+	ConfigPatch,
+} from "../dto";
 import { useTauriEvent } from "../lib/composables";
 import { showSuccess } from "../notify";
 
 export interface ConfigStoreValue {
 	config: Accessor<Config | null>;
 	loadStatus: Accessor<ConfigLoadStatus | null>;
+	diagnostics: Accessor<ConfigDiagnostic[]>;
 	loading: Accessor<boolean>;
 	save: (patch: ConfigPatch) => Promise<boolean>;
 	update: (updater: (prev: Config) => Config) => void;
@@ -33,13 +39,33 @@ export function createConfigStore(): ConfigStoreValue {
 	const [loadStatus, setLoadStatus] = createSignal<ConfigLoadStatus | null>(
 		null,
 	);
+	const [diagnostics, setDiagnostics] = createSignal<ConfigDiagnostic[]>([]);
 	const [loading, setLoading] = createSignal(true);
+
+	// Patches that arrive before the initial load completes: the startup
+	// read may still have snapshotted the pre-patch file, so they are
+	// drained right after it lands instead of being dropped.
+	const pendingPatches: ConfigPatch[] = [];
+
+	const applyPatch = (patch: ConfigPatch) => {
+		setConfig((prev) => {
+			if (!prev) return prev;
+			const entries = Object.entries(patch) as [
+				keyof Config,
+				Config[keyof Config],
+			][];
+			const changed = entries.some(([key, value]) => prev[key] !== value);
+			return changed ? { ...prev, ...patch } : prev;
+		});
+	};
 
 	onMount(async () => {
 		try {
 			const result = await getConfigStartup();
 			setConfig(result.config);
 			setLoadStatus(result.status);
+			setDiagnostics(result.diagnostics ?? []);
+			for (const patch of pendingPatches.splice(0)) applyPatch(patch);
 			const empty = !result.config.engines?.length;
 			const optedOut = !!result.config.disableStockfishAutodetect;
 			if (empty && !optedOut) {
@@ -80,15 +106,8 @@ export function createConfigStore(): ConfigStoreValue {
 	// saving window already holds these values, so an all-equal patch leaves
 	// the store untouched — no refetch, no identity churn.
 	useTauriEvent<ConfigPatch>("config-changed", (patch) => {
-		setConfig((prev) => {
-			if (!prev) return prev;
-			const entries = Object.entries(patch) as [
-				keyof Config,
-				Config[keyof Config],
-			][];
-			const changed = entries.some(([key, value]) => prev[key] !== value);
-			return changed ? { ...prev, ...patch } : prev;
-		});
+		if (config() == null) pendingPatches.push(patch);
+		else applyPatch(patch);
 	});
 
 	const update = (updater: (prev: Config) => Config) => {
@@ -97,7 +116,7 @@ export function createConfigStore(): ConfigStoreValue {
 		setConfig(updater(prev));
 	};
 
-	return { config, loadStatus, loading, save, update };
+	return { config, loadStatus, diagnostics, loading, save, update };
 }
 
 export function ConfigProvider(props: {

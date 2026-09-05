@@ -1,5 +1,4 @@
 import { createSignal } from "solid-js";
-import { applyBoardStyles } from "./boardStyles";
 import type { Config } from "./dto";
 import { applyThemeConfig } from "./themes";
 
@@ -31,9 +30,12 @@ export function setToolbarIconSize(size: IconSize): void {
 	setIconSize(size);
 }
 
-export async function applyUiPreferences(config: Config): Promise<void> {
+/** Applies the synchronous presentation layer: theme variables and color
+ * scheme, base font size, toolbar icon size. Runs on every config change in
+ * every window so settings saved anywhere propagate live. Board and piece
+ * assets are applied separately by `applyBoardStyles` (async). */
+export function applyPresentation(config: Config): void {
 	applyThemeConfig(config);
-	await applyBoardStyles(config);
 
 	if (config.fontSize != null && config.fontSize > 0) {
 		document.documentElement.style.setProperty(

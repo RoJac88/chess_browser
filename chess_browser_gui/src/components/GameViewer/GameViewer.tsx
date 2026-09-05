@@ -17,7 +17,6 @@ import {
 	clipboardLoadGame,
 	copyGamePgn,
 	extractError,
-	getConfig,
 	loadGame,
 	newGameView,
 	pgnLoadGame,
@@ -32,6 +31,7 @@ import {
 import { nagBadgeShapes } from "../../lib/nagBadges";
 import { createPaneResize } from "../../lib/usePaneResize";
 import { showError, showSuccess } from "../../notify";
+import { useConfig } from "../../stores/configStore";
 import { createGameStore, GameStoreProvider } from "../../stores/gameStore";
 import {
 	createGameViewerConfigStore,
@@ -92,9 +92,19 @@ interface GameViewerProps {
 }
 
 export function GameViewer(props: GameViewerProps) {
+	const globalConfig = useConfig();
 	const gameStore = createGameStore();
 	const configStore = createGameViewerConfigStore();
 	const sideTab = createViewerSideTab();
+
+	// maxHistory is not user-editable in the UI; follow config (and any
+	// future patch of it) reactively.
+	createEffect(() => {
+		const maxHistory = globalConfig.config()?.maxHistory;
+		if (maxHistory != null && maxHistory > 0) {
+			gameStore.setMaxHistory(maxHistory);
+		}
+	});
 
 	// Host-owned board overlays: previous-move arrow (arrow highlight mode),
 	// dashed engine suggestion arrows, and NAG badges annotating the current
@@ -237,15 +247,6 @@ export function GameViewer(props: GameViewerProps) {
 	});
 
 	onMount(async () => {
-		try {
-			const config = await getConfig();
-			if (config.maxHistory != null && config.maxHistory > 0) {
-				gameStore.setMaxHistory(config.maxHistory);
-			}
-		} catch {
-			// use default
-		}
-
 		try {
 			const isPgn = props.format === "pgn";
 			const isChessbase = props.format === "chessbase";

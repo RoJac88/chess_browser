@@ -33,6 +33,7 @@ import {
 } from "../../lib/composables";
 import { runGameTransferTask } from "../../lib/gameTransferTasks";
 import { showError, showSuccess } from "../../notify";
+import { useConfig } from "../../stores/configStore";
 import { toolbarIconSize } from "../../uiPreferences";
 import {
 	applyColumnDefaults,
@@ -70,7 +71,7 @@ export function ClipboardPane() {
 		useSelectionState();
 	const { sortState, handleSortChange } = usePersistedSort();
 	const { columnWidths, handleColumnResize } = useColumnWidths();
-	const { columnDefaults } = useColumnDefaults();
+	const { columnDefaults } = useColumnDefaults(useConfig().config);
 	const { columnOrder, handleColumnReorder } = useColumnOrder();
 	const dispatch = useDispatch();
 	const [deleteTarget, setDeleteTarget] = createSignal<number[] | null>(null);

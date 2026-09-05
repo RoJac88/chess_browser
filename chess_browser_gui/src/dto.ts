@@ -545,6 +545,8 @@ export interface ConfigLoadStatus {
 export interface ConfigLoadResult {
 	config: Config;
 	status: ConfigLoadStatus;
+	/** Computed from the already-loaded config at startup; no extra read. */
+	diagnostics: ConfigDiagnostic[];
 }
 
 export interface UciOption {

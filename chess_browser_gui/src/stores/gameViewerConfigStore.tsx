@@ -1,16 +1,16 @@
 import {
 	type Accessor,
 	createContext,
+	createEffect,
 	createMemo,
 	createSignal,
 	type JSX,
-	onMount,
 	type Setter,
 	useContext,
 } from "solid-js";
-import { getConfig } from "../commands";
 import type {
 	BoardBehaviorConfig,
+	Config,
 	ConfigPatch,
 	EngineConfig,
 	EngineInfo,
@@ -20,6 +20,7 @@ import type {
 	NotationStyle,
 } from "../dto";
 import { useTauriEvent } from "../lib/composables";
+import { useConfig } from "./configStore";
 
 export interface GameViewerConfigStoreValue {
 	enginesList: Accessor<EngineConfig[]>;
@@ -248,10 +249,7 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 		}
 	}
 
-	function applyConfig(
-		config: Awaited<ReturnType<typeof getConfig>>,
-		initial: boolean,
-	) {
+	function applyConfig(config: Config, initial: boolean) {
 		if (config.maxDepth != null && config.maxDepth > 0) {
 			setMaxDepth(config.maxDepth);
 		}
@@ -262,22 +260,39 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 			setAnimationDuration(config.boardAnimationDuration);
 	}
 
-	onMount(async () => {
-		try {
-			const config = await getConfig();
-			applyConfig(config, true);
-		} catch {
-			// use defaults
-		}
-	});
+	// Patches that arrive before the initial load completes; the initial
+	// full-config apply may otherwise clobber them with a stale file read.
+	const pendingPatches: ConfigPatch[] = [];
+	let initialLoadDone = false;
 
-	useTauriEvent<ConfigPatch>("config-changed", (patch) => {
+	function applyLivePatch(patch: ConfigPatch) {
 		applyEngineSync(patch, false);
 		applyBoardBehavior(patch.boardBehavior);
 		applyGameViewer(patch.gameViewer, false);
 		if (patch.boardAnimationDuration != null) {
 			setAnimationDuration(patch.boardAnimationDuration);
 		}
+	}
+
+	// Initial apply derives from the global config store (which owns the
+	// window's single config-file read); patches arriving before it are
+	// drained right after.
+	const globalConfig = useConfig();
+
+	createEffect(() => {
+		const config = globalConfig.config();
+		if (!config || initialLoadDone) return;
+		initialLoadDone = true;
+		applyConfig(config, true);
+		for (const patch of pendingPatches.splice(0)) applyLivePatch(patch);
+	});
+
+	useTauriEvent<ConfigPatch>("config-changed", (patch) => {
+		if (!initialLoadDone) {
+			pendingPatches.push(patch);
+			return;
+		}
+		applyLivePatch(patch);
 	});
 
 	return {

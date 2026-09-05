@@ -49,8 +49,6 @@ import type {
 	ClipboardPaneKind,
 	ClipboardSource,
 	ClipboardWriteBack,
-	Config,
-	ConfigDiagnostic,
 	ConfigLoadResult,
 	ConfigPatch,
 	CopyGameRequest,
@@ -508,10 +506,6 @@ export function listBoardStates(): Promise<BoardStateInfo[]> {
 	return call<BoardStateInfo[]>("listBoardStates", {});
 }
 
-export function getConfig(): Promise<Config> {
-	return call<Config>("getConfig", {});
-}
-
 export function getConfigStartup(): Promise<ConfigLoadResult> {
 	return call<ConfigLoadResult>("getConfigStartup", {});
 }
@@ -526,10 +520,6 @@ export function resolveConfigAsset(path: string): Promise<string> {
 
 export function getStyleCatalog(): Promise<StyleCatalog> {
 	return call<StyleCatalog>("getStyleCatalog", {});
-}
-
-export function getConfigDiagnostics(): Promise<ConfigDiagnostic[]> {
-	return call<ConfigDiagnostic[]>("getConfigDiagnostics", {});
 }
 
 export function saveConfig(patch: ConfigPatch): Promise<void> {
