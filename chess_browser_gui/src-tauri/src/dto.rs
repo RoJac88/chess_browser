@@ -801,6 +801,10 @@ pub struct FilePropertiesDto {
     pub filters: Vec<FilterCoverageDto>,
     #[serde(default)]
     pub integrity_problems: Vec<IntegrityProblemDto>,
+    /// Files that make up a ChessBase database (`name.cbh` plus every
+    /// `name.*` companion with a three-letter extension); empty otherwise.
+    #[serde(default)]
+    pub associated_files: Vec<StorageEntryDto>,
 }
 
 #[derive(Serialize)]

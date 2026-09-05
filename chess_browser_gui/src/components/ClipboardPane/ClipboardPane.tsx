@@ -9,11 +9,11 @@ import {
 import { useAction, useDispatch } from "../../actions";
 import type { CommandError } from "../../commands";
 import {
-	clearAppClipboard,
 	clipboardDeleteGames,
-	clipboardList,
 	clipboardMoveGames,
+	clipboardSystemList,
 	extractError,
+	getAppClipboardPath,
 	inspectGameTransfer,
 	readClipboardText,
 } from "../../commands";
@@ -47,27 +47,24 @@ import {
 	sortGames,
 } from "../../utils";
 import { openGameWindow } from "../../webview";
+import { DatabasePane } from "../DatabasePane/DatabasePane";
 import { GamesTable } from "../DatabasePane/GamesTable";
-import {
-	DeleteIcon,
-	EraserIcon,
-	MoveIcon,
-	NewGameIcon,
-	OpenGameIcon,
-} from "../icons";
-import { Button } from "../ui/Button";
+import { DeleteIcon, MoveIcon, NewGameIcon, OpenGameIcon } from "../icons";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { IconButton } from "../ui/IconButton";
 import { LoadingState } from "../ui/LoadingState";
 import { StatusBar } from "../ui/StatusBar";
 import { StatusMessage } from "../ui/StatusMessage";
 import { TabsBar } from "../ui/TabsBar";
-import { Toolbar, ToolbarSpacer } from "../ui/Toolbar";
+import { Toolbar } from "../ui/Toolbar";
 import "./ClipboardPane.css";
 import { type GameTransferPayload, readGameTransfer } from "../../gameTransfer";
 
 export function ClipboardPane() {
 	const [db, setDb] = createSignal<ClipboardDb | null>(null);
+	const [appClipboardPath, setAppClipboardPath] = createSignal<string | null>(
+		null,
+	);
 	const savedPane = loadClipboardPane();
 	const [activePane, setActivePane] = createSignal<ClipboardPaneKind>(
 		savedPane === "system" || savedPane === "app" ? savedPane : "system",
@@ -89,8 +86,6 @@ export function ClipboardPane() {
 	};
 	const [deleteTarget, setDeleteTarget] = createSignal<number[] | null>(null);
 	const [deleting, setDeleting] = createSignal(false);
-	const [clearTarget, setClearTarget] = createSignal(false);
-	const [clearing, setClearing] = createSignal(false);
 	const [moving, setMoving] = createSignal(false);
 	const [transferPending, setTransferPending] = createSignal(false);
 
@@ -100,9 +95,23 @@ export function ClipboardPane() {
 	async function refresh() {
 		const gen = ++refreshGen;
 		try {
-			const data = await clipboardList();
-			if (gen !== refreshGen) return;
-			setDb(data);
+			// App pane is now a regular PGN via DatabasePane; only system pane needs clipboard fetch
+			if (activePane() === "system") {
+				const system = await clipboardSystemList();
+				if (gen !== refreshGen) return;
+				setDb({
+					system,
+					app: { status: "empty", games: [], errors: [], error: null },
+				});
+			} else {
+				// Keep db for app minimal; DatabasePane will load via pgnQuery
+				if (gen === refreshGen && !db()) {
+					setDb({
+						system: { status: "empty", games: [], errors: [], error: null },
+						app: { status: "empty", games: [], errors: [], error: null },
+					});
+				}
+			}
 			setLoadError(null);
 			if (activePane() === "system") {
 				try {
@@ -137,6 +146,9 @@ export function ClipboardPane() {
 
 	onMount(() => {
 		void refresh();
+		void getAppClipboardPath()
+			.then((p) => setAppClipboardPath(p))
+			.catch(() => {});
 	});
 
 	createEffect(() => {
@@ -292,16 +304,9 @@ export function ClipboardPane() {
 	};
 
 	const handleDelete = () => {
-		const pane = activePane();
 		const games = allGames();
 		const ids = games.filter((g) => selection().has(g.id)).map((g) => g.id);
 		if (ids.length === 0) return;
-
-		if (pane === "app" && ids.length === games.length) {
-			setClearTarget(true);
-			return;
-		}
-
 		setDeleteTarget(ids);
 	};
 
@@ -328,33 +333,17 @@ export function ClipboardPane() {
 		}
 	};
 
-	const handleClear = () => {
-		if (activePane() !== "app" || allGames().length === 0) return;
-		setClearTarget(true);
-	};
-
-	const handleConfirmClear = async () => {
-		if (!clearTarget() || clearing()) return;
-		setClearing(true);
-		try {
-			await clearAppClipboard();
-			setClearTarget(false);
-			clearSelection();
-			showSuccess("Cleared", "The app clipboard has been cleared.");
-			await refresh();
-		} catch (e) {
-			showError("Clear failed", extractError(e).message);
-			setClearTarget(false);
-			await refresh();
-		} finally {
-			setClearing(false);
-		}
-	};
-
 	useAction({ id: "game.new-game", run: handleNewGame });
-	useAction({ id: "clipboard.move-games", run: handleMove });
-	useAction({ id: "clipboard.clear-app-clipboard", run: handleClear });
-	useAction({ id: "clipboard.delete-games", run: handleDelete });
+	useAction({
+		id: "clipboard.move-games",
+		when: () => activePane() === "system",
+		run: handleMove,
+	});
+	useAction({
+		id: "clipboard.delete-games",
+		when: () => activePane() === "system",
+		run: handleDelete,
+	});
 
 	const columns = () => {
 		const withDefaults = applyColumnDefaults(DEFAULT_COLUMNS, columnDefaults());
@@ -401,152 +390,144 @@ export function ClipboardPane() {
 					label: CLIPBOARD_PANE_LABELS[id],
 				}))}
 			/>
-			<Toolbar class="clipboard-pane__toolbar">
-				<IconButton
-					disabled={selectedCount() === 0}
-					onClick={() => dispatch("table.activate")}
-					title="Open selected game"
-					aria-label="Open selected game"
+			<Show when={activePane() === "app"}>
+				<Show
+					when={appClipboardPath()}
+					fallback={<LoadingState label="Loading app clipboard..." />}
 				>
-					<OpenGameIcon size={toolbarIconSize(20)} />
-				</IconButton>
-				<IconButton
-					onClick={() => dispatch("game.new-game")}
-					title="New game"
-					aria-label="New game"
-				>
-					<NewGameIcon size={toolbarIconSize(20)} />
-				</IconButton>
-				<ToolbarSpacer />
-				<Button
-					variant="primary"
-					disabled={selectedCount() === 0 || moving()}
-					onClick={() => dispatch("clipboard.move-games")}
-					title={`Move selected games to the ${activePane() === "system" ? "app clipboard" : "system clipboard"}`}
-					aria-label="Move selected games to the other clipboard"
-				>
-					<MoveIcon size={toolbarIconSize(20)} />
-					<span class="clipboard-pane__move-label">
-						Move to{" "}
-						{activePane() === "system" ? "app clipboard" : "system clipboard"}
-					</span>
-				</Button>
-				<ToolbarSpacer />
-				<Show when={activePane() === "app"}>
-					<IconButton
-						disabled={allGames().length === 0 || clearing()}
-						onClick={() => dispatch("clipboard.clear-app-clipboard")}
-						title="Clear app clipboard"
-						aria-label="Clear app clipboard"
-					>
-						<EraserIcon size={toolbarIconSize(20)} />
-					</IconButton>
-				</Show>
-				<IconButton
-					variant="danger"
-					disabled={selectedCount() === 0 || deleting()}
-					onClick={() => dispatch("clipboard.delete-games")}
-					title="Delete selected games"
-					aria-label="Delete selected games"
-				>
-					<DeleteIcon size={toolbarIconSize(20)} />
-				</IconButton>
-			</Toolbar>
-			<Show when={loadError()}>
-				{(err) => (
-					<StatusMessage
-						variant="danger"
-						class="status-message--standalone"
-						title="Failed to load the clipboard"
-					>
-						{err().message}
-					</StatusMessage>
-				)}
-			</Show>
-			<Show when={!loadError()}>
-				<Show when={statusText()}>
-					<StatusMessage
-						variant={parseErrors().length > 0 ? "warning" : "info"}
-						class="status-message--standalone"
-					>
-						{statusText()}
-					</StatusMessage>
-				</Show>
-				<div class="clipboard-pane__table-area">
-					<Show when={loading()}>
-						<LoadingState label="Loading clipboard..." />
-					</Show>
-					<Show when={!loading()}>
-						<GamesTable
-							allGames={allGames()}
-							displayIds={sortedIds()}
-							selection={selection()}
-							columns={columns()}
-							sortState={sortState()}
-							lastClickedIndex={lastClickedIndex()}
-							onSortChange={handleSortChange}
-							onSelectionChange={handleSelectionChange}
-							onColumnResize={handleColumnResize}
-							onColumnReorder={handleColumnReorder}
-							onActivate={handleActivate}
-							onDeleteKey={handleDelete}
-							onCopyKey={() => {}}
-							onPasteKey={() => {}}
-							transfer={transferSource()}
-							onDragOver={(e) => {
-								e.preventDefault();
-								e.dataTransfer!.dropEffect = "copy";
+					{(path) => (
+						<DatabasePane
+							database={{
+								path: path(),
+								name: CLIPBOARD_PANE_LABELS.app,
+								kind: "pgn",
 							}}
-							onDrop={handleGameDrop}
+							onClose={() => setActivePane("system")}
+							isAppClipboard
 						/>
+					)}
+				</Show>
+			</Show>
+			<Show when={activePane() === "system"}>
+				<Toolbar class="clipboard-pane__toolbar">
+					<div class="games-toolbar__actions">
+						<IconButton
+							onClick={() => dispatch("game.new-game")}
+							title="New game"
+							aria-label="New game"
+						>
+							<NewGameIcon size={toolbarIconSize(20)} />
+						</IconButton>
+						<IconButton
+							disabled={selectedCount() === 0}
+							onClick={() => dispatch("table.activate")}
+							title="Open selected game"
+							aria-label="Open selected game"
+						>
+							<OpenGameIcon size={toolbarIconSize(20)} />
+						</IconButton>
+						<IconButton
+							disabled={selectedCount() === 0 || moving()}
+							onClick={() => dispatch("clipboard.move-games")}
+							title="Move selected games to the app clipboard"
+							aria-label="Move selected games to the app clipboard"
+						>
+							<MoveIcon size={toolbarIconSize(20)} />
+						</IconButton>
+						<IconButton
+							variant="danger"
+							disabled={selectedCount() === 0 || deleting()}
+							onClick={() => dispatch("clipboard.delete-games")}
+							title="Delete selected games"
+							aria-label="Delete selected games"
+						>
+							<DeleteIcon size={toolbarIconSize(20)} />
+						</IconButton>
+					</div>
+				</Toolbar>
+				<Show when={loadError()}>
+					{(err) => (
+						<StatusMessage
+							variant="danger"
+							class="status-message--standalone"
+							title="Failed to load the clipboard"
+						>
+							{err().message}
+						</StatusMessage>
+					)}
+				</Show>
+				<Show when={!loadError()}>
+					<Show when={statusText()}>
+						<StatusMessage
+							variant={parseErrors().length > 0 ? "warning" : "info"}
+							class="status-message--standalone"
+						>
+							{statusText()}
+						</StatusMessage>
 					</Show>
-					<Show when={deleteTarget()}>
-						<ConfirmDialog
-							title="Delete games"
-							message={
-								<>
-									Delete <strong>{deleteTarget()!.length}</strong> game
-									{deleteTarget()!.length !== 1 ? "s" : ""} from{" "}
-									<strong>{CLIPBOARD_PANE_LABELS[activePane()]}</strong>? This
-									permanently removes them and cannot be undone.
-								</>
-							}
-							confirmLabel="Delete"
-							busy={deleting()}
-							busyTitle="Deleting..."
-							busyMessage={
-								<>
-									Removing <strong>{deleteTarget()!.length}</strong> game
-									{deleteTarget()!.length !== 1 ? "s" : ""} from{" "}
-									<strong>{CLIPBOARD_PANE_LABELS[activePane()]}</strong>...
-								</>
-							}
-							danger
-							onConfirm={handleConfirmDelete}
-							onCancel={() => setDeleteTarget(null)}
-						/>
-					</Show>
-					<Show when={clearTarget()}>
-						<ConfirmDialog
-							title="Clear app clipboard"
-							message="This will permanently remove all games from the app clipboard. This cannot be undone."
-							confirmLabel="Clear"
-							busy={clearing()}
-							busyTitle="Clearing..."
-							busyMessage="Emptying the app clipboard..."
-							danger
-							onConfirm={handleConfirmClear}
-							onCancel={() => setClearTarget(false)}
-						/>
-					</Show>
-				</div>
-				<StatusBar
-					totalCount={allGames().length}
-					filteredCount={allGames().length}
-					selectedCount={selectedCount()}
-					filterActive={false}
-					loading={loading()}
-				/>
+					<div class="clipboard-pane__table-area">
+						<Show when={loading()}>
+							<LoadingState label="Loading clipboard..." />
+						</Show>
+						<Show when={!loading()}>
+							<GamesTable
+								allGames={allGames()}
+								displayIds={sortedIds()}
+								selection={selection()}
+								columns={columns()}
+								sortState={sortState()}
+								lastClickedIndex={lastClickedIndex()}
+								onSortChange={handleSortChange}
+								onSelectionChange={handleSelectionChange}
+								onColumnResize={handleColumnResize}
+								onColumnReorder={handleColumnReorder}
+								onActivate={handleActivate}
+								onDeleteKey={handleDelete}
+								onCopyKey={() => {}}
+								onPasteKey={() => {}}
+								transfer={transferSource()}
+								onDragOver={(e) => {
+									e.preventDefault();
+									e.dataTransfer!.dropEffect = "copy";
+								}}
+								onDrop={handleGameDrop}
+							/>
+						</Show>
+						<Show when={deleteTarget()}>
+							<ConfirmDialog
+								title="Delete games"
+								message={
+									<>
+										Delete <strong>{deleteTarget()!.length}</strong> game
+										{deleteTarget()!.length !== 1 ? "s" : ""} from{" "}
+										<strong>{CLIPBOARD_PANE_LABELS[activePane()]}</strong>? This
+										permanently removes them and cannot be undone.
+									</>
+								}
+								confirmLabel="Delete"
+								busy={deleting()}
+								busyTitle="Deleting..."
+								busyMessage={
+									<>
+										Removing <strong>{deleteTarget()!.length}</strong> game
+										{deleteTarget()!.length !== 1 ? "s" : ""} from{" "}
+										<strong>{CLIPBOARD_PANE_LABELS[activePane()]}</strong>...
+									</>
+								}
+								danger
+								onConfirm={handleConfirmDelete}
+								onCancel={() => setDeleteTarget(null)}
+							/>
+						</Show>
+					</div>
+					<StatusBar
+						totalCount={allGames().length}
+						filteredCount={allGames().length}
+						selectedCount={selectedCount()}
+						filterActive={false}
+						loading={loading()}
+					/>
+				</Show>
 			</Show>
 		</div>
 	);

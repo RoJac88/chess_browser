@@ -127,15 +127,10 @@ pub fn list_directory(path: &Path) -> Result<Vec<DirectoryEntry>> {
                         .ok()
                         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                         .map(|d| d.as_millis() as u64);
-                    // Size is the sum of sibling files sharing the stem (*.cbg, *.cbp…).
+                    // Size is the sum of every `name.*` file with a three-letter
+                    // extension (folders are ignored even when their name matches).
                     let stem = entry_path.with_extension("");
-                    let mut total = meta.len();
-                    for ext in ["cbg", "cbp", "cbt", "cbc", "cbs", "cbe", "cba"] {
-                        if let Ok(m) = fs::metadata(stem.with_extension(ext)) {
-                            total = total.saturating_add(m.len());
-                        }
-                    }
-                    (Some(total), mtime)
+                    (Some(chessbase_total_size(&stem)), mtime)
                 }
                 Err(_) => (Some(0), None),
             };
@@ -285,15 +280,51 @@ fn is_chessbase_auxiliary(path: &Path) -> bool {
     stem.with_extension("cbh").exists() || stem.with_extension("2cbh").exists()
 }
 
-#[allow(dead_code)]
-fn chessbase_directory_size(stem: &Path) -> u64 {
-    let mut total = 0u64;
-    for ext in ["cbh", "cbg", "cbp", "cbt", "cbc", "cbs", "cbe", "cba", "2cbh"] {
-        if let Ok(m) = fs::metadata(stem.with_extension(ext)) {
-            total = total.saturating_add(m.len());
+/// Files that make up a ChessBase database: every file in the containing
+/// directory that shares `stem`'s file name and has a three-letter extension —
+/// the `.cbh` itself plus its companion files (`.cbg`, `.cbp`, `.ini`, …).
+/// Directories are ignored even when their names match. Returns `(path, byte
+/// size)` pairs.
+pub fn chessbase_companion_files(stem: &Path) -> Vec<(PathBuf, u64)> {
+    let Some(stem_name) = stem.file_name() else {
+        return Vec::new();
+    };
+    let Some(parent) = stem.parent() else {
+        return Vec::new();
+    };
+    let Ok(read_dir) = fs::read_dir(parent) else {
+        return Vec::new();
+    };
+    let mut files = Vec::new();
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        if path.file_stem() != Some(stem_name) {
+            continue;
+        }
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        if ext.len() != 3 {
+            continue;
+        }
+        if let Ok(meta) = fs::metadata(&path) {
+            files.push((path, meta.len()));
         }
     }
-    total
+    files
+}
+
+/// Total on-disk size of a ChessBase database: the sum of every `name.*`
+/// file with a three-letter extension next to `stem` (see
+/// [`chessbase_companion_files`]).
+pub fn chessbase_total_size(stem: &Path) -> u64 {
+    chessbase_companion_files(stem)
+        .iter()
+        .map(|(_, size)| *size)
+        .sum()
 }
 
 /// Decides whether a readdir entry is a directory, preferring the `d_type`
@@ -398,6 +429,80 @@ mod tests {
         assert_eq!(pgn.size_bytes, Some(15));
         assert!(pgn.modified_ms.is_some());
         assert_eq!(pgn.path, root.join("zeta.pgn"));
+
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn chessbase_size_sums_only_matching_three_letter_files() {
+        let root = temp_root("chessbase-size");
+        for (name, bytes) in [
+            ("game.cbh", 100u64),
+            ("game.cbg", 200),
+            ("game.ini", 50),
+            ("game.jpeg", 4000),
+            ("game.cbgi", 5000),
+        ] {
+            fs::write(root.join(name), vec![0u8; bytes as usize]).expect("write companion");
+        }
+        // A directory whose name matches the stem must be ignored, even though
+        // its extension is three letters — size-wise and in the listing.
+        fs::create_dir(root.join("game.html")).expect("create matching folder");
+        fs::write(root.join("game.html/view.html"), b"").expect("write inside folder");
+        // A different stem is a separate database (needs its own cbg sibling
+        // to be classified as ChessBase).
+        fs::write(root.join("other.cbh"), vec![0u8; 10]).expect("write other cbh");
+        fs::write(root.join("other.cbg"), vec![0u8; 5]).expect("write other cbg");
+
+        let game_stem = root.join("game");
+        let companions = chessbase_companion_files(&game_stem);
+        let by_name: Vec<String> = companions
+            .iter()
+            .map(|(path, _)| {
+                path.file_name()
+                    .expect("companion has a name")
+                    .to_string_lossy()
+                    .to_string()
+            })
+            .collect();
+        assert!(
+            by_name.iter().all(|n| {
+                matches!(
+                    n.as_str(),
+                    "game.cbh" | "game.cbg" | "game.ini"
+                )
+            }),
+            "unexpected companions: {by_name:?}"
+        );
+        assert_eq!(chessbase_total_size(&game_stem), 350);
+
+        let entries = list_directory(&root).expect("list directory");
+        let game = entries
+            .iter()
+            .find(|entry| entry.name == "game.cbh")
+            .expect("game cbh entry");
+        assert_eq!(game.kind, DirectoryEntryKind::Chessbase);
+        assert_eq!(game.size_bytes, Some(350));
+
+        let html = entries
+            .iter()
+            .find(|entry| entry.name == "game.html")
+            .expect("game.html directory entry");
+        assert_eq!(html.kind, DirectoryEntryKind::Directory);
+        assert!(
+            entries.iter().all(|entry| entry.name != "game.jpeg"),
+            "four-letter extension must not appear"
+        );
+        assert!(
+            entries.iter().all(|entry| entry.name != "game.cbgi"),
+            "auxiliary four-letter file must stay hidden"
+        );
+
+        let other = entries
+            .iter()
+            .find(|entry| entry.name == "other.cbh")
+            .expect("other cbh entry");
+        assert_eq!(other.size_bytes, Some(15));
 
         fs::remove_dir_all(root).expect("remove test directory");
     }

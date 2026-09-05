@@ -526,18 +526,17 @@ export function FileExplorer(props: FileExplorerProps) {
 			dragged.map((item) => item.path),
 		);
 		const gameEntries = dragged.filter(isGameEntry);
-		// CBH sources cannot feed the game-transfer pipeline yet (no
-		// server-side game enumeration for ChessBase files) — only writable
-		// databases and PGN participate as transfer sources. File-move drag
-		// above still works for the .cbh file itself.
-		const transferable = gameEntries.filter(
-			(item) => item.entry_type !== "chessbase",
-		);
+		const transferable = gameEntries;
 		if (transferable.length === 0) return;
 		setTransferPayload(e, {
 			version: 1,
 			sources: transferable.map((item) => ({
-				sourceKind: item.entry_type === "pgn_file" ? "pgn" : "chess_browser",
+				sourceKind:
+					item.entry_type === "pgn_file"
+						? "pgn"
+						: item.entry_type === "chessbase"
+							? "chessbase"
+							: "chess_browser",
 				sourcePath: item.path,
 				sourcePane: null,
 				sourceIds: [],
@@ -1068,7 +1067,12 @@ export function FileExplorer(props: FileExplorerProps) {
 
 	const isRoot = () => parentPath(currentPath()) === currentPath();
 	const deleteEnabled = () => currentSelection().length > 0;
-	const renameEnabled = () => currentSelection().length === 1;
+	// ChessBase databases span many companion files; renaming them safely is
+	// not supported, so the toolbar button stays disabled for them.
+	const canRenameSelection = () =>
+		currentSelection().length === 1 &&
+		currentSelection()[0].entry_type !== "chessbase";
+	const renameEnabled = () => canRenameSelection();
 
 	useAction({
 		id: "explorer.navigate-back",
@@ -1286,7 +1290,7 @@ export function FileExplorer(props: FileExplorerProps) {
 	});
 	useAction({
 		id: "explorer.rename",
-		when: (e) => explorerOwnsFocus(e) && currentSelection().length === 1,
+		when: (e) => explorerOwnsFocus(e) && canRenameSelection(),
 		run: (ctx) => {
 			const batch = (ctx as FsEntry[] | undefined) ?? currentSelection();
 			if (batch.length !== 1) return;
@@ -1626,7 +1630,12 @@ export function FileExplorer(props: FileExplorerProps) {
 								})()}
 							</span>
 						</button>
-						<Show when={getContextMenuEntries().length === 1}>
+						<Show
+							when={
+								getContextMenuEntries().length === 1 &&
+								menu().entry.entry_type !== "chessbase"
+							}
+						>
 							<button
 								type="button"
 								class="context-menu__item"
@@ -1658,7 +1667,8 @@ export function FileExplorer(props: FileExplorerProps) {
 						<Show
 							when={
 								menu().entry.entry_type === "database" ||
-								menu().entry.entry_type === "pgn_file"
+								menu().entry.entry_type === "pgn_file" ||
+								menu().entry.entry_type === "chessbase"
 							}
 						>
 							<button

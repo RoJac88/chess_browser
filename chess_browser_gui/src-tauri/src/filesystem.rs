@@ -177,32 +177,46 @@ where
         .map_err(Into::into)
 }
 
+fn list_directory_raw(path: &str) -> Result<Vec<FsEntry>, CommandError> {
+    let entries = chess_browser_core::list_directory(Path::new(path)).map_err(cmd_error)?;
+    Ok(entries
+        .into_iter()
+        .map(|entry| FsEntry {
+            name: match entry.kind {
+                DirectoryEntryKind::Database => database_display_name(entry.name),
+                _ => entry.name,
+            },
+            path: display_path(&entry.path),
+            entry_type: match entry.kind {
+                DirectoryEntryKind::Database => FsEntryType::Database,
+                DirectoryEntryKind::Chessbase => FsEntryType::Chessbase,
+                DirectoryEntryKind::Directory => FsEntryType::Directory,
+                DirectoryEntryKind::PgnFile => FsEntryType::PgnFile,
+                DirectoryEntryKind::Executable => FsEntryType::Executable,
+            },
+            size_bytes: entry.size_bytes,
+            modified_ms: entry.modified_ms,
+        })
+        .collect())
+}
+
 #[tauri::command]
-pub async fn list_directory(path: String) -> Result<Vec<FsEntry>, CommandError> {
+pub async fn list_directory(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<Vec<FsEntry>, CommandError> {
     // Listing runs off the main thread: stats on a slow or dead network mount
     // (CIFS/autofs) can block for many seconds each and must never freeze the
     // UI, which used to look like an app crash.
-    tauri::async_runtime::spawn_blocking(move || -> Result<Vec<FsEntry>, CommandError> {
-        let entries = chess_browser_core::list_directory(Path::new(&path)).map_err(cmd_error)?;
-        Ok(entries
-            .into_iter()
-            .map(|entry| FsEntry {
-                name: match entry.kind {
-                    DirectoryEntryKind::Database => database_display_name(entry.name),
-                    _ => entry.name,
-                },
-                path: display_path(&entry.path),
-                entry_type: match entry.kind {
-                    DirectoryEntryKind::Database => FsEntryType::Database,
-                    DirectoryEntryKind::Chessbase => FsEntryType::Chessbase,
-                    DirectoryEntryKind::Directory => FsEntryType::Directory,
-                    DirectoryEntryKind::PgnFile => FsEntryType::PgnFile,
-                    DirectoryEntryKind::Executable => FsEntryType::Executable,
-                },
-                size_bytes: entry.size_bytes,
-                modified_ms: entry.modified_ms,
-            })
-            .collect())
+    let clipboard_path = crate::clipboard::app_clipboard_file_path(&app)
+        .map(|p| display_path(&p))
+        .unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut entries = list_directory_raw(&path)?;
+        if !clipboard_path.is_empty() {
+            entries.retain(|e| e.path != clipboard_path);
+        }
+        Ok(entries)
     })
     .await
     .map_err(task_panicked)?
@@ -745,12 +759,30 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
                     .into_iter()
                     .map(|(file, problem)| crate::dto::IntegrityProblemDto { file, problem })
                     .collect(),
+                associated_files: Vec::new(),
             });
         }
 
         if path_buf.is_file() && chess_browser_core::is_chessbase_path(&path_buf) {
             let db = chess_browser_core::ChessbaseDb::open(&path_buf).map_err(cmd_error)?;
             let game_count = db.num_games() as u64;
+
+            let stem = path_buf.with_extension("");
+            let companions = chess_browser_core::chessbase_companion_files(&stem);
+            let size_bytes = companions.iter().map(|(_, size)| *size).sum();
+
+            let mut associated_files = companions
+                .into_iter()
+                .map(|(path, size_bytes)| crate::dto::StorageEntryDto {
+                    name: path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                    size_bytes,
+                })
+                .collect::<Vec<_>>();
+            associated_files.sort_by_key(|f| f.name.to_lowercase());
+
             return Ok(FilePropertiesDto {
                 name: raw_name,
                 path,
@@ -758,7 +790,7 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
                 size_bytes,
                 created_at,
                 game_count,
-                format_version: None,
+                format_version: Some(1),
                 format_current: true,
                 imported_files: Vec::new(),
                 indexes: Vec::new(),
@@ -771,6 +803,7 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
                 filters: Vec::new(),
                 integrity_problems: Vec::new(),
                 journal_pending_op: None,
+                associated_files,
             });
         }
 
@@ -804,6 +837,7 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
                 journal_pending_op: None,
                 filters: Vec::new(),
                 integrity_problems: Vec::new(),
+                associated_files: Vec::new(),
             });
         }
 
@@ -898,9 +932,7 @@ mod tests {
         fs::create_dir(root.join("nested")).expect("create nested directory");
         fs::write(root.join("games.pgn"), b"[Event \"Test\"]\n").expect("create test file");
 
-        let entries =
-            tauri::async_runtime::block_on(list_directory(root.to_string_lossy().into_owned()))
-                .expect("list directory");
+        let entries = list_directory_raw(&root.to_string_lossy()).expect("list directory");
         let nested = entries
             .iter()
             .find(|entry| entry.name == "nested")
@@ -951,8 +983,7 @@ mod tests {
             .expect("create extensionless database");
 
         let entries =
-            tauri::async_runtime::block_on(list_directory(root.to_string_lossy().into_owned()))
-                .expect("list directory");
+            list_directory_raw(&root.to_string_lossy()).expect("list directory");
         let suffixed = entries
             .iter()
             .find(|entry| entry.path.ends_with("/new-db.cbdb"))

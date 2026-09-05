@@ -16,11 +16,17 @@ import {
 	cbhListEvents,
 	cbhListPlayers,
 	cbhQueryGames,
+	clearAppClipboard,
+	clipboardMoveGames,
+	clipboardSystemList,
 	copyGamesPgn,
+	createDatabase,
 	createMaintenanceTask,
 	extractError,
 	type GameSelector,
+	getFileProperties,
 	inspectGameTransfer,
+	listDirectory,
 	listEvents,
 	listPlayers,
 	openDatabase,
@@ -33,6 +39,7 @@ import {
 	readClipboardText,
 	type SelectionStats,
 	selectionStats,
+	type Task,
 } from "../../commands";
 import {
 	DATABASES_CHANGED_EVENT,
@@ -58,6 +65,7 @@ import {
 } from "../../stores/dbPaneCache";
 import {
 	createGameTransferTaskAuto,
+	isActiveStatus,
 	openTasksTab,
 } from "../../stores/tasksStore";
 import type {
@@ -83,6 +91,7 @@ import { getWindowKind } from "../../windowKind";
 import { FilePickerDialog } from "../FilePickerDialog";
 import { ClipboardPlusIcon, InfoIcon, NewGameIcon, PasteIcon } from "../icons";
 import { PropertiesDialog } from "../PropertiesDialog";
+import { Button } from "../ui/Button";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { ContextMenu } from "../ui/ContextMenu";
 import { LoadingState } from "../ui/LoadingState";
@@ -103,6 +112,8 @@ interface DatabasePaneProps {
 	database: OpenDatabase;
 	initialFilter?: GameFilter;
 	onClose: () => void;
+	isAppClipboard?: boolean;
+	onConvertSuccess?: (db: OpenDatabase) => void;
 }
 
 function parseInitialFilterFromUrl(): GameFilter | null {
@@ -207,6 +218,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 	const [playersLoading, setPlayersLoading] = createSignal(true);
 	const [eventsLoading, setEventsLoading] = createSignal(true);
 	const [pgnErrors, setPgnErrors] = createSignal<PgnParseError[]>([]);
+	const [isOldCbdb, setIsOldCbdb] = createSignal(false);
 	const [deleteTarget, setDeleteTarget] = createSignal<number[] | null>(null);
 	const [deleting, setDeleting] = createSignal(false);
 	const [clipboardConflict, setClipboardConflict] = createSignal<{
@@ -221,6 +233,9 @@ export function DatabasePane(props: DatabasePaneProps) {
 	const [importPickerOpen, setImportPickerOpen] = createSignal(false);
 	const [exportPickerOpen, setExportPickerOpen] = createSignal(false);
 	const [transferPending, setTransferPending] = createSignal(false);
+	const [moving, setMoving] = createSignal(false);
+	const [clearing, setClearing] = createSignal(false);
+	const [appClearTarget, setAppClearTarget] = createSignal(false);
 
 	useTauriEvent<{ path: string; gamesDone: number; gamesTotal: number }>(
 		"index-rebuild-progress",
@@ -343,6 +358,36 @@ export function DatabasePane(props: DatabasePaneProps) {
 				if (gen === loadGeneration) setLoading(false);
 			}
 		})();
+	});
+
+	/** Banner for old cbdb format – danger variant to match cbh warning. */
+	createEffect(() => {
+		const path = props.database.path;
+		const pgn = isPgn();
+		const cbh = isChessbase();
+		if (pgn || cbh) {
+			setIsOldCbdb(false);
+			return;
+		}
+		// Only cbdb databases have a format version; fetch properties.
+		void getFileProperties(path)
+			.then((props_) => {
+				if (props.database.path !== path) return;
+				setIsOldCbdb(props_.formatVersion !== null && !props_.formatCurrent);
+			})
+			.catch(() => {
+				if (props.database.path !== path) return;
+				setIsOldCbdb(false);
+			});
+	});
+
+	useTauriEvent<Task>("task-updated", (task) => {
+		if (task.targetPath !== props.database.path) return;
+		if (task.kind !== "migrate") return;
+		if (isActiveStatus(task.status)) return;
+		void getFileProperties(props.database.path)
+			.then((p) => setIsOldCbdb(p.formatVersion !== null && !p.formatCurrent))
+			.catch(() => {});
 	});
 
 	/** Lazy status-banner data: which PGN sections failed to parse. */
@@ -808,6 +853,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 	};
 
 	const handleDelete = async () => {
+		if (isChessbase()) return;
 		if (isPgn()) {
 			const all = allMatching();
 			if (all) {
@@ -870,14 +916,19 @@ export function DatabasePane(props: DatabasePaneProps) {
 	};
 
 	const handleCopy = async () => {
+		if (props.isAppClipboard) {
+			await handleMoveToSystem();
+			return;
+		}
 		const sel = currentSelector();
 		if (!sel) return;
 		try {
-			const result = await copyGamesPgn(
-				props.database.path,
-				isPgn() ? "pgn" : "chess_browser",
-				sel,
-			);
+			const format = isChessbase()
+				? "chessbase"
+				: isPgn()
+					? "pgn"
+					: "chess_browser";
+			const result = await copyGamesPgn(props.database.path, format, sel);
 			if (result.count === 0) {
 				showError("Nothing to copy", "No copyable games are selected.");
 				return;
@@ -902,9 +953,14 @@ export function DatabasePane(props: DatabasePaneProps) {
 		const sel = currentSelector();
 		if (!sel) return;
 		try {
+			const format = isChessbase()
+				? "chessbase"
+				: isPgn()
+					? "pgn"
+					: "chess_browser";
 			const count = await appendGamesToAppClipboard(
 				props.database.path,
-				isPgn() ? "pgn" : "chess_browser",
+				format,
 				sel,
 			);
 			if (count === 0) {
@@ -917,6 +973,208 @@ export function DatabasePane(props: DatabasePaneProps) {
 			);
 		} catch (e) {
 			showError("Append failed", extractError(e).message);
+		}
+	};
+
+	const handleMoveToSystem = async () => {
+		if (!props.isAppClipboard) return;
+		let ids: number[];
+		const all = allMatching();
+		if (all) {
+			try {
+				ids = await pgnMatchingIds(props.database.path, {
+					kind: "allMatching",
+					filter: all.filterSnapshot,
+					excludeIds: [...selection()],
+				});
+			} catch (e) {
+				showError("Operation failed", extractError(e).message);
+				return;
+			}
+		} else {
+			ids = [...selection()];
+		}
+		if (ids.length === 0 || moving()) return;
+		setMoving(true);
+		try {
+			const result = await clipboardMoveGames("app", ids);
+			if (result.writeBackFailed) {
+				showError(
+					"Move incomplete",
+					`${result.moved} ${pluralize(result.moved, "game")} could not be moved to the system clipboard, so they were left in the app clipboard.`,
+				);
+			} else {
+				showSuccess(
+					"Move",
+					`${result.moved} ${pluralize(result.moved, "game")} moved to the system clipboard.`,
+				);
+			}
+			clearSelection();
+			setDeleteTarget(null);
+		} catch (e) {
+			showError("Move failed", extractError(e).message);
+		} finally {
+			setMoving(false);
+		}
+	};
+
+	const handlePasteAllSystemToApp = async () => {
+		if (!props.isAppClipboard || moving()) return;
+		try {
+			const system = await clipboardSystemList();
+			const ids = system.games.map((g) => g.id);
+			if (ids.length === 0) {
+				showInfo(
+					"Nothing to paste",
+					"The system clipboard is empty – nothing to move to the app clipboard.",
+				);
+				return;
+			}
+			setMoving(true);
+			const result = await clipboardMoveGames("system", ids);
+			if (result.writeBackFailed) {
+				showError(
+					"Move incomplete",
+					`${result.moved} ${pluralize(result.moved, "game")} copied to the app clipboard, but the system clipboard could not be rewritten. Nothing was lost.`,
+				);
+			} else {
+				showSuccess(
+					"Move",
+					`${result.moved} ${pluralize(result.moved, "game")} moved to the app clipboard.`,
+				);
+			}
+			clearSelection();
+			setDeleteTarget(null);
+		} catch (e) {
+			showError("Move failed", extractError(e).message);
+		} finally {
+			setMoving(false);
+		}
+	};
+
+	const handleClearAppClipboard = () => {
+		if (!props.isAppClipboard) return;
+		if (totalCount() === 0) return;
+		setAppClearTarget(true);
+	};
+
+	const handleConfirmClearAppClipboard = async () => {
+		if (!appClearTarget() || clearing()) return;
+		setClearing(true);
+		try {
+			await clearAppClipboard();
+			setAppClearTarget(false);
+			clearSelection();
+			showSuccess("Cleared", "The app clipboard has been cleared.");
+		} catch (e) {
+			showError("Clear failed", extractError(e).message);
+			setAppClearTarget(false);
+		} finally {
+			setClearing(false);
+		}
+	};
+
+	const handleMigrate = () => {
+		createMaintenanceTask("migrate", props.database.path)
+			.then(() => openTasksTab())
+			.catch((e) =>
+				showError("Could not start upgrade", extractError(e).message),
+			);
+	};
+
+	const handleConvertToCbdb = async () => {
+		if (!isChessbase()) return;
+		const cbhPath = props.database.path;
+		const lastSlash = Math.max(
+			cbhPath.lastIndexOf("/"),
+			cbhPath.lastIndexOf("\\"),
+		);
+		const parent = lastSlash >= 0 ? cbhPath.slice(0, lastSlash) : ".";
+		const fileName = lastSlash >= 0 ? cbhPath.slice(lastSlash + 1) : cbhPath;
+		const stem = fileName.replace(/\.cbh$/i, "");
+		const destName = stem;
+		const destPath = `${parent}/${destName}.cbdb`;
+		const barePath = `${parent}/${destName}`;
+
+		// Check bare and .cbdb directories exist (files without ext do not block)
+		try {
+			const entries = await listDirectory(parent);
+			const hasBareDir = entries.some(
+				(e) =>
+					e.path === barePath &&
+					(e.entry_type === "directory" || e.entry_type === "database"),
+			);
+			const hasCbdbDir = entries.some(
+				(e) => e.path === destPath && e.entry_type === "database",
+			);
+			// Also check if destPath exists as file (should not happen, but treat as exists)
+			const hasDest = entries.some((e) => e.path === destPath);
+			if (hasBareDir || hasCbdbDir || hasDest) {
+				showError(
+					"Convert failed",
+					`A directory named "${destName}" or "${destName}.cbdb" already exists in "${parent}".`,
+				);
+				return;
+			}
+		} catch {
+			// If listing fails, fall through to createDatabase which will report exists
+		}
+
+		try {
+			await createDatabase(parent, destName);
+		} catch (e) {
+			showError("Convert failed", extractError(e).message);
+			return;
+		}
+
+		// Switch to the new CBDB (frontend exclusive)
+		const newDb: OpenDatabase = {
+			path: destPath,
+			name: destName,
+			kind: "chess_browser",
+		};
+		props.onConvertSuccess?.(newDb);
+		if (!props.onConvertSuccess) {
+			// Fallback: close current and rely on parent to handle via event
+			props.onClose();
+		}
+
+		// Create import task CBH -> CBDB, same as drag onto CBDB
+		try {
+			const inspected = await inspectGameTransfer([
+				{
+					sourceKind: "chessbase",
+					sourcePath: cbhPath,
+					sourcePane: null,
+					sourceIds: [],
+					allGames: true,
+					selector: null,
+					sourceName: props.database.name,
+				},
+			]);
+			await createGameTransferTaskAuto(
+				{
+					sources: [
+						{
+							sourceKind: "chessbase",
+							sourcePath: cbhPath,
+							sourcePane: null,
+							sourceIds: inspected[0].sourceIds,
+							allGames: true,
+							selector: null,
+							sourceName: props.database.name,
+						},
+					],
+					destinationKind: "chess_browser",
+					destinationPath: destPath,
+					destinationPane: null,
+					destinationName: destName,
+				},
+				inspected[0].count,
+			);
+			openTasksTab();
+		} catch (e) {
+			showError("Import failed", extractError(e).message);
 		}
 	};
 
@@ -939,6 +1197,11 @@ export function DatabasePane(props: DatabasePaneProps) {
 	};
 
 	const handlePaste = async () => {
+		if (isChessbase()) return;
+		if (props.isAppClipboard) {
+			await handlePasteAllSystemToApp();
+			return;
+		}
 		let osText: string;
 		try {
 			osText = await readClipboardText();
@@ -975,6 +1238,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 	};
 
 	const handlePasteSource = async (source: ClipboardSource) => {
+		if (isChessbase()) return;
 		const sources =
 			source === "system"
 				? [
@@ -1051,7 +1315,11 @@ export function DatabasePane(props: DatabasePaneProps) {
 			version: 1,
 			sources: [
 				{
-					sourceKind: isPgn() ? "pgn" : "chess_browser",
+					sourceKind: isChessbase()
+						? "chessbase"
+						: isPgn()
+							? "pgn"
+							: "chess_browser",
 					sourcePath: props.database.path,
 					sourcePane: null,
 					sourceIds: all ? [] : [...selection()],
@@ -1067,6 +1335,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 	};
 
 	const handleGameDrop = async (e: DragEvent) => {
+		if (isChessbase()) return;
 		const source = readGameTransfer(e);
 		if (
 			!source ||
@@ -1129,6 +1398,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 	};
 
 	const handleImportPick = async (paths: string[]) => {
+		if (isChessbase()) return;
 		setImportPickerOpen(false);
 		if (paths.length === 0) return;
 		if (transferPending()) return;
@@ -1301,14 +1571,33 @@ export function DatabasePane(props: DatabasePaneProps) {
 		id: "db.append-to-app-clipboard",
 		run: handleAppendToAppClipboard,
 	});
-	useAction({ id: "db.delete-games", run: handleDelete });
-	useAction({ id: "db.import", run: () => setImportPickerOpen(true) });
+	useAction({
+		id: "db.delete-games",
+		when: () => !isChessbase(),
+		run: handleDelete,
+	});
+	useAction({
+		id: "db.import",
+		when: () => !isChessbase(),
+		run: () => setImportPickerOpen(true),
+	});
 	useAction({
 		id: "db.export-selection",
 		when: () => !!currentSelector(),
 		run: () => setExportPickerOpen(true),
 	});
 	useAction({ id: "db.open-properties", run: () => setPropertiesOpen(true) });
+	// App clipboard peculiarities (frontend-only)
+	useAction({
+		id: "clipboard.move-games",
+		when: () => !!props.isAppClipboard,
+		run: handleMoveToSystem,
+	});
+	useAction({
+		id: "clipboard.clear-app-clipboard",
+		when: () => !!props.isAppClipboard,
+		run: handleClearAppClipboard,
+	});
 
 	const columns = () => {
 		const withDefaults = applyColumnDefaults(DEFAULT_COLUMNS, columnDefaults());
@@ -1351,6 +1640,49 @@ export function DatabasePane(props: DatabasePaneProps) {
 				onChange={setActiveTab}
 				availableTabs={availableTabs()}
 			/>
+			<Show when={isChessbase()}>
+				<StatusMessage
+					variant="warning"
+					class="status-message--standalone"
+					actions={
+						<Button variant="cancel" size="sm" onClick={handleConvertToCbdb}>
+							Convert to cbdb
+						</Button>
+					}
+				>
+					This ChessBase database is read-only.
+				</StatusMessage>
+			</Show>
+			<Show when={isOldCbdb() || loadError()?.code === "incompatible_version"}>
+				<StatusMessage
+					variant="danger"
+					class="status-message--standalone"
+					actions={
+						<>
+							<Show when={isOldCbdb()}>
+								<Button variant="primary" size="sm" onClick={handleMigrate}>
+									Upgrade format
+								</Button>
+							</Show>
+							<Button
+								variant="ghost"
+								size="sm"
+								onClick={() => {
+									if (loadError()?.code === "incompatible_version") {
+										props.onClose();
+									} else {
+										setIsOldCbdb(false);
+									}
+								}}
+							>
+								Close
+							</Button>
+						</>
+					}
+				>
+					This database requires an upgrade to the current format.
+				</StatusMessage>
+			</Show>
 			<Show when={pgnErrors().length > 0}>
 				<StatusMessage
 					variant="warning"
@@ -1364,15 +1696,17 @@ export function DatabasePane(props: DatabasePaneProps) {
 			</Show>
 			<Show when={loadError()}>
 				{(err) => (
-					<StatusMessage
-						variant="danger"
-						class="status-message--standalone"
-						title={openErrorTitle(err().code)}
-						onDismiss={props.onClose}
-						dismissLabel="Close"
-					>
-						{err().message}
-					</StatusMessage>
+					<Show when={err().code !== "incompatible_version"} fallback={null}>
+						<StatusMessage
+							variant="danger"
+							class="status-message--standalone"
+							title={openErrorTitle(err().code)}
+							onDismiss={props.onClose}
+							dismissLabel="Close"
+						>
+							{err().message}
+						</StatusMessage>
+					</Show>
 				)}
 			</Show>
 			<Show when={!loadError()}>
@@ -1390,8 +1724,17 @@ export function DatabasePane(props: DatabasePaneProps) {
 						restoreMode={restoreMode()}
 						deleting={deleting()}
 						showFilter={true}
-						showCreateGame={true}
-						showDelete={true}
+						showCreateGame={!isChessbase()}
+						showDelete={!isChessbase()}
+						showCopy={!props.isAppClipboard}
+						showAppend={!props.isAppClipboard}
+						showPaste={!isChessbase() && !props.isAppClipboard}
+						showImport={!isChessbase()}
+						showMoveToSystem={!!props.isAppClipboard}
+						showClearAppClipboard={!!props.isAppClipboard}
+						moving={moving()}
+						clearing={clearing()}
+						totalCount={totalCount()}
 					/>
 					<Show when={filterOpen()}>
 						<FilterDialog
@@ -1487,6 +1830,19 @@ export function DatabasePane(props: DatabasePaneProps) {
 								onCancel={() => setDeleteTarget(null)}
 							/>
 						</Show>
+						<Show when={appClearTarget()}>
+							<ConfirmDialog
+								title="Clear app clipboard"
+								message="This will permanently remove all games from the app clipboard. This cannot be undone."
+								confirmLabel="Clear"
+								busy={clearing()}
+								busyTitle="Clearing..."
+								busyMessage="Emptying the app clipboard..."
+								danger
+								onConfirm={handleConfirmClearAppClipboard}
+								onCancel={() => setAppClearTarget(false)}
+							/>
+						</Show>
 						<Show when={clipboardConflict()}>
 							<ClipboardSourceDialog
 								systemCount={clipboardConflict()!.systemCount}
@@ -1502,49 +1858,53 @@ export function DatabasePane(props: DatabasePaneProps) {
 									y={menu().y}
 									onClose={() => setEmptyContextMenu(null)}
 								>
-									<button
-										type="button"
-										class="context-menu__item"
-										onClick={() => {
-											setEmptyContextMenu(null);
-											dispatch("game.new-game");
-										}}
-									>
-										<span class="context-menu__item-icon">
-											<NewGameIcon size={14} />
-										</span>
-										<span class="context-menu__item-label">New game</span>
-									</button>
-									<button
-										type="button"
-										class="context-menu__item"
-										onClick={() => {
-											setEmptyContextMenu(null);
-											dispatch("table.paste");
-										}}
-									>
-										<span class="context-menu__item-icon">
-											<PasteIcon size={14} />
-										</span>
-										<span class="context-menu__item-label">
-											Paste from system clipboard
-										</span>
-									</button>
-									<button
-										type="button"
-										class="context-menu__item"
-										onClick={() => {
-											setEmptyContextMenu(null);
-											dispatch("table.paste");
-										}}
-									>
-										<span class="context-menu__item-icon">
-											<ClipboardPlusIcon size={14} />
-										</span>
-										<span class="context-menu__item-label">
-											Paste from app clipboard
-										</span>
-									</button>
+									<Show when={!isChessbase()}>
+										<button
+											type="button"
+											class="context-menu__item"
+											onClick={() => {
+												setEmptyContextMenu(null);
+												dispatch("game.new-game");
+											}}
+										>
+											<span class="context-menu__item-icon">
+												<NewGameIcon size={14} />
+											</span>
+											<span class="context-menu__item-label">New game</span>
+										</button>
+									</Show>
+									<Show when={!isChessbase()}>
+										<button
+											type="button"
+											class="context-menu__item"
+											onClick={() => {
+												setEmptyContextMenu(null);
+												dispatch("table.paste");
+											}}
+										>
+											<span class="context-menu__item-icon">
+												<PasteIcon size={14} />
+											</span>
+											<span class="context-menu__item-label">
+												Paste from system clipboard
+											</span>
+										</button>
+										<button
+											type="button"
+											class="context-menu__item"
+											onClick={() => {
+												setEmptyContextMenu(null);
+												dispatch("table.paste");
+											}}
+										>
+											<span class="context-menu__item-icon">
+												<ClipboardPlusIcon size={14} />
+											</span>
+											<span class="context-menu__item-label">
+												Paste from app clipboard
+											</span>
+										</button>
+									</Show>
 									<button
 										type="button"
 										class="context-menu__item"

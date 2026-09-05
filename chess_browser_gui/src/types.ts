@@ -342,6 +342,14 @@ export interface FileProperties {
 	journalPendingOp: string | null;
 	filters: FilterCoverage[];
 	integrityProblems: IntegrityProblem[];
+	/** `name.cbh` plus every `name.*` companion with a three-letter extension. */
+	associatedFiles: FileSizeEntry[];
+}
+
+/** One companion file of a ChessBase database (name plus byte size). */
+export interface FileSizeEntry {
+	name: string;
+	sizeBytes: number;
 }
 
 /** Shared (Rust-side) entity-cache state for one database path. */

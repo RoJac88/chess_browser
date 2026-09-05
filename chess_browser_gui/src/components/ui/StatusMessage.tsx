@@ -13,6 +13,7 @@ export interface StatusMessageProps {
 	role?: "alert" | "status";
 	class?: string;
 	children?: JSX.Element;
+	actions?: JSX.Element;
 }
 
 export function StatusMessage(props: StatusMessageProps) {
@@ -24,6 +25,7 @@ export function StatusMessage(props: StatusMessageProps) {
 		"role",
 		"class",
 		"children",
+		"actions",
 	]);
 
 	const variant = () => local.variant ?? "info";
@@ -44,15 +46,21 @@ export function StatusMessage(props: StatusMessageProps) {
 				</Show>
 				<div class="status-message__text">{local.children}</div>
 			</div>
-			<Show when={local.onDismiss}>
-				<Button
-					variant="ghost"
-					class="status-message__dismiss"
-					type="button"
-					onClick={local.onDismiss}
-				>
-					{local.dismissLabel ?? "Dismiss"}
-				</Button>
+			<Show when={local.actions || local.onDismiss}>
+				<div class="status-message__actions">
+					<Show when={local.actions}>{local.actions}</Show>
+					<Show when={local.onDismiss}>
+						<Button
+							variant="ghost"
+							size="sm"
+							class="status-message__dismiss"
+							type="button"
+							onClick={local.onDismiss}
+						>
+							{local.dismissLabel ?? "Dismiss"}
+						</Button>
+					</Show>
+				</div>
 			</Show>
 		</div>
 	);

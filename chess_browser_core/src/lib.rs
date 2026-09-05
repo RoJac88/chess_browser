@@ -42,7 +42,10 @@ pub use database::{
     RebuildObserver, RebuildProgress, SourcePresence, is_database_dir,
 };
 pub use error::{ChessBrowserError, Result};
-pub use filesystem::{DirectoryEntry, DirectoryEntryKind, list_directory};
+pub use filesystem::{
+    DirectoryEntry, DirectoryEntryKind, chessbase_companion_files, chessbase_total_size,
+    list_directory,
+};
 pub use format::CURRENT_VERSION;
 
 /// Coarse progress report emitted by long-running maintenance operations

@@ -290,6 +290,12 @@ pub fn app_clipboard_file_path(app: &tauri::AppHandle) -> Result<PathBuf, Comman
     Ok(dir.join("clipboard.pgn"))
 }
 
+#[tauri::command]
+pub fn get_app_clipboard_path(app: tauri::AppHandle) -> Result<String, CommandError> {
+    let path = app_clipboard_file_path(&app)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 pub fn clear_app_clipboard(state: &tauri::State<'_, crate::AppState>) {
     if let Some(slot) = state.pgn_clipboard.lock().unwrap().take() {
         let _ = fs::remove_file(&slot.path);
@@ -336,6 +342,26 @@ pub async fn clipboard_list(app: tauri::AppHandle) -> Result<tauri::ipc::Respons
             };
 
             Ok(ClipboardDbDto { system, app })
+        })
+        .await
+        .map_err(task_panicked)??;
+
+    let json = serde_json::to_string(&dto).map_err(|e| {
+        CommandError::new(
+            "serialization_error",
+            format!("Failed to serialize games: {e}"),
+        )
+    })?;
+    Ok(tauri::ipc::Response::new(json))
+}
+
+#[tauri::command]
+pub async fn clipboard_system_list() -> Result<tauri::ipc::Response, CommandError> {
+    let dto: ClipboardSourceDto =
+        tauri::async_runtime::spawn_blocking(move || -> Result<ClipboardSourceDto, CommandError> {
+            let system_text = read_os_clipboard_blocking();
+            let system_db = PgnDatabase::from_text(&system_text).map_err(cmd_error)?;
+            Ok(build_source(&system_text, &system_db))
         })
         .await
         .map_err(task_panicked)??;

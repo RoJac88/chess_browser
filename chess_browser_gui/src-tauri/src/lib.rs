@@ -185,6 +185,8 @@ pub fn run() {
             pgn::pgn_delete_game,
             pgn::pgn_delete_games,
             clipboard::clipboard_list,
+            clipboard::clipboard_system_list,
+            clipboard::get_app_clipboard_path,
             clipboard::clipboard_load_game,
             clipboard::clipboard_save_game,
             clipboard::clipboard_create_game,

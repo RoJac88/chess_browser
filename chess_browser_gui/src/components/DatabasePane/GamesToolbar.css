@@ -1,7 +1,19 @@
+.games-toolbar {
+	flex-wrap: nowrap;
+}
+
 .games-toolbar__actions {
 	display: flex;
 	gap: var(--spacing-xs);
 	flex-shrink: 0;
+	align-items: center;
+}
+
+.games-toolbar__info {
+	display: flex;
+	gap: var(--spacing-xs);
+	flex-shrink: 0;
+	align-items: center;
 }
 
 .games-toolbar__badge {

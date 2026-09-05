@@ -4,7 +4,10 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-use chess_browser_core::{CbdbGameId, Database, ImportPhase, ImportProgress, IngestOptions, PgnDatabase};
+use chess_browser_core::{
+	AnnotatedGame, AnnotatedMove, BoardState, CbdbGameId, ChessbaseDb, Database, ImportPhase,
+	ImportProgress, IngestOptions, PgnDatabase, is_chessbase_path,
+};
 use tauri::{Emitter, Manager};
 
 use crate::dto::{
@@ -18,10 +21,125 @@ pub(crate) fn phase_work(phase: ImportPhase, completed: u64, file_games: u64) ->
     chess_browser_core::import_pipeline::transfer_units(phase, completed, file_games)
 }
 
+fn chessbase_games_pgn_texts(path: &str, ids: &[u32]) -> Result<Vec<String>, CommandError> {
+    let db = ChessbaseDb::open(Path::new(path)).map_err(cmd_error)?;
+    let mut out = Vec::with_capacity(ids.len());
+    for &id in ids {
+        let idx = id as usize;
+        let (tags, decoded) = match &db {
+            ChessbaseDb::Classic(c) => {
+                let tags = c
+                    .tags_for(idx)
+                    .ok_or_else(|| CommandError::new("error", format!("Game {id} not found")))?;
+                let decoded = c.decoded_moves(idx).map_err(cmd_error)?;
+                (tags, decoded)
+            }
+        };
+        let initial_fen = decoded
+            .initial_fen
+            .unwrap_or_else(|| "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string());
+        let mut board = BoardState::new(Some(&initial_fen)).map_err(cmd_error)?;
+        let mut moves = Vec::with_capacity(decoded.moves.len());
+        for uci in decoded.moves {
+            let san = board.san_for_uci(&uci).map_err(cmd_error)?;
+            moves.push(AnnotatedMove {
+                san,
+                uci: uci.clone(),
+                nags: vec![],
+                comment: None,
+                tags: vec![],
+                variations: vec![],
+            });
+            board.apply_uci(&uci).map_err(cmd_error)?;
+        }
+        let annotated = AnnotatedGame {
+            initial_comment: None,
+            initial_tags: vec![],
+            moves,
+        };
+        let pgn = chess_browser_core::serialize_buffer_to_pgn(&[], &tags, &initial_fen, None, &annotated)
+            .map_err(cmd_error)?;
+        out.push(pgn);
+    }
+    Ok(out)
+}
+
+fn resolve_chessbase_ids(
+    path: &str,
+    selector: &crate::dto::GameSelectorDto,
+) -> Result<Vec<u32>, CommandError> {
+    use chess_browser_core::ListParams;
+    let db = ChessbaseDb::open(Path::new(path)).map_err(cmd_error)?;
+    match selector {
+        crate::dto::GameSelectorDto::Ids { ids } => Ok(ids.clone()),
+        crate::dto::GameSelectorDto::AllMatching { filter, exclude_ids } => {
+            let empty_filter = crate::dto::FilterDto {
+                player: None,
+                white: None,
+                black: None,
+                ignore_colors: false,
+                white_min_elo: None,
+                white_max_elo: None,
+                black_min_elo: None,
+                black_max_elo: None,
+                min_rating_diff: None,
+                max_rating_diff: None,
+                event: None,
+                site: None,
+                round: None,
+                results: None,
+                date_from: None,
+                date_to: None,
+                min_moves: None,
+                max_moves: None,
+                board_mode: None,
+                board_fen: None,
+                board_pieces: None,
+            };
+            let metadata = crate::dto::filter_to_metadata_query(
+                filter.as_deref().unwrap_or(&empty_filter),
+            );
+            // Collect matching ids via paginated page_games
+            let mut all_ids = Vec::new();
+            let mut offset: u64 = 0;
+            const LIMIT: u32 = 500;
+            loop {
+                let params = ListParams {
+                    sort: "id",
+                    descending: false,
+                    offset,
+                    limit: LIMIT,
+                    include_total: true,
+                };
+                let (total, games) = match &db {
+                    ChessbaseDb::Classic(c) => c.page_games(&metadata, params),
+                };
+                for g in games {
+                    all_ids.push(g.id.0);
+                }
+                offset += LIMIT as u64;
+                if offset >= total || (total == 0) {
+                    break;
+                }
+                if all_ids.len() >= total as usize {
+                    break;
+                }
+            }
+            if !exclude_ids.is_empty() {
+                let exclude: std::collections::HashSet<u32> = exclude_ids.iter().copied().collect();
+                all_ids.retain(|id| !exclude.contains(id));
+            }
+            Ok(all_ids)
+        }
+    }
+}
+
 fn extract_game_texts(path: &str, format: &str, ids: &[u32]) -> Result<Vec<String>, CommandError> {
     if format == "pgn" {
         let db = PgnDatabase::open_existing(Path::new(path)).map_err(cmd_error)?;
         Ok(db.raw_games_text(ids))
+    } else if format == "chessbase" {
+        chessbase_games_pgn_texts(path, ids)
     } else {
         let db = Database::open_reader(Path::new(path).to_path_buf()).map_err(cmd_error)?;
         let game_ids = ids.iter().copied().map(CbdbGameId).collect::<Vec<_>>();
@@ -61,6 +179,15 @@ where
             }
         }
         Ok(count)
+    } else if format == "chessbase" {
+        let mut count = 0usize;
+        for chunk in ids.chunks(EXPORT_BATCH_SIZE) {
+            for text in chessbase_games_pgn_texts(path, chunk)? {
+                sink(text.trim_end())?;
+                count += 1;
+            }
+        }
+        Ok(count)
     } else {
         let db = Database::open_reader(Path::new(path).to_path_buf()).map_err(cmd_error)?;
         let mut count = 0usize;
@@ -94,6 +221,7 @@ fn extract_transfer_texts(
             let db = PgnDatabase::from_text(&text).map_err(cmd_error)?;
             Ok(db.raw_games_text(ids))
         }
+        "chessbase" => chessbase_games_pgn_texts(source_path, ids),
         "pgn" | "chess_browser" => extract_game_texts(source_path, source_kind, ids),
         _ => Err(CommandError::new(
             "invalid_transfer",
@@ -162,6 +290,10 @@ fn resolve_transfer_ids(
                 let db = PgnDatabase::from_text(&text).map_err(cmd_error)?;
                 Ok(db.list_games().into_iter().map(|g| g.id.0).collect())
             }
+        }
+        "chessbase" => {
+            let db = ChessbaseDb::open(Path::new(&source.source_path)).map_err(cmd_error)?;
+            Ok((0..db.num_games() as u32).collect())
         }
         _ => Err(CommandError::new(
             "invalid_transfer",
@@ -286,6 +418,19 @@ fn resolve_transfer_ids_cached(
                 Ok(db.list_games().into_iter().map(|g| g.id.0).collect())
             }
         }
+        "chessbase" => {
+            if source.all_games && !file_hash_cache.contains_key(&source.source_path) {
+                if let Ok(mut file) = File::open(&source.source_path) {
+                    if let Ok((hash, _)) =
+                        chess_browser_core::hash_and_count_reader(BufReader::new(&mut file))
+                    {
+                        file_hash_cache.insert(source.source_path.clone(), hash);
+                    }
+                }
+            }
+            let db = ChessbaseDb::open(Path::new(&source.source_path)).map_err(cmd_error)?;
+            Ok((0..db.num_games() as u32).collect())
+        }
         _ => Err(CommandError::new(
             "invalid_transfer",
             "Unsupported game transfer source",
@@ -322,6 +467,7 @@ fn extract_transfer_texts_cached(
             }
             extract_game_texts(source_path, source_kind, ids)
         }
+        "chessbase" => chessbase_games_pgn_texts(source_path, ids),
         "clipboard" => extract_transfer_texts(app, source_kind, source_path, source_pane, ids),
         _ => Err(CommandError::new(
             "invalid_transfer",
@@ -506,6 +652,9 @@ pub async fn copy_games_pgn(
     let resolve_path = path.clone();
     let resolve_sessions = state.pgn_sessions.clone();
     let ids = tauri::async_runtime::spawn_blocking(move || {
+        if is_chessbase_path(Path::new(&resolve_path)) {
+            return resolve_chessbase_ids(&resolve_path, &selector);
+        }
         if crate::pgn::is_pgn_path(&resolve_path) {
             return resolve_sessions
                 .with(&resolve_path, |db| {
@@ -803,6 +952,9 @@ pub async fn append_games_to_app_clipboard(
     let resolve_path = path.clone();
     let resolve_sessions = state.pgn_sessions.clone();
     let ids = tauri::async_runtime::spawn_blocking(move || {
+        if is_chessbase_path(Path::new(&resolve_path)) {
+            return resolve_chessbase_ids(&resolve_path, &selector);
+        }
         if crate::pgn::is_pgn_path(&resolve_path) {
             return resolve_sessions
                 .with(&resolve_path, |db| {
@@ -1142,7 +1294,8 @@ pub fn run_game_transfer_job(
         // P2: use precomputed file hash from phase-1 cheap hash_and_count to
         // avoid a second File::open + streaming xxh3 (500 MB read) in
         // `ingest_pgn_text` (general, not CIFS-specific).
-        let source_file = (source.all_games && source.source_kind == "pgn")
+        let source_file = (source.all_games
+            && (source.source_kind == "pgn" || source.source_kind == "chessbase"))
             .then(|| Path::new(&source.source_path));
         let source_file_hash = source_file.and_then(|_| {
             file_hash_cache

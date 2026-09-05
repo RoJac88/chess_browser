@@ -504,7 +504,11 @@ function AppContent() {
 							{(db) => (
 								<>
 									<DatabaseHeader name={db.name} />
-									<DatabasePane database={db} onClose={handleCloseDatabase} />
+									<DatabasePane
+										database={db}
+										onClose={handleCloseDatabase}
+										onConvertSuccess={(newDb) => handleDatabaseOpen(newDb)}
+									/>
 								</>
 							)}
 						</Show>

@@ -199,6 +199,12 @@
 	border-color: transparent;
 }
 
+.btn--sm {
+	min-height: 22px;
+	padding: 2px var(--spacing-md);
+	font-size: var(--font-size-sm);
+}
+
 /* Icon-only buttons used in toolbars. */
 .icon-button {
 	position: relative;

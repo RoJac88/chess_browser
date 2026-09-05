@@ -3,7 +3,7 @@ export const GAME_TRANSFER_MIME = "application/x-chess-browser-games";
 import type { GameSelector } from "./commands";
 
 export interface GameTransferSource {
-	sourceKind: "chess_browser" | "pgn" | "clipboard";
+	sourceKind: "chess_browser" | "pgn" | "clipboard" | "chessbase";
 	sourcePath: string;
 	sourcePane: "system" | "app" | null;
 	sourceIds: number[];
@@ -20,7 +20,7 @@ export interface GameTransferPayload {
 }
 
 export interface GameTransferDestination {
-	kind: "chess_browser" | "pgn" | "clipboard";
+	kind: "chess_browser" | "pgn" | "clipboard" | "chessbase";
 	path: string;
 	pane: "system" | "app" | null;
 	name: string;
@@ -54,7 +54,8 @@ export function readGameTransfer(e: DragEvent): GameTransferPayload | null {
 					source.sourceIds.some((id) => !Number.isInteger(id)) ||
 					(source.sourceKind !== "chess_browser" &&
 						source.sourceKind !== "pgn" &&
-						source.sourceKind !== "clipboard"),
+						source.sourceKind !== "clipboard" &&
+						source.sourceKind !== "chessbase"),
 			)
 		)
 			return null;

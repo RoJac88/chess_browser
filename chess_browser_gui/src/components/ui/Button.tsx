@@ -13,12 +13,14 @@ export type ButtonVariant =
 
 interface ButtonProps extends JSX.ButtonHTMLAttributes<HTMLButtonElement> {
 	variant?: ButtonVariant;
+	size?: "sm" | "md";
 	children?: JSX.Element;
 }
 
 export function Button(props: ButtonProps) {
 	const [local, others] = splitProps(props, [
 		"variant",
+		"size",
 		"class",
 		"classList",
 		"children",
@@ -27,7 +29,7 @@ export function Button(props: ButtonProps) {
 	return (
 		<KobalteButton
 			as="button"
-			class={`btn ${local.variant && local.variant !== "default" ? `btn--${local.variant}` : ""} ${local.class ?? ""}`.trim()}
+			class={`btn ${local.variant && local.variant !== "default" ? `btn--${local.variant}` : ""} ${local.size === "sm" ? "btn--sm" : ""} ${local.class ?? ""}`.trim()}
 			classList={local.classList}
 			{...others}
 		>

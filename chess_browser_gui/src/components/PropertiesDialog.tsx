@@ -14,7 +14,12 @@ import {
 import { useTauriEvent } from "../lib/composables";
 import { showError } from "../notify";
 import { isActiveStatus, openTasksTab, useTasks } from "../stores/tasksStore";
-import type { DeepChecks, FileProperties, ImportedFileInfo } from "../types";
+import type {
+	DeepChecks,
+	FileProperties,
+	FileSizeEntry,
+	ImportedFileInfo,
+} from "../types";
 import { formatBytes } from "../utils";
 import { CacheSection } from "./CacheSection";
 import { FileEntryIcon } from "./FileEntryIcon";
@@ -251,8 +256,16 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 		return `${presence.live.toLocaleString()}/${expected.toLocaleString()} present · ${parts} — reimport to restore`;
 	};
 
-	const typeLabel = () =>
-		data()?.entryType === "database" ? "Chess Browser Database" : "PGN file";
+	const typeLabel = () => {
+		const type = data()?.entryType;
+		if (type === "database") return "Chess Browser Database";
+		if (type === "chessbase") return "Chessbase cbh Database";
+		return "PGN file";
+	};
+
+	/** Full path of one associated file, derived from the `.cbh`'s path. */
+	const associatedPath = (f: FileSizeEntry) =>
+		props.path.replace(/[^/\\]+$/, "") + f.name;
 
 	const createdAtLabel = () => {
 		const d = data();
@@ -404,26 +417,34 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 											</Show>
 										</span>
 									</div>
-									<Show
-										when={
-											p().entryType === "database" && p().formatVersion !== null
-										}
-									>
+									<Show when={p().formatVersion !== null}>
 										<div class="properties-dialog__row">
 											<span class="properties-dialog__row-label">Format</span>
 											<span class="properties-dialog__row-value">
 												v{p().formatVersion}{" "}
 												<Show
-													when={p().formatCurrent}
+													when={p().entryType === "database"}
 													fallback={
-														<span class="properties-dialog__badge properties-dialog__badge--warning">
-															Migration available below
+														<span
+															class="properties-dialog__badge properties-dialog__badge--warning"
+															title="ChessBase databases cannot be modified"
+														>
+															read only
 														</span>
 													}
 												>
-													<span class="properties-dialog__badge properties-dialog__badge--success">
-														Current
-													</span>
+													<Show
+														when={p().formatCurrent}
+														fallback={
+															<span class="properties-dialog__badge properties-dialog__badge--warning">
+																Migration available below
+															</span>
+														}
+													>
+														<span class="properties-dialog__badge properties-dialog__badge--success">
+															Current
+														</span>
+													</Show>
 												</Show>
 											</span>
 										</div>
@@ -453,15 +474,6 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 											An interrupted {p().journalPendingOp} operation was found.
 											It will be resolved automatically the next time this
 											database is opened.
-										</StatusMessage>
-									</Show>
-									<Show when={!p().formatCurrent}>
-										<StatusMessage
-											variant="warning"
-											class="status-message--inline"
-										>
-											This database uses an older format. Upgrade it below to
-											enable all v4 features.
 										</StatusMessage>
 									</Show>
 									<Show when={deep()}>
@@ -860,6 +872,53 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 															: "Upgrade format"}
 													</Button>
 												</Show>
+											</div>
+										</section>
+									</div>
+								</Show>
+
+								<Show when={p().entryType === "chessbase"}>
+									<div class="properties-dialog__sections">
+										<section class="properties-dialog__collection properties-dialog__collection--full">
+											<div class="properties-dialog__collection-header">
+												<div>
+													<h3>Associated files</h3>
+													<p>
+														Files that make up this ChessBase database — the
+														total above is their combined size
+													</p>
+												</div>
+												<FileEntryIcon type="chessbase" />
+											</div>
+											<div class="properties-dialog__table">
+												<For each={p().associatedFiles}>
+													{(f) => (
+														<div class="properties-dialog__table-row">
+															<span
+																class="properties-dialog__table-name"
+																title={associatedPath(f)}
+															>
+																<FileEntryIcon type="chessbase" />
+																<span>{f.name}</span>
+															</span>
+															<span class="properties-dialog__table-size">
+																{formatBytes(f.sizeBytes)}
+															</span>
+														</div>
+													)}
+												</For>
+											</div>
+											<div class="properties-dialog__collection-footer">
+												{p().associatedFiles.length.toLocaleString()}{" "}
+												{p().associatedFiles.length === 1 ? "file" : "files"}
+												{" · "}
+												{formatBytes(
+													p().associatedFiles.reduce(
+														(total, f) => total + f.sizeBytes,
+														0,
+													),
+												)}
+												{" total"}
 											</div>
 										</section>
 									</div>

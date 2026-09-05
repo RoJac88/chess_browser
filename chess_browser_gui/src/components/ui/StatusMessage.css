@@ -26,6 +26,14 @@
 	align-self: center;
 }
 
+.status-message__actions {
+	display: flex;
+	gap: var(--spacing-xs);
+	align-items: center;
+	flex-shrink: 0;
+	align-self: center;
+}
+
 .status-message--info {
 	background: var(--color-bg-info);
 	color: var(--color-text-info);

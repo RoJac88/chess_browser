@@ -169,6 +169,19 @@ export function DatabaseIcon(props: IconProps) {
 	return <FaSolidDatabase {...props} />;
 }
 
+export function ChessbaseIcon(props: IconProps) {
+	const size = () => (typeof props.size === "number" ? props.size : 16);
+	return (
+		<img
+			src="/icons/chessbase.svg"
+			width={size()}
+			height={size()}
+			alt=""
+			draggable={false}
+		/>
+	);
+}
+
 export function DrawingIcon(props: IconProps) {
 	return <FaSolidDrawPolygon {...props} />;
 }

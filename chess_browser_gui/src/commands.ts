@@ -8,6 +8,7 @@ import type {
 	ClipboardDb,
 	ClipboardMove,
 	ClipboardPaneKind,
+	ClipboardSource,
 	ClipboardWriteBack,
 	Config,
 	ConfigDiagnostic,
@@ -837,6 +838,18 @@ export function clipboardList(): Promise<ClipboardDb> {
 	return request<ClipboardDb>("clipboard_list", {}, { silent: true });
 }
 
+export function clipboardSystemList(): Promise<ClipboardSource> {
+	return request<ClipboardSource>(
+		"clipboard_system_list",
+		{},
+		{ silent: true },
+	);
+}
+
+export function getAppClipboardPath(): Promise<string> {
+	return request<string>("get_app_clipboard_path", {}, { silent: true });
+}
+
 export function clipboardLoadGame(
 	pane: ClipboardPaneKind,
 	gameId: number,
@@ -925,7 +938,7 @@ export function clipboardCopyGame(
 
 export function appendGamesToAppClipboard(
 	path: string,
-	format: "chess_browser" | "pgn",
+	format: "chess_browser" | "pgn" | "chessbase",
 	selector: GameSelector,
 ): Promise<number> {
 	return request<number>(
@@ -945,7 +958,7 @@ export interface GameTransferReport {
 }
 
 export interface TransferSourceCommand {
-	sourceKind: "chess_browser" | "pgn" | "clipboard";
+	sourceKind: "chess_browser" | "pgn" | "clipboard" | "chessbase";
 	sourcePath: string;
 	sourcePane: "system" | "app" | null;
 	sourceIds: number[];
