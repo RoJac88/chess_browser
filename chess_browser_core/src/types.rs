@@ -32,9 +32,62 @@ pub struct ImportProgress {
     pub errors: usize,
 }
 
+/// Marker for strict game identifiers. Each database kind owns its newtype so
+/// a `CbdbGameId` cannot be fed to a `PgnDatabase` by accident; conversion to
+/// the wire `u32` happens only at the DTO boundary (`dto.rs:GameRecordDto`).
+pub trait GameId:
+    Copy + Eq + std::hash::Hash + Ord + std::fmt::Debug + std::fmt::Display + From<u32> + Into<u32> + Send + Sync + 'static
+{
+}
+
 /// Persistent identifier used by the CBDB storage and metadata layers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CbdbGameId(pub u32);
+
+/// Ordinal identifier for a ChessBase Classic record (`*.cbh` index). Distinct
+/// from `CbdbGameId` so CBH and CBDB ids cannot be mixed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CbhGameId(pub u32);
+
+impl std::fmt::Display for CbdbGameId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl From<u32> for CbdbGameId {
+    fn from(v: u32) -> Self {
+        Self(v)
+    }
+}
+
+impl From<CbdbGameId> for u32 {
+    fn from(v: CbdbGameId) -> Self {
+        v.0
+    }
+}
+
+impl GameId for CbdbGameId {}
+
+impl std::fmt::Display for CbhGameId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl From<u32> for CbhGameId {
+    fn from(v: u32) -> Self {
+        Self(v)
+    }
+}
+
+impl From<CbhGameId> for u32 {
+    fn from(v: CbhGameId) -> Self {
+        v.0
+    }
+}
+
+impl GameId for CbhGameId {}
 
 #[derive(Debug, Clone)]
 pub struct PositionMatch {
@@ -45,8 +98,8 @@ pub struct PositionMatch {
 }
 
 #[derive(Debug, Clone)]
-pub struct ListedGame {
-    pub id: CbdbGameId,
+pub struct ListedGame<Id: GameId = CbdbGameId> {
+    pub id: Id,
     pub white: Option<String>,
     pub black: Option<String>,
     pub white_elo: Option<u16>,
@@ -62,6 +115,11 @@ pub struct ListedGame {
     /// cannot be opened or edited; the PGN format never sets this.
     pub deleted: bool,
 }
+
+/// Convenience alias for the CBDB listing type.
+pub type CbdbListedGame = ListedGame<CbdbGameId>;
+/// Convenience alias for the CBH Classic listing type.
+pub type CbhListedGame = ListedGame<CbhGameId>;
 
 #[derive(Debug, Clone)]
 pub struct GameInfo {

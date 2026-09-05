@@ -1,4 +1,4 @@
-use chess_browser_core::{ChessBrowserError, ListParams, PgnDatabase};
+use chess_browser_core::{ChessBrowserError, ListParams, PgnDatabase, PgnQueryable};
 use tauri::Emitter;
 
 use crate::dto::{pgn_to_dto, GamesPageDto, GamesQueryDto, PgnErrorDto};
@@ -23,13 +23,15 @@ pub async fn pgn_query_games(
             } = query;
             // Board (position) filters have no PGN counterpart — there is no
             // position index over a raw file — so only the metadata part of the
-            // filter applies.
+            // filter applies. Dispatch via `PgnQueryable` trait so the same
+            // strict `PgnGameIndex` typing is used as the unified `games.rs` path.
             let metadata = crate::dto::filter_to_metadata_query(&filter);
             let page = sessions
                 .with(&path, |db| {
-                    Ok(db.page_games(
+                    Ok(PgnQueryable::pgn_page_games(
+                        db,
                         &metadata,
-                        &ListParams {
+                        ListParams {
                             sort: &sort_column,
                             descending,
                             offset,

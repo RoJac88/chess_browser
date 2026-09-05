@@ -303,10 +303,10 @@ struct GameRow<'a> {
     deleted: bool,
 }
 
-impl<'a> From<&'a ListedGame> for GameRow<'a> {
-    fn from(g: &'a ListedGame) -> Self {
+impl<'a, Id: chess_browser_core::GameId> From<&'a ListedGame<Id>> for GameRow<'a> {
+    fn from(g: &'a ListedGame<Id>) -> Self {
         Self {
-            id: g.id.0,
+            id: g.id.into(),
             white: g.white.as_deref(),
             black: g.black.as_deref(),
             white_elo: g.white_elo,
@@ -371,7 +371,7 @@ fn record_from_row(row: GameRow<'_>) -> GameRecordDto {
     }
 }
 
-pub fn to_dto(g: ListedGame) -> GameRecordDto {
+pub fn to_dto<Id: chess_browser_core::GameId>(g: ListedGame<Id>) -> GameRecordDto {
     record_from_row(GameRow::from(&g))
 }
 

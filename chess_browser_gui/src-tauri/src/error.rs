@@ -96,6 +96,16 @@ pub fn cmd_error(e: chess_browser_core::ChessBrowserError) -> CommandError {
             "io_error",
             format!("Could not list directory {path}: {source}"),
         ),
+        ChessBrowserError::Unsupported { kind, op } => match kind {
+            chess_browser_core::DbKind::Cbh => CommandError::new(
+                "read_only",
+                format!("ChessBase databases are read-only — {op} not supported"),
+            ),
+            _ => CommandError::new(
+                "unsupported",
+                format!("Unsupported operation '{op}' for {kind:?} database"),
+            ),
+        },
         ChessBrowserError::Other(message) => CommandError::new("error", message),
         other => CommandError::new("error", other.to_string()),
     }

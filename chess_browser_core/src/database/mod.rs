@@ -632,6 +632,120 @@ pub(crate) fn game_deleted_error(id: CbdbGameId) -> crate::ChessBrowserError {
     crate::ChessBrowserError::Other(format!("Game {} has been deleted", id.0))
 }
 
+// ---------------------------------------------------------------------------
+// Capability traits — strict `GameId` delegates (no logic relocation).
+// The concrete methods stay in `search.rs` / `edit.rs`; these impls are thin
+// adaptors so generic callers can bound on `GameSource` etc.
+
+impl crate::db_traits::sealed::Sealed for Database {}
+
+impl crate::db_traits::GameSource for Database {
+    type Id = CbdbGameId;
+
+    fn game_count(&self) -> crate::Result<u64> {
+        Ok(u64::from(self.storage.game_count()?))
+    }
+
+    fn load_game_view(&self, id: Self::Id) -> crate::Result<crate::GameViewData> {
+        crate::game_view::load_game_view(self, id)
+    }
+}
+
+impl crate::db_traits::MetadataQueryable for Database {
+    fn page_games(
+        &self,
+        query: &MetadataQuery,
+        params: ListParams<'_>,
+    ) -> crate::Result<(u64, Vec<ListedGame>)> {
+        self.list_games_page(query, params)
+    }
+
+    fn list_players(&self) -> crate::Result<Vec<PlayerEntry>> {
+        self.list_players()
+    }
+
+    fn list_events(&self) -> crate::Result<Vec<EventEntry>> {
+        self.list_events()
+    }
+}
+
+impl crate::db_traits::PositionQueryable for Database {
+    fn position_candidate_ids(
+        &mut self,
+        board: &BoardFilter,
+        metadata: &MetadataQuery,
+    ) -> crate::Result<Vec<Self::Id>> {
+        self.position_candidate_ids(board, metadata)
+    }
+
+    fn search_position_ids(&mut self, fen: &str) -> crate::Result<Vec<Self::Id>> {
+        self.search_position_ids(fen)
+    }
+
+    fn search_by_mask(
+        &mut self,
+        constraints: &[MaskConstraint],
+    ) -> crate::Result<Vec<crate::types::PositionMatch>> {
+        self.search_by_mask(constraints)
+    }
+}
+
+impl crate::db_traits::MutableGameStore for Database {
+    const SUPPORTS_SOFT_DELETE: bool = true;
+
+    fn save_game(
+        &mut self,
+        id: Self::Id,
+        edit: &crate::pgn_db::GameEdit,
+    ) -> crate::Result<()> {
+        // `Database::save_game` takes split tags + annotations; `GameEdit`
+        // is the PGN-shaped payload. Map it to the CBDB signature.
+        self.save_game(
+            id,
+            &edit.tags,
+            &edit.raw_tags,
+            &edit.annotations,
+        )
+    }
+
+    fn create_game(
+        &mut self,
+        initial_fen: &str,
+        tags: &GameTags,
+        annotations: &crate::AnnotatedGame,
+    ) -> crate::Result<Self::Id> {
+        Ok(CbdbGameId(self.create_game(initial_fen, tags, &[], annotations)?))
+    }
+
+    fn delete_games(&mut self, ids: &[Self::Id]) -> crate::Result<u32> {
+        // Call inherent `Database::delete_games(&self, _)` (takes `&self`) to
+        // avoid recursing into this trait method (which takes `&mut self`).
+        let me: &Database = &*self;
+        me.delete_games(ids)
+    }
+}
+
+impl crate::db_traits::ImportTarget for Database {
+    fn ingest_pgn_file(
+        &mut self,
+        _path: &std::path::Path,
+        _opts: crate::types::IngestOptions,
+    ) -> crate::Result<crate::types::IngestReport> {
+        // Import is async/batched via `import_pipeline.rs`; this sync stub
+        // exists only so `ImportTarget` bounds compile. Callers use the
+        // pipeline directly.
+        Err(crate::ChessBrowserError::Other(
+            "Use import_pipeline for CBDB ingest".into(),
+        ))
+    }
+}
+
+impl crate::db_traits::Maintainable for Database {
+    fn rebuild_indexes(&mut self) -> crate::Result<()> {
+        self.rebuild_indexes()
+    }
+}
+
 #[cfg(test)]
 mod dir_probe_tests {
     use super::*;

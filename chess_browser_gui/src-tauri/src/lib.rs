@@ -13,6 +13,7 @@ mod book;
 mod chessbase;
 mod chessbase_sessions;
 mod clipboard;
+mod session_cache;
 mod config;
 mod db_settings;
 mod dto;
@@ -124,8 +125,8 @@ pub fn run() {
             generation: AtomicU64::new(0),
             candidate_cache: Mutex::new(None),
             entity_cache: entity_cache::EntityCache::new(),
-            pgn_sessions: pgn_session::PgnSessionCache::new(),
-            chessbase_sessions: chessbase_sessions::ChessbaseSessionCache::new(),
+            pgn_sessions: pgn_session::PgnSessionCache::new(4),
+            chessbase_sessions: chessbase_sessions::ChessbaseSessionCache::new(4),
             tasks: TaskManager::new(),
             force_exit: AtomicBool::new(false),
         })

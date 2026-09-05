@@ -6,8 +6,28 @@ use crate::{ChessBrowserError, GameViewData, Result, build_game_view, game_view}
 
 /// Ordinal identity of a game inside one PGN file. It is not a CBDB record ID
 /// and becomes unstable when earlier games are removed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PgnGameIndex(pub u32);
+
+impl std::fmt::Display for PgnGameIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl From<u32> for PgnGameIndex {
+    fn from(v: u32) -> Self {
+        Self(v)
+    }
+}
+
+impl From<PgnGameIndex> for u32 {
+    fn from(v: PgnGameIndex) -> Self {
+        v.0
+    }
+}
+
+impl crate::types::GameId for PgnGameIndex {}
 
 #[derive(Debug, Clone)]
 pub struct PgnListedGame {
@@ -965,6 +985,77 @@ impl PgnDatabase {
         crate::storage::atomic_write(&self.path, &new_bytes)?;
         *self = Self::open(&self.path)?;
         Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Capability traits — strict `GameId` delegates.
+
+impl crate::db_traits::sealed::Sealed for PgnDatabase {}
+
+impl crate::db_traits::GameSource for PgnDatabase {
+    type Id = PgnGameIndex;
+
+    fn game_count(&self) -> crate::Result<u64> {
+        Ok(u64::from(self.game_count()))
+    }
+
+    fn load_game_view(&self, id: Self::Id) -> crate::Result<crate::GameViewData> {
+        self.load_game_view(id.0)
+    }
+}
+
+impl crate::db_traits::PgnQueryable for PgnDatabase {
+    type Id = PgnGameIndex;
+
+    fn pgn_page_games(
+        &self,
+        query: &crate::types::MetadataQuery,
+        params: crate::types::ListParams<'_>,
+    ) -> crate::pgn_db::PgnGamePage {
+        self.page_games(query, &params)
+    }
+
+    fn pgn_list_players(&self) -> Vec<crate::types::PlayerEntry> {
+        self.list_players()
+    }
+
+    fn pgn_list_events(&self) -> Vec<crate::types::EventEntry> {
+        self.list_events()
+    }
+
+    fn pgn_game_count(&self) -> u32 {
+        self.game_count()
+    }
+
+    fn pgn_load_game_view(&self, id: Self::Id) -> crate::Result<crate::GameViewData> {
+        self.load_game_view(id.0)
+    }
+}
+
+impl crate::db_traits::MutableGameStore for PgnDatabase {
+    const SUPPORTS_SOFT_DELETE: bool = false;
+
+    fn save_game(
+        &mut self,
+        id: Self::Id,
+        edit: &crate::pgn_db::GameEdit,
+    ) -> crate::Result<()> {
+        self.save_game(id.0, edit)
+    }
+
+    fn create_game(
+        &mut self,
+        initial_fen: &str,
+        tags: &crate::types::GameTags,
+        annotations: &crate::AnnotatedGame,
+    ) -> crate::Result<Self::Id> {
+        Ok(PgnGameIndex(self.create_game(initial_fen, tags, annotations)?))
+    }
+
+    fn delete_games(&mut self, ids: &[Self::Id]) -> crate::Result<u32> {
+        let raw: Vec<u32> = ids.iter().map(|id| id.0).collect();
+        self.delete_games(&raw)
     }
 }
 

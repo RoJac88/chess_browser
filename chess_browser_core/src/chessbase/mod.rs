@@ -159,6 +159,48 @@ impl ChessbaseDb {
     }
 }
 
+impl crate::db_traits::sealed::Sealed for ChessbaseDb {}
+
+impl crate::db_traits::GameSource for ChessbaseDb {
+    type Id = crate::types::CbhGameId;
+
+    fn game_count(&self) -> crate::Result<u64> {
+        Ok(self.num_games() as u64)
+    }
+
+    fn load_game_view(&self, id: Self::Id) -> crate::Result<crate::GameViewData> {
+        match self {
+            Self::Classic(db) => crate::db_traits::GameSource::load_game_view(db, id),
+        }
+    }
+}
+
+impl crate::db_traits::CbhQueryable for ChessbaseDb {
+    type Id = crate::types::CbhGameId;
+
+    fn cbh_page_games(
+        &self,
+        query: &crate::types::MetadataQuery,
+        params: crate::types::ListParams<'_>,
+    ) -> (u64, Vec<crate::types::CbhListedGame>) {
+        match self {
+            Self::Classic(db) => db.cbh_page_games(query, params),
+        }
+    }
+
+    fn cbh_list_players(&self) -> Vec<crate::types::PlayerEntry> {
+        match self {
+            Self::Classic(db) => db.cbh_list_players(),
+        }
+    }
+
+    fn cbh_list_events(&self) -> Vec<crate::types::EventEntry> {
+        match self {
+            Self::Classic(db) => db.cbh_list_events(),
+        }
+    }
+}
+
 /// For directory listings: check if entry path is a ChessBase DB.
 /// Reuses `has_chessbase_files` for paths already known to be dirs.
 pub fn has_chessbase_files(path: &Path) -> bool {

@@ -133,7 +133,7 @@ impl ClassicDb {
         })
     }
 
-    pub fn listed_game(&self, idx: usize) -> Option<crate::types::ListedGame> {
+    pub fn listed_game(&self, idx: usize) -> Option<crate::types::CbhListedGame> {
         let entry = self.cbh_entries.get(idx)?;
         if !entry.is_game() || entry.is_deleted() {
             return None;
@@ -143,7 +143,7 @@ impl ClassicDb {
         // no CBG decode needed for listings.
         let moves = entry.main_moves().unwrap_or(0);
         Some(crate::types::ListedGame {
-            id: crate::types::CbdbGameId(idx as u32),
+            id: crate::types::CbhGameId(idx as u32),
             white: tags.white,
             black: tags.black,
             white_elo: tags.white_elo,
@@ -156,6 +156,78 @@ impl ClassicDb {
             moves,
             deleted: false,
         })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Capability traits — strict `GameId` delegates.
+
+impl crate::db_traits::sealed::Sealed for ClassicDb {}
+
+impl crate::db_traits::GameSource for ClassicDb {
+    type Id = crate::types::CbhGameId;
+
+    fn game_count(&self) -> crate::Result<u64> {
+        Ok(self.num_games() as u64)
+    }
+
+    fn load_game_view(&self, id: Self::Id) -> crate::Result<crate::GameViewData> {
+        let idx = id.0 as usize;
+        let tags = self.tags_for(idx).ok_or_else(|| {
+            crate::ChessBrowserError::Other(format!("Game {} not found", id.0))
+        })?;
+        let decoded = self.decoded_moves(idx)?;
+        let initial_fen = decoded
+            .initial_fen
+            .unwrap_or_else(|| "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string());
+        crate::build_game_view(id.0, initial_fen, &decoded.moves, None, &tags, None)
+    }
+}
+
+impl crate::db_traits::CbhQueryable for ClassicDb {
+    type Id = crate::types::CbhGameId;
+
+    fn cbh_page_games(
+        &self,
+        query: &crate::types::MetadataQuery,
+        params: crate::types::ListParams<'_>,
+    ) -> (u64, Vec<crate::types::CbhListedGame>) {
+        self.page_games(query, params)
+    }
+
+    fn cbh_list_players(&self) -> Vec<crate::types::PlayerEntry> {
+        // Mirrors chessbase.rs command aggregation; kept here for trait completeness.
+        use std::collections::HashMap;
+        let mut map: HashMap<String, u32> = HashMap::new();
+        for &idx in self.game_indices() {
+            if let Some(g) = self.listed_game(idx as usize) {
+                if let Some(w) = g.white { *map.entry(w).or_insert(0) += 1; }
+                if let Some(b) = g.black { *map.entry(b).or_insert(0) += 1; }
+            }
+        }
+        let mut v: Vec<_> = map.into_iter().map(|(name, games)| crate::types::PlayerEntry { name, games }).collect();
+        v.sort_by(|a, b| b.games.cmp(&a.games).then(a.name.cmp(&b.name)));
+        v
+    }
+
+    fn cbh_list_events(&self) -> Vec<crate::types::EventEntry> {
+        use std::collections::HashMap;
+        let mut map: HashMap<String, (u32, Option<u16>, Option<u16>)> = HashMap::new();
+        for &idx in self.game_indices() {
+            if let Some(g) = self.listed_game(idx as usize)
+                && let Some(ev) = g.event
+            {
+                let e = map.entry(ev).or_insert((0, None, None));
+                e.0 += 1;
+                if let Some(d) = g.date.and_then(|d| d.year) {
+                    e.1 = Some(e.1.map(|y| y.min(d)).unwrap_or(d));
+                    e.2 = Some(e.2.map(|y| y.max(d)).unwrap_or(d));
+                }
+            }
+        }
+        let mut v: Vec<_> = map.into_iter().map(|(name, (games, yf, yt))| crate::types::EventEntry { name, games, year_from: yf, year_to: yt }).collect();
+        v.sort_by(|a, b| b.games.cmp(&a.games).then(a.name.cmp(&b.name)));
+        v
     }
 }
 

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use chess_browser_core::{BoardState, CbdbGameId, Database, ReplyMoves};
+use chess_browser_core::{BoardState, CbdbGameId, Database, DbKind, ReplyMoves, ChessBrowserError};
 
 use crate::error::{cmd_error, task_panicked, CommandError};
 
@@ -17,11 +17,16 @@ pub async fn load_game(
     path: String,
     game_id: u32,
 ) -> Result<chess_browser_core::GameViewData, CommandError> {
+    // Read-only check now routes through the capability trait `DbKind::Cbh`
+    // + `ChessBrowserError::Unsupported` instead of a scattered string match.
+    // `MutableGameStore` is only implemented for `Database`/`PgnDatabase`;
+    // `ChessbaseDb` intentionally does not implement it, so any write path
+    // fails at the trait bound before reaching `is_chessbase_path`.
     if chess_browser_core::is_chessbase_path(Path::new(&path)) {
-        return Err(CommandError::new(
-            "read_only",
-            "ChessBase databases are read-only — use the ChessBase viewer. Copy the game to a writable database to edit.",
-        ));
+        return Err(cmd_error(ChessBrowserError::Unsupported {
+            kind: DbKind::Cbh,
+            op: "load_game — use the ChessBase viewer; copy the game to a writable database to edit".into(),
+        }));
     }
     tauri::async_runtime::spawn_blocking(move || {
         let db = Database::open_reader(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
@@ -38,10 +43,10 @@ pub async fn save_game(
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<(), CommandError> {
     if chess_browser_core::is_chessbase_path(Path::new(&path)) {
-        return Err(CommandError::new(
-            "read_only",
-            "ChessBase databases are read-only — copy the game to a writable database or the clipboard to edit.",
-        ));
+        return Err(cmd_error(ChessBrowserError::Unsupported {
+            kind: DbKind::Cbh,
+            op: "save_game — ChessBase databases are read-only; copy the game to a writable database or the clipboard to edit".into(),
+        }));
     }
     state.bump_generation();
     let save_path = path.clone();

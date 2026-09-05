@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use chess_browser_core::{ChessbaseDb, is_chessbase_path};
+use chess_browser_core::{CbhQueryable, ChessbaseDb, is_chessbase_path};
 
 use crate::dto::{GamesPageDto, to_dto};
 use crate::error::{cmd_error, CommandError, task_panicked};
@@ -42,11 +42,7 @@ pub async fn cbh_query_games(
             include_total,
         };
         let (total, games) = sessions
-            .with(&path, |db| match db {
-                ChessbaseDb::Classic(classic) => Ok(classic.page_games(&metadata, params)),
-                #[allow(unreachable_patterns)]
-                _ => Err(chess_browser_core::ChessBrowserError::IncompatibleVersion { found: 2, supported: 1 }),
-            })
+            .with(&path, |db| Ok(CbhQueryable::cbh_page_games(db, &metadata, params)))
             .map_err(cmd_error)?;
         Ok(GamesPageDto {
             total,
@@ -93,20 +89,7 @@ pub async fn cbh_list_players(
     let sessions = state.chessbase_sessions.clone();
     let entries = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<chess_browser_core::PlayerEntry>, CommandError> {
         sessions
-            .with(&path, |db| match db {
-                ChessbaseDb::Classic(classic) => {
-                    let mut map: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
-                    for &idx in classic.game_indices() {
-                        if let Some(g) = classic.listed_game(idx as usize) {
-                            if let Some(w) = g.white { *map.entry(w).or_insert(0) += 1; }
-                            if let Some(b) = g.black { *map.entry(b).or_insert(0) += 1; }
-                        }
-                    }
-                    let mut v: Vec<_> = map.into_iter().map(|(name, games)| chess_browser_core::PlayerEntry { name, games }).collect();
-                    v.sort_by(|a, b| b.games.cmp(&a.games).then(a.name.cmp(&b.name)));
-                    Ok(v)
-                }
-            })
+            .with(&path, |db| Ok(CbhQueryable::cbh_list_players(db)))
             .map_err(cmd_error)
     })
     .await
@@ -123,26 +106,7 @@ pub async fn cbh_list_events(
     let sessions = state.chessbase_sessions.clone();
     let entries = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<chess_browser_core::EventEntry>, CommandError> {
         sessions
-            .with(&path, |db| match db {
-                ChessbaseDb::Classic(classic) => {
-                    let mut map: std::collections::HashMap<String, (u32, Option<u16>, Option<u16>)> = std::collections::HashMap::new();
-                    for &idx in classic.game_indices() {
-                        if let Some(g) = classic.listed_game(idx as usize) {
-                            if let Some(ev) = g.event {
-                                let e = map.entry(ev).or_insert((0, None, None));
-                                e.0 += 1;
-                                if let Some(d) = g.date.and_then(|d| d.year) {
-                                    e.1 = Some(e.1.map(|y| y.min(d)).unwrap_or(d));
-                                    e.2 = Some(e.2.map(|y| y.max(d)).unwrap_or(d));
-                                }
-                            }
-                        }
-                    }
-                    let mut v: Vec<_> = map.into_iter().map(|(name, (games, yf, yt))| chess_browser_core::EventEntry { name, games, year_from: yf, year_to: yt }).collect();
-                    v.sort_by(|a, b| b.games.cmp(&a.games).then(a.name.cmp(&b.name)));
-                    Ok(v)
-                }
-            })
+            .with(&path, |db| Ok(CbhQueryable::cbh_list_events(db)))
             .map_err(cmd_error)
     })
     .await

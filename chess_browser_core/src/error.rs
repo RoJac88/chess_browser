@@ -82,6 +82,11 @@ pub enum ChessBrowserError {
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 
+    /// Operation not supported by this database kind (e.g. position search on
+    /// a PGN file, or writing to a read-only ChessBase database).
+    #[error("Unsupported operation '{op}' for {kind:?} database")]
+    Unsupported { kind: crate::db_traits::DbKind, op: String },
+
     #[error("{0}")]
     Other(String),
 }

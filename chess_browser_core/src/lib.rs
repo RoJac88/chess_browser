@@ -1,7 +1,9 @@
 pub mod annotation;
+pub mod any_db;
 pub mod chessbase;
 pub mod config;
 pub mod database;
+pub mod db_traits;
 pub mod error;
 pub mod filesystem;
 pub mod game_view;
@@ -104,10 +106,16 @@ pub use pgn_db::{
     GameEdit, PgnDatabase, PgnGame, PgnGameIndex, PgnGameInfo, PgnListedGame, PgnTextStatus,
 };
 pub use types::{
-    BoardFilter, CbdbGameId, Color, DeferIndexes, EventEntry, FilterSpec, GameDate, GameInfo,
-    GameResult, GameTags, ImportPhase, ImportProgress, IngestOptions, IngestReport, ListParams,
-    ListedGame, MaskConstraint, MetadataQuery, PieceType, PlayerEntry, PlayerFilter, PositionMatch,
-    RangeFilter, Square, parse_square, piece_square_key, square_name,
+    BoardFilter, CbdbGameId, CbhGameId, CbhListedGame, CbdbListedGame, Color, DeferIndexes,
+    EventEntry, FilterSpec, GameDate, GameId, GameInfo, GameResult, GameTags, ImportPhase,
+    ImportProgress, IngestOptions, IngestReport, ListParams, ListedGame, MaskConstraint,
+    MetadataQuery, PieceType, PlayerEntry, PlayerFilter, PositionMatch, RangeFilter, Square,
+    parse_square, piece_square_key, square_name,
+};
+pub use any_db::AnyDatabase;
+pub use db_traits::{
+    CbhQueryable, DbKind, GameSource, ImportTarget, Maintainable, MetadataQueryable, MutableGameStore,
+    PgnQueryable, PositionQueryable,
 };
 pub use verify::{
     FileReport, VerificationReport, VerifyDepth, verify as verify_database,

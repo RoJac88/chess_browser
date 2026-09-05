@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use chess_browser_core::{CbdbGameId, Database};
+use chess_browser_core::{CbdbGameId, CbhQueryable, Database, DbKind, MetadataQueryable, PgnQueryable, is_chessbase_path};
 use tauri::{Emitter, Manager};
 
 use crate::dto::{
@@ -11,6 +11,19 @@ use crate::dto::{
 };
 use crate::error::{cmd_error, CommandError, task_panicked};
 use crate::{AppState, CandidateCacheEntry};
+
+/// Centralizes runtime `DbKind` detection so queries, listings and selection
+/// stats share the same probe (mirrors `AnyDatabase::detect` but avoids
+/// opening the database just to classify the path).
+fn db_kind_for_path(path: &str) -> DbKind {
+    if is_chessbase_path(Path::new(path)) {
+        DbKind::Cbh
+    } else if crate::pgn::is_pgn_path(path) {
+        DbKind::Pgn
+    } else {
+        DbKind::Cbdb
+    }
+}
 
 /// Installs a shared cancel flag plus a progress observer on `db`, registering
 /// the flag under the database path so [`cancel_index_rebuild`] can find it.
@@ -122,6 +135,106 @@ pub async fn query_games(
     path: String,
     query: GamesQueryDto,
 ) -> Result<tauri::ipc::Response, CommandError> {
+    // PGN / CBH have their own session caches and no position index; route
+    // through the capability traits (`PgnQueryable` / `CbhQueryable`) so the
+    // same `GamesQueryDto` shape works for every container.
+    match db_kind_for_path(&path) {
+        DbKind::Pgn => {
+            let sessions = state.inner().pgn_sessions.clone();
+            let _permit = state
+                .page_permits
+                .acquire()
+                .await
+                .map_err(|e| CommandError::new("task_failed", format!("Semaphore closed: {e}")))?;
+            let dto: GamesPageDto = tauri::async_runtime::spawn_blocking(
+                move || -> Result<GamesPageDto, CommandError> {
+                    let crate::dto::GamesQueryDto {
+                        filter,
+                        limit,
+                        offset,
+                        sort_column,
+                        descending,
+                        include_total,
+                    } = query;
+                    let metadata = filter_to_metadata_query(&filter);
+                    // Board filters have no PGN counterpart — silently ignore, matching
+                    // the historical `pgn_query_games` semantics (selection resolution
+                    // still rejects board filters via `resolve_pgn_selector`).
+                    let params = chess_browser_core::ListParams {
+                        sort: &sort_column,
+                        descending,
+                        offset,
+                        limit: limit.min(500),
+                        include_total,
+                    };
+                    let page = sessions
+                        .with(&path, |db| Ok(PgnQueryable::pgn_page_games(db, &metadata, params)))
+                        .map_err(cmd_error)?;
+                    Ok(GamesPageDto {
+                        total: u64::from(page.total),
+                        offset,
+                        games: page.games.into_iter().map(crate::dto::pgn_to_dto).collect(),
+                    })
+                },
+            )
+            .await
+            .map_err(task_panicked)??;
+            let json = serde_json::to_string(&dto).map_err(|e| {
+                CommandError::new(
+                    "serialization_error",
+                    format!("Failed to serialize games: {e}"),
+                )
+            })?;
+            return Ok(tauri::ipc::Response::new(json));
+        }
+        DbKind::Cbh => {
+            let sessions = state.inner().chessbase_sessions.clone();
+            let _permit = state
+                .page_permits
+                .acquire()
+                .await
+                .map_err(|e| CommandError::new("task_failed", format!("Semaphore closed: {e}")))?;
+            let dto: GamesPageDto = tauri::async_runtime::spawn_blocking(
+                move || -> Result<GamesPageDto, CommandError> {
+                    let crate::dto::GamesQueryDto {
+                        filter,
+                        limit,
+                        offset,
+                        sort_column,
+                        descending,
+                        include_total,
+                    } = query;
+                    let metadata = filter_to_metadata_query(&filter);
+                    let params = chess_browser_core::ListParams {
+                        sort: &sort_column,
+                        descending,
+                        offset,
+                        limit: limit.min(500),
+                        include_total,
+                    };
+                    let (total, games) = sessions
+                        .with(&path, |db| Ok(CbhQueryable::cbh_page_games(db, &metadata, params)))
+                        .map_err(cmd_error)?;
+                    Ok(GamesPageDto {
+                        total,
+                        offset,
+                        games: games.into_iter().map(to_dto).collect(),
+                    })
+                },
+            )
+            .await
+            .map_err(task_panicked)??;
+            let json = serde_json::to_string(&dto).map_err(|e| {
+                CommandError::new(
+                    "serialization_error",
+                    format!("Failed to serialize games: {e}"),
+                )
+            })?;
+            return Ok(tauri::ipc::Response::new(json));
+        }
+        DbKind::Cbdb => {}
+    }
+
     let open_path = Path::new(&path).to_path_buf();
     // Cap concurrent page queries so no client behavior can flood SQLite.
     let _permit = state
@@ -147,7 +260,7 @@ pub async fn query_games(
                     include_total: query.include_total,
                 };
                 let (total, games) = match candidates.as_ref().map(|v| v.as_slice()) {
-                    None => db.list_games_page(&metadata, params).map_err(cmd_error)?,
+                    None => MetadataQueryable::page_games(&db, &metadata, params).map_err(cmd_error)?,
                     Some(candidates) => db
                         .list_games_page_candidates(&metadata, candidates, params)
                         .map_err(cmd_error)?,
@@ -192,6 +305,103 @@ pub async fn query_game_ids(
     offset: u64,
     limit: u32,
 ) -> Result<tauri::ipc::Response, CommandError> {
+    // PGN / CBH have no position index; return metadata-only ids via their
+    // `*Queryable` traits. CBDB keeps the candidate-cache + SQLite path.
+    match db_kind_for_path(&path) {
+        DbKind::Pgn => {
+            let sessions = state.inner().pgn_sessions.clone();
+            let _permit = state
+                .page_permits
+                .acquire()
+                .await
+                .map_err(|e| CommandError::new("task_failed", format!("Semaphore closed: {e}")))?;
+            let dto: GameIdsPageDto = tauri::async_runtime::spawn_blocking(
+                move || -> Result<GameIdsPageDto, CommandError> {
+                    let metadata = filter
+                        .as_ref()
+                        .map(filter_to_metadata_query)
+                        .unwrap_or_default();
+                    let sort_column = sort_column.unwrap_or_else(|| "date".to_string());
+                    let descending = descending.unwrap_or(false);
+                    // PGN ignores board filters for consistency with `pgn_query_games`.
+                    let (total, games) = sessions
+                        .with(&path, |db| {
+                            let params = chess_browser_core::ListParams {
+                                sort: &sort_column,
+                                descending,
+                                offset,
+                                limit: limit.min(10_000),
+                                include_total: true,
+                            };
+                            let page = PgnQueryable::pgn_page_games(db, &metadata, params);
+                            Ok((u64::from(page.total), page.games.into_iter().map(|g| g.id.into()).collect::<Vec<u32>>()))
+                        })
+                        .map_err(cmd_error)?;
+                    Ok(GameIdsPageDto {
+                        total,
+                        offset,
+                        ids: games,
+                    })
+                },
+            )
+            .await
+            .map_err(task_panicked)??;
+            let json = serde_json::to_string(&dto).map_err(|e| {
+                CommandError::new(
+                    "serialization_error",
+                    format!("Failed to serialize ids: {e}"),
+                )
+            })?;
+            return Ok(tauri::ipc::Response::new(json));
+        }
+        DbKind::Cbh => {
+            let sessions = state.inner().chessbase_sessions.clone();
+            let _permit = state
+                .page_permits
+                .acquire()
+                .await
+                .map_err(|e| CommandError::new("task_failed", format!("Semaphore closed: {e}")))?;
+            let dto: GameIdsPageDto = tauri::async_runtime::spawn_blocking(
+                move || -> Result<GameIdsPageDto, CommandError> {
+                    let metadata = filter
+                        .as_ref()
+                        .map(filter_to_metadata_query)
+                        .unwrap_or_default();
+                    let sort_column = sort_column.unwrap_or_else(|| "date".to_string());
+                    let descending = descending.unwrap_or(false);
+                    let (total, games) = sessions
+                        .with(&path, |db| {
+                            let params = chess_browser_core::ListParams {
+                                sort: &sort_column,
+                                descending,
+                                offset,
+                                limit: limit.min(10_000),
+                                include_total: true,
+                            };
+                            let (total, games) = CbhQueryable::cbh_page_games(db, &metadata, params);
+                            Ok((total, games.into_iter().map(|g| g.id.into()).collect::<Vec<u32>>()))
+                        })
+                        .map_err(cmd_error)?;
+                    Ok(GameIdsPageDto {
+                        total,
+                        offset,
+                        ids: games,
+                    })
+                },
+            )
+            .await
+            .map_err(task_panicked)??;
+            let json = serde_json::to_string(&dto).map_err(|e| {
+                CommandError::new(
+                    "serialization_error",
+                    format!("Failed to serialize ids: {e}"),
+                )
+            })?;
+            return Ok(tauri::ipc::Response::new(json));
+        }
+        DbKind::Cbdb => {}
+    }
+
     let open_path = Path::new(&path).to_path_buf();
     let _permit = state
         .page_permits
@@ -275,22 +485,79 @@ pub async fn selection_stats(
     path: String,
     selector: GameSelectorDto,
 ) -> Result<SelectionStatsDto, CommandError> {
-    if crate::pgn::is_pgn_path(&path) {
-        // PGN has no soft delete: every matched game counts as deletable.
-        let sessions = state.pgn_sessions.clone();
-        return tauri::async_runtime::spawn_blocking(move || {
-            sessions
-                .with(&path, |db| {
-                    crate::pgn::resolve_pgn_selector(db, &selector).map(|ids| SelectionStatsDto {
-                        total: ids.len() as u64,
-                        deletable: ids.len() as u64,
-                        restorable: 0,
+    match db_kind_for_path(&path) {
+        DbKind::Pgn => {
+            // PGN has no soft delete: every matched game counts as deletable.
+            let sessions = state.pgn_sessions.clone();
+            return tauri::async_runtime::spawn_blocking(move || {
+                sessions
+                    .with(&path, |db| {
+                        crate::pgn::resolve_pgn_selector(db, &selector).map(|ids| SelectionStatsDto {
+                            total: ids.len() as u64,
+                            deletable: ids.len() as u64,
+                            restorable: 0,
+                        })
                     })
-                })
-                .map_err(cmd_error)
-        })
-        .await
-        .map_err(task_panicked)?;
+                    .map_err(cmd_error)
+            })
+            .await
+            .map_err(task_panicked)?;
+        }
+        DbKind::Cbh => {
+            // CBH is read-only: nothing is deletable/restorable.
+            let sessions = state.chessbase_sessions.clone();
+            return tauri::async_runtime::spawn_blocking(move || {
+                sessions
+                    .with(&path, |db| {
+                        let filter = selector.to_core();
+                        // Resolve via CbhQueryable page; treat all matched as non-deletable.
+                        // Board filters have no CBH index yet — reuse metadata-only path.
+                        match &filter {
+                            chess_browser_core::GameSelector::Ids { ids } => Ok(SelectionStatsDto {
+                                total: ids.len() as u64,
+                                deletable: 0,
+                                restorable: 0,
+                            }),
+                            chess_browser_core::GameSelector::AllMatching {
+                                filter,
+                                exclude_ids,
+                            } => {
+                                let f = filter
+                                    .as_deref()
+                                    .map(|f| &f.metadata)
+                                    .cloned()
+                                    .unwrap_or_default();
+                                let page = CbhQueryable::cbh_page_games(
+                                    db,
+                                    &f,
+                                    chess_browser_core::ListParams {
+                                        sort: "id",
+                                        descending: false,
+                                        offset: 0,
+                                        limit: u32::MAX,
+                                        include_total: true,
+                                    },
+                                );
+                                let mut total = page.0;
+                                // Apply exclude_ids adjustment.
+                                if !exclude_ids.is_empty() {
+                                    let excluded = exclude_ids.len() as u64;
+                                    total = total.saturating_sub(excluded);
+                                }
+                                Ok(SelectionStatsDto {
+                                    total,
+                                    deletable: 0,
+                                    restorable: 0,
+                                })
+                            }
+                        }
+                    })
+                    .map_err(cmd_error)
+            })
+            .await
+            .map_err(task_panicked)?;
+        }
+        DbKind::Cbdb => {}
     }
     let hook_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -354,26 +621,45 @@ pub async fn list_players(
     if let Some(cached) = state.entity_cache.cached_players(&path) {
         return entities_response(&cached);
     }
-    if crate::pgn::is_pgn_path(&path) {
-        let sessions = state.pgn_sessions.clone();
-        let cache_key = path.clone();
-        let entries = tauri::async_runtime::spawn_blocking(move || {
-            sessions
-                .with(&path, |db| Ok(db.list_players()))
-                .map_err(cmd_error)
-        })
-        .await
-        .map_err(task_panicked)??;
-        let entries = Arc::new(entries);
-        state
-            .entity_cache
-            .store_players(&cache_key, Arc::clone(&entries));
-        return entities_response(&entries);
+    match db_kind_for_path(&path) {
+        DbKind::Pgn => {
+            let sessions = state.pgn_sessions.clone();
+            let cache_key = path.clone();
+            let entries = tauri::async_runtime::spawn_blocking(move || {
+                sessions
+                    .with(&path, |db| Ok(PgnQueryable::pgn_list_players(db)))
+                    .map_err(cmd_error)
+            })
+            .await
+            .map_err(task_panicked)??;
+            let entries = Arc::new(entries);
+            state
+                .entity_cache
+                .store_players(&cache_key, Arc::clone(&entries));
+            return entities_response(&entries);
+        }
+        DbKind::Cbh => {
+            let sessions = state.chessbase_sessions.clone();
+            let cache_key = path.clone();
+            let entries = tauri::async_runtime::spawn_blocking(move || {
+                sessions
+                    .with(&path, |db| Ok(CbhQueryable::cbh_list_players(db)))
+                    .map_err(cmd_error)
+            })
+            .await
+            .map_err(task_panicked)??;
+            let entries = Arc::new(entries);
+            state
+                .entity_cache
+                .store_players(&cache_key, Arc::clone(&entries));
+            return entities_response(&entries);
+        }
+        DbKind::Cbdb => {}
     }
     let open_path = Path::new(&path).to_path_buf();
     let entries = tauri::async_runtime::spawn_blocking(move || {
         let db = Database::open_reader(open_path).map_err(cmd_error)?;
-        db.list_players().map_err(cmd_error)
+        MetadataQueryable::list_players(&db).map_err(cmd_error)
     })
     .await
     .map_err(task_panicked)??;
@@ -392,26 +678,45 @@ pub async fn list_events(
     if let Some(cached) = state.entity_cache.cached_events(&path) {
         return entities_response(&cached);
     }
-    if crate::pgn::is_pgn_path(&path) {
-        let sessions = state.pgn_sessions.clone();
-        let cache_key = path.clone();
-        let entries = tauri::async_runtime::spawn_blocking(move || {
-            sessions
-                .with(&path, |db| Ok(db.list_events()))
-                .map_err(cmd_error)
-        })
-        .await
-        .map_err(task_panicked)??;
-        let entries = Arc::new(entries);
-        state
-            .entity_cache
-            .store_events(&cache_key, Arc::clone(&entries));
-        return entities_response(&entries);
+    match db_kind_for_path(&path) {
+        DbKind::Pgn => {
+            let sessions = state.pgn_sessions.clone();
+            let cache_key = path.clone();
+            let entries = tauri::async_runtime::spawn_blocking(move || {
+                sessions
+                    .with(&path, |db| Ok(PgnQueryable::pgn_list_events(db)))
+                    .map_err(cmd_error)
+            })
+            .await
+            .map_err(task_panicked)??;
+            let entries = Arc::new(entries);
+            state
+                .entity_cache
+                .store_events(&cache_key, Arc::clone(&entries));
+            return entities_response(&entries);
+        }
+        DbKind::Cbh => {
+            let sessions = state.chessbase_sessions.clone();
+            let cache_key = path.clone();
+            let entries = tauri::async_runtime::spawn_blocking(move || {
+                sessions
+                    .with(&path, |db| Ok(CbhQueryable::cbh_list_events(db)))
+                    .map_err(cmd_error)
+            })
+            .await
+            .map_err(task_panicked)??;
+            let entries = Arc::new(entries);
+            state
+                .entity_cache
+                .store_events(&cache_key, Arc::clone(&entries));
+            return entities_response(&entries);
+        }
+        DbKind::Cbdb => {}
     }
     let open_path = Path::new(&path).to_path_buf();
     let entries = tauri::async_runtime::spawn_blocking(move || {
         let db = Database::open_reader(open_path).map_err(cmd_error)?;
-        db.list_events().map_err(cmd_error)
+        MetadataQueryable::list_events(&db).map_err(cmd_error)
     })
     .await
     .map_err(task_panicked)??;
@@ -442,6 +747,7 @@ pub fn clear_db_cache(
 ) -> Result<(), CommandError> {
     state.entity_cache.drop_paths(std::slice::from_ref(&path));
     state.pgn_sessions.drop_paths(std::slice::from_ref(&path));
+    state.chessbase_sessions.drop_paths(std::slice::from_ref(&path));
     app.emit("db-cache-cleared", serde_json::json!({ "path": path }))
         .map_err(|e| {
             CommandError::new(

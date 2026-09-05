@@ -63,7 +63,7 @@ impl ClassicDb {
         &self,
         query: &MetadataQuery,
         params: ListParams<'_>,
-    ) -> (u64, Vec<crate::types::ListedGame>) {
+    ) -> (u64, Vec<crate::types::CbhListedGame>) {
         // Fast path: empty filter + id sort = direct slice of game_indices (already sorted by id)
         if is_empty_query(query) && params.sort == "id" {
             let total = if params.include_total {
@@ -74,7 +74,7 @@ impl ClassicDb {
             let start = (params.offset as usize).min(self.game_indices.len());
             let end = start.saturating_add(params.limit as usize).min(self.game_indices.len());
             // Handle descending by reversing slice view
-            let games: Vec<crate::types::ListedGame> = if params.descending {
+            let games: Vec<crate::types::CbhListedGame> = if params.descending {
                 let len = self.game_indices.len();
                 let rev_start = len.saturating_sub(end);
                 let rev_end = len.saturating_sub(start);
