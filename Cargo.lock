@@ -589,6 +589,7 @@ dependencies = [
  "fs2",
  "memmap2",
  "pgn-reader",
+ "rayon",
  "regex",
  "rusqlite",
  "serde",

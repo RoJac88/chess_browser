@@ -75,11 +75,13 @@ function loadMainTab(): MainTab {
 
 function getFormat(): AppFormat {
 	const format = new URLSearchParams(window.location.search).get("format");
-	return format === "pgn"
-		? "pgn"
-		: format === "clipboard"
-			? "clipboard"
-			: "chess_browser";
+	return format === "chessbase"
+		? "chessbase"
+		: format === "pgn"
+			? "pgn"
+			: format === "clipboard"
+				? "clipboard"
+				: "chess_browser";
 }
 
 interface GameViewerParams {
@@ -402,6 +404,13 @@ function AppContent() {
 	const handleNewGame = () => {
 		const db = openDatabase();
 		if (db) {
+			if (db.kind === "chessbase") {
+				showError(
+					"Read-only database",
+					"ChessBase databases are read-only — create a new game in the clipboard or a writable database.",
+				);
+				return;
+			}
 			const format = db.kind === "pgn" ? "&format=pgn" : "";
 			const url = `/index.html?db=${encodeURIComponent(db.path)}&new=1${format}`;
 			const label = `game-new-${hashString(db.path)}-${Date.now()}`;

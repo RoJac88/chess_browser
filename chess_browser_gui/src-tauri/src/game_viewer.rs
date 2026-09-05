@@ -17,6 +17,12 @@ pub async fn load_game(
     path: String,
     game_id: u32,
 ) -> Result<chess_browser_core::GameViewData, CommandError> {
+    if chess_browser_core::is_chessbase_path(Path::new(&path)) {
+        return Err(CommandError::new(
+            "read_only",
+            "ChessBase databases are read-only — use the ChessBase viewer. Copy the game to a writable database to edit.",
+        ));
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let db = Database::open_reader(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
         chess_browser_core::load_game_view(&db, CbdbGameId(game_id)).map_err(cmd_error)
@@ -31,6 +37,12 @@ pub async fn save_game(
     req: crate::dto::SaveGameRequest,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<(), CommandError> {
+    if chess_browser_core::is_chessbase_path(Path::new(&path)) {
+        return Err(CommandError::new(
+            "read_only",
+            "ChessBase databases are read-only — copy the game to a writable database or the clipboard to edit.",
+        ));
+    }
     state.bump_generation();
     let save_path = path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {

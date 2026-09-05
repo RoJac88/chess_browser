@@ -108,6 +108,14 @@ impl BoardState {
     pub fn legal_moves_map(&self) -> HashMap<String, Vec<String>> {
         legal_moves_map_for(&self.chess, self.castling_mode)
     }
+
+    pub fn legal_ucis(&self) -> Vec<String> {
+        self.chess
+            .legal_moves()
+            .into_iter()
+            .map(|m| UciMove::from_move(m, self.castling_mode).to_string())
+            .collect()
+    }
     /// Per-root-move engine intel for Heumas suggestion ranking, keyed by the
     /// UCI `from`+`to` of the move. Promotion variants collapse into one entry
     /// with the queen played. `threat` is the material the opponent can win
@@ -201,6 +209,48 @@ impl BoardState {
                 (piece, color, Square(*sq as u8))
             })
         })
+    }
+
+    /// Piece standing on `square`, if any. Used by the ChessBase decoder to
+    /// detect captures and identify the moving piece of explicit moves.
+    pub fn piece_at(&self, square: Square) -> Option<(PieceType, Color)> {
+        self.chess
+            .board()
+            .piece_at(shakmaty::Square::new(square.0 as u32))
+            .map(|p| {
+                let piece = match p.role {
+                    shakmaty::Role::Pawn => PieceType::Pawn,
+                    shakmaty::Role::Knight => PieceType::Knight,
+                    shakmaty::Role::Bishop => PieceType::Bishop,
+                    shakmaty::Role::Rook => PieceType::Rook,
+                    shakmaty::Role::Queen => PieceType::Queen,
+                    shakmaty::Role::King => PieceType::King,
+                };
+                let color = match p.color {
+                    shakmaty::Color::White => Color::White,
+                    shakmaty::Color::Black => Color::Black,
+                };
+                (piece, color)
+            })
+    }
+
+    /// Plays a null move (pass): only the side to move flips, en passant
+    /// rights die. Fails when the side to move is in check (a null move is
+    /// illegal there). Used by the ChessBase decoder for the 0xAA null-move
+    /// code found in analysis games.
+    pub fn apply_null_move(&mut self) -> Result<()> {
+        if self.is_check() {
+            return Err(crate::ChessBrowserError::Other(
+                "null move while in check".into(),
+            ));
+        }
+        let fen_str = Fen::from_position(&self.chess, shakmaty::EnPassantMode::Legal).to_string();
+        let mut parts: Vec<String> = fen_str.split_whitespace().map(str::to_string).collect();
+        parts[1] = if parts[1] == "w" { "b" } else { "w" }.to_string();
+        parts[3] = "-".to_string();
+        let fen: Fen = parts.join(" ").parse()?;
+        self.chess = fen.into_position(self.castling_mode)?;
+        Ok(())
     }
 
     /// True when a piece of the given type and color stands on `square`.

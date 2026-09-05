@@ -16,6 +16,7 @@ import {
 } from "../../actions";
 import {
 	applyPasteGame,
+	cbhLoadGame,
 	clipboardCopyGame,
 	clipboardCreateGame,
 	clipboardLoadGame,
@@ -278,6 +279,13 @@ export function GameViewer(props: GameViewerProps) {
 			);
 			return;
 		}
+		if (props.format === "chessbase") {
+			showError(
+				"Read-only database",
+				"ChessBase databases are read-only — new games cannot be created here. Use New game in the clipboard or a writable database.",
+			);
+			return;
+		}
 		const format = props.format === "pgn" ? "&format=pgn" : "";
 		openGameWindow(
 			`game-new-${hashString(props.dbPath)}-${timestamp}`,
@@ -333,6 +341,7 @@ export function GameViewer(props: GameViewerProps) {
 
 		try {
 			const isPgn = props.format === "pgn";
+			const isChessbase = props.format === "chessbase";
 			const isClipboard = props.format === "clipboard";
 			let data: GameViewData;
 			if (props.mode === "new") {
@@ -343,7 +352,9 @@ export function GameViewer(props: GameViewerProps) {
 					? await clipboardLoadGame(props.pane ?? "system", gameId())
 					: isPgn
 						? await pgnLoadGame(props.dbPath, gameId())
-						: await loadGame(props.dbPath, gameId());
+						: isChessbase
+							? await cbhLoadGame(props.dbPath, gameId())
+							: await loadGame(props.dbPath, gameId());
 				await setCurrentWindowTitle(buildGameWindowTitle(data.tags, gameId()));
 			}
 			gameStore.setGameData(data);
@@ -849,6 +860,14 @@ export function GameViewer(props: GameViewerProps) {
 			};
 		}
 		const isPgn = props.format === "pgn";
+		const isChessbase = props.format === "chessbase";
+		if (isChessbase) {
+			showError(
+				"Read-only database",
+				"ChessBase databases are read-only — changes cannot be saved. Copy the game to a writable database or the clipboard to edit it.",
+			);
+			throw { code: "read_only", message: "ChessBase databases are read-only" };
+		}
 		const isClipboard = props.format === "clipboard";
 		const annotations = await treeToAnnotations(
 			data.initial_comment,
@@ -1535,7 +1554,11 @@ export function GameViewer(props: GameViewerProps) {
 					classList={{ "game-viewer--resizing": isResizing() }}
 				>
 					<div class="game-viewer__header">
-						<GameToolbar dispatch={dispatch} isSaving={isSaving()} />
+						<GameToolbar
+							dispatch={dispatch}
+							isSaving={isSaving()}
+							isReadOnly={props.format === "chessbase"}
+						/>
 						<Show when={gameStore.gameData() && !gameStore.loading()}>
 							<div
 								class="game-viewer__header-tabs"

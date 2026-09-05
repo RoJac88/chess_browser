@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 fs2 = "0.4"
 pgn-reader.workspace = true
+rayon = "1.10"
 regex.workspace = true
 rusqlite = { version = "0.31", features = ["bundled", "hooks"] }
 serde = { version = "1", features = ["derive"] }

@@ -1121,3 +1121,43 @@ export function clearFinishedTasks(): Promise<number> {
 export function requestExit(): Promise<void> {
 	return request<void>("request_exit", {}, { silent: true });
 }
+
+// --- ChessBase (classic CBH, read-only) ---
+
+export function cbhQueryGames(
+	path: string,
+	filter: GameFilter,
+	offset: number,
+	limit: number,
+	sortColumn: keyof GameRecord,
+	descending: boolean,
+	includeTotal = true,
+): Promise<GamesPage> {
+	return request<GamesPage>(
+		"cbh_query_games",
+		{
+			path,
+			query: { filter, offset, limit, sortColumn, descending, includeTotal },
+		},
+		{ silent: true },
+	);
+}
+
+export function cbhLoadGame(
+	path: string,
+	gameId: number,
+): Promise<GameViewData> {
+	return request<GameViewData>(
+		"cbh_load_game",
+		{ path, gameId },
+		{ silent: true },
+	);
+}
+
+export function cbhListPlayers(path: string): Promise<EntityEntry[]> {
+	return request<EntityEntry[]>("cbh_list_players", { path }, { silent: true });
+}
+
+export function cbhListEvents(path: string): Promise<EntityEntry[]> {
+	return request<EntityEntry[]>("cbh_list_events", { path }, { silent: true });
+}

@@ -19,9 +19,10 @@ export function validExplorerSort(value: unknown): value is ExplorerSortConfig {
 
 const typeOrder: Record<FsEntry["entry_type"], number> = {
 	database: 0,
-	directory: 1,
-	executable: 2,
-	pgn_file: 3,
+	chessbase: 1,
+	directory: 2,
+	executable: 3,
+	pgn_file: 4,
 };
 
 export function sortEntries(

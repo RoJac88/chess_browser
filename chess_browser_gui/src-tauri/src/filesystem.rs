@@ -107,6 +107,8 @@ fn entry_type_of(path: &Path) -> FsEntryType {
         } else {
             FsEntryType::Directory
         }
+    } else if chess_browser_core::is_chessbase_path(path) {
+        FsEntryType::Chessbase
     } else {
         FsEntryType::PgnFile
     }
@@ -192,6 +194,7 @@ pub async fn list_directory(path: String) -> Result<Vec<FsEntry>, CommandError> 
                 path: display_path(&entry.path),
                 entry_type: match entry.kind {
                     DirectoryEntryKind::Database => FsEntryType::Database,
+                    DirectoryEntryKind::Chessbase => FsEntryType::Chessbase,
                     DirectoryEntryKind::Directory => FsEntryType::Directory,
                     DirectoryEntryKind::PgnFile => FsEntryType::PgnFile,
                     DirectoryEntryKind::Executable => FsEntryType::Executable,
@@ -216,9 +219,13 @@ pub fn get_default_directory() -> Result<String, CommandError> {
 pub async fn open_database(path: String) -> Result<(), crate::error::CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let db_path = Path::new(&path).to_path_buf();
-        Database::open_reader(db_path)
-            .map(|_| ())
-            .map_err(cmd_error)
+        if chess_browser_core::is_chessbase_path(&db_path) {
+            chess_browser_core::ChessbaseDb::open(&db_path)
+                .map(|_| ())
+                .map_err(cmd_error)
+        } else {
+            Database::open_reader(db_path).map(|_| ()).map_err(cmd_error)
+        }
     })
     .await
     .map_err(crate::error::task_panicked)?
@@ -330,8 +337,9 @@ pub async fn rename_entry(
     state
         .entity_cache
         .drop_paths(std::slice::from_ref(&original));
+    state.pgn_sessions.drop_paths(std::slice::from_ref(&original));
     state
-        .pgn_sessions
+        .chessbase_sessions
         .drop_paths(std::slice::from_ref(&original));
     result
 }
@@ -348,6 +356,9 @@ fn rename_entry_sync(path: &str, new_name: &str) -> Result<FsEntry, String> {
     let final_name = match entry_type_of(&source) {
         FsEntryType::Database => with_extension_suffix(&raw_name, "cbdb"),
         FsEntryType::PgnFile => with_extension_suffix(&raw_name, "pgn"),
+        FsEntryType::Chessbase => {
+            return Err("ChessBase databases are read-only and cannot be renamed".into())
+        }
         FsEntryType::Directory | FsEntryType::Executable => raw_name,
     };
     let target = parent.join(&final_name);
@@ -376,6 +387,10 @@ fn remove_entry(path: &Path) -> Result<(), String> {
             .map_err(|e| format!("Failed to delete {}: {}", display_path(path), e)),
         FsEntryType::Database => fs::remove_dir_all(path)
             .map_err(|e| format!("Failed to delete {}: {}", display_path(path), e)),
+        FsEntryType::Chessbase => Err(format!(
+            "ChessBase databases are read-only: {}",
+            display_path(path)
+        )),
     }
 }
 
@@ -390,6 +405,7 @@ pub async fn trash_entries(
     // the database in place and only costs one re-aggregation later.
     state.entity_cache.drop_paths(&paths);
     state.pgn_sessions.drop_paths(&paths);
+    state.chessbase_sessions.drop_paths(&paths);
     Ok(report)
 }
 fn trash_paths_sync(paths: &[String]) -> Result<EntryOperationReport, String> {
@@ -422,6 +438,7 @@ pub async fn delete_entries(
     let report = run_blocking(move || delete_paths_sync(owned_paths)).await?;
     state.entity_cache.drop_paths(&paths);
     state.pgn_sessions.drop_paths(&paths);
+    state.chessbase_sessions.drop_paths(&paths);
     Ok(report)
 }
 
@@ -456,6 +473,7 @@ pub async fn move_entries(
     // move failed is harmless (one re-aggregation later).
     state.entity_cache.drop_paths(&paths);
     state.pgn_sessions.drop_paths(&paths);
+    state.chessbase_sessions.drop_paths(&paths);
     Ok(report)
 }
 
@@ -529,8 +547,12 @@ fn resolve_favorites_sync(paths: &[String]) -> Vec<FavoriteEntry> {
             None => continue,
         };
         let is_pgn = path_str.to_ascii_lowercase().ends_with(".pgn");
+        let is_cbh = path_str.to_ascii_lowercase().ends_with(".cbh")
+            || path_str.to_ascii_lowercase().ends_with(".2cbh");
         let entry_type = if is_pgn {
             FsEntryType::PgnFile
+        } else if is_cbh {
+            FsEntryType::Chessbase
         } else {
             FsEntryType::Database
         };
@@ -551,7 +573,13 @@ fn resolve_favorites_sync(paths: &[String]) -> Vec<FavoriteEntry> {
                 Some(format!("Could not access {}: {}", path_str, error)),
             ),
             Ok(metadata) if is_pgn && metadata.is_file() => (FavoriteStatus::Available, None),
-            Ok(metadata) if !is_pgn && metadata.is_dir() => {
+            Ok(metadata) if is_cbh && metadata.is_file() => {
+                match chess_browser_core::ChessbaseDb::open(path) {
+                    Ok(_) => (FavoriteStatus::Available, None),
+                    Err(error) => favorite_status(error.to_string()),
+                }
+            }
+            Ok(metadata) if !is_pgn && !is_cbh && metadata.is_dir() => {
                 match Database::open_reader(path.to_path_buf()) {
                     Ok(_) => (FavoriteStatus::Available, None),
                     Err(error) => favorite_status(error.to_string()),
@@ -717,6 +745,32 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
                     .into_iter()
                     .map(|(file, problem)| crate::dto::IntegrityProblemDto { file, problem })
                     .collect(),
+            });
+        }
+
+        if path_buf.is_file() && chess_browser_core::is_chessbase_path(&path_buf) {
+            let db = chess_browser_core::ChessbaseDb::open(&path_buf).map_err(cmd_error)?;
+            let game_count = db.num_games() as u64;
+            return Ok(FilePropertiesDto {
+                name: raw_name,
+                path,
+                entry_type: "chessbase".to_string(),
+                size_bytes,
+                created_at,
+                game_count,
+                format_version: None,
+                format_current: true,
+                imported_files: Vec::new(),
+                indexes: Vec::new(),
+                components: Vec::new(),
+                deleted_games: 0,
+                storage: Vec::new(),
+                compression: None,
+                pending_edits: 0,
+                tombstones: 0,
+                filters: Vec::new(),
+                integrity_problems: Vec::new(),
+                journal_pending_op: None,
             });
         }
 

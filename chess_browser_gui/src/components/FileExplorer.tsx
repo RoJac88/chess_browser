@@ -350,7 +350,11 @@ export function FileExplorer(props: FileExplorerProps) {
 		if (entry.entry_type === "database") {
 			clearFavoriteStatus(entry.path);
 		}
-		if (entry.entry_type === "database" || entry.entry_type === "pgn_file") {
+		if (
+			entry.entry_type === "database" ||
+			entry.entry_type === "pgn_file" ||
+			entry.entry_type === "chessbase"
+		) {
 			if (source === "favorite") {
 				setSelectedFavoritePath(entry.path);
 				setSelectedIndex(null);
@@ -365,7 +369,12 @@ export function FileExplorer(props: FileExplorerProps) {
 			props.onDatabaseOpen?.({
 				path: entry.path,
 				name: entry.name,
-				kind: entry.entry_type === "database" ? "chess_browser" : "pgn",
+				kind:
+					entry.entry_type === "database"
+						? "chess_browser"
+						: entry.entry_type === "chessbase"
+							? "chessbase"
+							: "pgn",
 			});
 		} else if (entry.entry_type === "directory") {
 			await navigateTo(entry.path);
@@ -404,7 +413,11 @@ export function FileExplorer(props: FileExplorerProps) {
 	};
 
 	const handleOpenInWindow = (entry: FsEntry) => {
-		if (entry.entry_type !== "database" && entry.entry_type !== "pgn_file")
+		if (
+			entry.entry_type !== "database" &&
+			entry.entry_type !== "pgn_file" &&
+			entry.entry_type !== "chessbase"
+		)
 			return;
 		clearFavoriteStatus(entry.path);
 		setSelectedFavoritePath(entry.path);
@@ -412,7 +425,12 @@ export function FileExplorer(props: FileExplorerProps) {
 		if (idx >= 0) setSelectedIndex(idx);
 
 		const label = `db-${hashString(entry.path)}`;
-		const format = entry.entry_type === "pgn_file" ? "&format=pgn" : "";
+		const format =
+			entry.entry_type === "chessbase"
+				? "&format=chessbase"
+				: entry.entry_type === "pgn_file"
+					? "&format=pgn"
+					: "";
 		const url = `/index.html?db=${encodeURIComponent(entry.path)}${format}`;
 		import("@tauri-apps/api/webviewWindow")
 			.then(async ({ WebviewWindow }) => {
@@ -470,7 +488,9 @@ export function FileExplorer(props: FileExplorerProps) {
 			const entry = entries()[i];
 			if (
 				entry &&
-				(entry.entry_type === "database" || entry.entry_type === "pgn_file")
+				(entry.entry_type === "database" ||
+					entry.entry_type === "pgn_file" ||
+					entry.entry_type === "chessbase")
 			) {
 				allSelectableIndices.push(i);
 			}
@@ -480,7 +500,9 @@ export function FileExplorer(props: FileExplorerProps) {
 	};
 
 	const isGameEntry = (entry: FsEntry) =>
-		entry.entry_type === "database" || entry.entry_type === "pgn_file";
+		entry.entry_type === "database" ||
+		entry.entry_type === "pgn_file" ||
+		entry.entry_type === "chessbase";
 
 	const dragSelection = (entry: FsEntry): FsEntry[] => {
 		const multi = selectedIndices();
@@ -504,10 +526,17 @@ export function FileExplorer(props: FileExplorerProps) {
 			dragged.map((item) => item.path),
 		);
 		const gameEntries = dragged.filter(isGameEntry);
-		if (gameEntries.length === 0) return;
+		// CBH sources cannot feed the game-transfer pipeline yet (no
+		// server-side game enumeration for ChessBase files) — only writable
+		// databases and PGN participate as transfer sources. File-move drag
+		// above still works for the .cbh file itself.
+		const transferable = gameEntries.filter(
+			(item) => item.entry_type !== "chessbase",
+		);
+		if (transferable.length === 0) return;
 		setTransferPayload(e, {
 			version: 1,
-			sources: gameEntries.map((item) => ({
+			sources: transferable.map((item) => ({
 				sourceKind: item.entry_type === "pgn_file" ? "pgn" : "chess_browser",
 				sourcePath: item.path,
 				sourcePane: null,
@@ -527,6 +556,7 @@ export function FileExplorer(props: FileExplorerProps) {
 		if (
 			entry.entry_type === "database" ||
 			entry.entry_type === "pgn_file" ||
+			entry.entry_type === "chessbase" ||
 			entry.entry_type === "directory"
 		) {
 			setDragOverPath(entry.path);
@@ -946,7 +976,8 @@ export function FileExplorer(props: FileExplorerProps) {
 			const entry = items[index];
 			if (
 				entry?.entry_type === "database" ||
-				entry?.entry_type === "pgn_file"
+				entry?.entry_type === "pgn_file" ||
+				entry?.entry_type === "chessbase"
 			) {
 				selected.add(index);
 			}
@@ -964,7 +995,11 @@ export function FileExplorer(props: FileExplorerProps) {
 		const allDbIndices = new Set<number>();
 		for (let i = 0; i < entries().length; i++) {
 			const entry = entries()[i];
-			if (entry.entry_type === "database" || entry.entry_type === "pgn_file")
+			if (
+				entry.entry_type === "database" ||
+				entry.entry_type === "pgn_file" ||
+				entry.entry_type === "chessbase"
+			)
 				allDbIndices.add(i);
 		}
 		setSelectedIndices(allDbIndices);

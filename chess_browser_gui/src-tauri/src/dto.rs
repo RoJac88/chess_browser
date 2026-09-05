@@ -43,6 +43,7 @@ pub enum FsEntryType {
     Directory,
     PgnFile,
     Database,
+    Chessbase,
     Executable,
 }
 

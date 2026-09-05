@@ -1,4 +1,9 @@
-export type FsEntryType = "directory" | "pgn_file" | "database" | "executable";
+export type FsEntryType =
+	| "directory"
+	| "pgn_file"
+	| "database"
+	| "chessbase"
+	| "executable";
 
 export interface FsEntry {
 	name: string;
@@ -140,7 +145,7 @@ export interface GameFilter {
 	boardPieces?: { piece: string; color: string; square: string }[];
 }
 
-export type DbKind = "chess_browser" | "pgn";
+export type DbKind = "chess_browser" | "pgn" | "chessbase";
 
 export type ClipboardPaneKind = "system" | "app";
 
@@ -315,7 +320,7 @@ export interface MigrationResult {
 export interface FileProperties {
 	name: string;
 	path: string;
-	entryType: "pgn_file" | "database";
+	entryType: "pgn_file" | "database" | "chessbase";
 	sizeBytes: number;
 	createdAt: number | null;
 	gameCount: number;

@@ -18,6 +18,8 @@ use crate::error::{ChessBrowserError, Result};
 pub enum DirectoryEntryKind {
     /// A chess database directory (holds the `games.idx`/`games.dat` pair).
     Database,
+    /// A read-only ChessBase database (classic CBH `*.cbh+*.cbg`, future 2CBH `*.2cbh`).
+    Chessbase,
     /// Any other directory.
     Directory,
     /// A `.pgn` file.
@@ -89,6 +91,9 @@ pub fn list_directory(path: &Path) -> Result<Vec<DirectoryEntry>> {
             } else {
                 DirectoryEntryKind::Directory
             };
+            // ChessBase files live alongside directories — but a directory
+            // itself is never a Chessbase entry. That's handled below for file
+            // entries (`*.cbh`/`*.2cbh`). Keep directory classification here.
             // Plain folders: no recursive size (would scan subtrees). Databases
             // are summed via `directory_size` — their payload is the point.
             let (size_bytes, modified_ms) = match fs::metadata(&entry_path) {
@@ -114,6 +119,38 @@ pub fn list_directory(path: &Path) -> Result<Vec<DirectoryEntry>> {
                 size_bytes,
                 modified_ms,
             });
+        } else if is_chessbase_file(&entry_path) {
+            let (size_bytes, modified_ms) = match fs::metadata(&entry_path) {
+                Ok(meta) => {
+                    let mtime = meta
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_millis() as u64);
+                    // Size is the sum of sibling files sharing the stem (*.cbg, *.cbp…).
+                    let stem = entry_path.with_extension("");
+                    let mut total = meta.len();
+                    for ext in ["cbg", "cbp", "cbt", "cbc", "cbs", "cbe", "cba"] {
+                        if let Ok(m) = fs::metadata(stem.with_extension(ext)) {
+                            total = total.saturating_add(m.len());
+                        }
+                    }
+                    (Some(total), mtime)
+                }
+                Err(_) => (Some(0), None),
+            };
+            entries.push(DirectoryEntry {
+                name,
+                path: entry_path,
+                kind: DirectoryEntryKind::Chessbase,
+                size_bytes,
+                modified_ms,
+            });
+        } else if is_chessbase_auxiliary(&entry_path) {
+            // Hide auxiliary ChessBase files (cbg, cbp, etc.) when they belong to a
+            // database whose .cbh is present — the explorer shows the single .cbh
+            // entry instead.
+            continue;
         } else if name.ends_with(".pgn") {
             let (size_bytes, modified_ms) = match fs::metadata(&entry_path) {
                 Ok(meta) => {
@@ -160,9 +197,10 @@ pub fn list_directory(path: &Path) -> Result<Vec<DirectoryEntry>> {
         let order = |kind: &DirectoryEntryKind| -> u8 {
             match kind {
                 DirectoryEntryKind::Database => 0,
-                DirectoryEntryKind::Directory => 1,
-                DirectoryEntryKind::Executable => 2,
-                DirectoryEntryKind::PgnFile => 3,
+                DirectoryEntryKind::Chessbase => 1,
+                DirectoryEntryKind::Directory => 2,
+                DirectoryEntryKind::Executable => 3,
+                DirectoryEntryKind::PgnFile => 4,
             }
         };
         let cmp = order(&a.kind).cmp(&order(&b.kind));
@@ -215,6 +253,47 @@ fn directory_size(path: &Path) -> u64 {
             }
         })
         .sum()
+}
+
+fn is_chessbase_file(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    if !(ext.eq_ignore_ascii_case("cbh") || ext.eq_ignore_ascii_case("2cbh")) {
+        return false;
+    }
+    // Require sibling *.cbg (classic) or standalone 2cbh (future). Check stem.
+    let stem = path.with_extension("");
+    stem.with_extension("cbg").exists()
+        || (ext.eq_ignore_ascii_case("2cbh") && path.exists())
+}
+
+fn is_chessbase_auxiliary(path: &Path) -> bool {
+    const AUX: &[&str] = &[
+        "cba", "cbb", "cbc", "cbe", "cbg", "cbgi", "cbj", "cbm", "cbp", "cbs", "cbt", "cbtt", "cib",
+        "cit", "ck1", "ck2", "ck3", "ckn", "cko", "cp1", "cp2", "cp3", "cpn", "cpo", "cbv", "cbz",
+        "flags", "ini", "rb0", "rb1", "rb2", "elo", "elo2", "plh", "pmm", "2cbh",
+    ];
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    if !AUX.iter().any(|a| ext.eq_ignore_ascii_case(a)) {
+        return false;
+    }
+    // Only hide when a sibling .cbh exists — otherwise it's just a stray file.
+    let stem = path.with_extension("");
+    stem.with_extension("cbh").exists() || stem.with_extension("2cbh").exists()
+}
+
+#[allow(dead_code)]
+fn chessbase_directory_size(stem: &Path) -> u64 {
+    let mut total = 0u64;
+    for ext in ["cbh", "cbg", "cbp", "cbt", "cbc", "cbs", "cbe", "cba", "2cbh"] {
+        if let Ok(m) = fs::metadata(stem.with_extension(ext)) {
+            total = total.saturating_add(m.len());
+        }
+    }
+    total
 }
 
 /// Decides whether a readdir entry is a directory, preferring the `d_type`

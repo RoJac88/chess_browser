@@ -18,15 +18,23 @@ import "./GameToolbar.css";
 interface GameToolbarProps {
 	dispatch: (id: ActionId) => void;
 	isSaving: boolean;
+	isReadOnly?: boolean;
 }
 
 export function GameToolbar(props: GameToolbarProps) {
 	const store = useGameStore();
+	const readOnly = () => !!props.isReadOnly;
 	return (
 		<Toolbar class="game-toolbar">
 			<IconButton
-				disabled={props.isSaving}
-				title={props.isSaving ? "Saving game..." : "Save game (Ctrl+S)"}
+				disabled={props.isSaving || readOnly()}
+				title={
+					readOnly()
+						? "ChessBase databases are read-only — copy the game to a writable database to edit"
+						: props.isSaving
+							? "Saving game..."
+							: "Save game (Ctrl+S)"
+				}
 				onClick={() => props.dispatch("game.save")}
 			>
 				{props.isSaving ? (
@@ -40,8 +48,12 @@ export function GameToolbar(props: GameToolbarProps) {
 				)}
 			</IconButton>
 			<IconButton
-				disabled={props.isSaving}
-				title="Edit game metadata"
+				disabled={props.isSaving || readOnly()}
+				title={
+					readOnly()
+						? "ChessBase databases are read-only"
+						: "Edit game metadata"
+				}
 				onClick={() => props.dispatch("game.edit-metadata")}
 			>
 				<EditIcon size={toolbarIconSize(20)} />

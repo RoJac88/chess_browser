@@ -13,6 +13,9 @@ import type { CommandError, IngestReport } from "../../commands";
 import {
 	appendGamesToAppClipboard,
 	cancelIndexRebuild,
+	cbhListEvents,
+	cbhListPlayers,
+	cbhQueryGames,
 	copyGamesPgn,
 	createMaintenanceTask,
 	extractError,
@@ -272,6 +275,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 	});
 
 	const isPgn = () => props.database.kind === "pgn";
+	const isChessbase = () => props.database.kind === "chessbase";
 
 	const availableTabs = (): DatabaseTab[] => ["games", "players", "events"];
 
@@ -318,13 +322,18 @@ export function DatabasePane(props: DatabasePaneProps) {
 
 		void (async () => {
 			try {
-				if (!isPgn()) {
+				if (!isPgn() && !isChessbase()) {
 					if (warm) return;
 					// Cold open: probe the database first so a broken or
 					// incompatible file surfaces as a proper error banner
 					// before queries start hitting it.
 					await openDatabase(path);
 					if (gen !== loadGeneration) return;
+				} else if (isChessbase()) {
+					// ChessBase files are read-only file DBs like PGN — no
+					// Database::open_reader probe (that expects a directory).
+					// Validation happens lazily via cbhQueryGames; keep fast.
+					if (warm) return;
 				} else {
 					refreshPgnErrors(path, gen);
 				}
@@ -507,7 +516,9 @@ export function DatabasePane(props: DatabasePaneProps) {
 				) {
 					return Promise.resolve();
 				}
-				return (isPgn() ? pgnQueryGames : queryGames)(
+				return (
+					isChessbase() ? cbhQueryGames : isPgn() ? pgnQueryGames : queryGames
+				)(
 					props.database.path,
 					activeFilter(),
 					page * PAGE_SIZE,
@@ -573,7 +584,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 	 */
 	const validateSnapshot = (snapshot: PaneSnapshot, queryGen: number) => {
 		const gen = ++validationGeneration;
-		(isPgn() ? pgnQueryGames : queryGames)(
+		(isChessbase() ? cbhQueryGames : isPgn() ? pgnQueryGames : queryGames)(
 			props.database.path,
 			activeFilter(),
 			0,
@@ -690,8 +701,8 @@ export function DatabasePane(props: DatabasePaneProps) {
 		});
 		try {
 			const [playerEntries, eventEntries] = await Promise.all([
-				listPlayers(props.database.path),
-				listEvents(props.database.path),
+				(isChessbase() ? cbhListPlayers : listPlayers)(props.database.path),
+				(isChessbase() ? cbhListEvents : listEvents)(props.database.path),
 			]);
 			if (gen !== loadGeneration) return;
 			batch(() => {
@@ -773,7 +784,11 @@ export function DatabasePane(props: DatabasePaneProps) {
 		const game = [...pageCache.values()].flat().find((g) => g.id === id);
 		if (game?.deleted) return;
 		const dbPath = encodeURIComponent(props.database.path);
-		const format = isPgn() ? "&format=pgn" : "";
+		const format = isChessbase()
+			? "&format=chessbase"
+			: isPgn()
+				? "&format=pgn"
+				: "";
 		const url = `/index.html?db=${dbPath}&game=${id}${format}`;
 		const title = `Game #${id}`;
 		const label = isPgn()
@@ -1232,6 +1247,13 @@ export function DatabasePane(props: DatabasePaneProps) {
 	};
 
 	const handleCreate = () => {
+		if (isChessbase()) {
+			showError(
+				"Read-only database",
+				"ChessBase databases are read-only — create a new game in the clipboard or a writable database.",
+			);
+			return;
+		}
 		const dbPath = encodeURIComponent(props.database.path);
 		const format = isPgn() ? "&format=pgn" : "";
 		const url = `/index.html?db=${dbPath}&new=1${format}`;

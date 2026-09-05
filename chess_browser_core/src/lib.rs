@@ -1,4 +1,5 @@
 pub mod annotation;
+pub mod chessbase;
 pub mod config;
 pub mod database;
 pub mod error;
@@ -109,3 +110,4 @@ pub use verify::{
     FileReport, VerificationReport, VerifyDepth, verify as verify_database,
     verify_with as verify_database_with, verify_with_observer as verify_database_with_observer,
 };
+pub use chessbase::{ChessbaseDb, ChessbaseFormat, detect_format as detect_chessbase_format, is_chessbase_path};

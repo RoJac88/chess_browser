@@ -10,6 +10,8 @@ use crate::tasks::TaskManager;
 
 mod board_state;
 mod book;
+mod chessbase;
+mod chessbase_sessions;
 mod clipboard;
 mod config;
 mod db_settings;
@@ -59,6 +61,9 @@ pub struct AppState {
     /// Pool of open PGN databases keyed by file path (see [`pgn_session`]),
     /// so repeated PGN commands skip the whole-file re-read and re-parse.
     pub pgn_sessions: pgn_session::PgnSessionCache,
+    /// Pool of open Classic CBH databases keyed by file path — mirrors
+    /// `pgn_sessions` so 4.4M Mega Database does not re-read 205MB CBH per page.
+    pub chessbase_sessions: chessbase_sessions::ChessbaseSessionCache,
     /// Registry of long-running background operations.
     pub tasks: TaskManager,
     /// Set once the user confirms quitting despite active tasks.
@@ -120,6 +125,7 @@ pub fn run() {
             candidate_cache: Mutex::new(None),
             entity_cache: entity_cache::EntityCache::new(),
             pgn_sessions: pgn_session::PgnSessionCache::new(),
+            chessbase_sessions: chessbase_sessions::ChessbaseSessionCache::new(),
             tasks: TaskManager::new(),
             force_exit: AtomicBool::new(false),
         })
@@ -156,6 +162,10 @@ pub fn run() {
             game_viewer::load_game,
             game_viewer::save_game,
             game_viewer::new_game_view,
+            chessbase::cbh_query_games,
+            chessbase::cbh_load_game,
+            chessbase::cbh_list_players,
+            chessbase::cbh_list_events,
             paste::copy_game_pgn,
             paste::apply_paste_game,
             paste::copy_games_pgn,
