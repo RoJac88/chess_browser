@@ -297,12 +297,6 @@ pub struct StoredGame {
     pub moves: Vec<String>,
 }
 
-#[derive(Debug)]
-pub struct StoredGameHeader {
-    pub game_hash: u64,
-    pub initial_fen: String,
-}
-
 /// What [`Storage::rewrite_pair`] should write for a stored game.
 ///
 /// - `Drop` removes the game.
@@ -674,37 +668,6 @@ impl Storage {
         Self::read_game_at(&self.data_path, data_offset, game_hash)
     }
 
-    /// Reads headers for several games while reusing the opened storage files.
-    pub fn read_game_headers(
-        &self,
-        ids: impl IntoIterator<Item = CbdbGameId>,
-    ) -> Result<HashMap<CbdbGameId, StoredGameHeader>> {
-        let count = self.game_count()?;
-        let mut idx_file = File::open(&self.idx_path)?;
-        let mut data_file = File::open(&self.data_path)?;
-        let mut headers = HashMap::new();
-
-        for id in ids {
-            if id.0 >= count || headers.contains_key(&id) {
-                continue;
-            }
-
-            let slot = id.0 as u64 * IDX_ENTRY_SIZE + format::HEADER_SIZE as u64;
-            idx_file.seek(SeekFrom::Start(slot))?;
-            let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
-            idx_file.read_exact(&mut entry)?;
-            let (data_offset, game_hash) = decode_idx_entry(&entry, id.0 as usize)?;
-
-            if let Some(header) =
-                Self::read_game_header_from(&mut data_file, data_offset, game_hash)?
-            {
-                headers.insert(id, header);
-            }
-        }
-
-        Ok(headers)
-    }
-
     /// Opens a sequential scan over every stored game, reading one game at a
     /// time so memory stays bounded regardless of database size.
     pub fn iter_all_games(&self) -> Result<StoredGamesIter> {
@@ -790,28 +753,6 @@ impl Storage {
             game_hash,
             initial_fen,
             moves,
-        }))
-    }
-
-    /// Reads just the identity fields of one record. Compressed records are
-    /// fully decoded; header-only reads stay simple and correct.
-    fn read_game_header_from(
-        data_file: &mut File,
-        offset: u64,
-        game_hash: u64,
-    ) -> Result<Option<StoredGameHeader>> {
-        data_file.seek(SeekFrom::Start(offset))?;
-        let (_id, initial_fen, _moves) =
-            decode_record(data_file, &format!("game record at offset {offset}"))?.ok_or_else(
-                || {
-                    crate::ChessBrowserError::DatabaseCorrupt(format!(
-                        "games.dat has no record at offset {offset}"
-                    ))
-                },
-            )?;
-        Ok(Some(StoredGameHeader {
-            game_hash,
-            initial_fen,
         }))
     }
 }
@@ -1170,9 +1111,7 @@ mod tests {
         let all = storage.read_all_games().unwrap();
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].moves.len(), 400);
-
-        let headers = storage.read_game_headers([CbdbGameId(0)]).unwrap();
-        assert_eq!(headers[&CbdbGameId(0)].initial_fen, STD_FEN);
+        assert_eq!(all[0].initial_fen, STD_FEN);
 
         let _ = std::fs::remove_dir_all(&path);
     }

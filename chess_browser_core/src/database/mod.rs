@@ -365,7 +365,7 @@ impl Database {
         let metadata_db =
             MetadataDb::open_existing(&path).map_err(|e| existing_open_error(&path, e))?;
         let registry = Self::load_file_registry(&path)?;
-        let mut database = Self {
+        let database = Self {
             path,
             lock,
             storage,
@@ -378,8 +378,11 @@ impl Database {
             rebuild_observer: None,
             rebuild_cancel: None,
         };
-        if database.position_index.was_repaired() || database.mask_index.was_repaired() {
-            database.mark_indexes_dirty()?;
+        if database.position_index.was_repaired() {
+            database.mark_index_dirty(IndexKind::Exact)?;
+        }
+        if database.mask_index.was_repaired() {
+            database.mark_index_dirty(IndexKind::Mask)?;
         }
         Ok(database)
     }

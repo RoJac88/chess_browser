@@ -1,19 +1,22 @@
 //! In-place migration of database directories into the current format era.
 //!
 //! Only one hop is supported: legacy v3 (the last flat-header format) →
-//! [`crate::format::CURRENT_VERSION`]. A v3 database stores the same logical
-//! content as v4 — game records, index entries, segment postings — so the
-//! migration never replays games or flags indexes dirty. It only rewraps
-//! bytes:
+//! [`crate::format::CURRENT_VERSION`]. Game records and index entries store
+//! the same logical content as v4, so the migration never replays games; it
+//! only rewraps bytes:
 //!
 //! * `games.dat` gains the 32-byte component header, per-record framing
 //!   (flags/lengths/CRC) around the unchanged v3 body, and optional zstd
 //!   compression.
 //! * `games.idx` gains its component header and grows from bare 16-byte
 //!   entries to CRC'd 24-byte entries under the header.
-//! * every exact/mask segment `.dat`/`.idx` swaps its flat 8-byte header for
-//!   the sealed 32-byte v4 header; payloads are copied verbatim while their
+//! * every mask segment `.dat`/`.idx` swaps its flat 8-byte header for the
+//!   sealed 32-byte v4 header; payloads are copied verbatim while their
 //!   checksum is computed.
+//! * the exact-position index payload changed with v4 (component version 2:
+//!   deduplicated delta-varint game-id groups), so its legacy segments are
+//!   deleted and the index flagged stale — the next board search rebuilds
+//!   it lazily from the games pair.
 //!
 //! Steps are ordered so an interrupted run can simply be rerun (see the
 //! module-level notes on each stage): temp files are rebuilt from scratch,
@@ -176,15 +179,16 @@ pub fn migrate_with_observer(
     report.game_records_rewritten += records;
     report.bytes_written += bytes;
 
-    // Stage 2: rehead every legacy segment file. Independent of stage 1 and
-    // individually atomic, so interruption anywhere is healed by rerunning.
+    // Stage 2: index segments. The exact index is dropped and flagged
+    // stale (its v4 payload differs from the legacy layout); mask segments
+    // are reheaded in place, independently atomically, so interruption
+    // anywhere is healed by rerunning.
     if cancelled() {
         return Err(ChessBrowserError::Other("Migration cancelled".into()));
     }
-    let mut segment_paths: Vec<PathBuf> = Vec::new();
-    for dir in [exact_dir(db_path), mask_dir(db_path)] {
-        segment_paths.extend(segment_files(&dir)?);
-    }
+    reset_exact_index(db_path)?;
+
+    let segment_paths = segment_files(&mask_dir(db_path))?;
     let segment_total = segment_paths.len() as u64;
     for (seen, path) in segment_paths.iter().enumerate() {
         if cancelled() {
@@ -670,6 +674,24 @@ fn read_legacy_record<R: Read>(src: &mut R) -> Result<Option<LegacyRecord>> {
 /// must be shifted by this delta.
 const SEGMENT_HEADER_DELTA: u32 = (format::HEADER_SIZE - format::LEGACY_HEADER_SIZE) as u32;
 
+/// Deletes the exact-position index contents and flags the index stale so
+/// the next board search rebuilds it from the games pair. The v4 exact
+/// payload switched to deduplicated delta-varint game-id groups (component
+/// version 2) — derived data never justifies a byte-level migration, and
+/// the manifest/manifest-less open path treats the empty directory as a
+/// valid zero-segment index.
+fn reset_exact_index(db_path: &Path) -> Result<()> {
+    let dir = exact_dir(db_path);
+    for path in segment_files(&dir)? {
+        fs::remove_file(&path)?;
+    }
+    let _ = fs::remove_file(dir.join("manifest"));
+    crate::Database::write_index_dirty_marker(
+        db_path,
+        crate::position_index::IndexKind::Exact,
+    )
+}
+
 /// Swaps a legacy 8-byte segment header for the sealed 32-byte v4 header.
 /// `.dat` payloads are copied verbatim; `.idx` entries have their absolute
 /// data offsets shifted by [`SEGMENT_HEADER_DELTA`]. Returns true when the
@@ -840,10 +862,9 @@ mod tests {
             .unwrap()
     }
 
+    /// A minimal v3 database fixture: a directory plus its metadata.
     struct V3Fixture {
         path: PathBuf,
-        /// (hash, offset-in-dat-of-record) pairs the exact index maps.
-        exact_hash: u64,
     }
 
     /// Builds a complete v3 database by hand: legacy games pair plus one
@@ -906,7 +927,7 @@ mod tests {
         )
         .unwrap();
 
-        V3Fixture { path, exact_hash }
+        V3Fixture { path }
     }
 
     #[test]
@@ -974,23 +995,16 @@ mod tests {
         assert_eq!(g2.moves.len(), 4);
         drop(storage);
 
-        // Exact index still serves its posting list.
+        // The exact index payload changed with v4: its legacy segments are
+        // gone and the index is flagged for a lazy rebuild.
+        assert!(fx.path.join("positions.dirty").is_file());
         let exact = crate::position_index::PositionIndex::open_existing(
             &fx.path,
             "positions",
             crate::position_index::IndexKind::Exact,
         )
         .unwrap();
-        let postings: Vec<_> = exact
-            .query_streaming(fx.exact_hash)
-            .unwrap()
-            .collect::<Result<Vec<_>>>()
-            .unwrap();
-        assert_eq!(postings.len(), 2);
-        assert_eq!(postings[0].game_id, CbdbGameId(0));
-        assert_eq!(postings[0].ply, 1);
-        assert_eq!(postings[1].game_id, CbdbGameId(1));
-        assert_eq!(postings[1].ply, 3);
+        assert_eq!(exact.segment_count(), 0);
         drop(exact);
 
         // Mask index still answers its key.
@@ -1050,7 +1064,7 @@ mod tests {
     #[test]
     fn rehead_is_idempotent_and_seals_payloads() {
         let fx = v3_fixture();
-        let seg = fx.path.join("positions/seg_00000.dat");
+        let seg = fx.path.join("mask/seg_00000.dat");
 
         assert!(rehead_segment(&seg).unwrap());
         assert!(!rehead_segment(&seg).unwrap()); // already current
@@ -1059,7 +1073,7 @@ mod tests {
         match format::peek_header(&mut file).unwrap() {
             format::RawHeader::Current(header) => {
                 assert!(header.is_sealed());
-                assert_eq!(header.component_id, format::component::EXACT_INDEX);
+                assert_eq!(header.component_id, format::component::MASK_INDEX);
                 // Payload checksum must cover the original bytes.
                 let payload_len = fs::metadata(&seg).unwrap().len() - format::HEADER_SIZE as u64;
                 let mut hasher = Xxh3::new();

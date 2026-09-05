@@ -26,8 +26,9 @@ impl IndexKind {
     }
 }
 
-const DAT_POSTING_SIZE: u64 = 6; // game_id u32 + ply u16
-const EXACT_IDX_ENTRY_SIZE: usize = 16; // hash u64 + offset u32 + count u32
+/// Exact v2 `.idx` payloads are blocked and front-coded (see
+/// [`exact_idx`]); groups are extent-delimited, so no flat entry layout
+/// remains for the exact index.
 const MASK_IDX_ENTRY_SIZE: usize = 10; // key u16 + offset u32 + count u32
 
 /// Progress tracker for segment merges. Counts distinct key groups against a
@@ -192,11 +193,18 @@ mod segment_filter {
         dir.join(format!("seg_{seg_id:05}.flt"))
     }
 
-    /// Builds a bloom filter over `keys` (~12 bits/key, ≈0.5% FPR at k=4).
+    /// Builds a bloom filter over `keys` (10 bits/key, k=4 → ≈1.2% FPR).
+    /// A false positive only costs one failed `.idx` binary search, so the
+    /// filter trades a slightly higher FPR than the old 12-bit layout for
+    /// ~17% fewer bytes; `m` is used directly (no power-of-two rounding —
+    /// the bitmap indexes `hash % m`, which works for any width).
     pub(crate) fn build_exact(keys: &[u64]) -> Vec<u8> {
         let n = keys.len().max(1);
-        let m_bits = ((n * 12).next_power_of_two() as u64).max(1024);
-        let m_bytes = (m_bits / 8) as usize;
+        let m_bits = (n as u64 * 10).max(1024);
+        // m need not be a power of two; the bitmap just rounds up to whole
+        // bytes (bit indexes are taken modulo m_bits, so every index stays
+        // inside the buffer).
+        let m_bytes = m_bits.div_ceil(8) as usize;
         let mut bits = vec![0u8; m_bytes];
         for &key in keys {
             let le = key.to_le_bytes();
@@ -269,6 +277,335 @@ mod segment_filter {
     }
 }
 
+/// Blocked, front-coded `.idx` payload for exact segments (component
+/// version 2). Sorted `(key, group offset)` pairs are grouped into blocks
+/// of [`EXACT_IDX_BLOCK_STRIDE`] entries, each entry stored as a
+/// delta-varint pair relative to its predecessor. Blocks are followed by a
+/// fence table (one entry per block: its first key, its first group's
+/// `.dat` offset and the block's own byte offset) and a fixed footer, so
+/// lookups binary-search the small fence table and then linearly decode a
+/// single block. Payload layout:
+///
+/// ```text
+/// [block 0] [block 1] ... [block n-1]
+/// [fence 0] ... [fence n-1]     16 B each
+/// [footer]                      12 B: stride, fence count, entry total
+/// ```
+mod exact_idx {
+    use super::*;
+
+    pub(crate) const BLOCK_STRIDE: u32 = 128;
+    pub(crate) const FENCE_SIZE: usize = 16; // base key u64 + group offset u32 + block offset u32
+    pub(crate) const FOOTER_SIZE: usize = 12; // stride u32 + fence count u32 + entry total u32
+
+    /// Parsed footer of a blocked `.idx` payload.
+    #[derive(Clone, Copy)]
+    pub(crate) struct Footer {
+        pub fence_count: u32,
+        pub total_entries: u32,
+    }
+
+    /// Reads and validates the footer at the end of an `.idx` payload of
+    /// `idx_len` bytes (header included). Returns `None` for an empty
+    /// index.
+    pub(crate) fn read_footer<R: Read + Seek>(
+        reader: &mut R,
+        idx_len: u64,
+    ) -> Result<Option<Footer>> {
+        let payload_len = idx_len - format::HEADER_SIZE as u64;
+        if payload_len < FOOTER_SIZE as u64 {
+            return Ok(None);
+        }
+        reader.seek(SeekFrom::Start(idx_len - FOOTER_SIZE as u64))?;
+        let mut buf = [0u8; FOOTER_SIZE];
+        reader.read_exact(&mut buf)?;
+        let stride = u32::from_le_bytes(buf[0..4].try_into().unwrap());
+        let fence_count = u32::from_le_bytes(buf[4..8].try_into().unwrap());
+        let total_entries = u32::from_le_bytes(buf[8..12].try_into().unwrap());
+        if stride != BLOCK_STRIDE {
+            return Err(crate::ChessBrowserError::DatabaseCorrupt(format!(
+                "exact index uses unsupported block stride {stride}"
+            )));
+        }
+        if fence_count == 0 {
+            return Ok(None);
+        }
+        let expected_blocks = total_entries.div_ceil(BLOCK_STRIDE);
+        if fence_count != expected_blocks {
+            return Err(crate::ChessBrowserError::DatabaseCorrupt(
+                "exact index fence count does not match its entry total".into(),
+            ));
+        }
+        Ok(Some(Footer {
+            fence_count,
+            total_entries,
+        }))
+    }
+
+    /// Byte offset where the fence table starts (absolute in the file).
+    pub(crate) fn fence_table_start(idx_len: u64, fence_count: u32) -> u64 {
+        idx_len - FOOTER_SIZE as u64 - fence_count as u64 * FENCE_SIZE as u64
+    }
+
+    /// Reads one fence record: `(base key, first group's .dat offset,
+    /// block's byte offset in the payload)`.
+    pub(crate) fn read_fence<R: Read + Seek>(
+        reader: &mut R,
+        fence_table_start: u64,
+        index: u32,
+    ) -> Result<(u64, u64, u64)> {
+        reader.seek(SeekFrom::Start(
+            fence_table_start + index as u64 * FENCE_SIZE as u64,
+        ))?;
+        let mut buf = [0u8; FENCE_SIZE];
+        reader.read_exact(&mut buf)?;
+        Ok((
+            u64::from_le_bytes(buf[0..8].try_into().unwrap()),
+            u32::from_le_bytes(buf[8..12].try_into().unwrap()) as u64,
+            u32::from_le_bytes(buf[12..16].try_into().unwrap()) as u64,
+        ))
+    }
+
+    /// Incremental builder producing the full `.idx` payload bytes. Keys
+    /// must be pushed in ascending order with non-decreasing group offsets.
+    pub(crate) struct Builder {
+        blocks: Vec<u8>,
+        block: Vec<u8>,
+        block_entries: u32,
+        prev_key: u64,
+        prev_offset: u64,
+        fences: Vec<(u64, u32, u32)>,
+        total: u32,
+    }
+
+    impl Builder {
+        pub(crate) fn new() -> Self {
+            Self {
+                blocks: Vec::new(),
+                block: Vec::new(),
+                block_entries: 0,
+                prev_key: 0,
+                prev_offset: 0,
+                fences: Vec::new(),
+                total: 0,
+            }
+        }
+
+        pub(crate) fn push(&mut self, key: u64, offset: u64) {
+            if self.block_entries == 0 {
+                self.fences
+                    .push((key, offset as u32, self.blocks.len() as u32));
+                self.prev_key = key;
+                self.prev_offset = offset;
+            }
+            // Writes into a Vec cannot fail; varint encoding of ascending
+            // deltas is well-defined for wrapping subtraction.
+            let _ = write_varint_u64(&mut self.block, key.wrapping_sub(self.prev_key));
+            let _ = write_varint_u64(&mut self.block, offset.wrapping_sub(self.prev_offset));
+            self.prev_key = key;
+            self.prev_offset = offset;
+            self.block_entries += 1;
+            self.total += 1;
+            if self.block_entries == BLOCK_STRIDE {
+                self.flush_block();
+            }
+        }
+
+        fn flush_block(&mut self) {
+            self.blocks.append(&mut self.block);
+            self.block_entries = 0;
+        }
+
+        pub(crate) fn finish(mut self) -> Vec<u8> {
+            if self.block_entries > 0 {
+                self.flush_block();
+            }
+            let mut out = std::mem::take(&mut self.blocks);
+            for &(base_key, group_offset, block_offset) in &self.fences {
+                out.extend_from_slice(&base_key.to_le_bytes());
+                out.extend_from_slice(&group_offset.to_le_bytes());
+                out.extend_from_slice(&block_offset.to_le_bytes());
+            }
+            out.extend_from_slice(&BLOCK_STRIDE.to_le_bytes());
+            out.extend_from_slice(&(self.fences.len() as u32).to_le_bytes());
+            out.extend_from_slice(&self.total.to_le_bytes());
+            out
+        }
+    }
+
+    /// Locates `key` in a blocked `.idx` payload of `idx_len` bytes.
+    /// Returns the group's `.dat` offset plus the offset where the group
+    /// ends (`None` for the final entry, whose extent runs to the `.dat`
+    /// EOF).
+    pub(crate) fn locate<R: Read + Seek>(
+        reader: &mut R,
+        idx_len: u64,
+        key: u64,
+    ) -> Result<Option<(u64, Option<u64>)>> {
+        let Some(footer) = read_footer(reader, idx_len)? else {
+            return Ok(None);
+        };
+        let fence_table_start = fence_table_start(idx_len, footer.fence_count);
+
+        // Binary search the fences for the last block whose base key is
+        // <= the target.
+        let mut lo = 0u32;
+        let mut hi = footer.fence_count;
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            let (base_key, _, _) = read_fence(reader, fence_table_start, mid)?;
+            if base_key <= key {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        if lo == 0 {
+            return Ok(None); // key is below every block's base key
+        }
+        let block = lo - 1;
+        let (base_key, base_offset, block_offset) =
+            read_fence(reader, fence_table_start, block)?;
+        let block_end = if block + 1 < footer.fence_count {
+            read_fence(reader, fence_table_start, block + 1)?.2
+        } else {
+            // The last block ends where the fence table begins (the fence
+            // offsets are payload-relative, the table position is absolute).
+            fence_table_start - format::HEADER_SIZE as u64
+        };
+
+        // Decode the block, accumulating key and offset deltas, until the
+        // key is matched, passed, or the block ends. Block offsets are
+        // payload-relative; seeks are absolute in the file. Reading from
+        // the byte slice consumes it, so no manual cursor bumps are needed.
+        reader.seek(SeekFrom::Start(format::HEADER_SIZE as u64 + block_offset))?;
+        let span = (block_end - block_offset) as usize;
+        let mut buf = vec![0u8; span];
+        reader.read_exact(&mut buf)?;
+        let mut slice: &[u8] = &buf;
+        let mut acc_key = base_key;
+        let mut acc_offset = base_offset;
+        while !slice.is_empty() {
+            let (key_delta, _) = read_varint_u64_with_len(&mut slice)?;
+            let (offset_delta, _) = read_varint_u64_with_len(&mut slice)?;
+            acc_key = acc_key.wrapping_add(key_delta);
+            acc_offset = acc_offset.wrapping_add(offset_delta);
+            if acc_key == key {
+                // The group ends where the next entry's offset begins: the
+                // following entry in this block, the next block's first
+                // group (fence), or — for the very last entry — the `.dat`
+                // EOF.
+                let next = if !slice.is_empty() {
+                    let (_, _) = read_varint_u64_with_len(&mut slice)?;
+                    let (offset_delta, _) = read_varint_u64_with_len(&mut slice)?;
+                    Some(acc_offset.wrapping_add(offset_delta))
+                } else if block + 1 < footer.fence_count {
+                    Some(read_fence(reader, fence_table_start, block + 1)?.1)
+                } else {
+                    None
+                };
+                return Ok(Some((acc_offset, next)));
+            }
+            if acc_key > key {
+                break;
+            }
+        }
+        Ok(None)
+    }
+
+    /// Sequential decoder over every `(key, group offset)` pair of a
+    /// blocked `.idx` payload, in key order. Used by segment merges and
+    /// filter backfill.
+    pub(crate) struct Decoder<R: Read + Seek> {
+        inner: R,
+        footer: Footer,
+        fence_table_start: u64,
+        next_fence: u32,
+        /// Current block bytes and decode position.
+        block: Vec<u8>,
+        block_pos: usize,
+        block_entries_left: u32,
+        base_key: u64,
+        base_offset: u64,
+        acc_key: u64,
+        acc_offset: u64,
+        total_left: u32,
+    }
+
+    impl<R: Read + Seek> Decoder<R> {
+        pub(crate) fn new(mut inner: R, idx_len: u64) -> Result<Option<Self>> {
+            let Some(footer) = read_footer(&mut inner, idx_len)? else {
+                return Ok(None);
+            };
+            let fence_table_start = fence_table_start(idx_len, footer.fence_count);
+            let mut decoder = Self {
+                inner,
+                footer,
+                fence_table_start,
+                next_fence: 0,
+                block: Vec::new(),
+                block_pos: 0,
+                block_entries_left: 0,
+                base_key: 0,
+                base_offset: 0,
+                acc_key: 0,
+                acc_offset: 0,
+                total_left: footer.total_entries,
+            };
+            decoder.load_next_block()?;
+            Ok(Some(decoder))
+        }
+
+        /// Total `(key, offset)` pairs in the payload (from the footer).
+        pub(crate) fn total_entries(&self) -> u32 {
+            self.footer.total_entries
+        }
+
+        fn load_next_block(&mut self) -> Result<()> {
+            let (base_key, base_offset, block_offset) =
+                read_fence(&mut self.inner, self.fence_table_start, self.next_fence)?;
+            let block_end = if self.next_fence + 1 < self.footer.fence_count {
+                read_fence(&mut self.inner, self.fence_table_start, self.next_fence + 1)?.2
+            } else {
+                // Payload-relative end of the final block (see `locate`).
+                self.fence_table_start - format::HEADER_SIZE as u64
+            };
+            self.inner
+                .seek(SeekFrom::Start(format::HEADER_SIZE as u64 + block_offset))?;
+            let span = (block_end - block_offset) as usize;
+            self.block = vec![0u8; span];
+            self.inner.read_exact(&mut self.block)?;
+            self.block_pos = 0;
+            self.block_entries_left = BLOCK_STRIDE.min(self.total_left);
+            self.base_key = base_key;
+            self.base_offset = base_offset;
+            self.acc_key = base_key;
+            self.acc_offset = base_offset;
+            self.next_fence += 1;
+            Ok(())
+        }
+
+        /// Yields the next `(key, group offset)` pair, or `None` at the end.
+        pub(crate) fn next_entry(&mut self) -> Result<Option<(u64, u64)>> {
+            if self.total_left == 0 {
+                return Ok(None);
+            }
+            if self.block_entries_left == 0 {
+                self.load_next_block()?;
+            }
+            let mut slice: &[u8] = &self.block[self.block_pos..];
+            let (key_delta, len) = read_varint_u64_with_len(&mut slice)?;
+            let (offset_delta, len2) = read_varint_u64_with_len(&mut slice)?;
+            self.block_pos += len + len2;
+            self.block_entries_left -= 1;
+            self.total_left -= 1;
+            self.acc_key = self.acc_key.wrapping_add(key_delta);
+            self.acc_offset = self.acc_offset.wrapping_add(offset_delta);
+            Ok(Some((self.acc_key, self.acc_offset)))
+        }
+    }
+}
+
 /// Flushes a hashed segment writer and patches its header with the payload
 /// checksum, turning the SEALED flag into a valid claim.
 fn seal_dat_segment(dat: BufWriter<HashingWriter<File>>, checksum: u64) -> Result<()> {
@@ -282,10 +619,13 @@ fn seal_dat_segment(dat: BufWriter<HashingWriter<File>>, checksum: u64) -> Resul
     Ok(())
 }
 
+/// One distinct `(position hash, game)` pair to index. Positions reached
+/// more than once by the same game (repetitions, transpositions) collapse
+/// to a single posting; consumers that need a ply replay the game to its
+/// first occurrence of the hash.
 pub(crate) struct ExactPosting {
     pub hash: u64,
     pub game_id: CbdbGameId,
-    pub ply: u32,
 }
 
 /// One deduplicated game id stored under a piece-square key. Mask groups are
@@ -298,7 +638,11 @@ pub(crate) struct MaskPosting {
     pub game_id: CbdbGameId,
 }
 
-pub(crate) fn write_varint<W: Write + ?Sized>(w: &mut W, mut value: u32) -> Result<usize> {
+pub(crate) fn write_varint<W: Write + ?Sized>(w: &mut W, value: u32) -> Result<usize> {
+    write_varint_u64(w, value as u64)
+}
+
+pub(crate) fn write_varint_u64<W: Write + ?Sized>(w: &mut W, mut value: u64) -> Result<usize> {
     let mut written = 0;
     loop {
         let byte = (value as u8) & 0x7f;
@@ -312,20 +656,41 @@ pub(crate) fn write_varint<W: Write + ?Sized>(w: &mut W, mut value: u32) -> Resu
     }
 }
 
+/// Like [`read_varint`] but also reports how many bytes the encoding
+/// consumed, so extent-bounded readers can track their position.
+pub(crate) fn read_varint_with_len<R: Read + ?Sized>(r: &mut R) -> Result<(u32, usize)> {
+    let (value, len) = read_varint_u64_with_len(r)?;
+    u32::try_from(value)
+        .map(|value| (value, len))
+        .map_err(|_| {
+            crate::ChessBrowserError::DatabaseCorrupt(
+                "index group contains a varint exceeding 32 bits".into(),
+            )
+        })
+}
+
 pub(crate) fn read_varint<R: Read + ?Sized>(r: &mut R) -> Result<u32> {
-    let mut value = 0u32;
+    read_varint_with_len(r).map(|(value, _)| value)
+}
+
+/// 64-bit varint used by the blocked exact `.idx` layout, whose key and
+/// byte-offset deltas do not fit 32 bits.
+pub(crate) fn read_varint_u64_with_len<R: Read + ?Sized>(r: &mut R) -> Result<(u64, usize)> {
+    let mut value = 0u64;
     let mut shift = 0;
+    let mut len = 0usize;
     loop {
         let mut byte = [0u8; 1];
         r.read_exact(&mut byte)?;
-        value |= ((byte[0] & 0x7f) as u32) << shift;
+        len += 1;
+        value |= ((byte[0] & 0x7f) as u64) << shift;
         if byte[0] & 0x80 == 0 {
-            return Ok(value);
+            return Ok((value, len));
         }
         shift += 7;
-        if shift >= 35 {
+        if shift >= 70 {
             return Err(crate::ChessBrowserError::DatabaseCorrupt(
-                "mask index group contains a truncated or oversized varint".into(),
+                "index contains a truncated or oversized varint".into(),
             ));
         }
     }
@@ -334,7 +699,6 @@ pub(crate) fn read_varint<R: Read + ?Sized>(r: &mut R) -> Result<u32> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PositionPosting {
     pub game_id: CbdbGameId,
-    pub ply: u32,
     /// Segment the posting was read from. Incremental maintenance uses
     /// this to apply per-generation tombstones; consumers should not
     /// depend on it.
@@ -348,19 +712,34 @@ pub struct PositionIndex {
     repaired: bool,
 }
 
+/// Where a segment cursor reads its `(key, group offset)` idx entries
+/// from: the blocked front-coded payload for exact segments, flat
+/// fixed-size entries for mask segments.
+enum EntrySource {
+    Exact(exact_idx::Decoder<BufReader<File>>),
+    Flat(BufReader<File>),
+}
+
+/// One resolved idx entry: key plus where its group lives in the `.dat`.
+/// The group's byte extent ends where the next entry's offset begins (at
+/// the `.dat` EOF for the final group), so exact entries need no count;
+/// `count` is the mask-only id tally (zero for exact).
 #[derive(Clone, Copy)]
 struct SegmentEntry {
     key: u64,
+    extent: u64,
     count: u32,
 }
 
 struct SegmentCursor {
-    idx: BufReader<File>,
+    entries: EntrySource,
     dat: BufReader<File>,
-    entry_size: usize,
-    key_size: usize,
+    dat_len: u64,
     remaining_entries: usize,
     current: Option<SegmentEntry>,
+    /// Peeked next idx entry `(key, offset, count)`, held so the current
+    /// group's extent can end exactly where the next group begins.
+    pending: Option<(u64, u64, u32)>,
     segment: SegmentId,
 }
 
@@ -371,15 +750,6 @@ impl SegmentCursor {
         kind: IndexKind,
         segment: SegmentId,
     ) -> Result<Option<Self>> {
-        let entry_size = match kind {
-            IndexKind::Exact => EXACT_IDX_ENTRY_SIZE,
-            IndexKind::Mask => MASK_IDX_ENTRY_SIZE,
-        };
-        let key_size = match kind {
-            IndexKind::Exact => 8,
-            IndexKind::Mask => 2,
-        };
-
         let mut idx_file = File::open(idx_path).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
                 crate::ChessBrowserError::DatabaseCorrupt(format!(
@@ -392,94 +762,133 @@ impl SegmentCursor {
         })?;
         PositionIndex::check_header(&mut idx_file, "compact idx", kind)?;
         let idx_len = idx_file.metadata()?.len();
-        let entry_count = (idx_len as usize - format::HEADER_SIZE) / entry_size;
-        if entry_count == 0 {
-            return Ok(None);
-        }
+
+        let (entries, entry_count) = match kind {
+            IndexKind::Exact => {
+                let Some(decoder) = exact_idx::Decoder::new(BufReader::new(idx_file), idx_len)?
+                else {
+                    return Ok(None);
+                };
+                let total = decoder.total_entries() as usize;
+                (EntrySource::Exact(decoder), total)
+            }
+            IndexKind::Mask => {
+                let entry_count =
+                    (idx_len as usize - format::HEADER_SIZE) / MASK_IDX_ENTRY_SIZE;
+                if entry_count == 0 {
+                    return Ok(None);
+                }
+                (
+                    EntrySource::Flat(BufReader::new(idx_file)),
+                    entry_count,
+                )
+            }
+        };
+
+        let mut dat_file = File::open(dat_path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                crate::ChessBrowserError::DatabaseCorrupt(format!(
+                    "Database index segment is missing: {}",
+                    dat_path.display()
+                ))
+            } else {
+                crate::ChessBrowserError::Io(error)
+            }
+        })?;
+        PositionIndex::check_header(&mut dat_file, "compact dat", kind)?;
+        let dat_len = dat_file.metadata()?.len();
 
         let mut cursor = Self {
-            idx: BufReader::new(idx_file),
-            dat: BufReader::new(File::open(dat_path).map_err(|error| {
-                if error.kind() == std::io::ErrorKind::NotFound {
-                    crate::ChessBrowserError::DatabaseCorrupt(format!(
-                        "Database index segment is missing: {}",
-                        dat_path.display()
-                    ))
-                } else {
-                    crate::ChessBrowserError::Io(error)
-                }
-            })?),
-            entry_size,
-            key_size,
+            entries,
+            dat: BufReader::new(dat_file),
+            dat_len,
             remaining_entries: entry_count,
             current: None,
+            pending: None,
             segment,
         };
-        PositionIndex::check_header(cursor.dat.get_mut(), "compact dat", kind)?;
+        cursor.pending = cursor.read_entry()?;
         cursor.advance()?;
         Ok(Some(cursor))
     }
 
-    fn advance(&mut self) -> Result<()> {
+    fn read_entry(&mut self) -> Result<Option<(u64, u64, u32)>> {
         if self.remaining_entries == 0 {
+            return Ok(None);
+        }
+        let entry = match &mut self.entries {
+            EntrySource::Exact(decoder) => decoder
+                .next_entry()?
+                .map(|(key, offset)| (key, offset, 0u32)),
+            // Flat entries are the mask layout: key u16 + offset u32 + count u32.
+            EntrySource::Flat(idx) => {
+                let mut buf = [0u8; MASK_IDX_ENTRY_SIZE];
+                idx.read_exact(&mut buf)?;
+                Some((
+                    u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64,
+                    u32::from_le_bytes(buf[2..6].try_into().unwrap()) as u64,
+                    u32::from_le_bytes(buf[6..10].try_into().unwrap()),
+                ))
+            }
+        };
+        if entry.is_some() {
+            self.remaining_entries -= 1;
+        }
+        Ok(entry)
+    }
+
+    fn advance(&mut self) -> Result<()> {
+        let Some((key, offset, count)) = self.pending.take() else {
             self.current = None;
             return Ok(());
-        }
-
-        let mut buf = [0u8; EXACT_IDX_ENTRY_SIZE];
-        self.idx.read_exact(&mut buf[..self.entry_size])?;
-        let key = if self.key_size == 8 {
-            u64::from_le_bytes(buf[0..8].try_into().unwrap())
-        } else {
-            u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64
         };
-        let (offset, count_offset) = if self.key_size == 8 { (8, 12) } else { (2, 6) };
-        let offset = u32::from_le_bytes(buf[offset..offset + 4].try_into().unwrap()) as u64;
-        let count = u32::from_le_bytes(buf[count_offset..count_offset + 4].try_into().unwrap());
+        self.pending = self.read_entry()?;
+        let extent = match self.pending {
+            Some((_, next_offset, _)) => next_offset - offset,
+            None => self.dat_len.saturating_sub(offset),
+        };
         self.dat.seek(SeekFrom::Start(offset))?;
-        self.current = Some(SegmentEntry { key, count });
-        self.remaining_entries -= 1;
+        self.current = Some(SegmentEntry { key, extent, count });
         Ok(())
     }
 
-    /// Copies the current exact group's postings to `out` verbatim, returning
-    /// the number of bytes written.
-    fn copy_exact_group_to(&mut self, out: &mut impl Write) -> Result<u64> {
-        let count = self.current.expect("cursor has a current group").count;
-        let mut remaining = count as u64 * DAT_POSTING_SIZE;
-        let mut buf = [0u8; 8192];
-        while remaining > 0 {
-            let chunk = remaining.min(buf.len() as u64) as usize;
-            self.dat.read_exact(&mut buf[..chunk])?;
-            out.write_all(&buf[..chunk])?;
-            remaining -= chunk as u64;
-        }
-        Ok(count as u64 * DAT_POSTING_SIZE)
-    }
-
-    /// Like [`Self::copy_exact_group_to`] but drops postings shadowed by a
-    /// tombstone generation: a posting survives unless its game id has an
-    /// entry whose `valid_from` segment is newer than this cursor's own
-    /// segment.
-    fn copy_exact_group_filtered(
+    /// Decodes the current exact group and re-encodes it into `out` as a
+    /// continuation of the merged output group: deltas run relative to the
+    /// ids already written (`prev_out`), because each segment encodes its
+    /// group against its own first id. Optionally drops ids shadowed by a
+    /// tombstone generation (`valid_from` newer than this cursor's own
+    /// segment). Returns the bytes written.
+    fn copy_exact_group_merged(
         &mut self,
         out: &mut impl Write,
-        skip: &std::collections::HashMap<u32, u32>,
+        prev_out: &mut Option<u32>,
+        skip: Option<&std::collections::HashMap<u32, u32>>,
     ) -> Result<u64> {
-        let count = self.current.expect("cursor has a current group").count;
-        let mut buf = [0u8; DAT_POSTING_SIZE as usize];
+        let extent = self.current.expect("cursor has a current group").extent;
+        let mut consumed = 0u64;
         let mut written = 0u64;
-        for _ in 0..count {
-            self.dat.read_exact(&mut buf)?;
-            let game_id = u32::from_le_bytes(buf[0..4].try_into().unwrap());
-            if skip
-                .get(&game_id)
-                .is_some_and(|&valid_from| self.segment < valid_from)
-            {
+        let mut prev_in: Option<u32> = None;
+        while consumed < extent {
+            let (delta, len) = read_varint_with_len(&mut self.dat)?;
+            consumed += len as u64;
+            if consumed > extent {
+                return Err(crate::ChessBrowserError::DatabaseCorrupt(
+                    "exact index group overruns its recorded extent".into(),
+                ));
+            }
+            let id = prev_in.map_or(delta, |p| p.wrapping_add(delta));
+            prev_in = Some(id);
+            if skip.is_some_and(|map| {
+                map.get(&id)
+                    .is_some_and(|&valid_from| self.segment < valid_from)
+            }) {
                 continue;
             }
-            out.write_all(&buf)?;
-            written += DAT_POSTING_SIZE;
+            written += match *prev_out {
+                None => write_varint(out, id)?,
+                Some(p) => write_varint(out, id - p)?,
+            } as u64;
+            *prev_out = Some(id);
         }
         Ok(written)
     }
@@ -532,7 +941,28 @@ impl PositionIndex {
                     && dir.join(format!("seg_{id:05}.dat")).is_file()
             })
             .collect();
-        let repaired = segments.len() != manifest_segments.len();
+        let mut repaired = segments.len() != manifest_segments.len();
+
+        // Payloads this build cannot decode (e.g. exact segments from before
+        // the deduplicated varint layout) are dropped wholesale: the index
+        // is derived data, so marking it dirty triggers a lazy rebuild
+        // instead of failing the open.
+        let stale = segments
+            .iter()
+            .any(|&id| Self::segment_version_stale(&dir, id, kind));
+        let segments: Vec<SegmentId> = if stale {
+            for &id in &segments {
+                let _ = fs::remove_file(dir.join(format!("seg_{id:05}.idx")));
+                let _ = fs::remove_file(dir.join(format!("seg_{id:05}.dat")));
+                let _ = fs::remove_file(segment_filter::path_for(&dir, id));
+            }
+            let _ = fs::remove_file(Self::manifest_path(&dir));
+            Vec::new()
+        } else {
+            segments
+        };
+        repaired |= stale;
+
         let index = Self {
             dir,
             segments,
@@ -544,6 +974,23 @@ impl PositionIndex {
         }
         Self::cleanup_orphaned_segments(&index.dir, &index.segments)?;
         Ok(index)
+    }
+
+    /// True when a segment's payload version is not the one this build
+    /// writes, so its bytes cannot be decoded safely.
+    fn segment_version_stale(dir: &Path, seg_id: SegmentId, kind: IndexKind) -> bool {
+        let path = dir.join(format!("seg_{seg_id:05}.idx"));
+        let Ok(mut file) = File::open(&path) else {
+            return true;
+        };
+        match format::peek_header(&mut file) {
+            Ok(format::RawHeader::Current(header)) => {
+                format::component_version::current(kind.component())
+                    != Some(header.component_version)
+            }
+            Ok(format::RawHeader::Legacy { .. }) => true,
+            Err(_) => true,
+        }
     }
 
     pub(crate) fn was_repaired(&self) -> bool {
@@ -718,34 +1165,57 @@ impl PositionIndex {
         self.finish_segment(seg_id)
     }
 
-    /// Appends a segment for the exact-position index.
-    /// Postings are sorted in place by position hash.
+    /// Appends a segment for the exact-position index. Postings are sorted
+    /// by `(hash, game_id)` and duplicate `(hash, game_id)` pairs are
+    /// dropped; each hash group is stored as ascending delta-varint game
+    /// ids (no ply — consumers replay to the first occurrence).
     pub fn append_exact_segment(&mut self, postings: &mut [ExactPosting]) -> Result<SegmentId> {
-        postings.sort_unstable_by_key(|p| p.hash);
+        postings.sort_unstable_by_key(|p| (p.hash, p.game_id.0));
+
+        // Compact duplicates in place: the same (hash, game_id) can be
+        // pushed more than once when callers replay a game's positions
+        // without deduplicating.
+        let mut unique = 0usize;
+        for i in 1..postings.len() {
+            if postings[i].hash != postings[unique].hash
+                || postings[i].game_id != postings[unique].game_id
+            {
+                unique += 1;
+                postings.swap(unique, i);
+            }
+        }
+        let n = if postings.is_empty() { 0 } else { unique + 1 };
 
         let seg_id = self.next_segment_id();
         self.write_segment(seg_id, |dat| {
-            let mut idx_entries: Vec<u8> = Vec::new();
+            let mut idx = exact_idx::Builder::new();
             let mut offset: u64 = format::HEADER_SIZE as u64;
             let mut i = 0;
-            let n = postings.len();
-            let mut posting_buf = [0u8; DAT_POSTING_SIZE as usize];
 
             while i < n {
                 let key = postings[i].hash;
-                let mut count = 0u32;
+                let group_offset = offset;
+                let mut prev: Option<u32> = None;
                 while i < n && postings[i].hash == key {
-                    posting_buf[0..4].copy_from_slice(&postings[i].game_id.0.to_le_bytes());
-                    posting_buf[4..6].copy_from_slice(&(postings[i].ply as u16).to_le_bytes());
-                    dat.write_all(&posting_buf)?;
-                    count += 1;
+                    let id = postings[i].game_id.0;
+                    offset += match prev {
+                        None => write_varint(dat, id)?,
+                        Some(p) => write_varint(dat, id - p)?,
+                    } as u64;
+                    prev = Some(id);
                     i += 1;
                 }
-                Self::push_idx_entry(&mut idx_entries, key, offset, count, 8);
-                offset += count as u64 * DAT_POSTING_SIZE;
+                if offset > u32::MAX as u64 {
+                    return Err(crate::ChessBrowserError::Other(
+                        "exact index segment exceeds the 4 GiB offset limit; \
+                         compact into smaller segments"
+                            .into(),
+                    ));
+                }
+                idx.push(key, group_offset);
             }
 
-            Ok(idx_entries)
+            Ok(idx.finish())
         })?;
         self.write_filter_from_idx(seg_id, &self.segment_idx_path(seg_id))?;
         Ok(seg_id)
@@ -791,7 +1261,7 @@ impl PositionIndex {
                     count += 1;
                     i += 1;
                 }
-                Self::push_idx_entry(&mut idx_entries, key, group_offset, count, 2);
+                Self::push_mask_idx_entry(&mut idx_entries, key, group_offset, count);
             }
 
             Ok(idx_entries)
@@ -810,30 +1280,35 @@ impl PositionIndex {
             _ => return Ok(()),
         }
         let len = file.metadata()?.len();
-        let payload_len = len.saturating_sub(format::HEADER_SIZE as u64);
-        let (stride, key_width) = match self.kind {
-            IndexKind::Exact => (EXACT_IDX_ENTRY_SIZE, 8usize),
-            IndexKind::Mask => (MASK_IDX_ENTRY_SIZE, 2usize),
-        };
-        if payload_len % stride as u64 != 0 {
-            return Ok(());
-        }
-        let count = (payload_len / stride as u64) as usize;
         let mut reader = BufReader::new(file);
-        reader.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
-        let mut keys = Vec::with_capacity(count);
-        let mut buf = vec![0u8; stride];
-        for _ in 0..count {
-            if reader.read_exact(&mut buf).is_err() {
-                break;
+        let keys: Vec<u64> = match self.kind {
+            IndexKind::Exact => {
+                let mut keys = Vec::new();
+                if let Some(mut decoder) = exact_idx::Decoder::new(reader, len)? {
+                    while let Some((key, _)) = decoder.next_entry()? {
+                        keys.push(key);
+                    }
+                }
+                keys
             }
-            let key = if key_width == 8 {
-                u64::from_le_bytes(buf[0..8].try_into().unwrap())
-            } else {
-                u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64
-            };
-            keys.push(key);
-        }
+            IndexKind::Mask => {
+                let payload_len = len.saturating_sub(format::HEADER_SIZE as u64);
+                if payload_len % MASK_IDX_ENTRY_SIZE as u64 != 0 {
+                    return Ok(());
+                }
+                let count = payload_len / MASK_IDX_ENTRY_SIZE as u64;
+                reader.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
+                let mut keys = Vec::with_capacity(count as usize);
+                let mut buf = [0u8; MASK_IDX_ENTRY_SIZE];
+                for _ in 0..count {
+                    if reader.read_exact(&mut buf).is_err() {
+                        break;
+                    }
+                    keys.push(u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64);
+                }
+                keys
+            }
+        };
         let bytes = match self.kind {
             IndexKind::Exact => segment_filter::build_exact(&keys),
             IndexKind::Mask => segment_filter::build_mask_bitmap(&keys),
@@ -856,12 +1331,9 @@ impl PositionIndex {
         Ok(written)
     }
 
-    fn push_idx_entry(buf: &mut Vec<u8>, key: u64, offset: u64, count: u32, key_size: usize) {
-        if key_size == 8 {
-            buf.extend_from_slice(&key.to_le_bytes());
-        } else {
-            buf.extend_from_slice(&(key as u16).to_le_bytes());
-        }
+    /// Mask idx entry: key `u16` + offset `u32` + count `u32`.
+    fn push_mask_idx_entry(buf: &mut Vec<u8>, key: u64, offset: u64, count: u32) {
+        buf.extend_from_slice(&(key as u16).to_le_bytes());
         buf.extend_from_slice(&(offset as u32).to_le_bytes());
         buf.extend_from_slice(&count.to_le_bytes());
     }
@@ -963,28 +1435,32 @@ impl PositionIndex {
 
         let mut dat = BufWriter::new(HashingWriter::new(File::create(dat_path)?));
         Self::write_header(dat.get_mut(), self.kind)?;
-        let mut idx_entries: Vec<u8> = Vec::new();
-        {
-            let mut idx = &mut idx_entries;
-            match self.kind {
-                IndexKind::Exact => Self::merge_exact_cursors(
+        let idx_entries = match self.kind {
+            IndexKind::Exact => {
+                let mut builder = exact_idx::Builder::new();
+                Self::merge_exact_cursors(
                     cursors,
                     &mut dat,
-                    &mut idx,
+                    &mut builder,
                     cancel,
                     skip_game_ids,
                     &mut progress,
-                )?,
-                IndexKind::Mask => Self::merge_mask_cursors(
-                    cursors,
-                    &mut dat,
-                    &mut idx,
-                    cancel,
-                    skip_game_ids,
-                    &mut progress,
-                )?,
+                )?;
+                builder.finish()
             }
-        }
+            IndexKind::Mask => {
+                let mut entries = Vec::new();
+                Self::merge_mask_cursors(
+                    cursors,
+                    &mut dat,
+                    &mut entries,
+                    cancel,
+                    skip_game_ids,
+                    &mut progress,
+                )?;
+                entries
+            }
+        };
         progress.finish();
 
         let dat_checksum = dat.get_ref().checksum();
@@ -998,49 +1474,54 @@ impl PositionIndex {
         Ok(())
     }
 
-    /// K-way merge for exact segments: postings are fixed-size and each
-    /// key's group is already ascending, so groups are copied verbatim.
+    /// K-way merge for exact segments. Each segment encodes its group
+    /// against its own first id, so contributions are decoded and
+    /// re-encoded as one ascending delta-varint run per key (dropping
+    /// tombstoned ids when requested). Memory is bounded by the segment
+    /// count; the ids stream through one varint at a time.
     fn merge_exact_cursors(
         mut cursors: Vec<SegmentCursor>,
         dat: &mut BufWriter<HashingWriter<File>>,
-        idx: &mut dyn Write,
+        idx: &mut exact_idx::Builder,
         cancel: Option<&AtomicBool>,
         skip_game_ids: Option<&std::collections::HashMap<u32, u32>>,
         progress: &mut MergeProgress,
     ) -> Result<()> {
-        let mut postings_written = 0usize;
         let mut output_offset = format::HEADER_SIZE as u64;
 
         while let Some(first) = Self::min_cursor_key(&cursors) {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Err(crate::ChessBrowserError::Other(
+                    "Operation cancelled".into(),
+                ));
+            }
             let group_offset = output_offset;
-            let mut group_count = 0u32;
+            // Each output group restarts its delta run: the first id is
+            // encoded absolute.
+            let mut prev_out: Option<u32> = None;
 
             for cursor in &mut cursors {
                 if cursor.current.is_none_or(|entry| entry.key != first) {
                     continue;
                 }
-
-                if postings_written.is_multiple_of(200_000)
-                    && cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
-                {
-                    return Err(crate::ChessBrowserError::Other(
-                        "Operation cancelled".into(),
-                    ));
-                }
-                let written = match skip_game_ids {
-                    None => cursor.copy_exact_group_to(dat)?,
-                    Some(skip) => cursor.copy_exact_group_filtered(dat, skip)?,
-                };
+                let written = cursor.copy_exact_group_merged(dat, &mut prev_out, skip_game_ids)?;
                 output_offset += written;
-                group_count += (written / DAT_POSTING_SIZE) as u32;
-                postings_written += cursor.current.unwrap().count as usize;
                 cursor.advance()?;
             }
             progress.tick();
 
-            let mut entry = Vec::with_capacity(EXACT_IDX_ENTRY_SIZE);
-            Self::push_idx_entry(&mut entry, first, group_offset, group_count, 8);
-            idx.write_all(&entry)?;
+            if output_offset > u32::MAX as u64 {
+                return Err(crate::ChessBrowserError::Other(
+                    "exact index segment exceeds the 4 GiB offset limit; \
+                     compact into smaller segments"
+                        .into(),
+                ));
+            }
+            // Every id may have been tombstoned away: an empty group is
+            // simply omitted so the key is reported absent.
+            if output_offset > group_offset {
+                idx.push(first, group_offset);
+            }
         }
         Ok(())
     }
@@ -1101,7 +1582,7 @@ impl PositionIndex {
             }
 
             let mut entry = Vec::with_capacity(MASK_IDX_ENTRY_SIZE);
-            Self::push_idx_entry(&mut entry, first, group_offset, ids.len() as u32, 2);
+            Self::push_mask_idx_entry(&mut entry, first, group_offset, ids.len() as u32);
             idx.write_all(&entry)?;
         }
         Ok(())
@@ -1119,9 +1600,9 @@ impl PositionIndex {
         self.segments.len()
     }
 
-    /// Exact-index lookup: streams every posting (game, ply) stored under
+    /// Exact-index lookup: streams the deduplicated game ids stored under
     /// `hash`. Memory is bounded by the number of segments (one small run
-    /// descriptor each), never by the size of the posting list itself.
+    /// descriptor each), never by the size of the id list itself.
     pub fn query_streaming(&self, key: u64) -> Result<PostingStream> {
         debug_assert_eq!(self.kind, IndexKind::Exact);
         let mut runs = Vec::new();
@@ -1157,8 +1638,8 @@ impl PositionIndex {
         })
     }
 
-    /// Binary-searches a segment's `.idx` for `key` and, if present, returns
-    /// a descriptor of the contiguous posting run in the segment's `.dat`.
+    /// Searches a segment's `.idx` for `key` and, if present, returns a
+    /// descriptor of the contiguous posting run in the segment's `.dat`.
     fn locate_key(&self, seg_id: SegmentId, key: u64) -> Result<Option<PostingRun>> {
         let idx_path = self.segment_idx_path(seg_id);
         let dat_path = self.segment_dat_path(seg_id);
@@ -1173,11 +1654,6 @@ impl PositionIndex {
             return Ok(None);
         }
 
-        let entry_size = match self.kind {
-            IndexKind::Exact => EXACT_IDX_ENTRY_SIZE,
-            IndexKind::Mask => MASK_IDX_ENTRY_SIZE,
-        };
-
         let mut idx_file = File::open(&idx_path)?;
         Self::check_header(&mut idx_file, "segment index", self.kind)?;
 
@@ -1185,85 +1661,110 @@ impl PositionIndex {
         if idx_len == 0 {
             return Ok(None);
         }
-        let entry_count = (idx_len as usize - format::HEADER_SIZE) / entry_size;
 
-        let mut reader = BufReader::new(idx_file);
-        let header_offset = format::HEADER_SIZE as u64;
-        let mut lo = 0;
-        let mut hi = entry_count;
-        let mut buf = [0u8; EXACT_IDX_ENTRY_SIZE];
+        match self.kind {
+            IndexKind::Exact => {
+                // Blocked, front-coded layout: binary-search the fence
+                // table, then decode one block.
+                let mut reader = BufReader::new(idx_file);
+                let Some((data_offset, next_offset)) =
+                    exact_idx::locate(&mut reader, idx_len, key)?
+                else {
+                    return Ok(None);
+                };
+                let bound = RunBound::Extent(match next_offset {
+                    Some(end) => end,
+                    None => fs::metadata(&dat_path)?.len(),
+                });
+                Ok(Some(PostingRun {
+                    dat_path,
+                    data_offset,
+                    bound,
+                    kind: self.kind,
+                    segment: seg_id,
+                }))
+            }
+            IndexKind::Mask => {
+                let entry_count = (idx_len as usize - format::HEADER_SIZE) / MASK_IDX_ENTRY_SIZE;
+                let mut reader = BufReader::new(idx_file);
+                let header_offset = format::HEADER_SIZE as u64;
+                let mut lo = 0;
+                let mut hi = entry_count;
+                let mut buf = [0u8; MASK_IDX_ENTRY_SIZE];
 
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            let offset = header_offset + (mid * entry_size) as u64;
-            reader.seek(SeekFrom::Start(offset))?;
-            reader.read_exact(&mut buf[..entry_size])?;
-            let mid_key = match self.kind {
-                IndexKind::Exact => u64::from_le_bytes(buf[0..8].try_into().unwrap()),
-                IndexKind::Mask => u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64,
-            };
-            if mid_key < key {
-                lo = mid + 1;
-            } else {
-                hi = mid;
+                while lo < hi {
+                    let mid = (lo + hi) / 2;
+                    let offset = header_offset + (mid * MASK_IDX_ENTRY_SIZE) as u64;
+                    reader.seek(SeekFrom::Start(offset))?;
+                    reader.read_exact(&mut buf)?;
+                    let mid_key = u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64;
+                    if mid_key < key {
+                        lo = mid + 1;
+                    } else {
+                        hi = mid;
+                    }
+                }
+
+                if lo >= entry_count {
+                    return Ok(None);
+                }
+
+                let entry_offset = header_offset + (lo * MASK_IDX_ENTRY_SIZE) as u64;
+                reader.seek(SeekFrom::Start(entry_offset))?;
+                reader.read_exact(&mut buf)?;
+
+                let entry_key = u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64;
+                if entry_key != key {
+                    return Ok(None);
+                }
+
+                let data_offset = u32::from_le_bytes(buf[2..6].try_into().unwrap()) as u64;
+                let count = u32::from_le_bytes(buf[6..10].try_into().unwrap());
+
+                Ok(Some(PostingRun {
+                    dat_path,
+                    data_offset,
+                    bound: RunBound::Count(count),
+                    kind: self.kind,
+                    segment: seg_id,
+                }))
             }
         }
-
-        if lo >= entry_count {
-            return Ok(None);
-        }
-
-        let entry_offset = header_offset + (lo * entry_size) as u64;
-        reader.seek(SeekFrom::Start(entry_offset))?;
-        reader.read_exact(&mut buf[..entry_size])?;
-
-        let entry_key = match self.kind {
-            IndexKind::Exact => u64::from_le_bytes(buf[0..8].try_into().unwrap()),
-            IndexKind::Mask => u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64,
-        };
-        if entry_key != key {
-            return Ok(None);
-        }
-
-        let (data_offset, count) = match self.kind {
-            IndexKind::Exact => (
-                u32::from_le_bytes(buf[8..12].try_into().unwrap()) as u64,
-                u32::from_le_bytes(buf[12..16].try_into().unwrap()),
-            ),
-            IndexKind::Mask => (
-                u32::from_le_bytes(buf[2..6].try_into().unwrap()) as u64,
-                u32::from_le_bytes(buf[6..10].try_into().unwrap()),
-            ),
-        };
-
-        Ok(Some(PostingRun {
-            dat_path,
-            data_offset,
-            count,
-            kind: self.kind,
-            segment: seg_id,
-        }))
     }
+}
+
+/// How a posting run knows where to stop. Exact v2 groups are
+/// extent-delimited byte ranges; mask groups carry an id count.
+enum RunBound {
+    /// The group occupies `[data_offset, end)` in the segment's `.dat`.
+    Extent(u64),
+    /// Exactly this many delta-varint ids follow.
+    Count(u32),
 }
 
 /// One contiguous posting run for a key inside a segment's `.dat` file.
 struct PostingRun {
     dat_path: PathBuf,
     data_offset: u64,
-    count: u32,
+    bound: RunBound,
     kind: IndexKind,
     segment: SegmentId,
 }
 
 struct RunReader {
     dat: BufReader<File>,
-    remaining: u32,
+    /// Absolute `.dat` position of the next varint.
+    pos: u64,
+    /// Absolute `.dat` position where the group ends.
+    end: u64,
+    prev: Option<u32>,
     segment: SegmentId,
 }
 
-/// Lazy iterator over the postings matching one key across all segments.
-/// Opens each segment's `.dat` only when its run is reached and reads
-/// postings sequentially, so peak memory does not grow with list size.
+/// Lazy iterator over the game ids matching one exact key across all
+/// segments. Opens each segment's `.dat` only when its run is reached and
+/// decodes the delta-varint group sequentially, so peak memory does not
+/// grow with list size.
 pub struct PostingStream {
     runs: std::vec::IntoIter<PostingRun>,
     current: Option<RunReader>,
@@ -1276,6 +1777,11 @@ impl Iterator for PostingStream {
         loop {
             if self.current.is_none() {
                 let run = self.runs.next()?;
+                let RunBound::Extent(end) = run.bound else {
+                    return Some(Err(crate::ChessBrowserError::DatabaseCorrupt(
+                        "exact index lookup produced a count-bounded run".into(),
+                    )));
+                };
                 let mut dat_file = match File::open(&run.dat_path) {
                     Ok(file) => file,
                     Err(e) => return Some(Err(e.into())),
@@ -1290,32 +1796,37 @@ impl Iterator for PostingStream {
                 }
                 self.current = Some(RunReader {
                     dat,
-                    remaining: run.count,
+                    pos: run.data_offset,
+                    end,
+                    prev: None,
                     segment: run.segment,
                 });
             }
 
             let reader = self.current.as_mut().expect("run reader just assigned");
-            if reader.remaining == 0 {
+            if reader.pos >= reader.end {
                 self.current = None;
                 continue;
             }
 
-            let mut posting_buf = [0u8; DAT_POSTING_SIZE as usize];
-            match reader.dat.read_exact(&mut posting_buf) {
-                Ok(()) => {
-                    reader.remaining -= 1;
+            match read_varint_with_len(&mut reader.dat) {
+                Ok((delta, len)) => {
+                    reader.pos += len as u64;
+                    if reader.pos > reader.end {
+                        return Some(Err(crate::ChessBrowserError::DatabaseCorrupt(
+                            "exact index group overruns its recorded extent".into(),
+                        )));
+                    }
+                    let id = reader.prev.map_or(delta, |p| p.wrapping_add(delta));
+                    reader.prev = Some(id);
                     return Some(Ok(PositionPosting {
-                        game_id: CbdbGameId(u32::from_le_bytes(
-                            posting_buf[0..4].try_into().unwrap(),
-                        )),
-                        ply: u16::from_le_bytes(posting_buf[4..6].try_into().unwrap()) as u32,
+                        game_id: CbdbGameId(id),
                         segment: reader.segment,
                     }));
                 }
                 Err(e) => {
                     self.current = None;
-                    return Some(Err(e.into()));
+                    return Some(Err(e));
                 }
             }
         }
@@ -1346,11 +1857,16 @@ impl Iterator for IdStream {
         loop {
             if self.current.is_none() {
                 let run = self.runs.next()?;
+                let RunBound::Count(count) = run.bound else {
+                    return Some(Err(crate::ChessBrowserError::DatabaseCorrupt(
+                        "mask index lookup produced an extent-bounded run".into(),
+                    )));
+                };
                 match open_run_backend(&run.dat_path, run.kind) {
                     Ok(dat) => {
                         self.current = Some(IdRunReader {
                             dat,
-                            remaining: run.count,
+                            remaining: count,
                             prev: None,
                             segment: run.segment,
                         })
@@ -1409,6 +1925,15 @@ mod tests {
         path
     }
 
+    fn exact_query_ids(index: &PositionIndex, key: u64) -> Vec<CbdbGameId> {
+        index
+            .query_streaming(key)
+            .unwrap()
+            .map(|item| item.map(|posting| posting.game_id))
+            .collect::<Result<Vec<_>>>()
+            .unwrap()
+    }
+
     fn query_ids(index: &PositionIndex, key: u64) -> Vec<CbdbGameId> {
         index
             .stream_ids(key)
@@ -1428,22 +1953,20 @@ mod tests {
                 ExactPosting {
                     hash: 10,
                     game_id: CbdbGameId(segment),
-                    ply: segment,
                 },
                 ExactPosting {
                     hash: 20,
                     game_id: CbdbGameId(segment),
-                    ply: segment + 1,
                 },
             ];
             index.append_exact_segment(&mut postings).unwrap();
         }
 
-        let collect = |index: &PositionIndex, key: u64| -> Vec<(u32, u32)> {
+        let collect = |index: &PositionIndex, key: u64| -> Vec<u32> {
             index
                 .query_streaming(key)
                 .unwrap()
-                .map(|item| item.map(|posting| (posting.game_id.0, posting.ply)))
+                .map(|item| item.map(|posting| posting.game_id.0))
                 .collect::<Result<Vec<_>>>()
                 .unwrap()
         };
@@ -1454,6 +1977,170 @@ mod tests {
         assert_eq!(collect(&index, 10), before);
         assert_eq!(collect(&index, 20).len(), 3);
 
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn exact_groups_roundtrip_multibyte_deltas() {
+        let path = temp_path();
+        let mut index = PositionIndex::open(&path, "positions", IndexKind::Exact).unwrap();
+
+        let mut postings: Vec<ExactPosting> = [1u32, 127, 128, 12_345, u32::MAX - 7, u32::MAX]
+            .iter()
+            .map(|&id| ExactPosting {
+                hash: 5,
+                game_id: CbdbGameId(id),
+            })
+            .collect();
+        index.append_exact_segment(&mut postings).unwrap();
+
+        let ids = exact_query_ids(&index, 5);
+        assert_eq!(
+            ids,
+            vec![
+                CbdbGameId(1),
+                CbdbGameId(127),
+                CbdbGameId(128),
+                CbdbGameId(12_345),
+                CbdbGameId(u32::MAX - 7),
+                CbdbGameId(u32::MAX)
+            ]
+        );
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn exact_append_dedupes_hash_game_pairs() {
+        let path = temp_path();
+        let mut index = PositionIndex::open(&path, "positions", IndexKind::Exact).unwrap();
+
+        let mut postings = vec![
+            ExactPosting {
+                hash: 10,
+                game_id: CbdbGameId(0),
+            },
+            ExactPosting {
+                hash: 10,
+                game_id: CbdbGameId(0),
+            },
+            ExactPosting {
+                hash: 10,
+                game_id: CbdbGameId(7),
+            },
+            ExactPosting {
+                hash: 10,
+                game_id: CbdbGameId(7),
+            },
+            ExactPosting {
+                hash: 20,
+                game_id: CbdbGameId(0),
+            },
+        ];
+        index.append_exact_segment(&mut postings).unwrap();
+
+        assert_eq!(
+            exact_query_ids(&index, 10),
+            vec![CbdbGameId(0), CbdbGameId(7)]
+        );
+        assert_eq!(exact_query_ids(&index, 20), vec![CbdbGameId(0)]);
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn open_existing_repairs_manifest_with_missing_segments() {
+        let path = temp_path();
+        let mut index = PositionIndex::open(&path, "positions", IndexKind::Exact).unwrap();
+
+        for segment in 0..3 {
+            let mut postings = vec![ExactPosting {
+                hash: segment as u64,
+                game_id: CbdbGameId(segment),
+            }];
+            index.append_exact_segment(&mut postings).unwrap();
+        }
+
+        fs::remove_file(path.join("positions/seg_00001.idx")).unwrap();
+        fs::remove_file(path.join("positions/seg_00001.dat")).unwrap();
+
+        let repaired = PositionIndex::open_existing(&path, "positions", IndexKind::Exact).unwrap();
+        assert!(repaired.was_repaired());
+        assert_eq!(repaired.segment_count(), 2);
+        assert!(
+            !fs::read_to_string(path.join("positions/manifest"))
+                .unwrap()
+                .contains("seg_00001")
+        );
+
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn open_existing_repairs_each_missing_segment_file() {
+        for missing_extension in ["idx", "dat"] {
+            let path = temp_path();
+            let mut index = PositionIndex::open(&path, "positions", IndexKind::Exact).unwrap();
+            let mut postings = vec![ExactPosting {
+                hash: 1,
+                game_id: CbdbGameId(1),
+            }];
+            index.append_exact_segment(&mut postings).unwrap();
+
+            fs::remove_file(path.join(format!("positions/seg_00000.{missing_extension}"))).unwrap();
+
+            let repaired =
+                PositionIndex::open_existing(&path, "positions", IndexKind::Exact).unwrap();
+            assert!(repaired.was_repaired());
+            assert_eq!(repaired.segment_count(), 0);
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+
+    #[test]
+    fn open_existing_drops_stale_version_segments() {
+        let path = temp_path();
+        let mut index = PositionIndex::open(&path, "positions", IndexKind::Exact).unwrap();
+        let mut postings = vec![ExactPosting {
+            hash: 1,
+            game_id: CbdbGameId(1),
+        }];
+        index.append_exact_segment(&mut postings).unwrap();
+
+        // Pretend the segment was written by the previous exact encoding:
+        // downgrade its .idx component version to 1.
+        let idx_path = path.join("positions/seg_00000.idx");
+        let mut bytes = fs::read(&idx_path).unwrap();
+        let version_pos = 8usize; // component_version field in the v4 header
+        bytes[version_pos..version_pos + 2].copy_from_slice(&1u16.to_le_bytes());
+        fs::write(&idx_path, &bytes).unwrap();
+
+        let healed = PositionIndex::open_existing(&path, "positions", IndexKind::Exact).unwrap();
+        assert!(healed.was_repaired());
+        assert_eq!(healed.segment_count(), 0);
+        assert!(!idx_path.exists());
+        assert!(!path.join("positions/seg_00000.dat").exists());
+        let manifest = fs::read_to_string(path.join("positions/manifest")).unwrap();
+        assert!(!manifest.contains("seg_"));
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn open_existing_removes_orphaned_segments() {
+        let path = temp_path();
+        let mut index = PositionIndex::open(&path, "positions", IndexKind::Exact).unwrap();
+        let mut postings = vec![ExactPosting {
+            hash: 1,
+            game_id: CbdbGameId(1),
+        }];
+        index.append_exact_segment(&mut postings).unwrap();
+        let orphan_idx = path.join("positions/seg_99999.idx");
+        let orphan_dat = path.join("positions/seg_99999.dat");
+        fs::write(&orphan_idx, b"orphan").unwrap();
+        fs::write(&orphan_dat, b"orphan").unwrap();
+
+        PositionIndex::open_existing(&path, "positions", IndexKind::Exact).unwrap();
+
+        assert!(!orphan_idx.exists());
+        assert!(!orphan_dat.exists());
         let _ = fs::remove_dir_all(path);
     }
 
@@ -1567,79 +2254,6 @@ mod tests {
         );
         let _ = fs::remove_dir_all(path);
     }
-
-    #[test]
-    fn open_existing_repairs_manifest_with_missing_segments() {
-        let path = temp_path();
-        let mut index = PositionIndex::open(&path, "positions", IndexKind::Exact).unwrap();
-
-        for segment in 0..3 {
-            let mut postings = vec![ExactPosting {
-                hash: segment as u64,
-                game_id: CbdbGameId(segment),
-                ply: 0,
-            }];
-            index.append_exact_segment(&mut postings).unwrap();
-        }
-
-        fs::remove_file(path.join("positions/seg_00001.idx")).unwrap();
-        fs::remove_file(path.join("positions/seg_00001.dat")).unwrap();
-
-        let repaired = PositionIndex::open_existing(&path, "positions", IndexKind::Exact).unwrap();
-        assert!(repaired.was_repaired());
-        assert_eq!(repaired.segment_count(), 2);
-        assert!(
-            !fs::read_to_string(path.join("positions/manifest"))
-                .unwrap()
-                .contains("seg_00001")
-        );
-
-        let _ = fs::remove_dir_all(path);
-    }
-
-    #[test]
-    fn open_existing_repairs_each_missing_segment_file() {
-        for missing_extension in ["idx", "dat"] {
-            let path = temp_path();
-            let mut index = PositionIndex::open(&path, "positions", IndexKind::Exact).unwrap();
-            let mut postings = vec![ExactPosting {
-                hash: 1,
-                game_id: CbdbGameId(1),
-                ply: 0,
-            }];
-            index.append_exact_segment(&mut postings).unwrap();
-
-            fs::remove_file(path.join(format!("positions/seg_00000.{missing_extension}"))).unwrap();
-
-            let repaired =
-                PositionIndex::open_existing(&path, "positions", IndexKind::Exact).unwrap();
-            assert!(repaired.was_repaired());
-            assert_eq!(repaired.segment_count(), 0);
-            let _ = fs::remove_dir_all(path);
-        }
-    }
-
-    #[test]
-    fn open_existing_removes_orphaned_segments() {
-        let path = temp_path();
-        let mut index = PositionIndex::open(&path, "positions", IndexKind::Exact).unwrap();
-        let mut postings = vec![ExactPosting {
-            hash: 1,
-            game_id: CbdbGameId(1),
-            ply: 0,
-        }];
-        index.append_exact_segment(&mut postings).unwrap();
-        let orphan_idx = path.join("positions/seg_99999.idx");
-        let orphan_dat = path.join("positions/seg_99999.dat");
-        fs::write(&orphan_idx, b"orphan").unwrap();
-        fs::write(&orphan_dat, b"orphan").unwrap();
-
-        PositionIndex::open_existing(&path, "positions", IndexKind::Exact).unwrap();
-
-        assert!(!orphan_idx.exists());
-        assert!(!orphan_dat.exists());
-        let _ = fs::remove_dir_all(path);
-    }
 }
 
 #[cfg(test)]
@@ -1696,5 +2310,125 @@ mod segment_filter_tests {
         assert!(segment_filter::allows(&dir, 0, IndexKind::Mask, 800));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod exact_idx_tests {
+    use super::exact_idx;
+    use super::format;
+    use std::io::{BufReader, Cursor};
+
+    /// Ascending keys with realistic hash-like gaps: the blocked layout
+    /// delta-encodes sorted keys, so samples must be sorted.
+    fn sample_keys(n: u64) -> Vec<u64> {
+        let mut keys: Vec<u64> = (0..n)
+            .map(|i| i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 8)
+            .collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    /// Builds a full "file" (32-byte header placeholder + payload).
+    fn build_payload(keys: &[u64]) -> Vec<u8> {
+        let mut builder = exact_idx::Builder::new();
+        let mut offset = format::HEADER_SIZE as u64;
+        for &key in keys {
+            builder.push(key, offset);
+            offset += (key % 7) + 1; // small varying group sizes
+        }
+        let mut full = vec![0u8; format::HEADER_SIZE];
+        full.extend_from_slice(&builder.finish());
+        full
+    }
+
+    #[test]
+    fn decoder_roundtrips_every_entry_across_blocks() {
+        let keys = sample_keys((exact_idx::BLOCK_STRIDE as u64) * 3 + 17);
+        let payload = build_payload(&keys);
+        let mut decoder = exact_idx::Decoder::new(
+            BufReader::new(Cursor::new(payload.clone())),
+            payload.len() as u64,
+        )
+        .unwrap()
+        .expect("payload has entries");
+        let mut roundtripped = Vec::new();
+        while let Some((key, _offset)) = decoder.next_entry().unwrap() {
+            roundtripped.push(key);
+        }
+        assert_eq!(roundtripped, keys);
+    }
+
+    #[test]
+    fn locate_finds_keys_across_block_boundaries() {
+        let keys = sample_keys((exact_idx::BLOCK_STRIDE as u64) * 2 + 5);
+        let payload = build_payload(&keys);
+        let payload_len = payload.len() as u64;
+
+        for (i, &key) in keys.iter().enumerate() {
+            let mut cursor = BufReader::new(Cursor::new(payload.clone()));
+            let (offset, next) = exact_idx::locate(&mut cursor, payload_len, key)
+                .unwrap()
+                .unwrap_or_else(|| panic!("key {key} not located"));
+            assert!(offset >= format::HEADER_SIZE as u64);
+            if i + 1 < keys.len() {
+                assert!(next.is_some(), "non-final key {key} must have a next offset");
+                assert!(next.unwrap() > offset);
+            } else {
+                assert!(next.is_none(), "final key {key} must have no next offset");
+            }
+        }
+
+        // Absent keys: between entries and above every entry.
+        for &absent in &[u64::MAX, keys[keys.len() - 1] + 1] {
+            let mut cursor = BufReader::new(Cursor::new(payload.clone()));
+            assert_eq!(
+                exact_idx::locate(&mut cursor, payload_len, absent).unwrap(),
+                None,
+                "absent key {absent}"
+            );
+        }
+        let between = keys[0] + 1;
+        if !keys.contains(&between) {
+            let mut cursor = BufReader::new(Cursor::new(payload.clone()));
+            assert_eq!(
+                exact_idx::locate(&mut cursor, payload_len, between).unwrap(),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn empty_index_locates_nothing_and_decodes_nothing() {
+        let payload = {
+            let mut full = vec![0u8; format::HEADER_SIZE];
+            full.extend_from_slice(&exact_idx::Builder::new().finish());
+            full
+        };
+        let mut cursor = BufReader::new(Cursor::new(payload.clone()));
+        assert!(exact_idx::read_footer(&mut cursor, payload.len() as u64)
+            .unwrap()
+            .is_none());
+        let mut cursor = BufReader::new(Cursor::new(payload.clone()));
+        assert_eq!(
+            exact_idx::locate(&mut cursor, payload.len() as u64, 42).unwrap(),
+            None
+        );
+        let decoder = exact_idx::Decoder::new(
+            BufReader::new(Cursor::new(payload.clone())),
+            payload.len() as u64,
+        )
+        .unwrap();
+        assert!(decoder.is_none());
+    }
+
+    #[test]
+    fn corrupt_fence_count_is_rejected() {
+        let mut payload = build_payload(&sample_keys(10));
+        // Fence count lives in the footer's second u32; corrupt it.
+        let len = payload.len();
+        payload[len - 8..len - 4].copy_from_slice(&999u32.to_le_bytes());
+        let mut cursor = BufReader::new(Cursor::new(payload));
+        assert!(exact_idx::read_footer(&mut cursor, len as u64).is_err());
     }
 }

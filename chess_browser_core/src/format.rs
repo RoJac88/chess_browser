@@ -78,8 +78,9 @@ pub mod component_version {
     pub const STORAGE_DATA: u16 = 1;
     /// 32-byte header + 24-byte CRC'd entries.
     pub const STORAGE_INDEX: u16 = 1;
-    /// v4 segment headers with sealed payload checksums.
-    pub const EXACT_INDEX: u16 = 1;
+    /// v2 segment headers with sealed payload checksums, deduplicated
+    /// delta-varint game-id groups (no ply) and 12-byte index entries.
+    pub const EXACT_INDEX: u16 = 2;
     /// v4 segment headers with sealed payload checksums.
     pub const MASK_INDEX: u16 = 1;
 

@@ -1,31 +1,31 @@
 //! Opening-book statistics: per-continuation aggregates for one position.
 //!
-//! The exact position index answers "which (game, ply) occurrences of this
-//! position exist" without scanning `games.dat`. This module streams those
-//! postings, replays each matched game's stored mainline up to the posting's
-//! ply, and aggregates the move actually played from the position: game
-//! counts, result distribution, the average rating of the players who played
-//! the move, and the FIDE performance rating.
+//! The exact position index answers "which games contain this position"
+//! without scanning `games.dat`. This module streams those deduplicated
+//! game ids, replays each matched game's stored mainline up to the game's
+//! first occurrence of the position, and aggregates the move actually
+//! played from there: game counts, result distribution, the average rating
+//! of the players who played the move, and the FIDE performance rating.
 //!
 //! The scan is deliberately *lenient*: unlike the search paths it never
 //! triggers [`Database::ensure_indexes_current`], so a dirty or partially
 //! updated index is browsed as-is instead of blocking on a full rebuild.
 //! Stale postings (games whose mainline changed since they were indexed)
 //! are dropped by the tombstone machinery when possible and by replay
-//! verification in all cases: a posting whose replayed position hash does
-//! not match the queried FEN is skipped.
+//! verification in all cases: a game whose replay never reaches the queried
+//! position hash is skipped.
 //!
 //! Counting semantics: a game that contains the position more than once
 //! (repetition or in-game transposition) is counted exactly once — the
-//! first occurrence encountered in the posting stream wins, which makes the
-//! chosen continuation arbitrary for such games but keeps totals honest
-//! ("number of games", not "number of occurrences"). Only mainline moves
-//! are aggregated: variations are not indexed.
+//! first occurrence in the game wins, which makes the chosen continuation
+//! deterministic for such games and keeps totals honest ("number of games",
+//! not "number of occurrences"). Only mainline moves are aggregated:
+//! variations are not indexed.
 //!
 //! The replay cost scales with matched games, so large scans batch their
 //! metadata lookups (≤900-id `IN` queries) and fan the read/replay work out
 //! across worker threads above [`BOOK_SCAN_PARALLEL_MIN_POSTINGS`]; the
-//! coordinator dedups in stream order first, and the per-move tallies are
+//! coordinator dedups the streamed ids first, and the per-move tallies are
 //! commutative sums, so the parallel result is identical to the sequential
 //! one.
 
@@ -255,12 +255,11 @@ impl Database {
         Ok(build_book_stats(aggregates, &query, white_to_move, max_moves))
     }
 
-    /// Streams the exact-index postings for `hash` with tombstone filtering
-    /// and per-game dedup (first occurrence in the stream wins). Index-only
-    /// work: memory is one byte per game id plus 8 bytes per match.
-    fn collect_book_postings(&self, hash: u64) -> Result<Vec<(u32, u32)>> {
+    /// Streams the exact-index game ids for `hash` with tombstone filtering
+    /// and dedup. Index-only work: memory is one byte per game id.
+    fn collect_book_postings(&self, hash: u64) -> Result<Vec<u32>> {
         let mut counted = vec![false; self.storage.game_count()? as usize];
-        let mut postings = Vec::new();
+        let mut ids = Vec::new();
         let tombstones = self.tombstone_filter()?;
         let stream = crate::index_maintenance::FilteredPostings::new(
             self.position_index.query_streaming(hash)?,
@@ -273,28 +272,24 @@ impl Database {
                 continue;
             }
             counted[slot] = true;
-            postings.push((posting.game_id.0, posting.ply));
+            ids.push(posting.game_id.0);
         }
-        Ok(postings)
+        Ok(ids)
     }
 
-    /// Fans equal-size posting batches out to worker threads, each owning
+    /// Fans equal-size game-id batches out to worker threads, each owning
     /// private read-only `Storage` + `MetadataDb` handles, and merges the
     /// partial aggregates. Batches are dispatched round-robin and the
     /// per-move tallies are commutative sums, so the result is identical to
-    /// the sequential scan (the coordinator's dedup already fixed the
-    /// first-occurrence choice before dispatch).
+    /// the sequential scan.
     fn scan_book_postings_parallel(
         &self,
-        postings: &[(u32, u32)],
+        ids: &[u32],
         hash: u64,
         white_to_move: bool,
         workers: usize,
     ) -> Result<HashMap<String, MoveAggregate>> {
-        let batches: Vec<Vec<(u32, u32)>> = postings
-            .chunks(BOOK_SCAN_BATCH_SIZE)
-            .map(<[(u32, u32)]>::to_vec)
-            .collect();
+        let batches: Vec<Vec<u32>> = ids.chunks(BOOK_SCAN_BATCH_SIZE).map(<[u32]>::to_vec).collect();
         let total_batches = batches.len();
 
         let (result_tx, result_rx) =
@@ -302,7 +297,7 @@ impl Database {
         let mut batch_txs = Vec::with_capacity(workers);
         let mut handles = Vec::with_capacity(workers);
         for worker in 0..workers {
-            let (batch_tx, batch_rx) = mpsc::channel::<Vec<(u32, u32)>>();
+            let (batch_tx, batch_rx) = mpsc::channel::<Vec<u32>>();
             let result_tx = result_tx.clone();
             let path = self.path.clone();
             handles.push(
@@ -352,11 +347,12 @@ impl Database {
 }
 
 /// Worker body for the parallel book scan: opens private read-only handles
-/// once, then processes its batch queue until the coordinator drops it. The
-/// first failure is reported on the result channel and the worker stops.
+/// once, then processes its game-id batch queue until the coordinator drops
+/// it. The first failure is reported on the result channel and the worker
+/// stops.
 fn book_scan_worker(
     path: PathBuf,
-    rx: mpsc::Receiver<Vec<(u32, u32)>>,
+    rx: mpsc::Receiver<Vec<u32>>,
     tx: mpsc::Sender<Result<HashMap<String, MoveAggregate>>>,
     hash: u64,
     white_to_move: bool,
@@ -390,34 +386,30 @@ fn book_scan_worker(
     }
 }
 
-/// Replays `postings` ((game_id, ply) pairs) against the stored games and
-/// aggregates the continuation move played from the queried position.
-/// Metadata is fetched in ≤900-id chunks, then each game is read, replayed
-/// to its posting's ply and hash-verified; stale postings (edited games,
-/// tombstones lost) are skipped rather than counted. Shared by the
-/// sequential scan and the parallel workers so both paths behave
-/// identically.
+/// Replays the matched game ids against the stored games and aggregates the
+/// continuation move played from the queried position (the move after each
+/// game's first occurrence of the position). Metadata is fetched in ≤900-id
+/// chunks, then each game is read, replayed until its position hash matches
+/// the query, and the continuation is tallied; stale postings (edited
+/// games, tombstones lost) never reach the queried position and are skipped
+/// rather than counted. Shared by the sequential scan and the parallel
+/// workers so both paths behave identically.
 fn replay_book_postings(
     storage: &Storage,
     metadata: &MetadataDb,
-    postings: &[(u32, u32)],
+    ids: &[u32],
     hash: u64,
     white_to_move: bool,
 ) -> Result<HashMap<String, MoveAggregate>> {
-    let mut ids: Vec<u32> = postings.iter().map(|&(id, _)| id).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    let meta = metadata.book_rows(&ids)?;
+    let mut sorted: Vec<u32> = ids.to_vec();
+    sorted.sort_unstable();
+    let meta = metadata.book_rows(&sorted)?;
 
     let mut aggregates: HashMap<String, MoveAggregate> = HashMap::new();
-    for &(game_id, ply) in postings {
+    for &game_id in ids {
         let Some(game) = storage.read_game(CbdbGameId(game_id))? else {
             continue;
         };
-        let ply = ply as usize;
-        if ply >= game.moves.len() {
-            continue; // mainline shrank below the indexed ply
-        }
         let Some(game_meta) = meta.get(&game_id) else {
             continue;
         };
@@ -425,25 +417,16 @@ fn replay_book_postings(
             continue;
         }
 
-        // Replay to the posting's ply and confirm the position is still the
-        // queried one; anything else is a stale posting and must not skew
-        // the counts.
-        let mut board = match BoardState::new(Some(&game.initial_fen)) {
-            Ok(board) => board,
-            Err(_) => continue,
-        };
-        let mut replay_broke = false;
-        for uci in &game.moves[..ply] {
-            if board.apply_uci(uci).is_err() {
-                replay_broke = true;
-                break;
-            }
-        }
-        if replay_broke || board.hash() != hash || board.apply_uci(&game.moves[ply]).is_err() {
+        // Replay until the game's first occurrence of the queried position;
+        // anything else is a stale posting and must not skew the counts.
+        let Some(ply) = first_match_ply(&game.initial_fen, &game.moves, hash) else {
             continue;
+        };
+        if ply as usize >= game.moves.len() {
+            continue; // queried position is the game's final one: no continuation
         }
 
-        let aggregate = aggregates.entry(game.moves[ply].clone()).or_default();
+        let aggregate = aggregates.entry(game.moves[ply as usize].clone()).or_default();
         aggregate.games += 1;
         match game_meta.result {
             Some(GameResult::WhiteWins) => aggregate.white_wins += 1,
@@ -462,6 +445,28 @@ fn replay_book_postings(
         }
     }
     Ok(aggregates)
+}
+
+/// Replays `moves` from `initial_fen` and returns the ply of the game's
+/// first occurrence of the position with hash `hash` (0 = initial
+/// position), or `None` when the replay never reaches it.
+pub(crate) fn first_match_ply(initial_fen: &str, moves: &[String], hash: u64) -> Option<u32> {
+    let mut board = match BoardState::new(Some(initial_fen)) {
+        Ok(board) => board,
+        Err(_) => return None,
+    };
+    if board.hash() == hash {
+        return Some(0);
+    }
+    for (i, uci) in moves.iter().enumerate() {
+        if board.apply_uci(uci).is_err() {
+            return None;
+        }
+        if board.hash() == hash {
+            return Some((i + 1) as u32);
+        }
+    }
+    None
 }
 
 fn build_book_stats(
@@ -949,7 +954,7 @@ mod tests {
         let postings = db.collect_book_postings(hash).unwrap();
         // No duplicate ids (dedup by first occurrence); the soft-deleted
         // game is still indexed and only filtered out during replay.
-        let mut ids: Vec<u32> = postings.iter().map(|&(id, _)| id).collect();
+        let mut ids: Vec<u32> = postings.clone();
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), postings.len());

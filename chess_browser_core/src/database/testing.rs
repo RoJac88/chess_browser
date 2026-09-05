@@ -2060,18 +2060,22 @@ mod tests {
         assert_eq!(roundtrip.moves.len(), 400);
         db.save_game(CbdbGameId(0), &tags, &[], &roundtrip).unwrap();
 
-        // The late mainline position is indexed for position search.
+        // The late mainline position is indexed for position search. The
+        // index stores one posting per (position, game) and reports the
+        // first occurrence ply, so the game matches even though the
+        // knight shuffle revisits the position throughout the mainline.
         let start = BoardState::new(Some(&info.initial_fen)).unwrap();
         let mut b = start.clone();
         for mv in &roundtrip.moves {
             b.apply_uci(&mv.uci).unwrap();
         }
         let matches = search_by_position(&mut db, &b.fen()).unwrap();
-        assert!(
-            matches
-                .iter()
-                .any(|m| m.game_id == CbdbGameId(0) && m.ply == 400)
-        );
+        let game_matches: Vec<_> = matches
+            .iter()
+            .filter(|m| m.game_id == CbdbGameId(0))
+            .collect();
+        assert_eq!(game_matches.len(), 1);
+        assert!(game_matches[0].ply <= 400);
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
@@ -3181,17 +3185,14 @@ mod tests {
             ExactPosting {
                 hash: 10,
                 game_id: CbdbGameId(1),
-                ply: 0,
             },
             ExactPosting {
                 hash: 20,
                 game_id: CbdbGameId(2),
-                ply: 3,
             },
             ExactPosting {
                 hash: 10,
                 game_id: CbdbGameId(3),
-                ply: 7,
             },
         ];
         exact.append_exact_segment(&mut seg_a).unwrap();
@@ -3199,29 +3200,24 @@ mod tests {
             ExactPosting {
                 hash: 10,
                 game_id: CbdbGameId(4),
-                ply: 1,
             },
             ExactPosting {
                 hash: 30,
                 game_id: CbdbGameId(5),
-                ply: 9,
             },
         ];
         exact.append_exact_segment(&mut seg_b).unwrap();
 
         for (key, expected) in [
-            (10u64, vec![(1u32, 0u32), (3, 7), (4, 1)]),
-            (20, vec![(2, 3)]),
-            (30, vec![(5, 9)]),
+            (10u64, vec![1u32, 3, 4]),
+            (20, vec![2u32]),
+            (30, vec![5u32]),
             (999, vec![]),
         ] {
             let mut streamed: Vec<_> = exact
                 .query_streaming(key)
                 .unwrap()
-                .map(|posting| {
-                    let posting = posting.unwrap();
-                    (posting.game_id.0, posting.ply)
-                })
+                .map(|posting| posting.unwrap().game_id.0)
                 .collect();
             streamed.sort_unstable();
             assert_eq!(streamed, expected);

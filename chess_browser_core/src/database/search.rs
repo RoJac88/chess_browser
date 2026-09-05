@@ -7,8 +7,11 @@ const MATCH_CHUNK_SIZE: usize = 50_000;
 
 impl Database {
     /// Streams every match for `fen` through `on_match`, returning the
-    /// occurrence count. Memory is bounded by [`MATCH_CHUNK_SIZE`] headers
-    /// plus one streamed posting, never by the size of the result set.
+    /// matched-game count. The index stores one deduplicated posting per
+    /// `(position, game)`, so each game is reported once; the match ply is
+    /// recovered by replaying the game to its first occurrence of the
+    /// position. Memory is bounded by [`MATCH_CHUNK_SIZE`] games plus one
+    /// streamed posting, never by the size of the result set.
     pub fn for_each_position_match<F>(&mut self, fen: &str, mut on_match: F) -> Result<u64>
     where
         F: FnMut(PositionMatch) -> Result<()>,
@@ -30,7 +33,7 @@ impl Database {
         for posting in stream {
             chunk.push(posting?);
             if chunk.len() == MATCH_CHUNK_SIZE {
-                self.append_chunk_matches(&chunk, &mut matches)?;
+                self.append_chunk_matches(&chunk, hash, &mut matches)?;
                 chunk.clear();
                 for m in matches.drain(..) {
                     on_match(m)?;
@@ -39,7 +42,7 @@ impl Database {
             }
         }
         if !chunk.is_empty() {
-            self.append_chunk_matches(&chunk, &mut matches)?;
+            self.append_chunk_matches(&chunk, hash, &mut matches)?;
             for m in matches.drain(..) {
                 on_match(m)?;
                 count += 1;
@@ -51,7 +54,7 @@ impl Database {
 
     /// Deduped game ids whose mainline contains the exact position `fen`,
     /// streamed straight from the position index. No headers or full rows are
-    /// loaded: peak memory is roughly 4 bytes per position occurrence, which
+    /// loaded: peak memory is roughly 4 bytes per matched game, which
     /// keeps multi-million-game databases (e.g. every game containing the
     /// initial position) far away from OOM.
     pub fn search_position_ids(&mut self, fen: &str) -> Result<Vec<CbdbGameId>> {
@@ -201,23 +204,32 @@ impl Database {
             .all(|c| board.has_piece(c.piece, c.color, c.square))
     }
 
+    /// Resolves one chunk of exact-index game ids into matches. The index
+    /// no longer stores plies, so each game is read and replayed to its
+    /// first occurrence of `hash` to recover the match ply; games whose
+    /// stored mainline no longer reaches the position (stale postings the
+    /// tombstones missed) are skipped.
     fn append_chunk_matches(
-        &self,
+        &mut self,
         chunk: &[crate::position_index::PositionPosting],
+        hash: u64,
         results: &mut Vec<PositionMatch>,
     ) -> Result<()> {
-        let games = self
-            .storage
-            .read_game_headers(chunk.iter().map(|posting| posting.game_id))?;
         for posting in chunk {
-            if let Some(stored_game) = games.get(&posting.game_id) {
-                results.push(PositionMatch {
-                    game_id: posting.game_id,
-                    ply: posting.ply,
-                    game_hash: stored_game.game_hash,
-                    initial_fen: stored_game.initial_fen.clone(),
-                });
-            }
+            let Some(stored_game) = self.storage.read_game(posting.game_id)? else {
+                continue;
+            };
+            let Some(ply) =
+                super::book::first_match_ply(&stored_game.initial_fen, &stored_game.moves, hash)
+            else {
+                continue;
+            };
+            results.push(PositionMatch {
+                game_id: posting.game_id,
+                ply,
+                game_hash: stored_game.game_hash,
+                initial_fen: stored_game.initial_fen.clone(),
+            });
         }
         Ok(())
     }

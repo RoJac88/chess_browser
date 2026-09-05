@@ -64,20 +64,17 @@ pub(crate) fn position_postings_from_replayed(
     replay: &pgn::ReplayData,
     game_id: CbdbGameId,
 ) -> (Vec<ExactPosting>, Vec<MaskPosting>) {
-    let mut exact = Vec::with_capacity(replay.positions.len() + 1);
-
-    exact.push(ExactPosting {
-        hash: replay.initial_hash,
-        game_id,
-        ply: 0,
-    });
-    for (ply, (hash, _piece_keys)) in replay.positions.iter().enumerate() {
-        exact.push(ExactPosting {
-            hash: *hash,
-            game_id,
-            ply: (ply + 1) as u32,
-        });
-    }
+    // One posting per distinct position the game reaches: repetitions and
+    // transpositions collapse into a single (hash, game) posting.
+    let mut hashes: Vec<u64> = Vec::with_capacity(replay.positions.len() + 1);
+    hashes.push(replay.initial_hash);
+    hashes.extend(replay.positions.iter().map(|(hash, _)| *hash));
+    hashes.sort_unstable();
+    hashes.dedup();
+    let exact: Vec<ExactPosting> = hashes
+        .into_iter()
+        .map(|hash| ExactPosting { hash, game_id })
+        .collect();
 
     // The mask index stores one entry per distinct piece-square key ever seen
     // in the game, not one per (ply, piece): a rook that never moves would
@@ -92,8 +89,9 @@ pub(crate) fn position_postings_from_replayed(
     (exact, mask)
 }
 
-/// Replays one stored game, appending an exact posting per position and the
-/// game's deduplicated mask keys, mirroring what live ingestion indexes.
+/// Replays one stored game, appending one exact posting per distinct
+/// position and the game's deduplicated mask keys, mirroring what live
+/// ingestion indexes.
 pub(crate) fn push_game_postings(
     game: &StoredGame,
     exact: &mut Vec<ExactPosting>,
@@ -103,12 +101,9 @@ pub(crate) fn push_game_postings(
 ) -> Result<()> {
     let mut board = BoardState::new(Some(&game.initial_fen))?;
     let mut seen = MaskKeySet::default();
+    let mut hashes: Vec<u64> = Vec::new();
     if rebuild_exact {
-        exact.push(ExactPosting {
-            hash: board.hash(),
-            game_id: game.id,
-            ply: 0,
-        });
+        hashes.push(board.hash());
     }
     if rebuild_mask {
         for key in board.piece_keys() {
@@ -116,20 +111,25 @@ pub(crate) fn push_game_postings(
         }
     }
 
-    for (ply_idx, uci) in game.moves.iter().enumerate() {
+    for uci in &game.moves {
         board.apply_uci(uci)?;
         if rebuild_exact {
-            exact.push(ExactPosting {
-                hash: board.hash(),
-                game_id: game.id,
-                ply: (ply_idx + 1) as u32,
-            });
+            hashes.push(board.hash());
         }
         if rebuild_mask {
             for key in board.piece_keys() {
                 seen.insert(key);
             }
         }
+    }
+    if rebuild_exact {
+        hashes.sort_unstable();
+        hashes.dedup();
+        exact.extend(
+            hashes
+                .into_iter()
+                .map(|hash| ExactPosting { hash, game_id: game.id }),
+        );
     }
     if rebuild_mask {
         mask.extend(seen.postings(game.id));

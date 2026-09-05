@@ -306,29 +306,27 @@ impl Database {
         let initial_hash = board.hash();
         let initial_keys = board.piece_keys();
         let mut moves: Vec<pgn::GameMove> = Vec::with_capacity(mainline.len());
-        let mut exact_postings: Vec<ExactPosting> = Vec::with_capacity(mainline.len() + 1);
+        let mut hashes: Vec<u64> = Vec::with_capacity(mainline.len() + 1);
         let mut seen_keys = MaskKeySet::default();
-        exact_postings.push(ExactPosting {
-            hash: initial_hash,
-            game_id,
-            ply: 0,
-        });
+        hashes.push(initial_hash);
         for key in &initial_keys {
             seen_keys.insert(*key);
         }
-        for (i, uci) in mainline.iter().enumerate() {
+        for uci in &mainline {
             board.apply_uci(uci)?;
-            let hash = board.hash();
-            exact_postings.push(ExactPosting {
-                hash,
-                game_id,
-                ply: (i + 1) as u32,
-            });
+            hashes.push(board.hash());
             for key in board.piece_keys() {
                 seen_keys.insert(key);
             }
             moves.push(pgn::GameMove { uci: uci.clone() });
         }
+        // One exact posting per distinct position (repetitions collapse).
+        hashes.sort_unstable();
+        hashes.dedup();
+        let mut exact_postings: Vec<ExactPosting> = hashes
+            .into_iter()
+            .map(|hash| ExactPosting { hash, game_id })
+            .collect();
         let mut mask_postings = seen_keys.postings(game_id);
 
         let txn = journal::next_txn_id(&self.metadata_db)?;

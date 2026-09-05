@@ -70,7 +70,7 @@ Component ids:
 | --- | --- | --- | --- |
 | 0 | game data | `games.dat` | 1 |
 | 1 | game index | `games.idx` | 1 |
-| 2 | exact-position index | `positions/seg_*.{dat,idx}` | 1 |
+| 2 | exact-position index | `positions/seg_*.{dat,idx}` | 2 |
 | 3 | mask index | `mask/seg_*.{dat,idx}` | 1 |
 
 Two independent version axes exist:
@@ -251,8 +251,12 @@ but untracked until an import credits it.
 
 Two derived, append-only indexes:
 
-* **exact** (`positions/`) maps a 64-bit position hash to `(game_id, ply)`
-  postings, each posting 6 bytes (`u32` id + `u16` ply).
+* **exact** (`positions/`) maps a 64-bit position hash to the set of games
+  whose mainline ever reaches the position. Postings are deduplicated per
+  `(position, game)`: repetitions and in-game transpositions collapse into
+  one entry, and no ply is stored — consumers that need a ply (opening
+  book, position search) replay the matched game to its first occurrence of
+  the hash and verify it there.
 * **mask** (`mask/`) maps a compact piece/color/square key (only 768 distinct
   values) to ascending, deduplicated delta-varint game ids. It answers "which
   games ever reached this piece-square configuration"; candidate games are
@@ -262,21 +266,34 @@ Each segment directory holds:
 
 * `manifest` — authoritative list of active segments (atomic tmp+rename
   updates; missing segments repair themselves at open, orphans are swept).
-* `seg_NNNNN.dat` — sorted posting stream.
-* `seg_NNNNN.idx` — sorted entries of `(key, offset, count)`:
-  exact = key `u64` + offset `u32` + count `u32` (16 B); mask = key `u16` +
-  offset `u32` + count `u32` (10 B). Queries binary-search these.
+* `seg_NNNNN.dat` — for each key (ascending): the game ids reaching it, as
+  one ascending delta-varint group (first id absolute), one posting per
+  distinct `(position, game)`.
+* `seg_NNNNN.idx` — the sorted key directory:
+
+  * exact: a blocked, front-coded payload — groups of 128 `(key u64, group
+    dat-offset u32)` pairs each stored as delta-varint pairs relative to
+    their predecessor, followed by a fence table (per block: first key
+    `u64`, first group's dat offset `u32`, block's payload offset `u32`)
+    and a 12-byte footer (block stride, fence count, entry total). Lookups
+    binary-search the fence table, then linearly decode one block.
+  * mask: sorted entries of `key u16 + offset u32 + count u32` (10 B).
+    Queries binary-search these.
 * `seg_NNNNN.flt` — optional key filter sidecar:
-* exact: bloom filter (`BF1` magic, m = next_power_of_two(12 bits/key) with a
-  1024-bit floor, k = 4, double hashing from xxh3-64 with and without seed),
-  ≈0.5 % false-positive rate;
+* exact: bloom filter (`BF1` magic, m = max(10·keys, 1024) bits with
+  k = 4, double hashing from xxh3-64 with and without seed),
+  ≈1.2 % false-positive rate;
   * mask: plain presence bitmap (`MB1` magic, 96 bytes over the 768 possible
     keys) — zero false positives.
   Filters prove absence before the `.idx` is touched; a missing filter file is
   simply permissive. Filters are written with every new segment and refreshed
   when compaction merges segments.
 
-Segment `.dat`/`.idx` headers are sealed with whole-payload checksums.
+Group extents are implicit: a group ends where the next key's group begins
+in the `.dat` (the file end for the final group), so neither posting counts
+nor ply values are stored. Segment `.dat`/`.idx` headers are sealed with
+whole-payload checksums; `.dat` group offsets are `u32`, capping a segment's
+postings payload at 4 GiB.
 
 ### Incremental maintenance
 
@@ -310,11 +327,16 @@ for both.
 On open, the manifest is validated against the segment files: missing files
 are dropped from a repaired manifest, unreferenced segment files (including
 stale `.flt` sidecars) are removed, and either outcome marks the affected
-index for rebuild. Compaction publishes the new manifest before deleting old
-segments, so an interruption always leaves one valid manifest plus harmless
-orphans. Missing required components (`games.dat`, `games.idx`,
-`metadata.db`, `positions/`, `mask/`) or malformed segment contents are
-reported as database corruption rather than auto-repaired away.
+index for rebuild. Segments whose payload version predates the current
+component version (readers of a newer build encountering, say, exact
+segments from the older per-occurrence encoding) are dropped wholesale the
+same way: the index is derived data, so the open succeeds and the next
+query rebuilds lazily from the games pair. Compaction publishes the new
+manifest before deleting old segments, so an interruption always leaves one
+valid manifest plus harmless orphans. Missing required components
+(`games.dat`, `games.idx`, `metadata.db`, `positions/`, `mask/`) or
+malformed segment contents are reported as database corruption rather than
+auto-repaired away.
 
 ## Concurrency and Locking
 
@@ -416,16 +438,22 @@ The migrator rewraps bytes without ever replaying games:
    with the legacy hash column. Both temp files are fsynced before the two
    renames; a crash between renames leaves "current dat + legacy idx", which
    the next run detects and heals deterministically.
-2. **Segments**: each `.dat` streams verbatim under a new sealed header; each
-   `.idx` is reheaded with its entry offsets shifted by +24 bytes to account
-   for the larger header. Each stage is atomic and idempotent.
+2. **Mask segments**: each `.dat` streams verbatim under a new sealed
+   header; each `.idx` is reheaded with its entry offsets shifted by +24
+   bytes to account for the larger header. Each stage is atomic and
+   idempotent.
+3. **Exact index**: dropped and flagged stale (`positions.dirty`) instead of
+   reheaded — the v4 exact payload (component version 2: deduplicated
+   delta-varint game-id groups) differs from the legacy per-occurrence
+   layout, and derived data never justifies a byte-level migration. The
+   next board search rebuilds the index lazily from the rewritten games
+   pair.
 
-Index *contents* are untouched, so no reindex is needed afterwards — unlike
-the v2→v3 migration, which invalidated the mask index entirely. v1/v2
-databases predate the current storage code and must be re-imported from PGN.
-Databases written by a newer build are rejected with an upgrade hint rather
-than guessed at. All stages run under exclusive locks and are resumable by
-simply rerunning `chess_browser_cli migrate`.
+The mask index contents are untouched, so no mask reindex is needed
+afterwards. v1/v2 databases predate the current storage code and must be
+re-imported from PGN. Databases written by a newer build are rejected with
+an upgrade hint rather than guessed at. All stages run under exclusive
+locks and are resumable by simply rerunning `chess_browser_cli migrate`.
 
 ## Key Decisions and Tradeoffs
 
@@ -465,6 +493,38 @@ Remaining ideas, roughly in order of expected value:
   read sessions become common.
 
 ## Format Changelog
+
+### Exact index v2 — deduplicated varint postings, blocked key directory
+
+Exact-index component version 1 → 2 (format era stays v4: the change is
+one component's payload layout; mask, games pair and metadata are
+untouched). Existing databases self-heal: opening a database whose exact
+segments carry the old encoding drops them and flags `positions.dirty`, so
+the next board search rebuilds the index lazily. `migrate` (v3 → v4) drops
+legacy exact segments the same way.
+
+- **Per-`(position, game)` postings**: the index no longer stores a 6-byte
+  `(game_id u32, ply u16)` posting per position occurrence. Each hash group
+  is the set of distinct games reaching the position, encoded as one
+  ascending delta-varint run (first id absolute). Within-game repetitions
+  and transpositions collapse to a single posting, and the 2-byte ply field
+  is gone entirely: consumers that need a ply (opening book, position
+  search) replay matched games to their first occurrence of the hash — the
+  book already replayed and hash-verified every posting, so results are
+  unchanged except that the counted continuation for a repeating game is
+  now its deterministic first occurrence instead of an arbitrary one, and
+  position search reports one match per game.
+- **Blocked key directory**: `.idx` entries shrank from a flat 16-byte
+  `(key u64, offset u32, count u32)` array to a front-coded blocked layout
+  (128 delta-varint `(key, offset)` pairs per block, plus a fence table and
+  footer) with two-level lookups; group extents replace stored counts.
+- **Bloom filters tightened**: 12 bits/key rounded to the next power of two
+  became a plain 10 bits/key bitmap (k = 4, ≈1.2 % FPR — a false positive
+  only costs one failed directory lookup), cutting filter bytes by ~40 %.
+- **Open-time healing**: any exact segment whose component version is older
+  than the running build's is deleted at open (manifest repaired, index
+  marked dirty) rather than failing the open, mirroring the missing-file
+  repair.
 
 ### games.ckp checkpoint, compression defaults, filter backfill (additive, within v4)
 
