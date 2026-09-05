@@ -1197,10 +1197,7 @@ const VALID_MOVE_INPUTS: [&str; 2] = ["cg", "heumas"];
 const VALID_LAST_MOVE_HIGHLIGHTS: [&str; 2] = ["squares", "arrow"];
 
 pub fn config_path() -> PathBuf {
-    dirs::config_dir()
-        .expect("Could not determine config directory")
-        .join("chess_browser")
-        .join("config.toml")
+    crate::paths::config_path()
 }
 
 pub fn sanitize_config(config: &mut Config) -> bool {

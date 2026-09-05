@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use chess_browser_core::PgnDatabase;
-use tauri::{Emitter, Manager};
+use tauri::Emitter;
 
 use crate::dto::pgn_to_dto;
 use crate::dto::{
@@ -28,8 +28,8 @@ pub fn emit_clipboard_changed(app: &tauri::AppHandle, pane: &str) {
     );
 }
 
-pub fn ensure_app_clipboard_path(app: &tauri::AppHandle) -> Result<PathBuf, CommandError> {
-    let path = app_clipboard_file_path(app)?;
+pub fn ensure_app_clipboard_path() -> Result<PathBuf, CommandError> {
+    let path = app_clipboard_file_path();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| {
             CommandError::new("io_error", format!("Failed to create app data dir: {e}"))
@@ -38,8 +38,8 @@ pub fn ensure_app_clipboard_path(app: &tauri::AppHandle) -> Result<PathBuf, Comm
     Ok(path)
 }
 
-pub fn app_clipboard_path_str(app: &tauri::AppHandle) -> Result<String, CommandError> {
-    ensure_app_clipboard_path(app).map(|p| p.to_string_lossy().into_owned())
+pub fn app_clipboard_path_str() -> String {
+    app_clipboard_file_path().to_string_lossy().into_owned()
 }
 
 pub fn read_os_clipboard_blocking() -> String {
@@ -56,21 +56,15 @@ pub fn read_os_clipboard_blocking() -> String {
         .unwrap_or_default()
 }
 
-fn system_snapshot_path(app: &tauri::AppHandle) -> Result<PathBuf, CommandError> {
+fn system_snapshot_path() -> PathBuf {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| CommandError::new("io_error", e.to_string()))?;
+    let dir = chess_browser_core::paths::data_dir();
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    Ok(dir.join(format!("clipboard-sync-{}-{n}.pgn", std::process::id())))
+    dir.join(format!("clipboard-sync-{}-{n}.pgn", std::process::id()))
 }
 
-pub fn open_system_pane(
-    app: &tauri::AppHandle,
-    text: &str,
-) -> Result<(PgnDatabase, PathBuf), CommandError> {
-    let snapshot = system_snapshot_path(app)?;
+pub fn open_system_pane(text: &str) -> Result<(PgnDatabase, PathBuf), CommandError> {
+    let snapshot = system_snapshot_path();
     if let Some(parent) = snapshot.parent() {
         fs::create_dir_all(parent).map_err(|e| {
             CommandError::new("io_error", format!("Failed to create app data dir: {e}"))
@@ -101,8 +95,8 @@ fn delete_descending(db: &mut PgnDatabase, ids: &[u32]) -> chess_browser_core::R
     Ok(())
 }
 
-pub fn open_app_clipboard(app: &tauri::AppHandle) -> Result<PgnDatabase, CommandError> {
-    let path = ensure_app_clipboard_path(app)?;
+pub fn open_app_clipboard() -> Result<PgnDatabase, CommandError> {
+    let path = ensure_app_clipboard_path()?;
     if !path.exists() {
         fs::write(&path, "").map_err(|e| {
             CommandError::new("io_error", format!("Failed to create app clipboard: {e}"))
@@ -139,13 +133,12 @@ pub fn apply_pgn_save(
 
 pub fn append_to_app_clipboard(
     state: &tauri::State<'_, crate::AppState>,
-    app: &tauri::AppHandle,
     text: &str,
 ) -> Result<(), CommandError> {
     if text.trim().is_empty() {
         return Ok(());
     }
-    let path = ensure_app_clipboard_path(app)?;
+    let path = ensure_app_clipboard_path()?;
     let mut existing = String::new();
     if path.exists() {
         existing = std::fs::read_to_string(&path).map_err(|e| {
@@ -205,7 +198,6 @@ impl AppClipboardAppender {
 
 pub async fn system_write_back(
     state: &tauri::State<'_, crate::AppState>,
-    app: &tauri::AppHandle,
     text: &str,
 ) -> Result<bool, CommandError> {
     if text.trim().is_empty() {
@@ -219,7 +211,7 @@ pub async fn system_write_back(
         Ok(Ok(v)) => v,
         _ => false,
     };
-    write_back_result(state, app, text, verified)
+    write_back_result(state, text, verified)
 }
 
 /// Blocking variant of [`system_write_back`] for background-task workers that
@@ -227,7 +219,6 @@ pub async fn system_write_back(
 /// the text was saved to the app clipboard instead.
 pub fn system_write_back_sync(
     state: &tauri::State<'_, crate::AppState>,
-    app: &tauri::AppHandle,
     text: &str,
 ) -> Result<bool, CommandError> {
     if text.trim().is_empty() {
@@ -248,7 +239,7 @@ pub fn system_write_back_sync(
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     });
-    write_back_result(state, app, text, verified)
+    write_back_result(state, text, verified)
 }
 
 /// Deadline shared by both OS-clipboard write-back variants: after three
@@ -260,14 +251,13 @@ const WRITE_BACK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(
 /// the app clipboard pane and reports the fallback (`true`).
 fn write_back_result(
     state: &tauri::State<'_, crate::AppState>,
-    app: &tauri::AppHandle,
     text: &str,
     verified: bool,
 ) -> Result<bool, CommandError> {
     if verified {
         return Ok(false);
     }
-    append_to_app_clipboard(state, app, text)?;
+    append_to_app_clipboard(state, text)?;
     Ok(true)
 }
 
@@ -282,18 +272,13 @@ pub fn system_clipboard_write_verified(text: &str) -> bool {
     matches!(clipboard.get_text(), Ok(read_back) if read_back == text)
 }
 
-pub fn app_clipboard_file_path(app: &tauri::AppHandle) -> Result<PathBuf, CommandError> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| CommandError::new("io_error", e.to_string()))?;
-    Ok(dir.join("clipboard.pgn"))
+pub fn app_clipboard_file_path() -> PathBuf {
+    chess_browser_core::paths::data_dir().join("clipboard.pgn")
 }
 
 #[tauri::command]
-pub fn get_app_clipboard_path(app: tauri::AppHandle) -> Result<String, CommandError> {
-    let path = app_clipboard_file_path(&app)?;
-    Ok(path.to_string_lossy().into_owned())
+pub fn get_app_clipboard_path() -> String {
+    app_clipboard_path_str()
 }
 
 pub fn clear_app_clipboard(state: &tauri::State<'_, crate::AppState>) {
@@ -308,8 +293,8 @@ pub fn read_app_clipboard(state: &tauri::State<'_, crate::AppState>) -> Option<S
 }
 
 #[tauri::command]
-pub async fn clipboard_list(app: tauri::AppHandle) -> Result<tauri::ipc::Response, CommandError> {
-    let app_path = ensure_app_clipboard_path(&app)?;
+pub async fn clipboard_list() -> Result<tauri::ipc::Response, CommandError> {
+    let app_path = ensure_app_clipboard_path()?;
     let dto: ClipboardDbDto =
         tauri::async_runtime::spawn_blocking(move || -> Result<ClipboardDbDto, CommandError> {
             let system_text = read_os_clipboard_blocking();
@@ -379,11 +364,10 @@ pub async fn clipboard_system_list() -> Result<tauri::ipc::Response, CommandErro
 pub async fn clipboard_load_game(
     pane: String,
     game_id: u32,
-    app: tauri::AppHandle,
 ) -> Result<chess_browser_core::GameViewData, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         if pane == PANE_APP {
-            let db = open_app_clipboard(&app)?;
+            let db = open_app_clipboard()?;
             return db.load_game_view(game_id).map_err(cmd_error);
         }
         let text = read_os_clipboard_blocking();
@@ -405,22 +389,21 @@ pub async fn clipboard_save_game(
 ) -> Result<ClipboardWriteBackDto, CommandError> {
     if pane == PANE_APP {
         tauri::async_runtime::spawn_blocking({
-            let app = app.clone();
             move || {
-                let mut db = open_app_clipboard(&app)?;
+                let mut db = open_app_clipboard()?;
                 apply_pgn_save(&mut db, game_id, req)
             }
         })
         .await
         .map_err(task_panicked)??;
         *state.pgn_clipboard.lock().unwrap() = Some(PgnClipboardSlot {
-            path: ensure_app_clipboard_path(&app)?,
+            path: ensure_app_clipboard_path()?,
         });
         emit_clipboard_changed(&app, PANE_APP);
         let _ = app.emit(
             "games-changed",
             GamesChangedDto {
-                path: app_clipboard_path_str(&app)?,
+                path: app_clipboard_path_str(),
             },
         );
         return Ok(ClipboardWriteBackDto {
@@ -429,10 +412,9 @@ pub async fn clipboard_save_game(
     }
 
     let new_text = tauri::async_runtime::spawn_blocking({
-        let app = app.clone();
         move || {
             let text = read_os_clipboard_blocking();
-            let (mut db, snapshot) = open_system_pane(&app, &text)?;
+            let (mut db, snapshot) = open_system_pane(&text)?;
             let result = apply_pgn_save(&mut db, game_id, req).and_then(|()| {
                 std::fs::read_to_string(&snapshot).map_err(|e| {
                     CommandError::new(
@@ -448,7 +430,7 @@ pub async fn clipboard_save_game(
     .await
     .map_err(task_panicked)??;
 
-    let write_back_failed = system_write_back(&state, &app, &new_text).await?;
+    let write_back_failed = system_write_back(&state, &new_text).await?;
     emit_clipboard_changed(&app, PANE_SYSTEM);
     Ok(ClipboardWriteBackDto { write_back_failed })
 }
@@ -462,9 +444,8 @@ pub async fn clipboard_create_game(
 ) -> Result<u32, CommandError> {
     if pane == PANE_APP {
         let result = tauri::async_runtime::spawn_blocking({
-            let app = app.clone();
             move || {
-                let mut db = open_app_clipboard(&app)?;
+                let mut db = open_app_clipboard()?;
                 let annotations = chess_browser_core::AnnotatedGame {
                     initial_comment: req.initial_comment,
                     initial_tags: req.initial_tags,
@@ -477,23 +458,22 @@ pub async fn clipboard_create_game(
         .await
         .map_err(task_panicked)??;
         *state.pgn_clipboard.lock().unwrap() = Some(PgnClipboardSlot {
-            path: ensure_app_clipboard_path(&app)?,
+            path: ensure_app_clipboard_path()?,
         });
         emit_clipboard_changed(&app, PANE_APP);
         let _ = app.emit(
             "games-changed",
             GamesChangedDto {
-                path: app_clipboard_path_str(&app)?,
+                path: app_clipboard_path_str(),
             },
         );
         return Ok(result);
     }
 
     let (id, new_text) = tauri::async_runtime::spawn_blocking({
-        let app = app.clone();
         move || {
             let text = read_os_clipboard_blocking();
-            let (mut db, snapshot) = open_system_pane(&app, &text)?;
+            let (mut db, snapshot) = open_system_pane(&text)?;
             let annotations = chess_browser_core::AnnotatedGame {
                 initial_comment: req.initial_comment,
                 initial_tags: req.initial_tags,
@@ -515,7 +495,7 @@ pub async fn clipboard_create_game(
     .await
     .map_err(task_panicked)??;
 
-    let _ = system_write_back(&state, &app, &new_text).await?;
+    let _ = system_write_back(&state, &new_text).await?;
     emit_clipboard_changed(&app, PANE_SYSTEM);
     Ok(id)
 }
@@ -530,9 +510,8 @@ pub async fn clipboard_delete_games(
     let total = ids.len() as u32;
     if pane == PANE_APP {
         let count = tauri::async_runtime::spawn_blocking({
-            let app = app.clone();
             move || -> Result<u32, CommandError> {
-                let mut db = open_app_clipboard(&app)?;
+                let mut db = open_app_clipboard()?;
                 let total = ids.len() as u32;
                 delete_descending(&mut db, &ids).map_err(cmd_error)?;
                 Ok(total)
@@ -541,23 +520,22 @@ pub async fn clipboard_delete_games(
         .await
         .map_err(task_panicked)??;
         *state.pgn_clipboard.lock().unwrap() = Some(PgnClipboardSlot {
-            path: ensure_app_clipboard_path(&app)?,
+            path: ensure_app_clipboard_path()?,
         });
         emit_clipboard_changed(&app, PANE_APP);
         let _ = app.emit(
             "games-changed",
             GamesChangedDto {
-                path: app_clipboard_path_str(&app)?,
+                path: app_clipboard_path_str(),
             },
         );
         return Ok(count);
     }
 
     let new_text = tauri::async_runtime::spawn_blocking({
-        let app = app.clone();
         move || {
             let text = read_os_clipboard_blocking();
-            let (mut db, snapshot) = open_system_pane(&app, &text)?;
+            let (mut db, snapshot) = open_system_pane(&text)?;
             delete_descending(&mut db, &ids).map_err(cmd_error)?;
             let new_text = std::fs::read_to_string(&snapshot).map_err(|e| {
                 CommandError::new(
@@ -572,7 +550,7 @@ pub async fn clipboard_delete_games(
     .await
     .map_err(task_panicked)??;
 
-    let _ = system_write_back(&state, &app, &new_text).await?;
+    let _ = system_write_back(&state, &new_text).await?;
     emit_clipboard_changed(&app, PANE_SYSTEM);
     Ok(total)
 }
@@ -594,10 +572,9 @@ pub async fn clipboard_move(
 
     if source_pane == PANE_SYSTEM {
         let (captured, new_text) = tauri::async_runtime::spawn_blocking({
-            let app = app.clone();
             move || {
                 let text = read_os_clipboard_blocking();
-                let (mut db, snapshot) = open_system_pane(&app, &text)?;
+                let (mut db, snapshot) = open_system_pane(&text)?;
                 let captured = db.raw_games_text(&ids);
                 delete_descending(&mut db, &ids).map_err(cmd_error)?;
                 let new_text = std::fs::read_to_string(&snapshot).map_err(|e| {
@@ -613,13 +590,13 @@ pub async fn clipboard_move(
         .await
         .map_err(task_panicked)??;
 
-        append_to_app_clipboard(&state, &app, &captured)?;
-        let write_back_failed = system_write_back(&state, &app, &new_text).await?;
+        append_to_app_clipboard(&state, &captured)?;
+        let write_back_failed = system_write_back(&state, &new_text).await?;
         emit_clipboard_changed(&app, PANE_SYSTEM);
         let _ = app.emit(
             "games-changed",
             GamesChangedDto {
-                path: app_clipboard_path_str(&app)?,
+                path: app_clipboard_path_str(),
             },
         );
         return Ok(ClipboardMoveDto {
@@ -629,9 +606,8 @@ pub async fn clipboard_move(
     }
 
     let (captured, ids) = tauri::async_runtime::spawn_blocking({
-        let app = app.clone();
         move || {
-            let db = open_app_clipboard(&app)?;
+            let db = open_app_clipboard()?;
             let captured = db.raw_games_text(&ids);
             Ok::<(String, Vec<u32>), CommandError>((captured.join("\n\n"), ids))
         }
@@ -651,12 +627,11 @@ pub async fn clipboard_move(
     .await
     .map_err(task_panicked)??;
 
-    let write_back_failed = system_write_back(&state, &app, &new_text).await?;
+    let write_back_failed = system_write_back(&state, &new_text).await?;
     if !write_back_failed {
         tauri::async_runtime::spawn_blocking({
-            let app = app.clone();
             move || {
-                let mut db = open_app_clipboard(&app)?;
+                let mut db = open_app_clipboard()?;
                 delete_descending(&mut db, &ids).map_err(cmd_error)?;
                 Ok::<(), CommandError>(())
             }
@@ -664,14 +639,14 @@ pub async fn clipboard_move(
         .await
         .map_err(task_panicked)??;
         *state.pgn_clipboard.lock().unwrap() = Some(PgnClipboardSlot {
-            path: ensure_app_clipboard_path(&app)?,
+            path: ensure_app_clipboard_path()?,
         });
     }
     emit_clipboard_changed(&app, PANE_APP);
     let _ = app.emit(
         "games-changed",
         GamesChangedDto {
-            path: app_clipboard_path_str(&app)?,
+            path: app_clipboard_path_str(),
         },
     );
     Ok(ClipboardMoveDto {
@@ -685,11 +660,10 @@ pub async fn clipboard_copy_game(
     pane: String,
     game_id: u32,
     req: crate::dto::CopyGameRequest,
-    app: tauri::AppHandle,
 ) -> Result<String, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let raw_tags: Vec<(String, String)> = if pane == PANE_APP {
-            open_app_clipboard(&app)?
+            open_app_clipboard()?
                 .get_game_edit(game_id)
                 .map(|edit| edit.raw_tags)
                 .unwrap_or_default()

@@ -12,6 +12,7 @@ pub mod maintenance;
 pub mod migration;
 pub mod paste;
 pub mod pgn_db;
+pub mod paths;
 pub mod see;
 pub mod types;
 pub mod uci;

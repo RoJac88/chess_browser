@@ -201,16 +201,11 @@ fn list_directory_raw(path: &str) -> Result<Vec<FsEntry>, CommandError> {
 }
 
 #[tauri::command]
-pub async fn list_directory(
-    app: tauri::AppHandle,
-    path: String,
-) -> Result<Vec<FsEntry>, CommandError> {
+pub async fn list_directory(path: String) -> Result<Vec<FsEntry>, CommandError> {
     // Listing runs off the main thread: stats on a slow or dead network mount
     // (CIFS/autofs) can block for many seconds each and must never freeze the
     // UI, which used to look like an app crash.
-    let clipboard_path = crate::clipboard::app_clipboard_file_path(&app)
-        .map(|p| display_path(&p))
-        .unwrap_or_default();
+    let clipboard_path = display_path(&crate::clipboard::app_clipboard_file_path());
     tauri::async_runtime::spawn_blocking(move || {
         let mut entries = list_directory_raw(&path)?;
         if !clipboard_path.is_empty() {
@@ -224,7 +219,7 @@ pub async fn list_directory(
 
 #[tauri::command]
 pub fn get_default_directory() -> Result<String, CommandError> {
-    dirs::home_dir()
+    std::env::home_dir()
         .map(|p| display_path(&p))
         .ok_or_else(|| CommandError::new("error", "Could not determine home directory"))
 }
