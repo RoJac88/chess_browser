@@ -1,8 +1,5 @@
 import type { IngestReport, Task } from "../commands";
-
-function formatCount(n: number): string {
-	return n.toLocaleString();
-}
+import { formatBytes, formatCount } from "./format";
 
 /** Human-readable one-line summary of a finished import's reports. */
 export function summarizeIngestReports(reports: IngestReport[]): string {
@@ -92,18 +89,6 @@ export function summarizeTaskResult(task: Task): string | undefined {
 		default:
 			return undefined;
 	}
-}
-
-export function formatBytes(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
-	const units = ["KB", "MB", "GB", "TB"];
-	let value = bytes;
-	let unit = -1;
-	do {
-		value /= 1024;
-		unit += 1;
-	} while (value >= 1024 && unit < units.length - 1);
-	return `${value.toFixed(value >= 100 ? 0 : 1)} ${units[unit]}`;
 }
 
 /** Formats an elapsed duration like "2h 5min 3s". */

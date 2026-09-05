@@ -9,14 +9,16 @@ import {
 	useContext,
 } from "solid-js";
 import { getConfig } from "../commands";
-import { useTauriEvent } from "../lib/composables";
 import type {
+	BoardBehaviorConfig,
 	EngineConfig,
 	EngineInfo,
+	GameViewerConfig,
 	LastMoveHighlight,
 	MoveInputMode,
 	NotationStyle,
-} from "../types";
+} from "../dto";
+import { useTauriEvent } from "../lib/composables";
 
 export interface GameViewerConfigStoreValue {
 	enginesList: Accessor<EngineConfig[]>;
@@ -175,49 +177,81 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 		() => enginePaneOpen() ?? configuredShowEnginePane(),
 	);
 
-	onMount(async () => {
-		try {
-			const config = await getConfig();
-			if (config.maxDepth != null && config.maxDepth > 0) {
-				setMaxDepth(config.maxDepth);
-			}
+	function applyBoardBehavior(bb: BoardBehaviorConfig | undefined) {
+		if (!bb) return;
+		if (bb.showDests != null) setShowDests(bb.showDests);
+		if (bb.draggable != null) setDraggable(bb.draggable);
+		if (bb.highlightLastMove != null)
+			setHighlightLastMove(bb.highlightLastMove);
+		if (bb.highlightCheck != null) setHighlightCheck(bb.highlightCheck);
+		if (bb.showCoordinates != null) setShowCoordinates(bb.showCoordinates);
+		if (bb.showEngineArrows != null) setShowEngineArrows(bb.showEngineArrows);
+		if (bb.showMoveAnnotations != null)
+			setShowMoveAnnotations(bb.showMoveAnnotations);
+		if (bb.lastMoveHighlight != null)
+			setLastMoveHighlight(bb.lastMoveHighlight);
+	}
+
+	function applyGameViewer(gv: GameViewerConfig | undefined, initial: boolean) {
+		if (!gv) return;
+		if (gv.autoplayIntervalMs != null && gv.autoplayIntervalMs > 0) {
+			setAutoplayIntervalMs(gv.autoplayIntervalMs);
+		}
+		if (gv.clockPane) setClockPaneMode(gv.clockPane);
+		if (gv.enginePane) setEnginePaneMode(gv.enginePane);
+		if (gv.mouseWheel) setMouseWheelMode(gv.mouseWheel);
+		if (gv.showNavigationButtons != null)
+			setShowNavButtons(gv.showNavigationButtons);
+		if (gv.notationStyle) setNotationStyle(gv.notationStyle);
+		if (gv.moveInput) setMoveInput(gv.moveInput);
+		if (initial && gv.boardOrientation && gv.boardOrientation !== "last_used") {
+			setBoardOrientation(gv.boardOrientation);
+		} else if (
+			!initial &&
+			gv.boardOrientation &&
+			gv.boardOrientation !== "last_used"
+		) {
+			setBoardOrientation(gv.boardOrientation);
+		}
+	}
+
+	function applyConfig(
+		config: Awaited<ReturnType<typeof getConfig>>,
+		initial: boolean,
+	) {
+		if (config.maxDepth != null && config.maxDepth > 0) {
+			setMaxDepth(config.maxDepth);
+		}
+		if (initial) {
 			const engines = config.engines ?? [];
 			setEnginesList(engines);
 			setSelectedEngineIndex(engines.length > 0 ? 0 : null);
 			setWriteEvalPolicy(config.writeEvalPolicy ?? "never");
 			const primaryMultiPv = engines[0]?.settings.multiPv ?? 1;
 			setLines(Math.max(1, Math.min(12, primaryMultiPv)));
-			const gv = config.gameViewer;
-			if (gv?.autoplayIntervalMs != null && gv.autoplayIntervalMs > 0) {
-				setAutoplayIntervalMs(gv.autoplayIntervalMs);
+		} else {
+			// keep live sync for engine config as well (fix stale bug)
+			if (config.engines) {
+				setEnginesList(config.engines);
+				if (config.engines.length === 0) setSelectedEngineIndex(null);
+				else if (selectedEngineIndex() == null) setSelectedEngineIndex(0);
+				const primaryMultiPv = config.engines[0]?.settings.multiPv ?? 1;
+				setLines(Math.max(1, Math.min(12, primaryMultiPv)));
 			}
-			if (gv?.clockPane) setClockPaneMode(gv.clockPane);
-			if (gv?.enginePane) setEnginePaneMode(gv.enginePane);
-			if (gv?.mouseWheel) setMouseWheelMode(gv.mouseWheel);
-			if (gv?.showNavigationButtons != null)
-				setShowNavButtons(gv.showNavigationButtons);
-			if (gv?.notationStyle) setNotationStyle(gv.notationStyle);
-			if (gv?.boardOrientation && gv.boardOrientation !== "last_used") {
-				setBoardOrientation(gv.boardOrientation);
-			}
-			if (gv?.moveInput) setMoveInput(gv.moveInput);
-			const bb = config.boardBehavior;
-			if (bb) {
-				if (bb.showDests != null) setShowDests(bb.showDests);
-				if (bb.draggable != null) setDraggable(bb.draggable);
-				if (bb.highlightLastMove != null)
-					setHighlightLastMove(bb.highlightLastMove);
-				if (bb.highlightCheck != null) setHighlightCheck(bb.highlightCheck);
-				if (bb.showCoordinates != null) setShowCoordinates(bb.showCoordinates);
-				if (bb.showEngineArrows != null)
-					setShowEngineArrows(bb.showEngineArrows);
-				if (bb.showMoveAnnotations != null)
-					setShowMoveAnnotations(bb.showMoveAnnotations);
-				if (bb.lastMoveHighlight != null)
-					setLastMoveHighlight(bb.lastMoveHighlight);
-			}
-			if (config.boardAnimationDuration != null)
-				setAnimationDuration(config.boardAnimationDuration);
+			if (config.writeEvalPolicy) setWriteEvalPolicy(config.writeEvalPolicy);
+			if (config.maxDepth != null && config.maxDepth > 0)
+				setMaxDepth(config.maxDepth);
+		}
+		applyBoardBehavior(config.boardBehavior);
+		applyGameViewer(config.gameViewer, initial);
+		if (config.boardAnimationDuration != null)
+			setAnimationDuration(config.boardAnimationDuration);
+	}
+
+	onMount(async () => {
+		try {
+			const config = await getConfig();
+			applyConfig(config, true);
 		} catch {
 			// use defaults
 		}
@@ -226,31 +260,7 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 	useTauriEvent("config-changed", async () => {
 		try {
 			const config = await getConfig();
-			const bb = config.boardBehavior;
-			if (bb) {
-				if (bb.showDests != null) setShowDests(bb.showDests);
-				if (bb.draggable != null) setDraggable(bb.draggable);
-				if (bb.highlightLastMove != null)
-					setHighlightLastMove(bb.highlightLastMove);
-				if (bb.highlightCheck != null) setHighlightCheck(bb.highlightCheck);
-				if (bb.showCoordinates != null) setShowCoordinates(bb.showCoordinates);
-				if (bb.showEngineArrows != null)
-					setShowEngineArrows(bb.showEngineArrows);
-				if (bb.showMoveAnnotations != null)
-					setShowMoveAnnotations(bb.showMoveAnnotations);
-				if (bb.lastMoveHighlight != null)
-					setLastMoveHighlight(bb.lastMoveHighlight);
-			}
-			if (config.boardAnimationDuration != null)
-				setAnimationDuration(config.boardAnimationDuration);
-			const gv = config.gameViewer;
-			if (gv?.autoplayIntervalMs != null && gv.autoplayIntervalMs > 0) {
-				setAutoplayIntervalMs(gv.autoplayIntervalMs);
-			}
-			if (gv?.showNavigationButtons != null)
-				setShowNavButtons(gv.showNavigationButtons);
-			if (gv?.notationStyle) setNotationStyle(gv.notationStyle);
-			if (gv?.moveInput) setMoveInput(gv.moveInput);
+			applyConfig(config, false);
 		} catch {
 			// ignore
 		}
@@ -336,3 +346,9 @@ export function GameViewerConfigProvider(props: {
 		</GameViewerConfigContext.Provider>
 	);
 }
+export const LAST_MOVE_HIGHLIGHTS: LastMoveHighlight[] = ["squares", "arrow"];
+
+export const LAST_MOVE_HIGHLIGHT_LABELS: Record<LastMoveHighlight, string> = {
+	squares: "Highlight squares",
+	arrow: "Draw arrow",
+};

@@ -26,17 +26,33 @@ export interface GameTransferDestination {
 	name: string;
 }
 
+function setDragData(e: DragEvent, mime: string, value: string): void {
+	e.dataTransfer?.setData(mime, value);
+}
+
+function getDragData(e: DragEvent, mime: string): string | null {
+	return e.dataTransfer?.getData(mime) ?? null;
+}
+
+export function hasGameTransfer(e: DragEvent): boolean {
+	return !!e.dataTransfer?.types.includes(GAME_TRANSFER_MIME);
+}
+
+export function hasFileMove(e: DragEvent): boolean {
+	return !!e.dataTransfer?.types.includes(FILE_MOVE_MIME);
+}
+
 export function setGameTransfer(
 	e: DragEvent,
 	payload: GameTransferPayload,
 ): void {
-	e.dataTransfer?.setData(GAME_TRANSFER_MIME, JSON.stringify(payload));
-	e.dataTransfer?.setData("text/plain", "Chess Browser game selection");
+	setDragData(e, GAME_TRANSFER_MIME, JSON.stringify(payload));
+	setDragData(e, "text/plain", "Chess Browser game selection");
 	if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
 }
 
 export function readGameTransfer(e: DragEvent): GameTransferPayload | null {
-	const raw = e.dataTransfer?.getData(GAME_TRANSFER_MIME);
+	const raw = getDragData(e, GAME_TRANSFER_MIME);
 	if (!raw) return null;
 	try {
 		const value = JSON.parse(raw) as Partial<GameTransferPayload>;
@@ -68,14 +84,14 @@ export function readGameTransfer(e: DragEvent): GameTransferPayload | null {
 export const FILE_MOVE_MIME = "application/x-chess-browser-file-move";
 
 export function setFileMove(e: DragEvent, paths: string[]): void {
-	e.dataTransfer?.setData(FILE_MOVE_MIME, JSON.stringify(paths));
+	setDragData(e, FILE_MOVE_MIME, JSON.stringify(paths));
 	if (e.dataTransfer && e.dataTransfer.effectAllowed === "copy") {
 		e.dataTransfer.effectAllowed = "copyMove";
 	}
 }
 
 export function readFileMovePaths(e: DragEvent): string[] | null {
-	const raw = e.dataTransfer?.getData(FILE_MOVE_MIME);
+	const raw = getDragData(e, FILE_MOVE_MIME);
 	if (!raw) return null;
 	try {
 		const value = JSON.parse(raw) as unknown;

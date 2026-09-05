@@ -1,7 +1,9 @@
 import { createMemo } from "solid-js";
+import type { GameRecord, GameResult } from "../../dto";
 import type { GameTransferPayload } from "../../gameTransfer";
 import { setGameTransfer } from "../../gameTransfer";
-import type { ColumnDef, GameRecord, GameResult, SortState } from "../../types";
+
+import type { SortState } from "../../lib/composables";
 import type { DataTableColumn } from "./DataTable";
 import { DataTable } from "./DataTable";
 
@@ -114,3 +116,36 @@ export function GamesTable(props: GamesTableProps) {
 		/>
 	);
 }
+export interface ColumnDef {
+	key: keyof GameRecord;
+	label: string;
+	width: number;
+	sortable: boolean;
+	visible: boolean;
+}
+
+export const DEFAULT_COLUMNS: ColumnDef[] = [
+	{ key: "id", label: "#", width: 56, sortable: true, visible: true },
+	{ key: "white", label: "White", width: 140, sortable: true, visible: true },
+	{
+		key: "white_elo",
+		label: "W Elo",
+		width: 64,
+		sortable: true,
+		visible: true,
+	},
+	{ key: "black", label: "Black", width: 140, sortable: true, visible: true },
+	{
+		key: "black_elo",
+		label: "B Elo",
+		width: 64,
+		sortable: true,
+		visible: true,
+	},
+	{ key: "event", label: "Event", width: 180, sortable: true, visible: true },
+	{ key: "date", label: "Date", width: 96, sortable: true, visible: true },
+	{ key: "result", label: "Result", width: 72, sortable: true, visible: true },
+	{ key: "moves", label: "Moves", width: 64, sortable: true, visible: true },
+	{ key: "site", label: "Site", width: 140, sortable: true, visible: false },
+	{ key: "round", label: "Round", width: 64, sortable: true, visible: false },
+];

@@ -22,7 +22,6 @@ const DIALOG_TITLES: Record<WindowKind, string> = {
 
 const GROUP_HEADINGS: Record<string, string> = {
 	game: "Game",
-	"game-transfer": "Game transfer",
 	move: "Moves",
 	"move-edit": "Move editing",
 	board: "Board",

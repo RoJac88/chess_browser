@@ -14,41 +14,36 @@ import {
 	clipboardSystemList,
 	extractError,
 	getAppClipboardPath,
-	inspectGameTransfer,
 	readClipboardText,
 } from "../../commands";
-import {
-	useColumnDefaults,
-	useColumnWidths,
-	usePersistedSort,
-	useSelectionState,
-	useTauriEvent,
-} from "../../lib/composables";
-import { showError, showInfo, showSuccess } from "../../notify";
-import {
-	createGameTransferTaskAuto,
-	openTasksTab,
-} from "../../stores/tasksStore";
 import type {
 	ClipboardDb,
 	ClipboardPaneKind,
 	ClipboardSource,
 	GameRecord,
-} from "../../types";
-import { CLIPBOARD_PANE_LABELS, DEFAULT_COLUMNS } from "../../types";
+} from "../../dto";
+import {
+	applyColumnOrder,
+	useColumnDefaults,
+	useColumnOrder,
+	useColumnWidths,
+	usePersistedSort,
+	useSelectionState,
+	useTauriEvent,
+} from "../../lib/composables";
+import { runGameTransferTask } from "../../lib/gameTransferTasks";
+import { showError, showSuccess } from "../../notify";
 import { toolbarIconSize } from "../../uiPreferences";
 import {
 	applyColumnDefaults,
 	loadClipboardPane,
-	loadColumnOrder,
 	pluralize,
 	saveClipboardPane,
-	saveColumnOrder,
 	sortGames,
 } from "../../utils";
-import { openGameWindow } from "../../webview";
+import { openNewGameWindow, openStoredGameWindow } from "../../webview";
 import { DatabasePane } from "../DatabasePane/DatabasePane";
-import { GamesTable } from "../DatabasePane/GamesTable";
+import { DEFAULT_COLUMNS, GamesTable } from "../DatabasePane/GamesTable";
 import { DeleteIcon, MoveIcon, NewGameIcon, OpenGameIcon } from "../icons";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { IconButton } from "../ui/IconButton";
@@ -76,14 +71,8 @@ export function ClipboardPane() {
 	const { sortState, handleSortChange } = usePersistedSort();
 	const { columnWidths, handleColumnResize } = useColumnWidths();
 	const { columnDefaults } = useColumnDefaults();
+	const { columnOrder, handleColumnReorder } = useColumnOrder();
 	const dispatch = useDispatch();
-	const [columnOrder, setColumnOrder] = createSignal<string[] | null>(
-		loadColumnOrder(),
-	);
-	const handleColumnReorder = (newOrder: string[]) => {
-		setColumnOrder(newOrder);
-		saveColumnOrder(newOrder);
-	};
 	const [deleteTarget, setDeleteTarget] = createSignal<number[] | null>(null);
 	const [deleting, setDeleting] = createSignal(false);
 	const [moving, setMoving] = createSignal(false);
@@ -191,17 +180,11 @@ export function ClipboardPane() {
 	});
 
 	const handleActivate = (id: number) => {
-		const pane = activePane();
-		const url = `/index.html?format=clipboard&pane=${pane}&game=${id}`;
-		const label = `game-clipboard-${pane}-${id}`;
-		openGameWindow(label, url, `Game #${id}`);
+		openStoredGameWindow({ kind: "clipboard", pane: activePane(), gameId: id });
 	};
 
 	const handleNewGame = () => {
-		const pane = activePane();
-		const url = `/index.html?format=clipboard&pane=${pane}&new=1`;
-		const label = `game-new-clipboard-${pane}-${Date.now()}`;
-		openGameWindow(label, url, "New game");
+		openNewGameWindow({ kind: "clipboard", pane: activePane() });
 	};
 
 	const transferSource = (): GameTransferPayload => ({
@@ -229,47 +212,19 @@ export function ClipboardPane() {
 		)
 			return;
 		e.preventDefault();
-		if (transferPending()) return;
-		setTransferPending(true);
-		showInfo(
-			"Preparing import…",
-			`${source.sources.length} source(s) → ${CLIPBOARD_PANE_LABELS[activePane()]}`,
-		);
-		try {
-			const inspected = await inspectGameTransfer(
-				source.sources.map((item) => ({
-					sourceKind: item.sourceKind,
-					sourcePath: item.sourcePath,
-					sourcePane: item.sourcePane,
-					sourceIds: item.sourceIds,
-					allGames: item.allGames,
-					sourceName: item.sourceName,
-				})),
-			);
-			await createGameTransferTaskAuto(
-				{
-					sources: source.sources.map((item, index) => ({
-						sourceKind: item.sourceKind,
-						sourcePath: item.sourcePath,
-						sourcePane: item.sourcePane,
-						sourceIds: inspected[index].sourceIds,
-						allGames: item.allGames,
-						selector: null,
-						sourceName: item.sourceName,
-					})),
-					destinationKind: "clipboard",
-					destinationPath: "",
-					destinationPane: activePane(),
-					destinationName: CLIPBOARD_PANE_LABELS[activePane()],
-				},
-				inspected.reduce((sum, item) => sum + item.count, 0),
-			);
-			openTasksTab();
-		} catch (error) {
-			showError("Import unavailable", extractError(error).message);
-		} finally {
-			setTransferPending(false);
-		}
+		await runGameTransferTask({
+			sources: source.sources,
+			destinationKind: "clipboard",
+			destinationPath: "",
+			destinationPane: activePane(),
+			destinationName: CLIPBOARD_PANE_LABELS[activePane()],
+			begin: () => {
+				if (transferPending()) return false;
+				setTransferPending(true);
+				return true;
+			},
+			end: () => setTransferPending(false),
+		});
 	};
 
 	const handleMove = async () => {
@@ -345,23 +300,13 @@ export function ClipboardPane() {
 		run: handleDelete,
 	});
 
-	const columns = () => {
-		const withDefaults = applyColumnDefaults(DEFAULT_COLUMNS, columnDefaults());
-		const visible = withDefaults
-			.filter((c) => c.visible)
-			.map((c) => ({
-				...c,
-				width: columnWidths()[c.key] ?? c.width,
-			}));
-		const order = columnOrder();
-		if (!order) return visible;
-		const orderSet = new Set(order);
-		const sorted = visible
-			.filter((c) => orderSet.has(c.key))
-			.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
-		const remaining = visible.filter((c) => !orderSet.has(c.key));
-		return [...sorted, ...remaining];
-	};
+	const columns = () =>
+		applyColumnOrder(
+			applyColumnDefaults(DEFAULT_COLUMNS, columnDefaults())
+				.filter((c) => c.visible)
+				.map((c) => ({ ...c, width: columnWidths()[c.key] ?? c.width })),
+			columnOrder(),
+		);
 
 	const statusText = () => {
 		const s = source();
@@ -532,3 +477,7 @@ export function ClipboardPane() {
 		</div>
 	);
 }
+export const CLIPBOARD_PANE_LABELS: Record<ClipboardPaneKind, string> = {
+	system: "System clipboard",
+	app: "App clipboard",
+};

@@ -1,6 +1,5 @@
-import type { Config, ThemeMode } from "./types";
+import type { Config, ThemeMode } from "./dto";
 
-export type { ThemeMode } from "./types";
 export type ThemeScheme = "light" | "dark";
 
 const THEME_MODES: ThemeMode[] = ["light", "dark", "system"];

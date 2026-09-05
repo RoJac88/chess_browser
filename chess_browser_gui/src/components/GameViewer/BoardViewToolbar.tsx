@@ -8,6 +8,7 @@ import {
 	MoveIcon,
 } from "../icons";
 import { IconButton } from "../ui/IconButton";
+import { ToolbarButton } from "../ui/ToolbarButton";
 import "./BoardViewToolbar.css";
 
 interface BoardViewToolbarProps {
@@ -43,14 +44,15 @@ export function BoardViewToolbar(props: BoardViewToolbarProps) {
 					<DrawingIcon size={toolbarIconSize(14)} />
 				)}
 			</IconButton>
-			<IconButton
-				size="sm"
+			<ToolbarButton
+				dispatch={props.dispatch}
+				action="board.flip"
+				icon={MoveIcon}
 				title="Flip board"
-				aria-label="Flip board"
-				onClick={() => props.dispatch("board.flip")}
-			>
-				<MoveIcon size={toolbarIconSize(14)} />
-			</IconButton>
+				ariaLabel="Flip board"
+				size="sm"
+				iconSize={14}
+			/>
 			<IconButton
 				size="sm"
 				title={
@@ -71,14 +73,15 @@ export function BoardViewToolbar(props: BoardViewToolbarProps) {
 					<ForwardStepIcon size={toolbarIconSize(14)} />
 				)}
 			</IconButton>
-			<IconButton
-				size="sm"
+			<ToolbarButton
+				dispatch={props.dispatch}
+				action="board.open-settings"
+				icon={GearIcon}
 				title="Board and pieces settings"
-				aria-label="Board and pieces settings"
-				onClick={() => props.dispatch("board.open-settings")}
-			>
-				<GearIcon size={toolbarIconSize(14)} />
-			</IconButton>
+				ariaLabel="Board and pieces settings"
+				size="sm"
+				iconSize={14}
+			/>
 		</div>
 	);
 }

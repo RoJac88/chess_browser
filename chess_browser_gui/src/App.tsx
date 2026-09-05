@@ -1,4 +1,5 @@
 import { List as ToastList, Region as ToastRegion } from "@kobalte/core/toast";
+import type { JSX } from "solid-js";
 import { createEffect, createSignal, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "./actions";
 import { extractError, getConfigDiagnostics, requestExit } from "./commands";
@@ -19,14 +20,21 @@ import { ConfirmDialog } from "./components/ui/ConfirmDialog";
 import { GlobalConfirmDialog } from "./components/ui/GlobalConfirmDialog";
 import { KeybindingsDialog } from "./components/ui/KeybindingsDialog";
 import { SectionSwitcher } from "./components/ui/SectionSwitcher";
+import type { OpenDatabase } from "./dto";
 import {
 	DATABASES_CHANGED_EVENT,
 	type DatabasesChangedPayload,
 	DB_CACHE_CLEARED_EVENT,
 	type DbCacheClearedPayload,
-	displayNameFromPath,
 } from "./fsEvents";
 import { useTauriEvent } from "./lib/composables";
+import {
+	getDatabaseWindowParams,
+	getGameViewerParams,
+	getNewGameViewerParams,
+} from "./lib/location";
+import { displayNameFromPath } from "./lib/path";
+import { createPaneResize } from "./lib/usePaneResize";
 import { showError, showSuccess } from "./notify";
 import {
 	ConfigProvider,
@@ -35,20 +43,13 @@ import {
 } from "./stores/configStore";
 import { dropSnapshot } from "./stores/dbPaneCache";
 import { OPEN_TASKS_EVENT, TasksProvider, useTasks } from "./stores/tasksStore";
-import type {
-	ClipboardPaneKind,
-	DbKind,
-	GameFilter,
-	OpenDatabase,
-} from "./types";
 import { applyUiPreferences } from "./uiPreferences";
+import { loadSidebarWidth } from "./utils";
 import {
-	hashString,
-	loadSidebarWidth,
-	loadSidebarWidthPercent,
-	saveSidebarWidthPercent,
-} from "./utils";
-import { closeCurrentWindow, openGameWindow } from "./webview";
+	closeCurrentWindow,
+	openNewGameWindow,
+	setCurrentWindowTitle,
+} from "./webview";
 import "./App.css";
 import "./toasts.css";
 
@@ -56,9 +57,6 @@ const DEFAULT_SIDEBAR_WIDTH = 30;
 const MIN_SIDEBAR_WIDTH = 20;
 const MAX_SIDEBAR_WIDTH = 80;
 
-type AppFormat = DbKind | "clipboard";
-
-/** Persisted main-area tab: the right pane shows either databases or tasks. */
 type MainTab = "databases" | "tasks";
 
 const MAIN_TAB_STORAGE_KEY = "main.tab";
@@ -73,90 +71,32 @@ function loadMainTab(): MainTab {
 	}
 }
 
-function getFormat(): AppFormat {
-	const format = new URLSearchParams(window.location.search).get("format");
-	return format === "chessbase"
-		? "chessbase"
-		: format === "pgn"
-			? "pgn"
-			: format === "clipboard"
-				? "clipboard"
-				: "chess_browser";
+function persistMainTab(tab: MainTab): void {
+	try {
+		localStorage.setItem(MAIN_TAB_STORAGE_KEY, tab);
+	} catch {
+		// ignore
+	}
 }
 
-interface GameViewerParams {
-	dbPath: string;
-	gameId: number;
-	format: AppFormat;
-	pane?: ClipboardPaneKind;
+function AppToasts() {
+	return (
+		<ToastRegion class="toast-region">
+			<ToastList class="toast-list" />
+		</ToastRegion>
+	);
 }
 
-interface NewGameViewerParams {
-	dbPath: string;
-	format: AppFormat;
-	pane?: ClipboardPaneKind;
-}
-
-interface DatabaseWindowParams {
-	dbPath: string;
-	dbName: string;
-	kind: AppFormat;
-	pane?: ClipboardPaneKind;
-	initialFilter?: GameFilter;
-}
-
-function getGameViewerParams(): GameViewerParams | null {
-	const params = new URLSearchParams(window.location.search);
-	const gameId = params.get("game");
-	if (!gameId) return null;
-	const format = getFormat();
-	if (format === "clipboard") {
-		const pane = params.get("pane") === "app" ? "app" : "system";
-		return { dbPath: "", gameId: parseInt(gameId, 10), format, pane };
-	}
-	const dbPath = params.get("db");
-	if (dbPath) {
-		return { dbPath, gameId: parseInt(gameId, 10), format };
-	}
-	return null;
-}
-
-function getNewGameViewerParams(): NewGameViewerParams | null {
-	const params = new URLSearchParams(window.location.search);
-	if (params.get("new") !== "1") return null;
-	const format = getFormat();
-	if (format === "clipboard") {
-		const pane = params.get("pane") === "app" ? "app" : "system";
-		return { dbPath: "", format, pane };
-	}
-	const dbPath = params.get("db");
-	if (dbPath) {
-		return { dbPath, format };
-	}
-	return null;
-}
-
-function getDatabaseWindowParams(): DatabaseWindowParams | null {
-	const params = new URLSearchParams(window.location.search);
-	const format = getFormat();
-	if (format === "clipboard") {
-		if (!params.get("game") && params.get("new") !== "1") {
-			return { dbPath: "", dbName: "Clipboard", kind: "clipboard" };
-		}
-		return null;
-	}
-	const dbPath = params.get("db");
-	if (dbPath && !params.get("game")) {
-		const dbName = dbPath.split(/[\\/]/).pop() ?? dbPath;
-		let initialFilter: GameFilter | undefined;
-		const boardMode = params.get("boardMode");
-		const boardFen = params.get("boardFen");
-		if (boardMode === "exact" && boardFen) {
-			initialFilter = { boardMode: "exact", boardFen };
-		}
-		return { dbPath, dbName, kind: format, initialFilter };
-	}
-	return null;
+/** Per-window singleton dialogs + toasts, shared by every window kind. */
+function WindowChrome(props: { children?: JSX.Element }) {
+	return (
+		<>
+			<GlobalConfirmDialog />
+			<KeybindingsDialog />
+			{props.children}
+			<AppToasts />
+		</>
+	);
 }
 
 function AppContent() {
@@ -164,9 +104,9 @@ function AppContent() {
 	const configStore = useConfig();
 	const tasks = useTasks();
 
-	const [newGameParams] = createSignal(getNewGameViewerParams());
-	const [gameViewerParams] = createSignal(getGameViewerParams());
-	const [dbWindowParams] = createSignal(getDatabaseWindowParams());
+	const newGameParams = getNewGameViewerParams();
+	const gameViewerParams = getGameViewerParams();
+	const dbWindowParams = getDatabaseWindowParams();
 
 	let uiPreferencesApplied = false;
 	let configStatusShown = false;
@@ -206,8 +146,8 @@ function AppContent() {
 		}
 	});
 
-	if (newGameParams()) {
-		const params = newGameParams()!;
+	if (newGameParams) {
+		const params = newGameParams;
 		return (
 			<>
 				<GameViewer
@@ -216,17 +156,13 @@ function AppContent() {
 					pane={params.pane}
 					mode="new"
 				/>
-				<GlobalConfirmDialog />
-				<KeybindingsDialog />
-				<ToastRegion class="toast-region">
-					<ToastList class="toast-list" />
-				</ToastRegion>
+				<WindowChrome />
 			</>
 		);
 	}
 
-	if (gameViewerParams()) {
-		const params = gameViewerParams()!;
+	if (gameViewerParams) {
+		const params = gameViewerParams;
 		return (
 			<>
 				<GameViewer
@@ -235,27 +171,15 @@ function AppContent() {
 					format={params.format}
 					pane={params.pane}
 				/>
-				<GlobalConfirmDialog />
-				<KeybindingsDialog />
-				<ToastRegion class="toast-region">
-					<ToastList class="toast-list" />
-				</ToastRegion>
+				<WindowChrome />
 			</>
 		);
 	}
 
-	if (dbWindowParams()) {
-		const params = dbWindowParams()!;
-		onMount(async () => {
-			document.title = params.dbName;
-			try {
-				const { getCurrentWebviewWindow } = await import(
-					"@tauri-apps/api/webviewWindow"
-				);
-				await getCurrentWebviewWindow().setTitle(params.dbName);
-			} catch {
-				// Window title updates are best-effort
-			}
+	if (dbWindowParams) {
+		const params = dbWindowParams;
+		onMount(() => {
+			void setCurrentWindowTitle(params.dbName);
 		});
 		return (
 			<>
@@ -272,11 +196,7 @@ function AppContent() {
 						onClose={closeCurrentWindow}
 					/>
 				)}
-				<GlobalConfirmDialog />
-				<KeybindingsDialog />
-				<ToastRegion class="toast-region">
-					<ToastList class="toast-list" />
-				</ToastRegion>
+				<WindowChrome />
 			</>
 		);
 	}
@@ -285,43 +205,40 @@ function AppContent() {
 		null,
 	);
 	const [clipboardOpen, setClipboardOpen] = createSignal(false);
-	const [sidebarPercent, setSidebarPercent] = createSignal(
-		DEFAULT_SIDEBAR_WIDTH,
-	);
-	const [isResizing, setIsResizing] = createSignal(false);
+	const sidebar = createPaneResize({
+		storageKey: "chessBrowser.sidebarWidthPercent",
+		min: MIN_SIDEBAR_WIDTH,
+		max: MAX_SIDEBAR_WIDTH,
+		defaultPercent: DEFAULT_SIDEBAR_WIDTH,
+		anchor: "left",
+		legacyLoadPx: loadSidebarWidth,
+	});
+	const sidebarPercent = sidebar.percent;
+	const isResizing = sidebar.resizing;
 	const [mainTab, setMainTab] = createSignal<MainTab>(loadMainTab());
 	const [closeGuard, setCloseGuard] = createSignal(false);
 
 	const openTasks = () => {
 		setMainTab("tasks");
-		try {
-			localStorage.setItem(MAIN_TAB_STORAGE_KEY, "tasks");
-		} catch {
-			// ignore
-		}
+		persistMainTab("tasks");
 	};
 
 	const openDatabases = () => {
 		setMainTab("databases");
-		try {
-			localStorage.setItem(MAIN_TAB_STORAGE_KEY, "databases");
-		} catch {
-			// ignore
-		}
+		persistMainTab("databases");
 	};
 
 	onMount(() => {
 		window.addEventListener(OPEN_TASKS_EVENT, openTasks);
+		sidebar.installWindowHandlers(() =>
+			document.querySelector<HTMLElement>(".app-layout"),
+		);
 	});
 
 	const handleMainTabChange = (tab: string) => {
 		if (tab !== "databases" && tab !== "tasks") return;
-		setMainTab(tab);
-		try {
-			localStorage.setItem(MAIN_TAB_STORAGE_KEY, tab);
-		} catch {
-			// ignore
-		}
+		setMainTab(tab as MainTab);
+		persistMainTab(tab as MainTab);
 	};
 
 	useTauriEvent("app-close-requested", () => {
@@ -336,23 +253,6 @@ function AppContent() {
 			showError("Could not close the app", extractError(e).message);
 		}
 	};
-
-	onMount(() => {
-		const savedPercent = loadSidebarWidthPercent();
-		if (savedPercent != null) {
-			setSidebarPercent(
-				Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, savedPercent)),
-			);
-		} else {
-			const savedPixels = loadSidebarWidth();
-			if (savedPixels != null) {
-				const pct = (savedPixels / window.innerWidth) * 100;
-				setSidebarPercent(
-					Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, pct)),
-				);
-			}
-		}
-	});
 
 	const handleDatabaseOpen = (db: OpenDatabase) => {
 		setClipboardOpen(false);
@@ -411,46 +311,25 @@ function AppContent() {
 				);
 				return;
 			}
-			const format = db.kind === "pgn" ? "&format=pgn" : "";
-			const url = `/index.html?db=${encodeURIComponent(db.path)}&new=1${format}`;
-			const label = `game-new-${hashString(db.path)}-${Date.now()}`;
-			openGameWindow(label, url, "New game");
+			openNewGameWindow({
+				kind: "database",
+				path: db.path,
+				format: db.kind,
+			});
 			return;
 		}
 		// The clipboard pane owns new-game while it is open, including its
 		// system/app pane selection.
 		if (clipboardOpen()) return;
-		const url = `/index.html?format=clipboard&pane=app&new=1`;
-		const label = `game-new-clipboard-app-${Date.now()}`;
-		openGameWindow(label, url, "New game");
+		openNewGameWindow({ kind: "clipboard", pane: "app" });
 	};
 	useAction({ id: "game.new-game", run: handleNewGame });
 
 	const handleDividerMouseDown = (e: MouseEvent) => {
-		e.preventDefault();
-		setIsResizing(true);
 		const container = (e.target as HTMLElement).closest(
 			".app-layout",
 		) as HTMLElement | null;
-		if (!container) return;
-		const bounds = container.getBoundingClientRect();
-
-		const onMouseMove = (e: MouseEvent) => {
-			const pct = ((e.clientX - bounds.left) / bounds.width) * 100;
-			setSidebarPercent(
-				Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, pct)),
-			);
-		};
-
-		const onMouseUp = () => {
-			document.removeEventListener("mousemove", onMouseMove);
-			document.removeEventListener("mouseup", onMouseUp);
-			setIsResizing(false);
-			saveSidebarWidthPercent(sidebarPercent());
-		};
-
-		document.addEventListener("mousemove", onMouseMove);
-		document.addEventListener("mouseup", onMouseUp);
+		sidebar.startResize(e, container);
 	};
 
 	return (
@@ -540,25 +419,22 @@ function AppContent() {
 					</Show>
 				</div>
 			</main>
-			<GlobalConfirmDialog />
-			<KeybindingsDialog />
-			<Show when={closeGuard()}>
-				<ConfirmDialog
-					title="Tasks still running"
-					message={
-						<>
-							Background operations are still running. If you quit now they will
-							be stopped. Databases stay consistent either way.
-						</>
-					}
-					confirmLabel="Quit anyway"
-					onConfirm={() => void confirmExit()}
-					onCancel={() => setCloseGuard(false)}
-				/>
-			</Show>
-			<ToastRegion class="toast-region">
-				<ToastList class="toast-list" />
-			</ToastRegion>
+			<WindowChrome>
+				<Show when={closeGuard()}>
+					<ConfirmDialog
+						title="Tasks still running"
+						message={
+							<>
+								Background operations are still running. If you quit now they
+								will be stopped. Databases stay consistent either way.
+							</>
+						}
+						confirmLabel="Quit anyway"
+						onConfirm={() => void confirmExit()}
+						onCancel={() => setCloseGuard(false)}
+					/>
+				</Show>
+			</WindowChrome>
 		</div>
 	);
 }

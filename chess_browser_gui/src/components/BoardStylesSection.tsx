@@ -2,10 +2,14 @@ import { Slider } from "@kobalte/core/slider";
 import { createMemo, createSignal, Show } from "solid-js";
 import { applyBoardStyles } from "../boardStyles";
 import { extractError, saveConfig } from "../commands";
+import type { BoardBehaviorConfig, Config, StyleCatalog } from "../dto";
+import { optimisticSave } from "../lib/optimisticSave";
 import { showError } from "../notify";
-import type { BoardBehaviorConfig, Config, StyleCatalog } from "../types";
-import { LAST_MOVE_HIGHLIGHT_LABELS, LAST_MOVE_HIGHLIGHTS } from "../types";
-import { capitalize } from "../utils";
+import {
+	LAST_MOVE_HIGHLIGHT_LABELS,
+	LAST_MOVE_HIGHLIGHTS,
+} from "../stores/gameViewerConfigStore";
+import { capitalize, unique } from "../utils";
 import { SettingsBoardPreview } from "./SettingsBoardPreview";
 import { CheckboxRow } from "./ui/CheckboxRow";
 import { Field } from "./ui/Field";
@@ -73,21 +77,17 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 	const handleBehaviorChange = async (patch: Partial<BoardBehaviorConfig>) => {
 		const previous = props.config;
 		if (!previous) return;
-
-		const current = previous.boardBehavior;
-		const updated = { ...current, ...patch };
-		const next = { ...previous, boardBehavior: updated };
-		props.onConfigChange(next);
-
-		try {
-			await saveConfig(next);
-		} catch (err) {
-			showError(
-				"Failed to save board behavior settings",
-				err instanceof Error ? err.message : String(err),
-			);
-			props.onConfigChange(previous);
-		}
+		const next = {
+			...previous,
+			boardBehavior: { ...previous.boardBehavior, ...patch },
+		};
+		await optimisticSave(
+			previous,
+			next,
+			saveConfig,
+			props.onConfigChange,
+			"Failed to save board behavior settings",
+		);
 	};
 
 	const handleAnimationDurationChange = async (
@@ -96,21 +96,18 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 	) => {
 		const previous = props.config;
 		if (!previous) return;
-
 		const next = { ...previous, boardAnimationDuration: value };
-		props.onConfigChange(next);
-
-		if (!persist) return;
-
-		try {
-			await saveConfig(next);
-		} catch (err) {
-			showError(
-				"Failed to save animation duration",
-				err instanceof Error ? err.message : String(err),
-			);
-			props.onConfigChange(previous);
+		if (!persist) {
+			props.onConfigChange(next);
+			return;
 		}
+		await optimisticSave(
+			previous,
+			next,
+			saveConfig,
+			props.onConfigChange,
+			"Failed to save animation duration",
+		);
 	};
 
 	return (
@@ -278,8 +275,4 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 			</Section>
 		</div>
 	);
-}
-
-function unique(values: string[]): string[] {
-	return [...new Set(values)];
 }

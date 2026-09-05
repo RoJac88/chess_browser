@@ -1,7 +1,7 @@
 import { createSignal } from "solid-js";
 import { applyBoardStyles } from "./boardStyles";
+import type { Config } from "./dto";
 import { applyThemeConfig } from "./themes";
-import type { Config } from "./types";
 
 export type IconSize = "small" | "medium" | "large";
 

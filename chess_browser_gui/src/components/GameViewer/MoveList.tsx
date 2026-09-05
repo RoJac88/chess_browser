@@ -1,12 +1,16 @@
 import { createEffect, createMemo, For, Show } from "solid-js";
 import { useDispatch } from "../../actions";
+import type { GameTreeNode, MoveEntry } from "../../dto";
+import {
+	nagQuality,
+	nagSymbolStr,
+	primaryNagQuality,
+} from "../../lib/nagRegistry";
+import { pathsMatch, plyToMoveNumber } from "../../lib/ply";
 import { formatSan, sanWithSuffix } from "../../lib/sanFormat";
 import { useGameStore } from "../../stores/gameStore";
 import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
-import type { GameTreeNode, MoveEntry } from "../../types";
 import { DrawingIcon } from "../icons";
-import { nagQuality, primaryNagQuality } from "./nagQuality";
-import { nagSymbolStr } from "./nagSymbols";
 import "./MoveList.css";
 
 interface MoveListProps {
@@ -42,7 +46,7 @@ function flattenTree(
 		has_drawings: hasDrawingAnnotations(mainlineChild),
 		is_variation: inVariation,
 		variation_depth: depth,
-		move_number: Math.floor((startPly - 1) / 2) + 1,
+		move_number: plyToMoveNumber(startPly),
 		is_white: startPly % 2 !== 0,
 		is_branch_start: false,
 	});
@@ -64,7 +68,7 @@ function flattenTree(
 			has_drawings: hasDrawingAnnotations(varChild),
 			is_variation: true,
 			variation_depth: depth + 1,
-			move_number: Math.floor((startPly - 1) / 2) + 1,
+			move_number: plyToMoveNumber(startPly),
 			is_white: startPly % 2 !== 0,
 			is_branch_start: true,
 		});
@@ -105,14 +109,6 @@ export function MoveList(props: MoveListProps) {
 
 	const isCurrentMove = (entry: MoveEntry): boolean => {
 		return pathsMatch(entry.path, store.currentPath());
-	};
-
-	const pathsMatch = (a: number[], b: number[]): boolean => {
-		if (a.length !== b.length) return false;
-		for (let i = 0; i < a.length; i++) {
-			if (a[i] !== b[i]) return false;
-		}
-		return true;
 	};
 
 	createEffect(() => {

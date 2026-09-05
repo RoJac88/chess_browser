@@ -1,17 +1,9 @@
 import { createSignal, For } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
+import type { CommentSelections } from "../../stores/gameStore";
 import { CheckboxRow } from "../ui/CheckboxRow";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import "./ClearAnnotationsDialog.css";
-
-interface CommentSelections {
-	prose: boolean;
-	clocks: boolean;
-	drawings: boolean;
-	eval: boolean;
-	unknownTags: boolean;
-	initialComments: boolean;
-}
 
 interface ClearAnnotationsDialogProps {
 	onConfirm: (selections: {

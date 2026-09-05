@@ -9,6 +9,7 @@ import {
 	PlayIcon,
 } from "../icons";
 import { IconButton } from "../ui/IconButton";
+import { ToolbarButton } from "../ui/ToolbarButton";
 import "./MoveNavigator.css";
 
 interface MoveNavigatorProps {
@@ -21,20 +22,22 @@ interface MoveNavigatorProps {
 export function MoveNavigator(props: MoveNavigatorProps) {
 	return (
 		<div class="move-navigator">
-			<IconButton
-				disabled={!props.canGoBack}
+			<ToolbarButton
+				dispatch={props.dispatch}
+				action="move.first"
+				icon={BackwardStepIcon}
 				title="Go to start (ArrowUp)"
-				onClick={() => props.dispatch("move.first")}
-			>
-				<BackwardStepIcon size={toolbarIconSize(16)} />
-			</IconButton>
-			<IconButton
 				disabled={!props.canGoBack}
+				iconSize={16}
+			/>
+			<ToolbarButton
+				dispatch={props.dispatch}
+				action="move.back"
+				icon={BackwardIcon}
 				title="Go back one move (ArrowLeft)"
-				onClick={() => props.dispatch("move.back")}
-			>
-				<BackwardIcon size={toolbarIconSize(16)} />
-			</IconButton>
+				disabled={!props.canGoBack}
+				iconSize={16}
+			/>
 			<IconButton
 				disabled={!props.canGoForward && !props.isPlaying}
 				title={props.isPlaying ? "Pause" : "Play"}
@@ -46,20 +49,22 @@ export function MoveNavigator(props: MoveNavigatorProps) {
 					<PlayIcon size={toolbarIconSize(16)} />
 				)}
 			</IconButton>
-			<IconButton
-				disabled={!props.canGoForward}
+			<ToolbarButton
+				dispatch={props.dispatch}
+				action="move.advance"
+				icon={ForwardIcon}
 				title="Advance one move (ArrowRight)"
-				onClick={() => props.dispatch("move.advance")}
-			>
-				<ForwardIcon size={toolbarIconSize(16)} />
-			</IconButton>
-			<IconButton
 				disabled={!props.canGoForward}
+				iconSize={16}
+			/>
+			<ToolbarButton
+				dispatch={props.dispatch}
+				action="move.last"
+				icon={ForwardStepIcon}
 				title="Go to end (ArrowDown)"
-				onClick={() => props.dispatch("move.last")}
-			>
-				<ForwardStepIcon size={toolbarIconSize(16)} />
-			</IconButton>
+				disabled={!props.canGoForward}
+				iconSize={16}
+			/>
 		</div>
 	);
 }

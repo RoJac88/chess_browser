@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
-import type { EngineConfig } from "../../types";
-import { WRITE_EVAL_POLICIES } from "../../types";
+import type { EngineConfig } from "../../dto";
+import { WRITE_EVAL_POLICIES } from "../../lib/evaluation";
 import { EngineIcon, NewGameIcon, StarIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { CheckboxRow } from "../ui/CheckboxRow";

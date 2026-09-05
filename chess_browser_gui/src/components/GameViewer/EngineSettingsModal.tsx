@@ -1,10 +1,10 @@
 import { createMemo, createSignal, Show } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
 import { getConfig, saveConfig } from "../../commands";
+import type { EngineConfig } from "../../dto";
+import { WRITE_EVAL_POLICIES } from "../../lib/evaluation";
 import { showError } from "../../notify";
 import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
-import type { EngineConfig } from "../../types";
-import { WRITE_EVAL_POLICIES } from "../../types";
 import { EngineDialog } from "../Engines/EngineDialog";
 import type { Engine } from "../Engines/types";
 import { GearIcon } from "../icons";

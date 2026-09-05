@@ -4,12 +4,16 @@ import {
 	useDispatch,
 	type VariationSelectionContext,
 } from "../../actions";
+import type { GameTreeNode } from "../../dto";
+import {
+	nagQuality,
+	nagSymbolStr,
+	primaryNagQuality,
+} from "../../lib/nagRegistry";
+import { fenMoveNumber } from "../../lib/ply";
 import { formatSan, sanWithSuffix } from "../../lib/sanFormat";
 import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
-import type { GameTreeNode } from "../../types";
 import { Modal } from "../ui/Modal";
-import { nagQuality, primaryNagQuality } from "./nagQuality";
-import { nagSymbolStr } from "./nagSymbols";
 import "./VariationSelector.css";
 
 interface VariationSelectorProps {
@@ -20,10 +24,7 @@ interface VariationSelectorProps {
 }
 
 function moveNumberFor(parent: GameTreeNode): number {
-	const fields = parent.fen.split(" ");
-	const fullmove = Number.parseInt(fields[5] ?? "1", 10) || 1;
-	const halfmoves = (fullmove - 1) * 2 + (fields[1] === "b" ? 1 : 0);
-	return Math.floor(halfmoves / 2) + 1;
+	return fenMoveNumber(parent.fen) ?? 1;
 }
 
 export function VariationSelector(props: VariationSelectorProps) {

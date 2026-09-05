@@ -1,5 +1,6 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import type { Task } from "../../commands";
+import { formatList } from "../../lib/format";
 import {
 	formatDuration,
 	formatTime,
@@ -26,15 +27,9 @@ const STATUS_LABELS: Record<Task["status"], string> = {
 	cancelled: "Cancelled",
 };
 
-const SOURCE_NAME_LIMIT = 2;
-
-/** "from a.pgn" / "from a.pgn, b.pgn +3 more" for the task header subtitle. */
 function sourceSummaryText(names: string[]): string | null {
 	if (names.length === 0) return null;
-	if (names.length === 1) return `from ${names[0]}`;
-	const shown = names.slice(0, SOURCE_NAME_LIMIT).join(", ");
-	const rest = names.length - SOURCE_NAME_LIMIT;
-	return rest > 0 ? `from ${shown} +${rest} more` : `from ${shown}`;
+	return `from ${formatList(names, 2)}`;
 }
 
 function ConfirmPanel(props: { task: Task }) {

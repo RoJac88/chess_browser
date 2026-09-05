@@ -25,7 +25,6 @@ import {
 	extractError,
 	type GameSelector,
 	getFileProperties,
-	inspectGameTransfer,
 	listDirectory,
 	listEvents,
 	listPlayers,
@@ -41,6 +40,13 @@ import {
 	selectionStats,
 	type Task,
 } from "../../commands";
+import type {
+	EntityEntry,
+	GameFilter,
+	GameRecord,
+	OpenDatabase,
+	PgnParseError,
+} from "../../dto";
 import {
 	DATABASES_CHANGED_EVENT,
 	type DatabasesChangedPayload,
@@ -49,12 +55,15 @@ import {
 } from "../../fsEvents";
 import { type GameTransferPayload, readGameTransfer } from "../../gameTransfer";
 import {
+	applyColumnOrder,
 	useColumnDefaults,
+	useColumnOrder,
 	useColumnWidths,
 	usePersistedSort,
 	useSelectionState,
 	useTauriEvent,
 } from "../../lib/composables";
+import { runGameTransferTask } from "../../lib/gameTransferTasks";
 import { showError, showInfo, showSuccess } from "../../notify";
 import {
 	adoptSnapshot,
@@ -68,43 +77,29 @@ import {
 	isActiveStatus,
 	openTasksTab,
 } from "../../stores/tasksStore";
-import type {
-	EntityEntry,
-	GameFilter,
-	GameRecord,
-	OpenDatabase,
-	PgnParseError,
-} from "../../types";
-import { DEFAULT_COLUMNS } from "../../types";
 import {
 	applyColumnDefaults,
-	hashString,
 	loadActiveTab,
-	loadColumnOrder,
 	loadLastOpenedDir,
 	pluralize,
 	saveActiveTab,
-	saveColumnOrder,
 } from "../../utils";
-import { openGameWindow } from "../../webview";
+import { openNewGameWindow, openStoredGameWindow } from "../../webview";
 import { getWindowKind } from "../../windowKind";
-import { FilePickerDialog } from "../FilePickerDialog";
-import { ClipboardPlusIcon, InfoIcon, NewGameIcon, PasteIcon } from "../icons";
 import { PropertiesDialog } from "../PropertiesDialog";
-import { Button } from "../ui/Button";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
-import { ContextMenu } from "../ui/ContextMenu";
 import { LoadingState } from "../ui/LoadingState";
 import { StatusBar } from "../ui/StatusBar";
-import { StatusMessage } from "../ui/StatusMessage";
 import type { ClipboardSource } from "./ClipboardSourceDialog";
 import { ClipboardSourceDialog } from "./ClipboardSourceDialog";
 import type { DatabaseTab } from "./DatabaseTabs";
-import { DatabaseTabs } from "./DatabaseTabs";
 import { ROW_HEIGHT } from "./DataTable";
-import { EntityList } from "./EntityList";
+import { DbEmptyContextMenu } from "./DbEmptyContextMenu";
+import { DbEntityTab } from "./DbEntityTab";
+import { DbPickers } from "./DbPickers";
+import { DbStatusBanners } from "./DbStatusBanners";
 import { FilterDialog } from "./FilterDialog";
-import { GamesTable } from "./GamesTable";
+import { DEFAULT_COLUMNS, GamesTable } from "./GamesTable";
 import { GamesToolbar } from "./GamesToolbar";
 import "./DatabasePane.css";
 
@@ -136,13 +131,6 @@ function hasFilter(f: GameFilter): boolean {
 		if (Array.isArray(v)) return v.length > 0;
 		return v != null && v !== "" && !(typeof v === "number" && Number.isNaN(v));
 	});
-}
-
-function openErrorTitle(code: string): string {
-	if (code === "incompatible_version") return "Incompatible database";
-	if (code === "database_not_found") return "Database deleted";
-	if (code === "database_moved") return "Database moved";
-	return "Could not open database";
 }
 
 /**
@@ -195,14 +183,8 @@ export function DatabasePane(props: DatabasePaneProps) {
 	const { sortState, handleSortChange } = usePersistedSort();
 	const { columnWidths, handleColumnResize } = useColumnWidths();
 	const { columnDefaults } = useColumnDefaults();
+	const { columnOrder, handleColumnReorder } = useColumnOrder();
 	const dispatch = useDispatch();
-	const [columnOrder, setColumnOrder] = createSignal<string[] | null>(
-		loadColumnOrder(),
-	);
-	const handleColumnReorder = (newOrder: string[]) => {
-		setColumnOrder(newOrder);
-		saveColumnOrder(newOrder);
-	};
 	const [filterOpen, setFilterOpen] = createSignal(false);
 	const savedTab = loadActiveTab();
 	const [activeTab, setActiveTab] = createSignal<DatabaseTab>(
@@ -291,8 +273,6 @@ export function DatabasePane(props: DatabasePaneProps) {
 
 	const isPgn = () => props.database.kind === "pgn";
 	const isChessbase = () => props.database.kind === "chessbase";
-
-	const availableTabs = (): DatabaseTab[] => ["games", "players", "events"];
 
 	let loadGeneration = 0;
 	let queryGeneration = 0;
@@ -719,13 +699,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 			.catch(() => {});
 	});
 
-	const derived = createMemo(() => {
-		cacheVersion();
-		return {
-			displayIds: [] as number[],
-			filterActive: hasFilter(activeFilter()),
-		};
-	});
+	const filterActive = createMemo(() => hasFilter(activeFilter()));
 
 	/**
 	 * Player and event lists load on first tab activation instead of at pane
@@ -773,8 +747,6 @@ export function DatabasePane(props: DatabasePaneProps) {
 		const tab = activeTab();
 		if (tab === "players" || tab === "events") void loadEntities();
 	});
-
-	const filterActive = () => derived().filterActive;
 
 	/** The selection as a backend selector, or null when nothing is selected. */
 	const currentSelector = (): GameSelector | null => {
@@ -828,18 +800,12 @@ export function DatabasePane(props: DatabasePaneProps) {
 	const handleActivate = (id: number) => {
 		const game = [...pageCache.values()].flat().find((g) => g.id === id);
 		if (game?.deleted) return;
-		const dbPath = encodeURIComponent(props.database.path);
-		const format = isChessbase()
-			? "&format=chessbase"
-			: isPgn()
-				? "&format=pgn"
-				: "";
-		const url = `/index.html?db=${dbPath}&game=${id}${format}`;
-		const title = `Game #${id}`;
-		const label = isPgn()
-			? `game-pgn-${hashString(props.database.path)}-${id}`
-			: `game-${id}`;
-		openGameWindow(label, url, title);
+		openStoredGameWindow({
+			kind: "database",
+			path: props.database.path,
+			format: props.database.kind,
+			gameId: id,
+		});
 	};
 
 	const handleOpenPlayer = (player: EntityEntry) => {
@@ -1140,42 +1106,24 @@ export function DatabasePane(props: DatabasePaneProps) {
 		}
 
 		// Create import task CBH -> CBDB, same as drag onto CBDB
-		try {
-			const inspected = await inspectGameTransfer([
+		await runGameTransferTask({
+			sources: [
 				{
 					sourceKind: "chessbase",
 					sourcePath: cbhPath,
 					sourcePane: null,
 					sourceIds: [],
 					allGames: true,
-					selector: null,
 					sourceName: props.database.name,
 				},
-			]);
-			await createGameTransferTaskAuto(
-				{
-					sources: [
-						{
-							sourceKind: "chessbase",
-							sourcePath: cbhPath,
-							sourcePane: null,
-							sourceIds: inspected[0].sourceIds,
-							allGames: true,
-							selector: null,
-							sourceName: props.database.name,
-						},
-					],
-					destinationKind: "chess_browser",
-					destinationPath: destPath,
-					destinationPane: null,
-					destinationName: destName,
-				},
-				inspected[0].count,
-			);
-			openTasksTab();
-		} catch (e) {
-			showError("Import failed", extractError(e).message);
-		}
+			],
+			destinationKind: "chess_browser",
+			destinationPath: destPath,
+			destinationPane: null,
+			destinationName: destName,
+			errorTitle: "Import failed",
+			notice: false,
+		});
 	};
 
 	const showIngestReport = (report: IngestReport) => {
@@ -1347,48 +1295,19 @@ export function DatabasePane(props: DatabasePaneProps) {
 		)
 			return;
 		e.preventDefault();
-		if (transferPending()) return;
-		setTransferPending(true);
-		showInfo(
-			"Preparing import…",
-			`${source.sources.length} source(s) → ${props.database.name}`,
-		);
-		try {
-			const inspected = await inspectGameTransfer(
-				source.sources.map((item) => ({
-					sourceKind: item.sourceKind,
-					sourcePath: item.sourcePath,
-					sourcePane: item.sourcePane,
-					sourceIds: item.sourceIds,
-					allGames: item.allGames,
-					selector: item.selector ?? null,
-					sourceName: item.sourceName,
-				})),
-			);
-			await createGameTransferTaskAuto(
-				{
-					sources: source.sources.map((item, index) => ({
-						sourceKind: item.sourceKind,
-						sourcePath: item.sourcePath,
-						sourcePane: item.sourcePane,
-						sourceIds: inspected[index].sourceIds,
-						allGames: item.allGames,
-						selector: item.selector ?? null,
-						sourceName: item.sourceName,
-					})),
-					destinationKind: isPgn() ? "pgn" : "chess_browser",
-					destinationPath: props.database.path,
-					destinationPane: null,
-					destinationName: props.database.name,
-				},
-				inspected.reduce((sum, item) => sum + item.count, 0),
-			);
-			openTasksTab();
-		} catch (error) {
-			showError("Import unavailable", extractError(error).message);
-		} finally {
-			setTransferPending(false);
-		}
+		await runGameTransferTask({
+			sources: source.sources,
+			destinationKind: isPgn() ? "pgn" : "chess_browser",
+			destinationPath: props.database.path,
+			destinationPane: null,
+			destinationName: props.database.name,
+			begin: () => {
+				if (transferPending()) return false;
+				setTransferPending(true);
+				return true;
+			},
+			end: () => setTransferPending(false),
+		});
 	};
 
 	const handleEmptyContextMenu = (e: MouseEvent) => {
@@ -1424,47 +1343,19 @@ export function DatabasePane(props: DatabasePaneProps) {
 				};
 			});
 		if (sources.length === 0) return;
-		setTransferPending(true);
-		showInfo(
-			"Preparing import…",
-			`${sources.length} source(s) → ${props.database.name}`,
-		);
-		try {
-			const inspected = await inspectGameTransfer(
-				sources.map((s) => ({
-					sourceKind: s.sourceKind,
-					sourcePath: s.sourcePath,
-					sourcePane: s.sourcePane,
-					sourceIds: s.sourceIds,
-					allGames: s.allGames,
-					selector: s.selector,
-					sourceName: s.sourceName,
-				})),
-			);
-			await createGameTransferTaskAuto(
-				{
-					sources: sources.map((s, i) => ({
-						sourceKind: s.sourceKind,
-						sourcePath: s.sourcePath,
-						sourcePane: s.sourcePane,
-						sourceIds: inspected[i].sourceIds,
-						allGames: s.allGames,
-						selector: s.selector,
-						sourceName: s.sourceName,
-					})),
-					destinationKind: currentKind,
-					destinationPath: props.database.path,
-					destinationPane: null,
-					destinationName: props.database.name,
-				},
-				inspected.reduce((sum, item) => sum + item.count, 0),
-			);
-			openTasksTab();
-		} catch (error) {
-			showError("Import unavailable", extractError(error).message);
-		} finally {
-			setTransferPending(false);
-		}
+		await runGameTransferTask({
+			sources,
+			destinationKind: currentKind,
+			destinationPath: props.database.path,
+			destinationPane: null,
+			destinationName: props.database.name,
+			begin: () => {
+				if (transferPending()) return false;
+				setTransferPending(true);
+				return true;
+			},
+			end: () => setTransferPending(false),
+		});
 	};
 
 	const handleExportPick = async (destPath: string) => {
@@ -1477,43 +1368,15 @@ export function DatabasePane(props: DatabasePaneProps) {
 		if (destPath === props.database.path && destKind === currentKind) return;
 		const destName = destPath.split(/[\\/]/).pop() ?? destPath;
 		// Build source from current selection (mirrors transferSource)
-		const transfer = transferSource();
-		const src = transfer.sources[0];
-		const source = {
-			sourceKind: src.sourceKind,
-			sourcePath: src.sourcePath,
-			sourcePane: src.sourcePane,
-			sourceIds: src.sourceIds,
-			allGames: src.allGames,
-			selector: src.selector ?? null,
-			sourceName: src.sourceName,
-		};
-		try {
-			const inspected = await inspectGameTransfer([source]);
-			await createGameTransferTaskAuto(
-				{
-					sources: [
-						{
-							sourceKind: source.sourceKind,
-							sourcePath: source.sourcePath,
-							sourcePane: source.sourcePane,
-							sourceIds: inspected[0].sourceIds,
-							allGames: source.allGames,
-							selector: source.selector,
-							sourceName: source.sourceName,
-						},
-					],
-					destinationKind: destKind,
-					destinationPath: destPath,
-					destinationPane: null,
-					destinationName: destName,
-				},
-				inspected[0].count,
-			);
-			openTasksTab();
-		} catch (error) {
-			showError("Export unavailable", extractError(error).message);
-		}
+		const src = transferSource().sources[0];
+		await runGameTransferTask({
+			sources: [src],
+			destinationKind: destKind,
+			destinationPath: destPath,
+			destinationPane: null,
+			destinationName: destName,
+			errorTitle: "Export unavailable",
+		});
 	};
 
 	const handleCreate = () => {
@@ -1524,11 +1387,11 @@ export function DatabasePane(props: DatabasePaneProps) {
 			);
 			return;
 		}
-		const dbPath = encodeURIComponent(props.database.path);
-		const format = isPgn() ? "&format=pgn" : "";
-		const url = `/index.html?db=${dbPath}&new=1${format}`;
-		const label = `game-new-${hashString(props.database.path)}-${Date.now()}`;
-		openGameWindow(label, url, "New game");
+		openNewGameWindow({
+			kind: "database",
+			path: props.database.path,
+			format: isPgn() ? "pgn" : "chess_browser",
+		});
 	};
 	const focusGames = () => {
 		setActiveTab("games");
@@ -1599,116 +1462,32 @@ export function DatabasePane(props: DatabasePaneProps) {
 		run: handleClearAppClipboard,
 	});
 
-	const columns = () => {
-		const withDefaults = applyColumnDefaults(DEFAULT_COLUMNS, columnDefaults());
-		const visible = withDefaults
-			.filter((c) => c.visible)
-			.map((c) => ({
-				...c,
-				width: columnWidths()[c.key] ?? c.width,
-			}));
-		const order = columnOrder();
-		if (!order) return visible;
-		const orderSet = new Set(order);
-		const sorted = visible
-			.filter((c) => orderSet.has(c.key))
-			.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
-		const remaining = visible.filter((c) => !orderSet.has(c.key));
-		return [...sorted, ...remaining];
-	};
+	const columns = () =>
+		applyColumnOrder(
+			applyColumnDefaults(DEFAULT_COLUMNS, columnDefaults())
+				.filter((c) => c.visible)
+				.map((c) => ({ ...c, width: columnWidths()[c.key] ?? c.width })),
+			columnOrder(),
+		);
 
 	return (
 		<div class="database-pane">
-			<Show when={rebuildProgress()}>
-				{(progress) => (
-					<StatusMessage variant="warning" class="status-message--standalone">
-						Rebuilding position index: {progress().done.toLocaleString()} /{" "}
-						{progress().total.toLocaleString()} games
-						<button
-							type="button"
-							onClick={() =>
-								cancelIndexRebuild(props.database.path).catch(() => {})
-							}
-						>
-							Cancel
-						</button>
-					</StatusMessage>
-				)}
-			</Show>
-			<DatabaseTabs
-				value={activeTab()}
-				onChange={setActiveTab}
-				availableTabs={availableTabs()}
+			<DbStatusBanners
+				rebuildProgress={rebuildProgress()}
+				cancelRebuild={() =>
+					cancelIndexRebuild(props.database.path).catch(() => {})
+				}
+				isChessbase={isChessbase()}
+				onConvert={handleConvertToCbdb}
+				isOldCbdb={isOldCbdb()}
+				onMigrate={handleMigrate}
+				onIncompatibleClose={props.onClose}
+				onDismissOldCbdb={() => setIsOldCbdb(false)}
+				pgnErrors={pgnErrors()}
+				onDismissPgnErrors={() => setPgnErrors([])}
+				loadError={loadError()}
+				onLoadErrorClose={props.onClose}
 			/>
-			<Show when={isChessbase()}>
-				<StatusMessage
-					variant="warning"
-					class="status-message--standalone"
-					actions={
-						<Button variant="cancel" size="sm" onClick={handleConvertToCbdb}>
-							Convert to cbdb
-						</Button>
-					}
-				>
-					This ChessBase database is read-only.
-				</StatusMessage>
-			</Show>
-			<Show when={isOldCbdb() || loadError()?.code === "incompatible_version"}>
-				<StatusMessage
-					variant="danger"
-					class="status-message--standalone"
-					actions={
-						<>
-							<Show when={isOldCbdb()}>
-								<Button variant="primary" size="sm" onClick={handleMigrate}>
-									Upgrade format
-								</Button>
-							</Show>
-							<Button
-								variant="ghost"
-								size="sm"
-								onClick={() => {
-									if (loadError()?.code === "incompatible_version") {
-										props.onClose();
-									} else {
-										setIsOldCbdb(false);
-									}
-								}}
-							>
-								Close
-							</Button>
-						</>
-					}
-				>
-					This database requires an upgrade to the current format.
-				</StatusMessage>
-			</Show>
-			<Show when={pgnErrors().length > 0}>
-				<StatusMessage
-					variant="warning"
-					class="status-message--standalone"
-					onDismiss={() => setPgnErrors([])}
-					dismissLabel="Dismiss"
-				>
-					{pgnErrors().length} game{pgnErrors().length !== 1 ? "s" : ""} could
-					not be parsed and {pgnErrors().length !== 1 ? "are" : "is"} not shown.
-				</StatusMessage>
-			</Show>
-			<Show when={loadError()}>
-				{(err) => (
-					<Show when={err().code !== "incompatible_version"} fallback={null}>
-						<StatusMessage
-							variant="danger"
-							class="status-message--standalone"
-							title={openErrorTitle(err().code)}
-							onDismiss={props.onClose}
-							dismissLabel="Close"
-						>
-							{err().message}
-						</StatusMessage>
-					</Show>
-				)}
-			</Show>
 			<Show when={!loadError()}>
 				<div
 					class="database-pane__tab-content"
@@ -1853,74 +1632,13 @@ export function DatabasePane(props: DatabasePaneProps) {
 						</Show>
 						<Show when={emptyContextMenu()}>
 							{(menu) => (
-								<ContextMenu
-									x={menu().x}
-									y={menu().y}
+								<DbEmptyContextMenu
+									menu={menu()}
+									allowGameItems={!isChessbase()}
+									dispatch={dispatch}
+									onProperties={() => setPropertiesOpen(true)}
 									onClose={() => setEmptyContextMenu(null)}
-								>
-									<Show when={!isChessbase()}>
-										<button
-											type="button"
-											class="context-menu__item"
-											onClick={() => {
-												setEmptyContextMenu(null);
-												dispatch("game.new-game");
-											}}
-										>
-											<span class="context-menu__item-icon">
-												<NewGameIcon size={14} />
-											</span>
-											<span class="context-menu__item-label">New game</span>
-										</button>
-									</Show>
-									<Show when={!isChessbase()}>
-										<button
-											type="button"
-											class="context-menu__item"
-											onClick={() => {
-												setEmptyContextMenu(null);
-												dispatch("table.paste");
-											}}
-										>
-											<span class="context-menu__item-icon">
-												<PasteIcon size={14} />
-											</span>
-											<span class="context-menu__item-label">
-												Paste from system clipboard
-											</span>
-										</button>
-										<button
-											type="button"
-											class="context-menu__item"
-											onClick={() => {
-												setEmptyContextMenu(null);
-												dispatch("table.paste");
-											}}
-										>
-											<span class="context-menu__item-icon">
-												<ClipboardPlusIcon size={14} />
-											</span>
-											<span class="context-menu__item-label">
-												Paste from app clipboard
-											</span>
-										</button>
-									</Show>
-									<button
-										type="button"
-										class="context-menu__item"
-										onClick={() => {
-											setEmptyContextMenu(null);
-											setPropertiesOpen(true);
-										}}
-									>
-										<span class="context-menu__item-icon">
-											<InfoIcon size={14} />
-										</span>
-										<span class="context-menu__item-label">
-											Database properties
-										</span>
-									</button>
-								</ContextMenu>
+								/>
 							)}
 						</Show>
 						<Show when={propertiesOpen()}>
@@ -1929,42 +1647,16 @@ export function DatabasePane(props: DatabasePaneProps) {
 								onClose={() => setPropertiesOpen(false)}
 							/>
 						</Show>
-						<Show when={importPickerOpen()}>
-							<FilePickerDialog
-								title="Import databases"
-								initialPath={null}
-								fallbackPath={loadLastOpenedDir()}
-								filter={(e) =>
-									e.entry_type === "directory" ||
-									e.entry_type === "database" ||
-									e.entry_type === "pgn_file"
-								}
-								selectableTypes={["database", "pgn_file"]}
-								emptyMessage="No databases here"
-								multiSelect
-								excludePaths={[props.database.path]}
-								onSelect={() => {}}
-								onSelectMultiple={handleImportPick}
-								onClose={() => setImportPickerOpen(false)}
-							/>
-						</Show>
-						<Show when={exportPickerOpen()}>
-							<FilePickerDialog
-								title="Export selection"
-								initialPath={null}
-								fallbackPath={loadLastOpenedDir()}
-								filter={(e) =>
-									e.entry_type === "directory" ||
-									e.entry_type === "database" ||
-									e.entry_type === "pgn_file"
-								}
-								selectableTypes={["database", "pgn_file"]}
-								emptyMessage="No destinations here"
-								excludePaths={[props.database.path]}
-								onSelect={handleExportPick}
-								onClose={() => setExportPickerOpen(false)}
-							/>
-						</Show>
+						<DbPickers
+							importOpen={importPickerOpen()}
+							exportOpen={exportPickerOpen()}
+							excludePath={props.database.path}
+							fallbackPath={loadLastOpenedDir()}
+							onImportPick={handleImportPick}
+							onImportClose={() => setImportPickerOpen(false)}
+							onExportPick={handleExportPick}
+							onExportClose={() => setExportPickerOpen(false)}
+						/>
 					</div>
 					<StatusBar
 						totalCount={totalCount()}
@@ -1975,51 +1667,25 @@ export function DatabasePane(props: DatabasePaneProps) {
 						filterLoading={filterLoading()}
 					/>
 				</div>
-				<Show when={availableTabs().includes("players")}>
-					<div
-						class="database-pane__tab-content"
-						classList={{
-							"database-pane__tab-content--active": activeTab() === "players",
-						}}
-					>
-						<Show
-							when={playersLoading()}
-							fallback={
-								<EntityList
-									entries={players()}
-									onActivate={handleOpenPlayer}
-									emptyMessage="No players found"
-									countLabel="players"
-								/>
-							}
-						>
-							<LoadingState label="Loading players..." />
-						</Show>
-					</div>
-				</Show>
-				<Show when={availableTabs().includes("events")}>
-					<div
-						class="database-pane__tab-content"
-						classList={{
-							"database-pane__tab-content--active": activeTab() === "events",
-						}}
-					>
-						<Show
-							when={eventsLoading()}
-							fallback={
-								<EntityList
-									entries={events()}
-									onActivate={handleOpenEvent}
-									emptyMessage="No events found"
-									showYears
-									countLabel="events"
-								/>
-							}
-						>
-							<LoadingState label="Loading events..." />
-						</Show>
-					</div>
-				</Show>
+				<DbEntityTab
+					active={activeTab() === "players"}
+					loading={playersLoading()}
+					entries={players()}
+					onActivate={handleOpenPlayer}
+					emptyMessage="No players found"
+					countLabel="players"
+					loadingLabel="Loading players..."
+				/>
+				<DbEntityTab
+					active={activeTab() === "events"}
+					loading={eventsLoading()}
+					entries={events()}
+					onActivate={handleOpenEvent}
+					emptyMessage="No events found"
+					showYears
+					countLabel="events"
+					loadingLabel="Loading events..."
+				/>
 			</Show>
 		</div>
 	);

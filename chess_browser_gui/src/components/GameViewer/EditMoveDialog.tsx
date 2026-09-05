@@ -1,30 +1,22 @@
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
-import {
-	CLOCK_COMPONENTS,
-	clockParts,
-	formatClockParts,
-	hasClockTag,
-	READONLY_TAGS,
-	rawComment,
-} from "../../lib/commentTags";
-import type { CommentTag } from "../../types";
-import { CodeIcon, DeleteIcon, EditIcon, LockIcon } from "../icons";
-import { Button } from "../ui/Button";
-import { Chip } from "../ui/Chip";
-import { IconButton } from "../ui/IconButton";
-import { Modal } from "../ui/Modal";
-import { NumberInput } from "../ui/NumberInput";
-import { TabsBar } from "../ui/TabsBar";
-import { NagToggleGroup } from "./NagToggleGroup";
-import type { NagCategory, NagCategoryId } from "./nagCategories";
+import type { CommentTag } from "../../dto";
 import {
 	categoryMembers,
+	hasNagSymbol,
 	NAG_CATEGORIES,
+	type NagCategory,
+	type NagCategoryId,
 	nagCategoryId,
+	nagSymbolStr,
 	optionsForCategory,
-} from "./nagCategories";
-import { hasNagSymbol, nagSymbolStr } from "./nagSymbols";
+} from "../../lib/nagRegistry";
+import { createCommentEditor } from "../../lib/useCommentEditor";
+import { Button } from "../ui/Button";
+import { Modal } from "../ui/Modal";
+import { TabsBar } from "../ui/TabsBar";
+import { CommentEditorPanel } from "./CommentEditorPanel";
+import { NagToggleGroup } from "./NagToggleGroup";
 import "./CommentDialog.css";
 import "./AnnotationDialog.css";
 import "./EditMoveDialog.css";
@@ -84,69 +76,17 @@ export function EditMoveDialog(props: EditMoveDialogProps) {
 	const [activePane, setActivePane] = createSignal<EditMovePane>(
 		props.activePane,
 	);
-	const [text, setText] = createSignal(props.initialComment);
-	const [tags, setTags] = createSignal(props.tags.map((tag) => ({ ...tag })));
-	const [clockDrafts, setClockDrafts] = createSignal<Record<number, string[]>>(
-		Object.fromEntries(
-			props.tags
-				.map((tag, index) => [tag, index] as const)
-				.filter(([tag]) => tag.key === "%clk" || tag.key === "%clkc")
-				.map(([tag, index]) => [index, clockParts(tag.value)]),
-		),
+	const editor = createCommentEditor(
+		props.initialComment,
+		props.tags,
+		props.clockTag,
 	);
-	const [rawMode, setRawMode] = createSignal(false);
 	const [workingNags, setWorkingNags] = createSignal<number[]>(
 		sortedUnique(props.initialNags),
 	);
 	const [collapsed, setCollapsed] = createSignal<
 		Record<NagCategoryId, boolean>
 	>(initialCollapsedState(props.initialNags));
-
-	function updateTag(index: number, value: string) {
-		setTags((current) =>
-			current.map((tag, i) => (i === index ? { ...tag, value } : tag)),
-		);
-	}
-
-	function addClock() {
-		if (hasClockTag(tags())) return;
-		setTags((current) => [
-			...current,
-			{ key: `%${props.clockTag}`, value: "0:00:00" },
-		]);
-	}
-
-	function removeTag(index: number) {
-		setTags((current) => current.filter((_, i) => i !== index));
-		setClockDrafts((current) => {
-			const next: Record<number, string[]> = {};
-			for (const [key, value] of Object.entries(current)) {
-				const oldIndex = Number(key);
-				if (oldIndex < index) next[oldIndex] = value;
-				if (oldIndex > index) next[oldIndex - 1] = value;
-			}
-			return next;
-		});
-	}
-
-	function updateClock(index: number, component: number, value: string) {
-		setClockDrafts((current) => {
-			const parts = [...(current[index] ?? clockParts(tags()[index].value))];
-			parts[component] = value;
-			return { ...current, [index]: parts };
-		});
-	}
-
-	function clockDraft(index: number, value: string) {
-		return clockDrafts()[index] ?? clockParts(value);
-	}
-
-	function currentTags() {
-		return tags().map((tag, index) => {
-			if (tag.key !== "%clk" && tag.key !== "%clkc") return tag;
-			return { ...tag, value: clockDraft(index, tag.value).join(":") };
-		});
-	}
 
 	function handleOptionClick(category: NagCategory, nag: number) {
 		const current = workingNags();
@@ -188,16 +128,9 @@ export function EditMoveDialog(props: EditMoveDialogProps) {
 	}
 
 	function save() {
-		const orderedTags = currentTags()
-			.map((tag, index) =>
-				tag.key === "%clk" || tag.key === "%clkc"
-					? { ...tag, value: formatClockParts(clockDraft(index, tag.value)) }
-					: tag,
-			)
-			.sort((a, b) => a.key.localeCompare(b.key));
 		props.onSave({
-			comment: text().trim() || null,
-			tags: orderedTags,
+			comment: editor.text().trim() || null,
+			tags: editor.orderedTags(),
 			nags: workingNags(),
 		});
 	}
@@ -233,165 +166,22 @@ export function EditMoveDialog(props: EditMoveDialogProps) {
 					role="tabpanel"
 					aria-label="Comment"
 				>
-					<div class="comment-dialog__content">
-						<Show
-							when={!rawMode()}
-							fallback={
-								<div class="comment-dialog__raw-wrap">
-									<textarea
-										class="comment-dialog__input comment-dialog__input--raw"
-										value={rawComment(text(), currentTags())}
-										readonly
-									/>
-									<div class="comment-dialog__raw-overlay" aria-hidden="true">
-										<For
-											each={[...tags()].sort((a, b) =>
-												a.key.localeCompare(b.key),
-											)}
-										>
-											{(tag) => (
-												<span class="comment-dialog__raw-tag">
-													[{tag.key} {tag.value}]{" "}
-												</span>
-											)}
-										</For>
-										<span>{text().trim()}</span>
-									</div>
-								</div>
-							}
-						>
-							<textarea
-								class="comment-dialog__input"
-								value={text()}
-								onInput={(e) => setText(e.currentTarget.value)}
-								autofocus={activePane() === "comment"}
-								placeholder="Add a comment..."
-							/>
-							<Show when={tags().length > 0}>
-								<div class="comment-dialog__chips">
-									<For each={tags().map((_, tagIndex) => tagIndex)}>
-										{(tagIndex) => {
-											const tag = tags()[tagIndex];
-											const clock = tag.key === "%clk" || tag.key === "%clkc";
-											const readonly = READONLY_TAGS.has(tag.key);
-											const chipClass = clock
-												? "comment-dialog__annotation-chip--clock"
-												: tag.key === "%eval"
-													? "comment-dialog__annotation-chip--eval"
-													: undefined;
-											return (
-												<Chip
-													class={chipClass}
-													label={tag.key}
-													locked={readonly}
-													lockIcon={
-														<LockIcon size={12} title="Read-only annotation" />
-													}
-												>
-													<Show
-														when={clock}
-														fallback={
-															<Show
-																when={readonly}
-																fallback={
-																	<input
-																		class="comment-dialog__generic-input"
-																		value={tag.value}
-																		onInput={(e) =>
-																			updateTag(tagIndex, e.currentTarget.value)
-																		}
-																	/>
-																}
-															>
-																<span>{tag.value}</span>
-															</Show>
-														}
-													>
-														<div class="comment-dialog__clock-fields">
-															<For each={CLOCK_COMPONENTS}>
-																{(component) => (
-																	<div class="comment-dialog__clock-field">
-																		<span class="comment-dialog__clock-label">
-																			{["hh", "mm", "ss"][component]}
-																		</span>
-																		<NumberInput
-																			ariaLabel={`${tag.key} ${["hours", "minutes", "seconds"][component]}`}
-																			defaultValue={
-																				clockDraft(tagIndex, tag.value)[
-																					component
-																				]
-																			}
-																			min={0}
-																			step={component === 2 ? 0.1 : 1}
-																			onInput={(value) =>
-																				updateClock(tagIndex, component, value)
-																			}
-																		/>
-																	</div>
-																)}
-															</For>
-														</div>
-													</Show>
-													<Show when={!readonly}>
-														<IconButton
-															size="sm"
-															class="comment-dialog__tag-remove"
-															title={`Remove ${tag.key}`}
-															aria-label={`Remove ${tag.key}`}
-															onClick={() => removeTag(tagIndex)}
-														>
-															<DeleteIcon size={12} />
-														</IconButton>
-													</Show>
-												</Chip>
-											);
-										}}
-									</For>
-								</div>
-							</Show>
-							<Show
-								when={
-									!tags().some(
-										(tag) => tag.key === "%clk" || tag.key === "%clkc",
-									)
-								}
-							>
-								<Button
-									class="comment-dialog__add-clock"
-									variant="cancel"
-									onClick={addClock}
-								>
-									Add clocks
-								</Button>
-							</Show>
-						</Show>
-						<Show
-							when={
-								text().trim() === "" &&
-								(props.initialComment !== "" || props.tags.length > 0)
-							}
-						>
-							<div class="comment-dialog__hint">
-								Clearing the text and tags removes the comment.
-							</div>
-						</Show>
-					</div>
-					<Button
-						class="comment-dialog__mode-button"
-						variant="cancel"
-						onClick={() => setRawMode(!rawMode())}
-					>
-						<Show
-							when={rawMode()}
-							fallback={
-								<>
-									<CodeIcon size={14} /> Show raw comment
-								</>
-							}
-						>
-							<EditIcon size={14} /> Edit comment
-						</Show>
-					</Button>
+					<CommentEditorPanel
+						text={editor.text}
+						setText={editor.setText}
+						tags={editor.tags}
+						updateTag={editor.updateTag}
+						addClock={editor.addClock}
+						removeTag={editor.removeTag}
+						updateClock={editor.updateClock}
+						clockDraft={editor.clockDraft}
+						currentTags={editor.currentTags}
+						rawMode={editor.rawMode}
+						setRawMode={editor.setRawMode}
+						autofocus={activePane() === "comment"}
+						initialComment={props.initialComment}
+						initialTagsLength={props.tags.length}
+					/>
 				</div>
 				<div
 					class="edit-move-dialog__panel"

@@ -1,17 +1,17 @@
-import { createSignal, For, onMount, Show } from "solid-js";
+import { createSignal, onMount, Show } from "solid-js";
 import { extractError, getDefaultDirectory, listDirectory } from "../commands";
+import type { ExplorerSortBy, FsEntry, FsEntryType } from "../dto";
 import {
 	DEFAULT_EXPLORER_SORT,
 	sortEntries,
 	validExplorerSort,
 } from "../lib/explorer";
 import { useConfig } from "../stores/configStore";
-import type { ExplorerSortBy, FsEntry, FsEntryType } from "../types";
 import { loadLastOpenedDir, normalizeExplorerPath, parentPath } from "../utils";
 import { AddressBar } from "./AddressBar";
 import { EntryList } from "./EntryList";
 import { ExplorerHeader } from "./FileExplorer/ExplorerHeader";
-import { ArrowDownIcon, ArrowUpIcon, RefreshIcon, SortIcon } from "./icons";
+import { ExplorerSortMenu } from "./FileExplorer/ExplorerSortMenu";
 import { Button } from "./ui/Button";
 import { ContextMenu } from "./ui/ContextMenu";
 import { DialogFooter } from "./ui/DialogFooter";
@@ -372,69 +372,12 @@ export function FilePickerDialog(rawProps: FilePickerDialogProps) {
 							y={menu().y}
 							onClose={() => setEmptyContextMenu(null)}
 						>
-							<button
-								type="button"
-								class="context-menu__item"
-								onClick={() => void loadDirectory(currentPath())}
-							>
-								<span class="context-menu__item-icon">
-									<RefreshIcon size={14} />
-								</span>
-								<span class="context-menu__item-label">Refresh</span>
-							</button>
-							<div class="context-menu__separator" />
-							<For
-								each={
-									[
-										["name", "Name"],
-										["type", "Type"],
-										["size", "Size"],
-										["mtime", "Date modified"],
-									] as [ExplorerSortBy, string][]
-								}
-							>
-								{([sortBy, label]) => (
-									<button
-										type="button"
-										class="context-menu__item"
-										onClick={() => updateSort(sortBy)}
-									>
-										<span class="context-menu__item-icon">
-											<SortIcon size={14} />
-										</span>
-										<span class="context-menu__item-label">
-											{sortConfig().sortBy === sortBy ? "[x] " : "    "}Sort by{" "}
-											{label}
-										</span>
-									</button>
-								)}
-							</For>
-							<div class="context-menu__separator" />
-							<button
-								type="button"
-								class="context-menu__item"
-								onClick={() => updateSort(sortConfig().sortBy, "asc")}
-							>
-								<span class="context-menu__item-icon">
-									<ArrowUpIcon size={14} />
-								</span>
-								<span class="context-menu__item-label">
-									{sortConfig().direction === "asc" ? "[x] " : "    "}Ascending
-								</span>
-							</button>
-							<button
-								type="button"
-								class="context-menu__item"
-								onClick={() => updateSort(sortConfig().sortBy, "desc")}
-							>
-								<span class="context-menu__item-icon">
-									<ArrowDownIcon size={14} />
-								</span>
-								<span class="context-menu__item-label">
-									{sortConfig().direction === "desc" ? "[x] " : "    "}
-									Descending
-								</span>
-							</button>
+							<ExplorerSortMenu
+								sortConfig={sortConfig()}
+								onRefresh={() => void loadDirectory(currentPath())}
+								onSortBy={(sortBy) => updateSort(sortBy)}
+								onDirection={(dir) => updateSort(sortConfig().sortBy, dir)}
+							/>
 						</ContextMenu>
 					)}
 				</Show>

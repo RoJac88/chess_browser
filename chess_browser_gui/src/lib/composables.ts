@@ -1,12 +1,14 @@
 import { listen } from "@tauri-apps/api/event";
 import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import { getConfig } from "../commands";
-import type { GameRecord, SortState } from "../types";
+import type { GameRecord } from "../dto";
 import type { ColumnDefault } from "../utils";
 import {
+	loadColumnOrder,
 	loadColumnWidths,
 	loadDefaultSortColumn,
 	loadDefaultSortDirection,
+	saveColumnOrder,
 	saveColumnWidths,
 	saveDefaultSortColumn,
 	saveDefaultSortDirection,
@@ -109,6 +111,35 @@ export function useColumnWidths() {
 	return { columnWidths, handleColumnResize };
 }
 
+/** Persisted drag-reorder state for table columns (shared storage key). */
+export function useColumnOrder() {
+	const [columnOrder, setColumnOrder] = createSignal<string[] | null>(
+		loadColumnOrder(),
+	);
+
+	const handleColumnReorder = (newOrder: string[]) => {
+		setColumnOrder(newOrder);
+		saveColumnOrder(newOrder);
+	};
+
+	return { columnOrder, handleColumnReorder };
+}
+
+/** Orders `columns` by the saved drag order: known keys first (in saved
+ * order), then any columns added since the order was persisted. */
+export function applyColumnOrder<T extends { key: string }>(
+	columns: T[],
+	order: string[] | null,
+): T[] {
+	if (!order) return columns;
+	const orderSet = new Set(order);
+	const sorted = columns
+		.filter((c) => orderSet.has(c.key))
+		.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+	const remaining = columns.filter((c) => !orderSet.has(c.key));
+	return [...sorted, ...remaining];
+}
+
 export function useColumnDefaults() {
 	const [columnDefaults, setColumnDefaults] = createSignal<ColumnDefault[]>([]);
 
@@ -123,4 +154,8 @@ export function useColumnDefaults() {
 	});
 
 	return { columnDefaults };
+}
+export interface SortState<TColumn extends string = keyof GameRecord> {
+	column: TColumn;
+	direction: "asc" | "desc";
 }

@@ -1,9 +1,12 @@
 import { ToggleButton } from "@kobalte/core/toggle-button";
 import { Tooltip } from "@kobalte/core/tooltip";
 import { For, Show } from "solid-js";
-import type { NagCategory, NagOption } from "./nagCategories";
-import { nagQuality } from "./nagQuality";
-import { nagSymbolStr } from "./nagSymbols";
+import {
+	type NagCategory,
+	type NagOption,
+	nagQuality,
+	nagSymbolStr,
+} from "../../lib/nagRegistry";
 import "./NagToggleGroup.css";
 
 interface NagToggleGroupProps {

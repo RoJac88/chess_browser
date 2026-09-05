@@ -3,7 +3,7 @@ import { createVirtualizer } from "@tanstack/solid-virtual";
 import type { JSX } from "solid-js";
 import { createEffect, createMemo, createSignal, For } from "solid-js";
 import { type SelectionContext, useAction, useDispatch } from "../../actions";
-import type { SortState } from "../../types";
+import type { SortState } from "../../lib/composables";
 import { EmptyState } from "../ui/EmptyState";
 import "./DataTable.css";
 

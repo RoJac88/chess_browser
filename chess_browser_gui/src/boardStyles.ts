@@ -1,6 +1,6 @@
 import { extractError, resolveConfigAsset } from "./commands";
+import type { BoardStyleConfig, Config, PieceSetConfig } from "./dto";
 import { showError } from "./notify";
-import type { BoardStyleConfig, Config, PieceSetConfig } from "./types";
 
 const STYLE_ELEMENT_ID = "chess-browser-custom-board-styles";
 const FALLBACK_PIECE_SET = "companion";

@@ -8,19 +8,19 @@ import {
 	type Setter,
 	useContext,
 } from "solid-js";
-import { isClockTag } from "../lib/commentTags";
-import {
-	drawingShapesToTags,
-	tagsToDrawingShapes,
-} from "../lib/drawingAnnotations";
-import { timeControlFromTags } from "../lib/timeControl";
 import type {
 	CommentTag,
 	GameTreeNode,
 	GameViewData,
 	MoveResultDto,
 	PositionInfoDto,
-} from "../types";
+} from "../dto";
+import { isClockTag } from "../lib/commentTags";
+import {
+	drawingShapesToTags,
+	tagsToDrawingShapes,
+} from "../lib/drawingAnnotations";
+import { timeControlFromTags } from "../lib/timeControl";
 
 export interface HistoryEntry {
 	data: GameViewData;
@@ -75,18 +75,9 @@ export interface GameStoreValue {
 	canRedo: Accessor<boolean>;
 	editableGameSnapshot: (data: GameViewData) => string;
 
-	undoStack: Accessor<HistoryEntry[]>;
-	redoStack: Accessor<HistoryEntry[]>;
-
 	pushHistory: () => void;
 	undo: () => void;
 	redo: () => void;
-
-	goForward: () => void;
-	goBackward: () => void;
-	goToStart: () => void;
-	goToEnd: () => void;
-	jumpToPly: (path?: number[]) => void;
 
 	getNodeAt: (tree: GameTreeNode, path: number[]) => GameTreeNode;
 	insertMoveAsMainline: (uci: string, result: MoveResultDto) => void;
@@ -282,92 +273,54 @@ export function createGameStore(): GameStoreValue {
 		setCurrentPath(entry.path);
 	}
 
-	function goForward() {
-		const node = currentNode();
-		if (!node || node.children.length === 0) return;
-		setCurrentPath((prev) => [...prev, 0]);
+	function buildNode(uci: string, result: MoveResultDto): GameTreeNode {
+		return {
+			fen: result.fen,
+			turn_color: result.turn_color,
+			is_check: result.is_check,
+			is_checkmate: result.is_checkmate,
+			legal_moves: result.legal_moves,
+			san: result.san,
+			uci,
+			nags: [],
+			comment: null,
+			tags: [],
+			children: [],
+		};
 	}
 
-	function goBackward() {
+	function insertMove(
+		uci: string,
+		result: MoveResultDto,
+		placement: "mainline" | "variation",
+	) {
 		const path = currentPath();
-		if (path.length === 0) return;
-		setCurrentPath(path.slice(0, -1));
-	}
-
-	function goToStart() {
-		setCurrentPath([]);
-	}
-
-	function goToEnd() {
-		const data = gameData();
-		if (!data) return;
-		const path: number[] = [];
-		let node = data.tree;
-		while (node.children.length > 0) {
-			path.push(0);
-			node = node.children[0];
-		}
-		setCurrentPath(path);
-	}
-
-	function jumpToPly(path?: number[]) {
-		if (path !== undefined) {
-			setCurrentPath(path);
-		}
+		const varIndex =
+			placement === "variation"
+				? gameData()
+					? getNodeAt(gameData()!.tree, path).children.length
+					: 0
+				: 0;
+		pushHistory();
+		setGameData((prev) => {
+			if (!prev) return prev;
+			const newTree = structuredClone(prev.tree);
+			const parent = getNodeAt(newTree, path);
+			const newNode = buildNode(uci, result);
+			if (placement === "mainline")
+				parent.children = [newNode, ...parent.children];
+			else parent.children.push(newNode);
+			return { ...prev, tree: newTree };
+		});
+		setCurrentPath([...path, placement === "variation" ? varIndex : 0]);
 	}
 
 	function insertMoveAsMainline(uci: string, result: MoveResultDto) {
-		const path = currentPath();
-		pushHistory();
-		setGameData((prev) => {
-			if (!prev) return prev;
-			const newTree = structuredClone(prev.tree);
-			const parent = getNodeAt(newTree, path);
-			const newNode: GameTreeNode = {
-				fen: result.fen,
-				turn_color: result.turn_color,
-				is_check: result.is_check,
-				is_checkmate: result.is_checkmate,
-				legal_moves: result.legal_moves,
-				san: result.san,
-				uci,
-				nags: [],
-				comment: null,
-				tags: [],
-				children: [],
-			};
-			parent.children = [newNode, ...parent.children];
-			return { ...prev, tree: newTree };
-		});
-		setCurrentPath([...path, 0]);
+		insertMove(uci, result, "mainline");
 	}
 
 	function insertMoveAsVariation(uci: string, result: MoveResultDto) {
-		const path = currentPath();
-		const data = gameData();
-		const prevNode = data ? getNodeAt(data.tree, path) : null;
-		const varIndex = prevNode ? prevNode.children.length : 0;
-		pushHistory();
-		setGameData((prev) => {
-			if (!prev) return prev;
-			const newTree = structuredClone(prev.tree);
-			const parent = getNodeAt(newTree, path);
-			parent.children.push({
-				fen: result.fen,
-				turn_color: result.turn_color,
-				is_check: result.is_check,
-				is_checkmate: result.is_checkmate,
-				legal_moves: result.legal_moves,
-				san: result.san,
-				uci,
-				nags: [],
-				comment: null,
-				tags: [],
-				children: [],
-			});
-			return { ...prev, tree: newTree };
-		});
-		setCurrentPath([...path, varIndex]);
+		insertMove(uci, result, "variation");
 	}
 
 	/** "Set up position": replaces the starting position and erases the
@@ -421,38 +374,11 @@ export function createGameStore(): GameStoreValue {
 		});
 	}
 
-	function deleteVariation(path: number[]) {
-		const branch = variationBranch(path);
-		if (!branch) return;
-		const parentPath = branch.parentPath;
-		pushHistory();
-		setGameData((prev) => {
-			if (!prev) return prev;
-			const newTree = structuredClone(prev.tree);
-			const parent = getNodeAt(newTree, parentPath);
-			parent.children.splice(branch.branchIndex, 1);
-			return { ...prev, tree: newTree };
-		});
-		setCurrentPath(parentPath);
-	}
-
-	function promoteVariation(path: number[]) {
-		const branch = variationBranch(path);
-		if (!branch) return;
-		const parentPath = branch.parentPath;
-		pushHistory();
-		setGameData((prev) => {
-			if (!prev) return prev;
-			const newTree = structuredClone(prev.tree);
-			const parent = getNodeAt(newTree, parentPath);
-			const [promoted] = parent.children.splice(branch.branchIndex, 1);
-			parent.children.unshift(promoted);
-			return { ...prev, tree: newTree };
-		});
-		setCurrentPath([...parentPath, 0]);
-	}
-
-	function deleteFromHere(path: number[]) {
+	function mutateParent(
+		path: number[],
+		mutate: (parent: GameTreeNode, index: number) => void,
+		nextPath: (parentPath: number[], index: number) => number[],
+	) {
 		const parentPath = path.slice(0, -1);
 		const index = path[path.length - 1];
 		pushHistory();
@@ -460,34 +386,67 @@ export function createGameStore(): GameStoreValue {
 			if (!prev) return prev;
 			const newTree = structuredClone(prev.tree);
 			const parent = getNodeAt(newTree, parentPath);
-			parent.children.splice(index, 1);
+			mutate(parent, index);
 			return { ...prev, tree: newTree };
 		});
-		setCurrentPath(parentPath);
+		setCurrentPath(nextPath(parentPath, index));
 	}
 
-	function removeComment(path: number[]) {
+	function deleteVariation(path: number[]) {
+		const branch = variationBranch(path);
+		if (!branch) return;
+		mutateParent(
+			[...branch.parentPath, branch.branchIndex],
+			(parent, index) => parent.children.splice(index, 1),
+			(parentPath) => parentPath,
+		);
+	}
+
+	function promoteVariation(path: number[]) {
+		const branch = variationBranch(path);
+		if (!branch) return;
+		mutateParent(
+			[...branch.parentPath, branch.branchIndex],
+			(parent, index) => {
+				const [promoted] = parent.children.splice(index, 1);
+				parent.children.unshift(promoted);
+			},
+			(parentPath) => [...parentPath, 0],
+		);
+	}
+
+	function deleteFromHere(path: number[]) {
+		mutateParent(
+			path,
+			(parent, index) => parent.children.splice(index, 1),
+			(parentPath) => parentPath,
+		);
+	}
+
+	/** Mutates the tree node at `path` inside a fresh tree clone. Records undo
+	 * history; the current path is left untouched unless the caller changes it. */
+	function mutateNode(path: number[], mutate: (node: GameTreeNode) => void) {
 		pushHistory();
 		setGameData((prev) => {
 			if (!prev) return prev;
 			const newTree = structuredClone(prev.tree);
-			const node = getNodeAt(newTree, path);
-			node.comment = null;
-			node.tags = [];
+			mutate(getNodeAt(newTree, path));
 			return { ...prev, tree: newTree };
 		});
 	}
 
+	function removeComment(path: number[]) {
+		mutateNode(path, (node) => {
+			node.comment = null;
+			node.tags = [];
+		});
+	}
+
 	function removeDrawings(path: number[]) {
-		pushHistory();
-		setGameData((prev) => {
-			if (!prev) return prev;
-			const next = structuredClone(prev);
-			const node = getNodeAt(next.tree, path);
+		mutateNode(path, (node) => {
 			node.tags = node.tags.filter(
 				(tag) => tag.key !== "%csl" && tag.key !== "%cal",
 			);
-			return next;
 		});
 	}
 
@@ -506,15 +465,10 @@ export function createGameStore(): GameStoreValue {
 		path: number[],
 		result: { comment: string | null; tags: CommentTag[]; nags: number[] },
 	) {
-		pushHistory();
-		setGameData((prev) => {
-			if (!prev) return prev;
-			const newTree = structuredClone(prev.tree);
-			const node = getNodeAt(newTree, path);
+		mutateNode(path, (node) => {
 			node.comment = result.comment;
 			node.tags = result.tags;
 			node.nags = result.nags;
-			return { ...prev, tree: newTree };
 		});
 		setCurrentPath(path);
 	}
@@ -581,16 +535,9 @@ export function createGameStore(): GameStoreValue {
 		canUndo,
 		canRedo,
 		editableGameSnapshot,
-		undoStack,
-		redoStack,
 		pushHistory,
 		undo,
 		redo,
-		goForward,
-		goBackward,
-		goToStart,
-		goToEnd,
-		jumpToPly,
 		getNodeAt,
 		insertMoveAsMainline,
 		insertMoveAsVariation,

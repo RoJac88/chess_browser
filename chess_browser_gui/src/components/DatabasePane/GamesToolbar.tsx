@@ -18,6 +18,7 @@ import {
 } from "../icons";
 import { IconButton } from "../ui/IconButton";
 import { Toolbar, ToolbarSpacer } from "../ui/Toolbar";
+import { ToolbarButton } from "../ui/ToolbarButton";
 import "./GamesToolbar.css";
 
 interface GamesToolbarProps {
@@ -53,22 +54,20 @@ export function GamesToolbar(props: GamesToolbarProps) {
 		<Toolbar class="games-toolbar">
 			<div class="games-toolbar__actions">
 				<Show when={props.showCreateGame !== false}>
-					<IconButton
-						onClick={() => props.dispatch("game.new-game")}
+					<ToolbarButton
+						dispatch={props.dispatch}
+						action="game.new-game"
+						icon={NewGameIcon}
 						title="New game"
-						aria-label="New game"
-					>
-						<NewGameIcon size={toolbarIconSize(20)} />
-					</IconButton>
+					/>
 				</Show>
-				<IconButton
-					disabled={props.selectionCount === 0}
-					onClick={() => props.dispatch("table.activate")}
+				<ToolbarButton
+					dispatch={props.dispatch}
+					action="table.activate"
+					icon={OpenGameIcon}
 					title="Open selected game"
-					aria-label="Open selected game"
-				>
-					<OpenGameIcon size={toolbarIconSize(20)} />
-				</IconButton>
+					disabled={props.selectionCount === 0}
+				/>
 				<Show when={props.showFilter !== false}>
 					<IconButton
 						active={props.filterActive}
@@ -91,72 +90,65 @@ export function GamesToolbar(props: GamesToolbarProps) {
 					</IconButton>
 				</Show>
 				<Show when={props.showCopy !== false}>
-					<IconButton
-						disabled={props.selectionCount === 0}
-						onClick={() => props.dispatch("table.copy")}
+					<ToolbarButton
+						dispatch={props.dispatch}
+						action="table.copy"
+						icon={CopyIcon}
 						title="Copy selected games"
-						aria-label="Copy selected games"
-					>
-						<CopyIcon size={toolbarIconSize(20)} />
-					</IconButton>
+						disabled={props.selectionCount === 0}
+					/>
 				</Show>
 				<Show when={props.showAppend !== false}>
-					<IconButton
-						disabled={props.selectionCount === 0}
-						onClick={() => props.dispatch("db.append-to-app-clipboard")}
+					<ToolbarButton
+						dispatch={props.dispatch}
+						action="db.append-to-app-clipboard"
+						icon={ClipboardPlusIcon}
 						title="Append selected games to app clipboard"
-						aria-label="Append selected games to app clipboard"
-					>
-						<ClipboardPlusIcon size={toolbarIconSize(20)} />
-					</IconButton>
+						disabled={props.selectionCount === 0}
+					/>
 				</Show>
 				<Show when={props.showPaste !== false}>
-					<IconButton
-						onClick={() => props.dispatch("table.paste")}
+					<ToolbarButton
+						dispatch={props.dispatch}
+						action="table.paste"
+						icon={PasteIcon}
 						title="Paste games from clipboard"
-						aria-label="Paste games from clipboard"
-					>
-						<PasteIcon size={toolbarIconSize(20)} />
-					</IconButton>
+					/>
 				</Show>
 				<Show when={props.showMoveToSystem}>
-					<IconButton
-						disabled={props.selectionCount === 0 || !!props.moving}
-						onClick={() => props.dispatch("clipboard.move-games")}
+					<ToolbarButton
+						dispatch={props.dispatch}
+						action="clipboard.move-games"
+						icon={MoveIcon}
 						title="Move selected games to system clipboard"
-						aria-label="Move selected games to system clipboard"
-					>
-						<MoveIcon size={toolbarIconSize(20)} />
-					</IconButton>
+						disabled={props.selectionCount === 0 || !!props.moving}
+					/>
 				</Show>
 				<Show when={props.showImport !== false}>
-					<IconButton
-						onClick={() => props.dispatch("db.import")}
+					<ToolbarButton
+						dispatch={props.dispatch}
+						action="db.import"
+						icon={DatabaseImportIcon}
 						title="Import databases"
-						aria-label="Import databases"
-					>
-						<DatabaseImportIcon size={toolbarIconSize(20)} />
-					</IconButton>
+					/>
 				</Show>
 				<Show when={props.showExport !== false}>
-					<IconButton
-						disabled={props.selectionCount === 0}
-						onClick={() => props.dispatch("db.export-selection")}
+					<ToolbarButton
+						dispatch={props.dispatch}
+						action="db.export-selection"
+						icon={DatabaseExportIcon}
 						title="Export selection"
-						aria-label="Export selection"
-					>
-						<DatabaseExportIcon size={toolbarIconSize(20)} />
-					</IconButton>
+						disabled={props.selectionCount === 0}
+					/>
 				</Show>
 				<Show when={props.showClearAppClipboard}>
-					<IconButton
-						disabled={(props.totalCount ?? 0) === 0 || !!props.clearing}
-						onClick={() => props.dispatch("clipboard.clear-app-clipboard")}
+					<ToolbarButton
+						dispatch={props.dispatch}
+						action="clipboard.clear-app-clipboard"
+						icon={EraserIcon}
 						title="Clear app clipboard"
-						aria-label="Clear app clipboard"
-					>
-						<EraserIcon size={toolbarIconSize(20)} />
-					</IconButton>
+						disabled={(props.totalCount ?? 0) === 0 || !!props.clearing}
+					/>
 				</Show>
 				<Show when={props.showDelete !== false}>
 					<IconButton
@@ -188,14 +180,13 @@ export function GamesToolbar(props: GamesToolbarProps) {
 			<Show when={props.showInfo !== false}>
 				<ToolbarSpacer />
 				<div class="games-toolbar__info">
-					<IconButton
-						disabled={!!props.infoDisabled}
-						onClick={() => props.dispatch("db.open-properties")}
+					<ToolbarButton
+						dispatch={props.dispatch}
+						action="db.open-properties"
+						icon={InfoIcon}
 						title="Database properties"
-						aria-label="Database properties"
-					>
-						<InfoIcon size={toolbarIconSize(20)} />
-					</IconButton>
+						disabled={!!props.infoDisabled}
+					/>
 				</div>
 			</Show>
 		</Toolbar>

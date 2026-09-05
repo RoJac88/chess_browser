@@ -1,8 +1,8 @@
 import { Button } from "@kobalte/core/button";
 import { Show } from "solid-js";
+import type { FsEntry } from "../dto";
 import { FILE_MOVE_MIME, GAME_TRANSFER_MIME } from "../gameTransfer";
 import { formatMtime } from "../lib/explorer";
-import type { FsEntry } from "../types";
 import { formatBytes } from "../utils";
 import { FileEntryIcon } from "./FileEntryIcon";
 

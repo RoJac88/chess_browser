@@ -1,4 +1,4 @@
-import type { CommentTag, EngineLine, WriteEvalPolicy } from "../types";
+import type { CommentTag, EngineLine } from "../dto";
 
 const WRITE_EVAL_POLICY_VALUES: WriteEvalPolicy[] = [
 	"overwrite",
@@ -100,3 +100,10 @@ export function applyEvalPolicy(
 		evalIndexes.length > 1 || tags[firstEvalIndex].value !== value;
 	return { tags: changed ? next : tags, changed };
 }
+export const WRITE_EVAL_POLICIES = [
+	{ value: "overwrite", label: "Write/Overwrite evals" },
+	{ value: "write_missing", label: "Write when missing" },
+	{ value: "never", label: "Never write" },
+] as const;
+
+export type WriteEvalPolicy = (typeof WRITE_EVAL_POLICIES)[number]["value"];

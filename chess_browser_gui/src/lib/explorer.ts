@@ -1,4 +1,4 @@
-import type { ExplorerSortConfig, FsEntry } from "../types";
+import type { ExplorerSortConfig, FsEntry } from "../dto";
 
 export const DEFAULT_EXPLORER_SORT: ExplorerSortConfig = {
 	sortBy: "type",

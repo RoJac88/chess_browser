@@ -7,7 +7,7 @@ import {
 	engineStop,
 	extractError,
 } from "../commands";
-import type { EngineConfig, EngineInfo } from "../types";
+import type { EngineConfig, EngineInfo } from "../dto";
 
 export interface UseEngineAnalysisOptions {
 	label: () => string | null;

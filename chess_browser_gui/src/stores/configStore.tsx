@@ -13,9 +13,9 @@ import {
 	getConfigStartup,
 	saveConfig,
 } from "../commands";
+import type { Config, ConfigLoadStatus } from "../dto";
 import { useTauriEvent } from "../lib/composables";
 import { showSuccess } from "../notify";
-import type { Config, ConfigLoadStatus } from "../types";
 
 export interface ConfigStoreValue {
 	config: Accessor<Config | null>;

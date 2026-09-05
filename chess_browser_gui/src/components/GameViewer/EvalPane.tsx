@@ -8,18 +8,18 @@ import {
 	untrack,
 } from "solid-js";
 import { type ActionId, useAction } from "../../actions";
-import { useEngineAnalysis } from "../../lib/engine";
-import { parseEvalTag } from "../../lib/evaluation";
-import { formatSan } from "../../lib/sanFormat";
-import { useGameStore } from "../../stores/gameStore";
-import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
 import type {
 	CommentTag,
 	EngineInfo,
 	EngineLine,
 	GameTreeNode,
 	NotationStyle,
-} from "../../types";
+} from "../../dto";
+import { useEngineAnalysis } from "../../lib/engine";
+import { parseEvalTag } from "../../lib/evaluation";
+import { formatSan } from "../../lib/sanFormat";
+import { useGameStore } from "../../stores/gameStore";
+import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
 import { GearIcon, PauseIcon, PlayIcon } from "../icons";
 import { IconButton } from "../ui/IconButton";
 import "./EvalPane.css";

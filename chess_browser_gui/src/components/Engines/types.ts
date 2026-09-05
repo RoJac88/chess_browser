@@ -1,4 +1,4 @@
-import type { EngineConfig, EngineSettings } from "../../types";
+import type { EngineConfig, EngineSettings } from "../../dto";
 
 export type { EngineConfig, EngineSettings };
 

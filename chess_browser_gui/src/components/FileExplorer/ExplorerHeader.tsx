@@ -1,4 +1,4 @@
-import type { ExplorerSortConfig } from "../../types";
+import type { ExplorerSortConfig } from "../../dto";
 import "./ExplorerHeader.css";
 
 interface ExplorerHeaderProps {
@@ -6,53 +6,42 @@ interface ExplorerHeaderProps {
 	onSort: (key: ExplorerSortConfig["sortBy"]) => void;
 }
 
+const HEADER_COLS: {
+	key: ExplorerSortConfig["sortBy"];
+	label: string;
+	className: string;
+}[] = [
+	{ key: "name", label: "Name", className: "explorer-header__cell--name" },
+	{ key: "size", label: "Size", className: "explorer-header__cell--size" },
+	{
+		key: "mtime",
+		label: "Date modified",
+		className: "explorer-header__cell--mtime",
+	},
+];
+
 export function ExplorerHeader(props: ExplorerHeaderProps) {
-	const indicator = (key: ExplorerSortConfig["sortBy"]) =>
-		props.sort.sortBy === key
-			? props.sort.direction === "asc"
-				? " ▲"
-				: " ▼"
-			: "";
-
-	const handleSort = (key: ExplorerSortConfig["sortBy"]) => () =>
-		props.onSort(key);
-
 	return (
 		<div class="explorer-header">
 			<span class="explorer-header__spacer" aria-hidden="true" />
-			<button
-				type="button"
-				class="explorer-header__cell explorer-header__cell--name"
-				classList={{
-					"explorer-header__cell--active": props.sort.sortBy === "name",
-				}}
-				onClick={handleSort("name")}
-				aria-label="Sort by name"
-			>
-				Name{indicator("name")}
-			</button>
-			<button
-				type="button"
-				class="explorer-header__cell explorer-header__cell--size"
-				classList={{
-					"explorer-header__cell--active": props.sort.sortBy === "size",
-				}}
-				onClick={handleSort("size")}
-				aria-label="Sort by size"
-			>
-				Size{indicator("size")}
-			</button>
-			<button
-				type="button"
-				class="explorer-header__cell explorer-header__cell--mtime"
-				classList={{
-					"explorer-header__cell--active": props.sort.sortBy === "mtime",
-				}}
-				onClick={handleSort("mtime")}
-				aria-label="Sort by date modified"
-			>
-				Date modified{indicator("mtime")}
-			</button>
+			{HEADER_COLS.map((col) => (
+				<button
+					type="button"
+					class={`explorer-header__cell ${col.className}`}
+					classList={{
+						"explorer-header__cell--active": props.sort.sortBy === col.key,
+					}}
+					onClick={() => props.onSort(col.key)}
+					aria-label={`Sort by ${col.label.toLowerCase()}`}
+				>
+					{col.label}
+					{props.sort.sortBy === col.key
+						? props.sort.direction === "asc"
+							? " ▲"
+							: " ▼"
+						: ""}
+				</button>
+			))}
 		</div>
 	);
 }

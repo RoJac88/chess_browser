@@ -1,4 +1,5 @@
-import type { AnnotatedGameDto, GameTreeNode } from "../types";
+/** Serialises the in-memory `GameTreeNode` into the backend `AnnotatedGameDto` shape. */
+import type { AnnotatedGameDto, GameTreeNode } from "../dto";
 
 function chainToAnnotations(
 	node: GameTreeNode,

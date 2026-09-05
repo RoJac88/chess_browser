@@ -1,13 +1,13 @@
 import { createEffect, createMemo, createSignal, Show } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
-import type { EntityEntry, SortState } from "../../types";
-import { toolbarIconSize } from "../../uiPreferences";
+import type { EntityEntry } from "../../dto";
 import {
-	loadColumnOrder,
-	loadColumnWidths,
-	saveColumnOrder,
-	saveColumnWidths,
-} from "../../utils";
+	applyColumnOrder,
+	type SortState,
+	useColumnOrder,
+	useColumnWidths,
+} from "../../lib/composables";
+import { toolbarIconSize } from "../../uiPreferences";
 import { CloseIcon, SearchIcon } from "../icons";
 import { IconButton } from "../ui/IconButton";
 import { StatusBar } from "../ui/StatusBar";
@@ -68,16 +68,8 @@ export function EntityList(props: EntityListProps) {
 		column: "name",
 		direction: "asc",
 	});
-	const [columnWidths, setColumnWidths] = createSignal<Record<string, number>>(
-		loadColumnWidths(),
-	);
-	const [columnOrder, setColumnOrder] = createSignal<string[] | null>(
-		loadColumnOrder(),
-	);
-	const handleColumnReorder = (newOrder: string[]) => {
-		setColumnOrder(newOrder);
-		saveColumnOrder(newOrder);
-	};
+	const { columnWidths, handleColumnResize } = useColumnWidths();
+	const { columnOrder, handleColumnReorder } = useColumnOrder();
 	const [query, setQuery] = createSignal("");
 	let searchInputRef: HTMLInputElement | undefined;
 
@@ -137,16 +129,7 @@ export function EntityList(props: EntityListProps) {
 			sortable: true,
 			render: (e) => e.games.toLocaleString(),
 		});
-		const order = columnOrder();
-		if (order) {
-			const orderSet = new Set(order);
-			const sorted = cols
-				.filter((c) => orderSet.has(c.key))
-				.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
-			const remaining = cols.filter((c) => !orderSet.has(c.key));
-			return [...sorted, ...remaining];
-		}
-		return cols;
+		return applyColumnOrder(cols, columnOrder());
 	});
 
 	const handleSortChange = (key: string) => {
@@ -158,14 +141,6 @@ export function EntityList(props: EntityListProps) {
 				};
 			}
 			return { column: key, direction: "asc" };
-		});
-	};
-
-	const handleColumnResize = (key: string, width: number) => {
-		setColumnWidths((prev) => {
-			const next = { ...prev, [key]: width };
-			saveColumnWidths(next);
-			return next;
 		});
 	};
 

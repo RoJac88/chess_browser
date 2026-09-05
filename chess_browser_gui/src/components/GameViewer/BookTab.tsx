@@ -36,6 +36,17 @@ import "./BookTab.css";
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 type BookSortColumn = "games" | "results" | "avg" | "perf";
+
+const BOOK_SORT_COLUMNS: {
+	key: BookSortColumn;
+	label: string;
+	numeric?: boolean;
+}[] = [
+	{ key: "games", label: "Games" },
+	{ key: "results", label: "Results" },
+	{ key: "avg", label: "Avg", numeric: true },
+	{ key: "perf", label: "Perf", numeric: true },
+];
 type SortDirection = "asc" | "desc";
 
 interface BookTabProps {
@@ -424,38 +435,19 @@ export function BookTab(props: BookTabProps) {
 						<div class="book-tab__list">
 							<div class="book-tab__row book-tab__row--header">
 								<span>Move</span>
-								<button
-									type="button"
-									class="book-tab__header-btn"
-									aria-label={`Sort by games ${sortColumn() === "games" ? sortDirection() : ""}`}
-									onClick={() => handleSort("games")}
-								>
-									Games{sortIndicator("games")}
-								</button>
-								<button
-									type="button"
-									class="book-tab__header-btn"
-									aria-label={`Sort by results ${sortColumn() === "results" ? sortDirection() : ""}`}
-									onClick={() => handleSort("results")}
-								>
-									Results{sortIndicator("results")}
-								</button>
-								<button
-									type="button"
-									class="book-tab__header-btn book-tab__numeric"
-									aria-label={`Sort by average rating ${sortColumn() === "avg" ? sortDirection() : ""}`}
-									onClick={() => handleSort("avg")}
-								>
-									Avg{sortIndicator("avg")}
-								</button>
-								<button
-									type="button"
-									class="book-tab__header-btn book-tab__numeric"
-									aria-label={`Sort by performance ${sortColumn() === "perf" ? sortDirection() : ""}`}
-									onClick={() => handleSort("perf")}
-								>
-									Perf{sortIndicator("perf")}
-								</button>
+								<For each={BOOK_SORT_COLUMNS}>
+									{(col) => (
+										<button
+											type="button"
+											class={`book-tab__header-btn${col.numeric ? " book-tab__numeric" : ""}`}
+											aria-label={`Sort by ${col.label} ${sortColumn() === col.key ? sortDirection() : ""}`}
+											onClick={() => handleSort(col.key)}
+										>
+											{col.label}
+											{sortIndicator(col.key)}
+										</button>
+									)}
+								</For>
 							</div>
 							<For each={sortedMoves()}>
 								{(move) => (

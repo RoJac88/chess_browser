@@ -1,5 +1,5 @@
 import { For } from "solid-js";
-import type { FsEntry } from "../types";
+import type { FsEntry } from "../dto";
 import { EntryRow } from "./EntryRow";
 import { EmptyState } from "./ui/EmptyState";
 import "./EntryList.css";

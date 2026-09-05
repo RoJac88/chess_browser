@@ -36,7 +36,4 @@ export function emitDatabasesChanged(
 	return emit(DATABASES_CHANGED_EVENT, payload).catch(() => {});
 }
 
-export function displayNameFromPath(path: string): string {
-	const base = path.split(/[\\/]/).pop() ?? path;
-	return base.replace(/\.cbdb$/i, "");
-}
+export { displayNameFromPath } from "./lib/path";

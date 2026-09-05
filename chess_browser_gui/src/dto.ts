@@ -1,3 +1,9 @@
+// Backend-mirrored DTOs: every type here matches a Rust serde struct/enum
+
+// exchanged over the Tauri IPC boundary. Keep field names snake_case and in
+
+// sync with the `chess_browser_core` command payloads.
+
 export type FsEntryType =
 	| "directory"
 	| "pgn_file"
@@ -28,27 +34,11 @@ export interface EntryMoveReport {
 	failed: EntryOperationFailure[];
 }
 
-export type ExplorerSortBy = "name" | "type" | "size" | "mtime";
-
-export type ExplorerSortDirection = "asc" | "desc";
-
-export interface ExplorerSortConfig {
-	sortBy: ExplorerSortBy;
-	direction: ExplorerSortDirection;
-}
-
 export type NotationStyle = "standard" | "figurine";
 
 export type MoveInputMode = "cg" | "heumas";
 
 export type LastMoveHighlight = "squares" | "arrow";
-
-export const LAST_MOVE_HIGHLIGHTS: LastMoveHighlight[] = ["squares", "arrow"];
-
-export const LAST_MOVE_HIGHLIGHT_LABELS: Record<LastMoveHighlight, string> = {
-	squares: "Highlight squares",
-	arrow: "Draw arrow",
-};
 
 export interface GameViewerConfig {
 	mouseWheel: "mainline" | "prompt" | "none";
@@ -108,19 +98,6 @@ export interface GameRecord {
 	deleted: boolean;
 }
 
-export interface ColumnDef {
-	key: keyof GameRecord;
-	label: string;
-	width: number;
-	sortable: boolean;
-	visible: boolean;
-}
-
-export interface SortState<TColumn extends string = keyof GameRecord> {
-	column: TColumn;
-	direction: "asc" | "desc";
-}
-
 export interface GameFilter {
 	player?: string;
 	white?: string;
@@ -148,11 +125,6 @@ export interface GameFilter {
 export type DbKind = "chess_browser" | "pgn" | "chessbase";
 
 export type ClipboardPaneKind = "system" | "app";
-
-export const CLIPBOARD_PANE_LABELS: Record<ClipboardPaneKind, string> = {
-	system: "System clipboard",
-	app: "App clipboard",
-};
 
 export interface ClipboardSource {
 	status: "empty" | "no_games" | "ok" | "parse_error";
@@ -605,14 +577,6 @@ export interface EngineConfig {
 	advanced: Record<string, AdvancedOptionValue>;
 }
 
-export const WRITE_EVAL_POLICIES = [
-	{ value: "overwrite", label: "Write/Overwrite evals" },
-	{ value: "write_missing", label: "Write when missing" },
-	{ value: "never", label: "Never write" },
-] as const;
-
-export type WriteEvalPolicy = (typeof WRITE_EVAL_POLICIES)[number]["value"];
-
 export interface EngineLine {
 	pv: string[];
 	uciPv: string[];
@@ -632,28 +596,204 @@ export interface EngineInfo {
 	status: EngineStatus;
 }
 
-export const DEFAULT_COLUMNS: ColumnDef[] = [
-	{ key: "id", label: "#", width: 56, sortable: true, visible: true },
-	{ key: "white", label: "White", width: 140, sortable: true, visible: true },
-	{
-		key: "white_elo",
-		label: "W Elo",
-		width: 64,
-		sortable: true,
-		visible: true,
-	},
-	{ key: "black", label: "Black", width: 140, sortable: true, visible: true },
-	{
-		key: "black_elo",
-		label: "B Elo",
-		width: 64,
-		sortable: true,
-		visible: true,
-	},
-	{ key: "event", label: "Event", width: 180, sortable: true, visible: true },
-	{ key: "date", label: "Date", width: 96, sortable: true, visible: true },
-	{ key: "result", label: "Result", width: 72, sortable: true, visible: true },
-	{ key: "moves", label: "Moves", width: 64, sortable: true, visible: true },
-	{ key: "site", label: "Site", width: 140, sortable: true, visible: false },
-	{ key: "round", label: "Round", width: 64, sortable: true, visible: false },
-];
+// ---------------------------------------------------------------------------
+// Types defined by the commands layer (query pages, selectors, tasks, book).
+// ---------------------------------------------------------------------------
+export interface GamesPage {
+	total: number;
+	offset: number;
+	games: GameRecord[];
+}
+
+/**
+ * Selects games either by explicit ids (user clicks, bounded) or as "all
+ * games matching a filter" (resolved server-side; huge selections never
+ * cross the IPC boundary).
+ */
+export type GameSelector =
+	| { kind: "ids"; ids: number[] }
+	| {
+			kind: "allMatching";
+			filter?: GameFilter | null;
+			excludeIds?: number[];
+	  };
+
+export interface SelectionStats {
+	total: number;
+	deletable: number;
+	restorable: number;
+}
+
+export interface BoardStateInfo {
+	label: string;
+	title: string;
+	fen: string;
+}
+
+export interface IngestReport {
+	file: string;
+	gamesAdded: number;
+	gamesRestored: number;
+	gamesSkipped: number;
+	errors: [number, string][];
+	error?: string | null;
+}
+
+export interface CopyGamesPgnResult {
+	bytes: number;
+	count: number;
+	destination: "system" | "app";
+}
+
+export interface PasteSourceCount {
+	count: number;
+}
+
+export interface PasteSources {
+	system: PasteSourceCount;
+	app: PasteSourceCount;
+}
+
+export interface PasteResolveResult {
+	status: "empty" | "pasted" | "conflict";
+	report?: IngestReport | null;
+	sources?: PasteSources | null;
+}
+
+export type BookIndexState = "ready" | "stale" | "dirty" | "missing";
+
+export interface BookIndexStatus {
+	state: BookIndexState;
+	/** Edited games awaiting incremental re-indexing (stale state only). */
+	pending: number;
+	exactSegments: number;
+	gameCount: number;
+}
+
+export interface BookMoveStats {
+	uci: string;
+	san: string;
+	games: number;
+	whiteWins: number;
+	draws: number;
+	blackWins: number;
+	unknown: number;
+	avgRating: number | null;
+	performance: number | null;
+}
+
+export interface BookPositionStats {
+	totalGames: number;
+	whiteWins: number;
+	draws: number;
+	blackWins: number;
+	unknown: number;
+	avgRating: number | null;
+	performance: number | null;
+	moves: BookMoveStats[];
+}
+
+export interface GameTransferReport {
+	file: string;
+	gamesAdded: number;
+	gamesRestored: number;
+	gamesSkipped: number;
+	errors: [number, string][];
+	error?: string | null;
+}
+
+export interface TransferSourceCommand {
+	sourceKind: "chess_browser" | "pgn" | "clipboard" | "chessbase";
+	sourcePath: string;
+	sourcePane: "system" | "app" | null;
+	sourceIds: number[];
+	allGames: boolean;
+	/** Selector refinement for cbdb sources carrying an all-matching selection. */
+	selector?: GameSelector | null;
+	sourceName: string;
+}
+
+export interface TransferInspection {
+	sourceIds: number[];
+	count: number;
+}
+
+export type TaskStatus =
+	| "awaiting-confirmation"
+	| "queued"
+	| "running"
+	| "cancelling"
+	| "completed"
+	| "failed"
+	| "cancelled";
+
+export interface TaskProgress {
+	current: number;
+	total?: number | null;
+	message: string;
+}
+
+export type TaskPayload =
+	| { type: "importPgn"; files: string[] }
+	| {
+			type: "gameTransfer";
+			sources: { name: string; count: number }[];
+			destinationName: string;
+			destinationKind: string;
+	  };
+
+export interface Task {
+	id: number;
+	kind:
+		| "import-pgn"
+		| "import-transfer"
+		| "verify"
+		| "verify-deep"
+		| "migrate"
+		| "compact"
+		| "vacuum"
+		| "reindex"
+		| "build-indexes"
+		| "build-positions"
+		| "build-mask"
+		| "purge"
+		| "delete-games"
+		| "restore-games"
+		| (string & {});
+	title: string;
+	targetPath?: string | null;
+	targetName: string;
+	status: TaskStatus;
+	cancellable: boolean;
+	createdAt: number;
+	startedAt?: number | null;
+	endedAt?: number | null;
+	autoConfirmDeadline?: number | null;
+	payload?: TaskPayload | null;
+	progress?: TaskProgress | null;
+	result?: unknown | null;
+	error?: string | null;
+}
+
+export type MaintenanceTaskKind =
+	| "verify"
+	| "verify-deep"
+	| "migrate"
+	| "compact"
+	| "vacuum"
+	| "reindex"
+	| "build-indexes"
+	| "build-positions"
+	| "build-mask"
+	| "purge"
+	| "delete-games"
+	| "restore-games";
+
+export type ExplorerSortBy = "name" | "type" | "size" | "mtime";
+
+export type ExplorerSortDirection = "asc" | "desc";
+
+export interface ExplorerSortConfig {
+	sortBy: ExplorerSortBy;
+	direction: ExplorerSortDirection;
+}

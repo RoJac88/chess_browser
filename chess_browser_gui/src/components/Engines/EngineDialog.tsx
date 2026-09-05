@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { engineHandshake, extractError } from "../../commands";
-import type { AdvancedOptionValue, UciOption } from "../../types";
+import type { AdvancedOptionValue, UciOption } from "../../dto";
 import { loadLastOpenedDir } from "../../utils";
 import { FilePickerDialog } from "../FilePickerDialog";
 import { RefreshIcon } from "../icons";

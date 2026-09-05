@@ -1,42 +1,16 @@
-import type { GameRecord, SortState } from "./types";
+import type { GameRecord } from "./dto";
+import type { SortState } from "./lib/composables";
 
-export function parentPath(path: string): string {
-	const normalized = normalizeExplorerPath(path);
-	if (normalized === "/") return "/";
-	if (/^[A-Za-z]:\/$/.test(normalized)) return normalized;
-	const slash = normalized.lastIndexOf("/");
-	if (slash < 0) return "/";
-	if (slash === 0) return "/";
-	if (slash === 2 && /^[A-Za-z]:/.test(normalized))
-		return normalized.slice(0, 3);
-	if (normalized.startsWith("//") && slash === normalized.indexOf("/", 2)) {
-		return normalized;
-	}
-	return normalized.slice(0, slash) || "/";
-}
-
-/** Normalize user and filesystem paths for the explorer's display format. */
-export function normalizeExplorerPath(path: string): string {
-	const normalized = path.trim().replace(/\\/g, "/");
-	if (!normalized) return "/";
-	const isUnc = normalized.startsWith("//");
-	const collapsed = isUnc
-		? `//${normalized.slice(2).replace(/\/{2,}/g, "/")}`
-		: normalized.replace(/\/{2,}/g, "/");
-	if (collapsed === "/") return "/";
-	if (/^[A-Za-z]:$/.test(collapsed)) return `${collapsed}/`;
-	if (/^[A-Za-z]:\/$/.test(collapsed) || collapsed === "//") return collapsed;
-	return collapsed.replace(/\/+$/, "");
-}
-
-export function hashString(s: string): string {
-	let h = 0x811c9dc5;
-	for (let i = 0; i < s.length; i++) {
-		h ^= s.charCodeAt(i);
-		h = Math.imul(h, 0x01000193);
-	}
-	return (h >>> 0).toString(36);
-}
+export { capitalize, formatBytes, pluralize, unique } from "./lib/format";
+export {
+	basename,
+	clampPercent,
+	displayNameFromPath,
+	hashString,
+	normalizeExplorerPath,
+	parentPath,
+} from "./lib/path";
+export { pathsMatch, plyToMoveNumber } from "./lib/ply";
 
 const COLUMN_WIDTHS_KEY = "chessBrowser.columnWidths";
 
@@ -99,13 +73,6 @@ function loadNumber(key: string): number | null {
 	}
 }
 
-function saveNumber(key: string, value: number | null): void {
-	try {
-		if (value == null) localStorage.removeItem(key);
-		else localStorage.setItem(key, String(value));
-	} catch {}
-}
-
 function loadString(key: string): string | null {
 	try {
 		return localStorage.getItem(key);
@@ -123,18 +90,6 @@ function saveString(key: string, value: string | null): void {
 
 export function loadSidebarWidth(): number | null {
 	return loadNumber("chessBrowser.sidebarWidth");
-}
-
-export function saveSidebarWidth(width: number): void {
-	saveNumber("chessBrowser.sidebarWidth", width);
-}
-
-export function loadSidebarWidthPercent(): number | null {
-	return loadNumber("chessBrowser.sidebarWidthPercent");
-}
-
-export function saveSidebarWidthPercent(percent: number): void {
-	saveNumber("chessBrowser.sidebarWidthPercent", percent);
 }
 
 export function loadLastOpenedDir(): string | null {
@@ -189,18 +144,6 @@ export function loadMovesWidth(): number | null {
 	return loadNumber("chessBrowser.movesWidth");
 }
 
-export function saveMovesWidth(width: number): void {
-	saveNumber("chessBrowser.movesWidth", width);
-}
-
-export function loadMovesWidthPercent(): number | null {
-	return loadNumber("chessBrowser.movesWidthPercent");
-}
-
-export function saveMovesWidthPercent(width: number): void {
-	saveNumber("chessBrowser.movesWidthPercent", width);
-}
-
 export type ViewerSideTab = "notation" | "book" | "training";
 
 export function loadViewerSideTab(): ViewerSideTab {
@@ -231,31 +174,6 @@ export function applyColumnDefaults<
 			width: override.width ?? col.width,
 		};
 	});
-}
-
-// Capitalize first letter for display
-export function capitalize(str: string): string {
-	return str.charAt(0).toUpperCase() + str.slice(1);
-}
-
-export function pluralize(
-	count: number,
-	singular: string,
-	plural = `${singular}s`,
-): string {
-	return count === 1 ? singular : plural;
-}
-
-export function formatBytes(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
-	const units = ["KB", "MB", "GB", "TB"];
-	let value = bytes;
-	let unit = -1;
-	do {
-		value /= 1024;
-		unit += 1;
-	} while (value >= 1024 && unit < units.length - 1);
-	return `${value.toFixed(1)} ${units[unit]}`;
 }
 
 export function sortGames(games: GameRecord[], sort: SortState): GameRecord[] {

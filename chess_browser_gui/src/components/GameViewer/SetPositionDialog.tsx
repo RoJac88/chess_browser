@@ -1,7 +1,7 @@
 import { createSignal, Show } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
 import { extractError, positionInfo } from "../../commands";
-import type { PositionInfoDto } from "../../types";
+import type { PositionInfoDto } from "../../dto";
 import { BoardEditor, type BoardEditorApi } from "../BoardEditor/BoardEditor";
 import { Button } from "../ui/Button";
 import { ConfirmDialog } from "../ui/ConfirmDialog";

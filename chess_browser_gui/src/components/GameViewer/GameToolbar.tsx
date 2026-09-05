@@ -13,6 +13,7 @@ import {
 } from "../icons";
 import { IconButton } from "../ui/IconButton";
 import { Toolbar } from "../ui/Toolbar";
+import { ToolbarButton } from "../ui/ToolbarButton";
 import "./GameToolbar.css";
 
 interface GameToolbarProps {
@@ -47,56 +48,63 @@ export function GameToolbar(props: GameToolbarProps) {
 					<SaveIcon size={toolbarIconSize(20)} />
 				)}
 			</IconButton>
-			<IconButton
-				disabled={props.isSaving || readOnly()}
+			<ToolbarButton
+				dispatch={props.dispatch}
+				action="game.edit-metadata"
+				icon={EditIcon}
 				title={
 					readOnly()
 						? "ChessBase databases are read-only"
 						: "Edit game metadata"
 				}
-				onClick={() => props.dispatch("game.edit-metadata")}
-			>
-				<EditIcon size={toolbarIconSize(20)} />
-			</IconButton>
-			<IconButton
+				disabled={props.isSaving || readOnly()}
+				iconSize={20}
+			/>
+			<ToolbarButton
+				dispatch={props.dispatch}
+				action="game.set-position"
+				icon={BoardEditorIcon}
 				title="Set up position (F4)"
-				aria-label="Set up position"
-				onClick={() => props.dispatch("game.set-position")}
-			>
-				<BoardEditorIcon size={toolbarIconSize(20)} />
-			</IconButton>
-			<IconButton
-				disabled={!store.canUndo()}
+				ariaLabel="Set up position"
+				iconSize={20}
+			/>
+			<ToolbarButton
+				dispatch={props.dispatch}
+				action="game.undo"
+				icon={UndoIcon}
 				title="Undo (Ctrl+Z)"
-				onClick={() => props.dispatch("game.undo")}
-			>
-				<UndoIcon size={toolbarIconSize(20)} />
-			</IconButton>
-			<IconButton
-				disabled={!store.canRedo()}
+				disabled={!store.canUndo()}
+				iconSize={20}
+			/>
+			<ToolbarButton
+				dispatch={props.dispatch}
+				action="game.redo"
+				icon={RedoIcon}
 				title="Redo (Ctrl+Shift+Z)"
-				onClick={() => props.dispatch("game.redo")}
-			>
-				<RedoIcon size={toolbarIconSize(20)} />
-			</IconButton>
-			<IconButton
+				disabled={!store.canRedo()}
+				iconSize={20}
+			/>
+			<ToolbarButton
+				dispatch={props.dispatch}
+				action="game.copy"
+				icon={CopyIcon}
 				title="Copy game (Ctrl+C)"
-				onClick={() => props.dispatch("game.copy")}
-			>
-				<CopyIcon size={toolbarIconSize(20)} />
-			</IconButton>
-			<IconButton
+				iconSize={20}
+			/>
+			<ToolbarButton
+				dispatch={props.dispatch}
+				action="game.paste"
+				icon={PasteIcon}
 				title="Paste game or position (Ctrl+V)"
-				onClick={() => props.dispatch("game.paste")}
-			>
-				<PasteIcon size={toolbarIconSize(20)} />
-			</IconButton>
-			<IconButton
+				iconSize={20}
+			/>
+			<ToolbarButton
+				dispatch={props.dispatch}
+				action="game.clear-annotations"
+				icon={EraserIcon}
 				title="Clear annotations"
-				onClick={() => props.dispatch("game.clear-annotations")}
-			>
-				<EraserIcon size={toolbarIconSize(20)} />
-			</IconButton>
+				iconSize={20}
+			/>
 		</Toolbar>
 	);
 }

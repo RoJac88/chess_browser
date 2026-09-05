@@ -1,4 +1,4 @@
-import type { GameRecord } from "../types";
+import type { GameRecord } from "../dto";
 
 /**
  * Per-database snapshots of the pane data that survives switching between

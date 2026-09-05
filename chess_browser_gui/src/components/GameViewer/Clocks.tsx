@@ -1,4 +1,6 @@
 import { createMemo, Show } from "solid-js";
+import type { CommentTag, GameTreeNode } from "../../dto";
+import { clockValue, formatClock, initialClockValue } from "../../lib/clockTag";
 import { isClockTag } from "../../lib/commentTags";
 import {
 	parseClockValueToSeconds,
@@ -6,7 +8,6 @@ import {
 } from "../../lib/timeControl";
 import { useGameStore } from "../../stores/gameStore";
 import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
-import type { CommentTag, GameTreeNode } from "../../types";
 import "./Clocks.css";
 
 interface ClocksProps {
@@ -15,26 +16,9 @@ interface ClocksProps {
 
 type ClockColor = "white" | "black";
 
-function clockValue(node: GameTreeNode): string | null {
-	// Prefer the cumulative clock when both annotations are present.
-	return (
-		node.tags.find((tag) => tag.key === "%clkc")?.value ??
-		node.tags.find((tag) => tag.key === "%clk")?.value ??
-		null
-	);
-}
-
 function hasClockAnnotationsInTree(node: GameTreeNode): boolean {
 	return (
 		clockValue(node) !== null || node.children.some(hasClockAnnotationsInTree)
-	);
-}
-
-function initialClockValue(tags: CommentTag[]): string | null {
-	return (
-		tags.find((tag) => tag.key === "%clkc")?.value ??
-		tags.find((tag) => tag.key === "%clk")?.value ??
-		null
 	);
 }
 
@@ -88,28 +72,6 @@ function clocksAtPath(
 	}
 
 	return clocks;
-}
-
-function formatClock(
-	value: string | null,
-	showSeconds: boolean,
-	showFractional: boolean,
-): string {
-	if (value === null) return showSeconds ? "0:00:00" : "0:00";
-
-	const match = /^(\d+):(\d{1,2})(?::(\d{1,2})(?:\.(\d+))?)?$/.exec(
-		value.trim(),
-	);
-	if (!match) return value;
-
-	const [, hours, minutes, seconds, fraction] = match;
-	const minuteText = minutes.padStart(2, "0");
-	if (!seconds || !showSeconds) return `${hours}:${minuteText}`;
-
-	const secondText = seconds.padStart(2, "0");
-	if (!fraction || !showFractional)
-		return `${hours}:${minuteText}:${secondText}`;
-	return `${hours}:${minuteText}:${secondText}.${fraction}`;
 }
 
 export function Clocks(props: ClocksProps) {

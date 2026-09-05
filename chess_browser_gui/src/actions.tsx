@@ -172,18 +172,6 @@ export const actionRegistry = {
 	},
 	"game.cancel-paste": { id: "game.cancel-paste", label: "Cancel paste" },
 	"game.save-confirm": { id: "game.save-confirm", label: "Confirm save game" },
-	"game-transfer.confirm": {
-		id: "game-transfer.confirm",
-		label: "Confirm game transfer",
-	},
-	"game-transfer.cancel": {
-		id: "game-transfer.cancel",
-		label: "Cancel game transfer",
-	},
-	"game-transfer.abort": {
-		id: "game-transfer.abort",
-		label: "Abort game transfer",
-	},
 	"move-edit.save": { id: "move-edit.save", label: "Save move edit" },
 	"annotations.clear.confirm": {
 		id: "annotations.clear.confirm",
@@ -331,18 +319,6 @@ export const actionRegistry = {
 	"explorer.open-properties": {
 		id: "explorer.open-properties",
 		label: "Open properties",
-	},
-	"explorer.import-confirm": {
-		id: "explorer.import-confirm",
-		label: "Confirm import",
-	},
-	"explorer.import-cancel": {
-		id: "explorer.import-cancel",
-		label: "Cancel import",
-	},
-	"explorer.import-abort": {
-		id: "explorer.import-abort",
-		label: "Abort import",
 	},
 	"explorer.sort-by-name": {
 		id: "explorer.sort-by-name",
@@ -679,13 +655,4 @@ export function useConfirmDialog(): {
 		confirm: actions.confirm,
 		cancel: actions.cancel,
 	};
-}
-
-export function useDialogActions(handlers: {
-	confirm?: () => void;
-	cancel?: () => void;
-}): void {
-	if (handlers.confirm)
-		useAction({ id: "dialog.confirm", run: handlers.confirm });
-	if (handlers.cancel) useAction({ id: "dialog.cancel", run: handlers.cancel });
 }

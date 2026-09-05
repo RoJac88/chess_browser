@@ -1,9 +1,9 @@
 import { createSignal, For, Show } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
 import { extractError } from "../../commands";
+import type { DbKind, GameTagsView } from "../../dto";
+import { GAME_RESULTS } from "../../dto";
 import { INITIAL_FEN } from "../../lib/chess/fen";
-import type { DbKind, GameTagsView } from "../../types";
-import { GAME_RESULTS } from "../../types";
 import {
 	ClipboardIcon,
 	DatabaseIcon,

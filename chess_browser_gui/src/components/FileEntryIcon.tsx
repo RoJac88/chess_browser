@@ -1,5 +1,5 @@
 import type { JSX } from "solid-js";
-import type { FsEntry } from "../types";
+import type { FsEntry } from "../dto";
 import { toolbarIconSize } from "../uiPreferences";
 import {
 	ChessbaseIcon,

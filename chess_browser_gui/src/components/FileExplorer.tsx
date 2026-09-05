@@ -1,5 +1,5 @@
 import { Separator } from "@kobalte/core/separator";
-import { createEffect, createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createSignal, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "../actions";
 import {
 	createDatabase,
@@ -9,13 +9,19 @@ import {
 	deleteEntries,
 	extractError,
 	getDefaultDirectory,
-	inspectGameTransfer,
 	listDirectory,
 	moveEntries,
 	renameEntry,
 	resolveFavorites,
 	trashEntries,
 } from "../commands";
+import type {
+	ExplorerSortBy,
+	ExplorerSortConfig,
+	FavoriteEntry,
+	FsEntry,
+	OpenDatabase,
+} from "../dto";
 import { emitDatabasesChanged, OPEN_SETTINGS_EVENT } from "../fsEvents";
 import {
 	readFileMovePaths,
@@ -29,20 +35,10 @@ import {
 	sortEntries,
 	validExplorerSort,
 } from "../lib/explorer";
-import { showError, showInfo, showSuccess } from "../notify";
+import { runGameTransferTask } from "../lib/gameTransferTasks";
+import { showError, showSuccess } from "../notify";
 import { useConfig } from "../stores/configStore";
-import {
-	createGameTransferTaskAuto,
-	openTasksTab,
-	useTasks,
-} from "../stores/tasksStore";
-import type {
-	ExplorerSortBy,
-	ExplorerSortConfig,
-	FavoriteEntry,
-	FsEntry,
-	OpenDatabase,
-} from "../types";
+import { openTasksTab, useTasks } from "../stores/tasksStore";
 import { toolbarIconSize } from "../uiPreferences";
 import {
 	hashString,
@@ -52,13 +48,16 @@ import {
 	pluralize,
 	saveLastOpenedDir,
 } from "../utils";
+import { openOrFocusWindow } from "../webview";
 import { AddressBar } from "./AddressBar";
 import { EntryList } from "./EntryList";
 import { FavoritesList } from "./FavoritesList";
 import { ExplorerHeader } from "./FileExplorer/ExplorerHeader";
+import { ExplorerSortMenu } from "./FileExplorer/ExplorerSortMenu";
+import { FileExplorerDialogs } from "./FileExplorer/FileExplorerDialogs";
+import { isGameEntry } from "./FileExplorer/gameEntry";
+import { useExplorerSelection } from "./FileExplorer/useExplorerSelection";
 import {
-	ArrowDownIcon,
-	ArrowUpIcon,
 	ClipboardIcon,
 	DatabaseIcon,
 	DeleteIcon,
@@ -69,15 +68,8 @@ import {
 	GearIcon,
 	InfoIcon,
 	PgnFileIcon,
-	RefreshIcon,
-	SortIcon,
 	StarIcon,
 } from "./icons";
-import { NameInputDialog } from "./NameInputDialog";
-import { PropertiesDialog } from "./PropertiesDialog";
-import { PurgeDialog } from "./PurgeDialog";
-import { SettingsModal } from "./SettingsModal";
-import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { ContextMenu } from "./ui/ContextMenu";
 import { IconButton } from "./ui/IconButton";
 import { StatusMessage } from "./ui/StatusMessage";
@@ -86,13 +78,6 @@ import "./FileExplorer.css";
 
 const FALLBACK_PATH = "/";
 const MAX_PATH_HISTORY = 50;
-
-function formatDeleteLabels(labels: string[]): string {
-	if (labels.length === 1) return labels[0];
-	if (labels.length <= 3) return labels.join(", ");
-	const rest = labels.length - 3;
-	return `${labels.slice(0, 3).join(", ")} and ${rest} more`;
-}
 
 interface FileExplorerProps {
 	onDatabaseOpen?: (db: OpenDatabase) => void;
@@ -111,7 +96,6 @@ export function FileExplorer(props: FileExplorerProps) {
 	const [sortConfig, setSortConfig] = createSignal<ExplorerSortConfig>(
 		DEFAULT_EXPLORER_SORT,
 	);
-	const [selectedIndex, setSelectedIndex] = createSignal<number | null>(null);
 	const [error, setError] = createSignal<string | null>(null);
 	// Bumped when a listing fails so the address bar reverts to the cwd.
 	const [inputResetToken, setInputResetToken] = createSignal(0);
@@ -140,18 +124,27 @@ export function FileExplorer(props: FileExplorerProps) {
 	const [selectedFavoritePath, setSelectedFavoritePath] = createSignal<
 		string | null
 	>(null);
-	const [selectedIndices, setSelectedIndices] = createSignal<Set<number>>(
-		new Set(),
-	);
-	const [lastExtendedIndex, setLastExtendedIndex] = createSignal<number | null>(
-		null,
-	);
-	const [lastClickedIndex, setLastClickedIndex] = createSignal<number | null>(
-		null,
-	);
 	const [dragOverPath, setDragOverPath] = createSignal<string | null>(null);
 	const [draggingPath, setDraggingPath] = createSignal<string | null>(null);
 	const [transferPending, setTransferPending] = createSignal(false);
+	const selection = useExplorerSelection({
+		entries,
+		favorites,
+		selectedFavoritePath,
+		setSelectedFavoritePath,
+	});
+	const {
+		selectedIndex,
+		setSelectedIndex,
+		selectedIndices,
+		clearExplorerSelection,
+		handleSelect,
+		handleMultiSelect,
+		handleRangeSelect,
+		isMultiSelected,
+		selectTopVisibleEntry,
+		explorerOwnsFocus,
+	} = selection;
 	let favoritesInitialized = false;
 	const [purgeTarget, setPurgeTarget] = createSignal<FsEntry | null>(null);
 	const [renameTarget, setRenameTarget] = createSignal<FsEntry | null>(null);
@@ -164,7 +157,7 @@ export function FileExplorer(props: FileExplorerProps) {
 	const loadDirectory = async (path: string) => {
 		path = normalizeExplorerPath(path);
 		setSelectedIndex(null);
-		setLastExtendedIndex(null);
+		selection.setLastExtendedIndex(null);
 		setSelectedFavoritePath(null);
 		setError(null);
 		try {
@@ -336,13 +329,6 @@ export function FileExplorer(props: FileExplorerProps) {
 		}
 	};
 
-	const handleSelect = (index: number) => {
-		setSelectedIndex(index);
-		setLastClickedIndex(index);
-		setLastExtendedIndex(null);
-		setSelectedFavoritePath(null);
-	};
-
 	const handleActivate = async (
 		entry: FsEntry,
 		source?: "favorite" | "explorer",
@@ -350,17 +336,10 @@ export function FileExplorer(props: FileExplorerProps) {
 		if (entry.entry_type === "database") {
 			clearFavoriteStatus(entry.path);
 		}
-		if (
-			entry.entry_type === "database" ||
-			entry.entry_type === "pgn_file" ||
-			entry.entry_type === "chessbase"
-		) {
+		if (isGameEntry(entry)) {
 			if (source === "favorite") {
 				setSelectedFavoritePath(entry.path);
-				setSelectedIndex(null);
-				setSelectedIndices(new Set<number>());
-				setLastClickedIndex(null);
-				setLastExtendedIndex(null);
+				clearExplorerSelection();
 			} else {
 				setSelectedFavoritePath(null);
 				const idx = entries().findIndex((e) => e.path === entry.path);
@@ -382,127 +361,36 @@ export function FileExplorer(props: FileExplorerProps) {
 	};
 
 	const handleOpenClipboard = () => {
-		const label = "clipboard-db";
-		const url = "/index.html?format=clipboard";
-		import("@tauri-apps/api/webviewWindow")
-			.then(async ({ WebviewWindow }) => {
-				const existing = await WebviewWindow.getByLabel(label);
-				if (existing) {
-					await existing.setFocus();
-					return;
-				}
-				const win = new WebviewWindow(label, {
-					url,
-					title: "Clipboard",
-					width: 900,
-					height: 600,
-					center: true,
-				});
-				win.once("tauri://error", (e) => {
-					console.error("Failed to open clipboard window:", e);
-					showError(
-						"Failed to open window",
-						"The clipboard window could not be opened.",
-					);
-				});
-			})
-			.catch((e) => {
-				console.error("Failed to open clipboard window:", e);
-				showError("Failed to open window", String(e));
-			});
+		openOrFocusWindow({
+			label: "clipboard-db",
+			url: "/index.html?format=clipboard",
+			title: "Clipboard",
+			context: "openClipboardWindow",
+			onError: (message) => showError("Failed to open window", message),
+		});
 	};
 
 	const handleOpenInWindow = (entry: FsEntry) => {
-		if (
-			entry.entry_type !== "database" &&
-			entry.entry_type !== "pgn_file" &&
-			entry.entry_type !== "chessbase"
-		)
-			return;
+		if (!isGameEntry(entry)) return;
 		clearFavoriteStatus(entry.path);
 		setSelectedFavoritePath(entry.path);
 		const idx = entries().findIndex((e) => e.path === entry.path);
 		if (idx >= 0) setSelectedIndex(idx);
 
-		const label = `db-${hashString(entry.path)}`;
 		const format =
 			entry.entry_type === "chessbase"
 				? "&format=chessbase"
 				: entry.entry_type === "pgn_file"
 					? "&format=pgn"
 					: "";
-		const url = `/index.html?db=${encodeURIComponent(entry.path)}${format}`;
-		import("@tauri-apps/api/webviewWindow")
-			.then(async ({ WebviewWindow }) => {
-				const existing = await WebviewWindow.getByLabel(label);
-				if (existing) {
-					await existing.setFocus();
-					return;
-				}
-				const win = new WebviewWindow(label, {
-					url,
-					title: entry.name,
-					width: 900,
-					height: 600,
-					center: true,
-				});
-				win.once("tauri://error", (e) => {
-					console.error("Failed to open database window:", e);
-					showError(
-						"Failed to open window",
-						"The database window could not be opened.",
-					);
-				});
-			})
-			.catch((e) => {
-				console.error("Failed to open database window:", e);
-				showError("Failed to open window", String(e));
-			});
-	};
-
-	const handleClearSelection = () => {
-		setSelectedIndex(null);
-		setSelectedIndices(new Set<number>());
-		setLastClickedIndex(null);
-		setLastExtendedIndex(null);
-	};
-
-	const handleMultiSelect = (index: number) => {
-		setSelectedIndices((prev) => {
-			const next = new Set(prev);
-			if (next.has(index)) next.delete(index);
-			else next.add(index);
-			return next;
+		openOrFocusWindow({
+			label: `db-${hashString(entry.path)}`,
+			url: `/index.html?db=${encodeURIComponent(entry.path)}${format}`,
+			title: entry.name,
+			context: "openDatabaseWindow",
+			onError: (message) => showError("Failed to open window", message),
 		});
-		setLastClickedIndex(index);
-		setLastExtendedIndex(null);
 	};
-
-	const handleRangeSelect = (index: number) => {
-		const from = lastClickedIndex() ?? index;
-		const to = index;
-		const start = Math.min(from, to);
-		const end = Math.max(from, to);
-		const allSelectableIndices: number[] = [];
-		for (let i = start; i <= end; i++) {
-			const entry = entries()[i];
-			if (
-				entry &&
-				(entry.entry_type === "database" ||
-					entry.entry_type === "pgn_file" ||
-					entry.entry_type === "chessbase")
-			) {
-				allSelectableIndices.push(i);
-			}
-		}
-		setSelectedIndices(new Set(allSelectableIndices));
-		setLastExtendedIndex(null);
-	};
-
-	const isGameEntry = (entry: FsEntry) =>
-		entry.entry_type === "database" ||
-		entry.entry_type === "pgn_file" ||
-		entry.entry_type === "chessbase";
 
 	const dragSelection = (entry: FsEntry): FsEntry[] => {
 		const multi = selectedIndices();
@@ -590,50 +478,19 @@ export function FileExplorer(props: FileExplorerProps) {
 			(source) => source.sourcePath !== entry.path,
 		);
 		if (sources.length === 0) return;
-		if (transferPending()) return;
-		setTransferPending(true);
-		// Immediate feedback for network mounts (CIFS stat+q may take seconds);
-		// prevents the "not registered" retry that queues duplicates.
-		showInfo(
-			"Preparing import…",
-			`${sources.length} source(s) → ${entry.name}`,
-		);
-		try {
-			const inspected = await inspectGameTransfer(
-				sources.map((source) => ({
-					sourceKind: source.sourceKind,
-					sourcePath: source.sourcePath,
-					sourcePane: source.sourcePane,
-					sourceIds: source.sourceIds,
-					allGames: source.allGames,
-					selector: source.selector ?? null,
-					sourceName: source.sourceName,
-				})),
-			);
-			await createGameTransferTaskAuto(
-				{
-					sources: sources.map((source, index) => ({
-						sourceKind: source.sourceKind,
-						sourcePath: source.sourcePath,
-						sourcePane: source.sourcePane,
-						sourceIds: inspected[index].sourceIds,
-						allGames: source.allGames,
-						selector: source.selector ?? null,
-						sourceName: source.sourceName,
-					})),
-					destinationKind,
-					destinationPath: entry.path,
-					destinationPane: null,
-					destinationName: entry.name,
-				},
-				inspected.reduce((sum, item) => sum + item.count, 0),
-			);
-			openTasksTab();
-		} catch (error) {
-			showError("Import unavailable", extractError(error).message);
-		} finally {
-			setTransferPending(false);
-		}
+		await runGameTransferTask({
+			sources,
+			destinationKind,
+			destinationPath: entry.path,
+			destinationPane: null,
+			destinationName: entry.name,
+			begin: () => {
+				if (transferPending()) return false;
+				setTransferPending(true);
+				return true;
+			},
+			end: () => setTransferPending(false),
+		});
 	};
 
 	const handlePurgeConfirm = () => {
@@ -655,32 +512,30 @@ export function FileExplorer(props: FileExplorerProps) {
 		return null;
 	};
 
+	const selectCreated = (match: (entry: FsEntry) => boolean) => {
+		const idx = entries().findIndex(match);
+		if (idx >= 0) setSelectedIndex(idx);
+	};
+
 	const handleCreateDatabase = async (name: string) => {
 		await createDatabase(currentPath(), name);
 		setNewDbOpen(false);
 		await loadDirectory(currentPath());
-		const idx = entries().findIndex(
-			(e) => e.name === name && e.entry_type === "database",
-		);
-		if (idx >= 0) setSelectedIndex(idx);
+		selectCreated((e) => e.name === name && e.entry_type === "database");
 	};
 
 	const handleCreatePgnDatabase = async (name: string) => {
 		const entry = await createPgnDatabase(currentPath(), name);
 		setNewPgnOpen(false);
 		await loadDirectory(currentPath());
-		const idx = entries().findIndex((e) => e.path === entry.path);
-		if (idx >= 0) setSelectedIndex(idx);
+		selectCreated((e) => e.path === entry.path);
 	};
 
 	const handleCreateFolder = async (name: string) => {
 		await createFolder(currentPath(), name);
 		setNewFolderOpen(false);
 		await loadDirectory(currentPath());
-		const idx = entries().findIndex(
-			(e) => e.name === name && e.entry_type === "directory",
-		);
-		if (idx >= 0) setSelectedIndex(idx);
+		selectCreated((e) => e.name === name && e.entry_type === "directory");
 	};
 
 	const currentSelection = (): FsEntry[] => {
@@ -899,171 +754,7 @@ export function FileExplorer(props: FileExplorerProps) {
 		}
 	};
 
-	const isMultiSelected = (index: number) => selectedIndices().has(index);
 	let favoritesRef: HTMLDivElement | undefined;
-	let entryListRef: HTMLDivElement | undefined;
-
-	const explorerOwnsFocus = (e: KeyboardEvent | Event) =>
-		(e.target as HTMLElement | null)?.closest(".entry-list") != null;
-	const favoritesOwnsFocus = (e: KeyboardEvent | Event) =>
-		(e.target as HTMLElement | null)?.closest(".favorites-list") != null;
-
-	const selectNext = () => {
-		const current = selectedIndex();
-		const items = entries();
-		if (items.length === 0) return;
-		const next = current === null ? 0 : Math.min(current + 1, items.length - 1);
-		setSelectedIndex(next);
-		setLastClickedIndex(next);
-		setLastExtendedIndex(null);
-	};
-	const selectPrevious = () => {
-		const current = selectedIndex();
-		const items = entries();
-		if (items.length === 0) return;
-		const next = current === null ? items.length - 1 : Math.max(current - 1, 0);
-		setSelectedIndex(next);
-		setLastClickedIndex(next);
-		setLastExtendedIndex(null);
-	};
-	const selectFavorite = (direction: "next" | "previous") => {
-		const items = favorites();
-		if (items.length === 0) return;
-		const current = items.findIndex(
-			(entry) => entry.path === selectedFavoritePath(),
-		);
-		const next =
-			current < 0
-				? direction === "next"
-					? 0
-					: items.length - 1
-				: direction === "next"
-					? Math.min(current + 1, items.length - 1)
-					: Math.max(current - 1, 0);
-		setSelectedFavoritePath(items[next].path);
-	};
-	const selectTopVisibleEntry = () => {
-		const container = entryListRef;
-		const items = entries();
-		if (!container || items.length === 0) {
-			container?.focus();
-			return;
-		}
-		const top = container.getBoundingClientRect().top;
-		const rows = [...container.querySelectorAll<HTMLElement>(".list-row")];
-		const visibleIndex = rows.findIndex(
-			(row) => row.getBoundingClientRect().bottom > top,
-		);
-		handleSelect(visibleIndex >= 0 ? visibleIndex : 0);
-		container.focus();
-	};
-	const extendSelection = (direction: "down" | "up") => {
-		const items = entries();
-		if (items.length === 0) return;
-		const anchor = lastClickedIndex();
-		if (anchor == null) return;
-		const current = lastExtendedIndex() ?? anchor;
-		const next =
-			direction === "down"
-				? Math.min(current + 1, items.length - 1)
-				: Math.max(current - 1, 0);
-		if (next === current && lastExtendedIndex() != null) return;
-		const start = Math.min(anchor, next);
-		const end = Math.max(anchor, next);
-		const selected = new Set<number>();
-		for (let index = start; index <= end; index++) {
-			const entry = items[index];
-			if (
-				entry?.entry_type === "database" ||
-				entry?.entry_type === "pgn_file" ||
-				entry?.entry_type === "chessbase"
-			) {
-				selected.add(index);
-			}
-		}
-		setSelectedIndices(selected);
-		setLastExtendedIndex(next);
-		containerScrollToEntry(next);
-	};
-	const containerScrollToEntry = (index: number) => {
-		entryListRef
-			?.querySelectorAll<HTMLElement>(".list-row")
-			[index]?.scrollIntoView({ block: "nearest" });
-	};
-	const selectAll = () => {
-		const allDbIndices = new Set<number>();
-		for (let i = 0; i < entries().length; i++) {
-			const entry = entries()[i];
-			if (
-				entry.entry_type === "database" ||
-				entry.entry_type === "pgn_file" ||
-				entry.entry_type === "chessbase"
-			)
-				allDbIndices.add(i);
-		}
-		setSelectedIndices(allDbIndices);
-	};
-	useAction({
-		id: "explorer.select-next",
-		when: explorerOwnsFocus,
-		run: selectNext,
-	});
-	useAction({
-		id: "explorer.select-previous",
-		when: explorerOwnsFocus,
-		run: selectPrevious,
-	});
-	useAction({
-		id: "explorer.favorite-select-next",
-		when: favoritesOwnsFocus,
-		run: () => selectFavorite("next"),
-	});
-	useAction({
-		id: "explorer.favorite-select-previous",
-		when: favoritesOwnsFocus,
-		run: () => selectFavorite("previous"),
-	});
-	useAction({
-		id: "explorer.extend-selection-down",
-		when: explorerOwnsFocus,
-		run: () => extendSelection("down"),
-	});
-	useAction({
-		id: "explorer.extend-selection-up",
-		when: explorerOwnsFocus,
-		run: () => extendSelection("up"),
-	});
-	useAction({
-		id: "explorer.activate",
-		when: (e) => favoritesOwnsFocus(e) && selectedFavoritePath() !== null,
-		run: () => {
-			const entry = favorites().find(
-				(item) => item.path === selectedFavoritePath(),
-			);
-			if (entry) void handleActivate(entry, "favorite");
-		},
-	});
-	useAction({
-		id: "explorer.activate",
-		when: (e) =>
-			explorerOwnsFocus(e) &&
-			selectedIndex() !== null &&
-			!!entries()[selectedIndex()!],
-		run: (ctx) => {
-			const entry = (ctx as FsEntry | undefined) ?? entries()[selectedIndex()!];
-			if (entry) void handleActivate(entry, "explorer");
-		},
-	});
-	useAction({
-		id: "explorer.clear-selection",
-		when: explorerOwnsFocus,
-		run: handleClearSelection,
-	});
-	useAction({
-		id: "explorer.select-all",
-		when: explorerOwnsFocus,
-		run: selectAll,
-	});
 
 	const isRoot = () => parentPath(currentPath()) === currentPath();
 	const deleteEnabled = () => currentSelection().length > 0;
@@ -1201,6 +892,28 @@ export function FileExplorer(props: FileExplorerProps) {
 	});
 	useAction({ id: "explorer.focus-items", run: selectTopVisibleEntry });
 	useAction({
+		id: "explorer.activate",
+		when: (e) =>
+			selection.favoritesOwnsFocus(e) && selectedFavoritePath() !== null,
+		run: () => {
+			const entry = favorites().find(
+				(item) => item.path === selectedFavoritePath(),
+			);
+			if (entry) void handleActivate(entry, "favorite");
+		},
+	});
+	useAction({
+		id: "explorer.activate",
+		when: (e) =>
+			selection.explorerOwnsFocus(e) &&
+			selectedIndex() !== null &&
+			!!entries()[selectedIndex()!],
+		run: (ctx) => {
+			const entry = (ctx as FsEntry | undefined) ?? entries()[selectedIndex()!];
+			if (entry) void handleActivate(entry, "explorer");
+		},
+	});
+	useAction({
 		id: "explorer.new-database",
 		run: () => {
 			closeEmptyContextMenu();
@@ -1301,11 +1014,8 @@ export function FileExplorer(props: FileExplorerProps) {
 
 	createEffect(() => {
 		if (props.activeDbPath == null) {
-			setSelectedIndex(null);
-			setLastClickedIndex(null);
+			clearExplorerSelection();
 			setSelectedFavoritePath(null);
-			setSelectedIndices(new Set<number>());
-			setLastExtendedIndex(null);
 		}
 	});
 
@@ -1410,7 +1120,7 @@ export function FileExplorer(props: FileExplorerProps) {
 				onSelect={handleSelect}
 				onActivate={(entry) => handleActivate(entry, "explorer")}
 				onOpenInWindow={(entry) => dispatch("explorer.open-new-window", entry)}
-				onClearSelection={handleClearSelection}
+				onClearSelection={clearExplorerSelection}
 				onContextMenu={handleContextMenu}
 				onEmptyContextMenu={handleEmptyContextMenu}
 				onMultiSelect={handleMultiSelect}
@@ -1424,9 +1134,7 @@ export function FileExplorer(props: FileExplorerProps) {
 				onDrop={handleDrop}
 				dragOverPath={dragOverPath()}
 				draggingPath={draggingPath()}
-				onContainerRef={(element) => {
-					entryListRef = element;
-				}}
+				onContainerRef={selection.setEntryListRef}
 			/>
 			<Show when={emptyContextMenu()}>
 				{(menu) => (
@@ -1472,76 +1180,26 @@ export function FileExplorer(props: FileExplorerProps) {
 							<span class="context-menu__item-label">New folder</span>
 						</button>
 						<div class="context-menu__separator" />
-						<button
-							type="button"
-							class="context-menu__item"
-							onClick={() => dispatch("explorer.refresh")}
-						>
-							<span class="context-menu__item-icon">
-								<RefreshIcon size={14} />
-							</span>
-							<span class="context-menu__item-label">Refresh</span>
-						</button>
-						<div class="context-menu__separator" />
-						<For
-							each={
-								[
-									["name", "Name"],
-									["type", "Type"],
-									["size", "Size"],
-									["mtime", "Date modified"],
-								] as [ExplorerSortBy, string][]
+						<ExplorerSortMenu
+							sortConfig={sortConfig()}
+							onRefresh={() => dispatch("explorer.refresh")}
+							onSortBy={(sortBy) =>
+								dispatch(
+									`explorer.sort-by-${sortBy}` as
+										| "explorer.sort-by-name"
+										| "explorer.sort-by-type"
+										| "explorer.sort-by-size"
+										| "explorer.sort-by-mtime",
+								)
 							}
-						>
-							{([sortBy, label]) => (
-								<button
-									type="button"
-									class="context-menu__item"
-									onClick={() =>
-										dispatch(
-											`explorer.sort-by-${sortBy}` as
-												| "explorer.sort-by-name"
-												| "explorer.sort-by-type"
-												| "explorer.sort-by-size"
-												| "explorer.sort-by-mtime",
-										)
-									}
-								>
-									<span class="context-menu__item-icon">
-										<SortIcon size={14} />
-									</span>
-									<span class="context-menu__item-label">
-										{sortConfig().sortBy === sortBy ? "[x] " : "    "}Sort by{" "}
-										{label}
-									</span>
-								</button>
-							)}
-						</For>
-						<div class="context-menu__separator" />
-						<button
-							type="button"
-							class="context-menu__item"
-							onClick={() => dispatch("explorer.sort-ascending")}
-						>
-							<span class="context-menu__item-icon">
-								<ArrowUpIcon size={14} />
-							</span>
-							<span class="context-menu__item-label">
-								{sortConfig().direction === "asc" ? "[x] " : "    "}Ascending
-							</span>
-						</button>
-						<button
-							type="button"
-							class="context-menu__item"
-							onClick={() => dispatch("explorer.sort-descending")}
-						>
-							<span class="context-menu__item-icon">
-								<ArrowDownIcon size={14} />
-							</span>
-							<span class="context-menu__item-label">
-								{sortConfig().direction === "desc" ? "[x] " : "    "}Descending
-							</span>
-						</button>
+							onDirection={(dir) =>
+								dispatch(
+									dir === "asc"
+										? "explorer.sort-ascending"
+										: "explorer.sort-descending",
+								)
+							}
+						/>
 					</ContextMenu>
 				)}
 			</Show>
@@ -1687,23 +1345,6 @@ export function FileExplorer(props: FileExplorerProps) {
 					</ContextMenu>
 				)}
 			</Show>
-			<Show when={propertiesEntry()}>
-				{(entry) => (
-					<PropertiesDialog
-						path={entry().path}
-						onClose={() => setPropertiesEntry(null)}
-					/>
-				)}
-			</Show>
-			<Show when={purgeTarget()}>
-				{(target) => (
-					<PurgeDialog
-						dbName={target().name}
-						onConfirm={handlePurgeConfirm}
-						onCancel={() => setPurgeTarget(null)}
-					/>
-				)}
-			</Show>
 			<Toolbar class="file-explorer__toolbar">
 				<div class="file-explorer__toolbar-section">
 					<IconButton
@@ -1748,75 +1389,32 @@ export function FileExplorer(props: FileExplorerProps) {
 					</IconButton>
 				</div>
 			</Toolbar>
-			<Show when={newDbOpen()}>
-				<NameInputDialog
-					title="New database"
-					submitLabel="Create"
-					submittingLabel="Creating..."
-					placeholder="database name"
-					path={currentPath()}
-					onCreate={handleCreateDatabase}
-					onClose={() => setNewDbOpen(false)}
-				/>
-			</Show>
-			<Show when={newPgnOpen()}>
-				<NameInputDialog
-					title="New PGN database"
-					submitLabel="Create"
-					submittingLabel="Creating..."
-					placeholder="pgn file name"
-					path={currentPath()}
-					onCreate={handleCreatePgnDatabase}
-					onClose={() => setNewPgnOpen(false)}
-				/>
-			</Show>
-			<Show when={newFolderOpen()}>
-				<NameInputDialog
-					title="New folder"
-					submitLabel="Create"
-					submittingLabel="Creating..."
-					placeholder="folder name"
-					path={currentPath()}
-					onCreate={handleCreateFolder}
-					onClose={() => setNewFolderOpen(false)}
-				/>
-			</Show>
-			<Show when={renameTarget()}>
-				{(target) => (
-					<NameInputDialog
-						title="Rename"
-						submitLabel="Rename"
-						submittingLabel="Renaming..."
-						placeholder="new name"
-						initialValue={target().name}
-						onCreate={handleRenameSubmit}
-						onClose={() => setRenameTarget(null)}
-					/>
-				)}
-			</Show>
-			<Show when={deleteConfirm()}>
-				{(pending) => (
-					<ConfirmDialog
-						title="Delete permanently?"
-						message={
-							<>
-								Moving to the trash is not available here. Permanently delete{" "}
-								<strong>{formatDeleteLabels(pending().labels)}</strong>? This
-								action cannot be undone.
-							</>
-						}
-						confirmLabel="Delete permanently"
-						busy={deleting()}
-						busyTitle="Deleting..."
-						danger
-						onConfirm={confirmPermanentDelete}
-						onCancel={() => setDeleteConfirm(null)}
-					/>
-				)}
-			</Show>
-			<Show when={settingsOpen()}>
-				<SettingsModal onClose={() => setSettingsOpen(false)} />
-			</Show>
+			<FileExplorerDialogs
+				propertiesEntry={propertiesEntry()}
+				onPropertiesClose={() => setPropertiesEntry(null)}
+				purgeTarget={purgeTarget()}
+				onPurgeConfirm={handlePurgeConfirm}
+				onPurgeCancel={() => setPurgeTarget(null)}
+				newDbOpen={newDbOpen()}
+				newPgnOpen={newPgnOpen()}
+				newFolderOpen={newFolderOpen()}
+				currentPath={currentPath()}
+				onCreateDatabase={handleCreateDatabase}
+				onCreatePgnDatabase={handleCreatePgnDatabase}
+				onCreateFolder={handleCreateFolder}
+				onNewDbClose={() => setNewDbOpen(false)}
+				onNewPgnClose={() => setNewPgnOpen(false)}
+				onNewFolderClose={() => setNewFolderOpen(false)}
+				renameTarget={renameTarget()}
+				onRenameSubmit={handleRenameSubmit}
+				onRenameCancel={() => setRenameTarget(null)}
+				deleteConfirm={deleteConfirm()}
+				deleting={deleting()}
+				onConfirmPermanentDelete={confirmPermanentDelete}
+				onDeleteCancel={() => setDeleteConfirm(null)}
+				settingsOpen={settingsOpen()}
+				onSettingsClose={() => setSettingsOpen(false)}
+			/>
 		</div>
 	);
 }

@@ -1,10 +1,16 @@
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { clearDbCache, dbCacheInfo, extractError } from "../commands";
+import type { DbCacheInfo } from "../dto";
+import {
+	DB_CACHE_CLEARED_EVENT,
+	type DbCacheClearedPayload,
+} from "../fsEvents";
+import { useTauriEvent } from "../lib/composables";
 import { showError, showSuccess } from "../notify";
 import { dropSnapshot, peekCacheStats } from "../stores/dbPaneCache";
-import type { DbCacheInfo } from "../types";
 import { formatBytes } from "../utils";
 import { FileEntryIcon } from "./FileEntryIcon";
+import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
 
 interface CacheSectionProps {
@@ -15,15 +21,12 @@ interface CacheSectionProps {
 
 function CachedBadge(props: { cached: boolean }) {
 	return (
-		<span
+		<Badge
+			variant={props.cached ? "success" : "warning"}
 			class="properties-dialog__badge"
-			classList={{
-				"properties-dialog__badge--success": props.cached,
-				"properties-dialog__badge--warning": !props.cached,
-			}}
 		>
 			{props.cached ? "Cached" : "Not cached"}
-		</span>
+		</Badge>
 	);
 }
 
@@ -48,15 +51,22 @@ export function CacheSection(props: CacheSectionProps) {
 				setRemote(null);
 			});
 	};
+	function bumpAndRefresh() {
+		setLocalVersion((v) => v + 1);
+		void refresh();
+	}
+
 	onMount(() => {
 		void refresh();
-		// Entity lists fill lazily and can also change from other windows;
-		// keep the section live so badges never lag reality.
-		const timer = setInterval(() => {
-			setLocalVersion((v) => v + 1);
-			void refresh();
-		}, 1000);
+		// Poll infrequently as a fallback; primary refresh is event-driven
+		// (`db-cache-cleared` / `task-updated` touches the memo) so badges
+		// never lag without hammering the backend every second.
+		const timer = setInterval(bumpAndRefresh, 5000);
 		onCleanup(() => clearInterval(timer));
+	});
+
+	useTauriEvent<DbCacheClearedPayload>(DB_CACHE_CLEARED_EVENT, (payload) => {
+		if (payload.path === props.path) bumpAndRefresh();
 	});
 
 	// Re-read after clears (dropSnapshot mutates non-reactive state).
@@ -102,34 +112,17 @@ export function CacheSection(props: CacheSectionProps) {
 				</div>
 				<FileEntryIcon type={props.isDatabase ? "database" : "pgn_file"} />
 			</div>
-			<Show when={!props.isDatabase}>
-				<div class="properties-dialog__table">
-					<div class="properties-dialog__table-row">
-						<span class="properties-dialog__table-name">Game pages</span>
-						<span class="properties-dialog__table-size">
-							{stats().pages > 0
-								? `${stats().pages} ${
-										stats().pages === 1 ? "page" : "pages"
-									} · ${stats().rows.toLocaleString()} rows`
-								: ""}
-							<CachedBadge cached={stats().present} />
-						</span>
-					</div>
+			<div class="properties-dialog__table">
+				<div class="properties-dialog__table-row">
+					<span class="properties-dialog__table-name">Game pages</span>
+					<span class="properties-dialog__table-size">
+						{stats().pages > 0
+							? `${stats().pages} ${stats().pages === 1 ? "page" : "pages"} · ${stats().rows.toLocaleString()} rows`
+							: ""}
+						<CachedBadge cached={stats().present} />
+					</span>
 				</div>
-			</Show>
-			<Show when={props.isDatabase}>
-				<div class="properties-dialog__table">
-					<div class="properties-dialog__table-row">
-						<span class="properties-dialog__table-name">Game pages</span>
-						<span class="properties-dialog__table-size">
-							{stats().pages > 0
-								? `${stats().pages} ${
-										stats().pages === 1 ? "page" : "pages"
-									} · ${stats().rows.toLocaleString()} rows`
-								: ""}
-							<CachedBadge cached={stats().present} />
-						</span>
-					</div>
+				<Show when={props.isDatabase}>
 					<div class="properties-dialog__table-row">
 						<span class="properties-dialog__table-name">Players list</span>
 						<span class="properties-dialog__table-size">
@@ -148,8 +141,8 @@ export function CacheSection(props: CacheSectionProps) {
 							<CachedBadge cached={remote()?.eventsCached ?? false} />
 						</span>
 					</div>
-				</div>
-			</Show>
+				</Show>
+			</div>
 			<div class="properties-dialog__collection-footer properties-dialog__actions">
 				<span class="properties-dialog__cache-total">
 					Estimated total: ~{formatBytes(totalBytes())}

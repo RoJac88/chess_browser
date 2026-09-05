@@ -1,9 +1,13 @@
 import { createMemo, Show } from "solid-js";
+import {
+	nagQuality,
+	nagSymbolStr,
+	primaryNagQuality,
+} from "../../lib/nagRegistry";
+import { plyToMoveNumber } from "../../lib/ply";
 import { formatSan } from "../../lib/sanFormat";
 import { useGameStore } from "../../stores/gameStore";
 import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
-import { nagQuality, primaryNagQuality } from "./nagQuality";
-import { nagSymbolStr } from "./nagSymbols";
 import "./TrainingTab.css";
 
 export function TrainingTab() {
@@ -16,7 +20,7 @@ export function TrainingTab() {
 
 	const moveNumber = createMemo(() => {
 		const ply = store.currentPath().length;
-		return Math.floor((ply - 1) / 2) + 1;
+		return plyToMoveNumber(ply);
 	});
 	const isWhite = createMemo(() => store.currentPath().length % 2 !== 0);
 
