@@ -630,6 +630,11 @@ pub async fn copy_game_pgn(
 ) -> Result<String, CommandError> {
     let copy_path = path.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        // The viewer's custom (non-standard) headers travel in the request:
+        // for cbdb sources they are the loaded database values, for unsaved
+        // new games what the user entered. PGN-file sources re-read the raw
+        // file tags so unsaved standard-tag edits cannot desync them.
+        let custom_tags = req.tags.custom_tags.clone();
         let raw_tags: Vec<(String, String)> = if format == "pgn" && !new_game {
             PgnDatabase::open(Path::new(&copy_path))
                 .map_err(cmd_error)?
@@ -637,7 +642,7 @@ pub async fn copy_game_pgn(
                 .map(|edit| edit.raw_tags)
                 .unwrap_or_default()
         } else {
-            Vec::new()
+            custom_tags
         };
         let tags = req.tags.into_tags();
         let initial_comment = req.initial_comment.clone();
@@ -671,12 +676,14 @@ pub async fn apply_paste_game(
             req.initial_tags,
             req.annotations,
         );
+        let buffer_custom_tags = req.tags.custom_tags.clone();
         let tags = req.tags.into_tags();
         let pasted = chess_browser_core::parse_pgn_text(&req.pgn).map_err(paste_error)?;
         let outcome = chess_browser_core::apply_paste(chess_browser_core::PasteRequest {
             game_id: req.game_id,
             buffer_annotations: &buffer,
             buffer_tags: &tags,
+            buffer_custom_tags: &buffer_custom_tags,
             buffer_initial_fen: &req.initial_fen,
             pasted,
             mode: chess_browser_core::PasteMode::from_opt(req.mode.as_deref()),

@@ -3386,6 +3386,95 @@ mod custom_tags_tests {
     }
 
     #[test]
+    fn load_game_view_carries_custom_tags_for_copy() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn = db_path.join("in.pgn");
+        std::fs::write(&pgn, PGN_WITH_CUSTOMS).unwrap();
+        db.ingest_pgn(&pgn).unwrap();
+
+        // The GameViewer copy path serializes the viewer's custom tags, so
+        // the loaded view must carry the stored ones.
+        let view = crate::load_game_view(&db, CbdbGameId(0)).unwrap();
+        assert_eq!(
+            view.tags.custom_tags,
+            vec![
+                ("Annotator".to_string(), "Kasparov".to_string()),
+                ("PuzzleID".to_string(), "4711".to_string()),
+                ("TimeControl".to_string(), "300+2".to_string()),
+            ]
+        );
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn paste_save_export_round_trips_custom_tags() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        // Paste a game with additional headers into an empty viewer buffer —
+        // the merged view must carry them (mainline extend merges customs).
+        let pasted = crate::parse_pgn_text(PGN_WITH_CUSTOMS).unwrap();
+        let buffer = crate::AnnotatedGame {
+            initial_comment: None,
+            initial_tags: Vec::new(),
+            moves: Vec::new(),
+        };
+        let buffer_tags = GameTags::default();
+        let outcome = crate::apply_paste(crate::PasteRequest {
+            game_id: 0,
+            buffer_annotations: &buffer,
+            buffer_tags: &buffer_tags,
+            buffer_custom_tags: &[],
+            buffer_initial_fen: START_STD_FEN,
+            pasted,
+            mode: crate::PasteMode::Auto,
+        })
+        .unwrap();
+        let crate::PasteOutcome::Applied { data } = outcome else {
+            panic!("expected applied");
+        };
+        assert_eq!(
+            data.tags.custom_tags,
+            vec![
+                ("Annotator".to_string(), "Kasparov".to_string()),
+                ("PuzzleID".to_string(), "4711".to_string()),
+                ("TimeControl".to_string(), "300+2".to_string()),
+            ]
+        );
+
+        // Save the merged view the way the GUI does: standard tags plus the
+        // viewer's custom tag list.
+        let standard = GameTags {
+            white: Some("Carlsen".into()),
+            black: Some("Caruana".into()),
+            ..GameTags::default()
+        };
+        let annotations = crate::annotation::annotated_from_ucis(
+            START_STD_FEN,
+            &["e2e4".to_string(), "e7e5".to_string()],
+        )
+        .unwrap();
+        let id = db
+            .create_game(
+                START_STD_FEN,
+                &standard,
+                data.tags.custom_tags.as_slice(),
+                &annotations,
+            )
+            .unwrap();
+        let text = db.game_pgn_text(CbdbGameId(id)).unwrap().unwrap();
+        let annotator_at = text.find("[Annotator").unwrap();
+        let white_at = text.find("[White").unwrap();
+        assert!(annotator_at > white_at);
+        assert!(text.contains("[PuzzleID \"4711\"]"));
+        assert!(text.contains("[TimeControl \"300+2\"]"));
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
     fn save_game_updates_the_custom_tag_list() {
         let db_path = temp_db();
         let mut db = Database::open(db_path.clone()).unwrap();

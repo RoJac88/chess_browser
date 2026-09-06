@@ -32,11 +32,10 @@ impl Database {
     }
 
     /// Serializes a stored game to canonical PGN text with all its standard
-    /// tags, moves and stored annotations (NAGs, comments, variations).
+    /// tags, stored custom (non-standard) tags, moves and annotations
+    /// (NAGs, comments, variations).
     ///
-    /// Returns `None` for soft-deleted or missing games. Custom (non-standard)
-    /// tags are not preserved: the database format only stores the standard
-    /// roster.
+    /// Returns `None` for soft-deleted or missing games.
     pub fn game_pgn_text(&self, id: CbdbGameId) -> Result<Option<String>> {
         let Some(info) = self.get_game(id)? else {
             return Ok(None);

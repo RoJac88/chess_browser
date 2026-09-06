@@ -423,6 +423,76 @@ mod tests {
     }
 
     #[test]
+    fn save_game_tags_dto_accepts_frontend_snake_case_keys() {
+        // The frontend passes the viewer's GameTagsView object through
+        // verbatim with snake_case keys; these must not be dropped by serde.
+        let req: SaveGameRequest = serde_json::from_str(
+            r#"{
+                "gameId": 7,
+                "initialFen": "",
+                "initialComment": null,
+                "initialTags": [],
+                "annotations": [],
+                "tags": {
+                    "white": "Carlsen",
+                    "black": "Caruana",
+                    "white_elo": 2850,
+                    "black_elo": null,
+                    "event": "WCh",
+                    "site": "London",
+                    "date": "2026.01.01",
+                    "round": "1",
+                    "result": "1-0",
+                    "custom_tags": [["TimeControl", "300+2"], ["Annotator", "Kasparov"]]
+                }
+            }"#,
+        )
+        .expect("frontend-shaped save request");
+        assert_eq!(req.game_id, 7);
+        assert_eq!(req.tags.white_elo, Some(2850));
+        assert_eq!(
+            req.tags.custom_tags,
+            vec![
+                ("TimeControl".to_string(), "300+2".to_string()),
+                ("Annotator".to_string(), "Kasparov".to_string()),
+            ]
+        );
+        let tags = req.tags.into_tags();
+        assert_eq!(tags.white.as_deref(), Some("Carlsen"));
+        assert_eq!(tags.white_elo, Some(2850));
+    }
+
+    #[test]
+    fn copy_game_request_preserves_custom_tags() {
+        let req: CopyGameRequest = serde_json::from_str(
+            r#"{
+                "gameId": 3,
+                "initialFen": "start",
+                "initialComment": null,
+                "initialTags": [],
+                "annotations": [],
+                "tags": {
+                    "white": "A",
+                    "black": "B",
+                    "white_elo": null,
+                    "black_elo": null,
+                    "event": null,
+                    "site": null,
+                    "date": "????.??.??",
+                    "round": null,
+                    "result": "*",
+                    "custom_tags": [["PuzzleId", "4711"]]
+                }
+            }"#,
+        )
+        .expect("frontend-shaped copy request");
+        assert_eq!(
+            req.tags.custom_tags,
+            vec![("PuzzleId".to_string(), "4711".to_string())]
+        );
+    }
+
+    #[test]
     fn copy_games_pgn_dto_serde_shape() {
         let dto = CopyGamesPgnDto {
             bytes: 4096,

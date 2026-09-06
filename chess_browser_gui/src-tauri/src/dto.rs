@@ -629,8 +629,11 @@ pub struct IngestReportDto {
     pub error: Option<String>,
 }
 
+/// Header tags sent by the frontend inside save/copy/paste requests. The
+/// frontend passes the viewer's `GameTagsView` object through verbatim with
+/// snake_case keys (`white_elo`, `custom_tags`), so this struct must not use
+/// `rename_all = "camelCase"`.
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct SaveGameTagsDto {
     pub white: Option<String>,
     pub black: Option<String>,

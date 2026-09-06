@@ -10,8 +10,9 @@ pub struct ParsedPgnGame {
     pub initial_fen: String,
     pub initial_comment: Option<String>,
     pub tags: GameTags,
-    /// All tags in file order, including custom (non-standard) ones. Only used
-    /// by the copy path; paste header merging works on the standard roster.
+    /// All tags in file order, including custom (non-standard) ones. The copy
+    /// path serializes them directly; the paste path merges the custom ones
+    /// (see [`crate::types::split_custom_tags`]) into the merged view.
     pub raw_tags: Vec<(String, String)>,
     pub annotations: AnnotatedGame,
 }
@@ -89,9 +90,10 @@ pub fn pgn_identity_hashes(text: &str) -> Result<Vec<u64>> {
 
 /// Serializes a viewer buffer to canonical PGN text with all header tags.
 ///
-/// `raw_tags` supplies custom (non-standard) tags — stored file tags for a
-/// PGN-backed game, empty for the custom database format and for unsaved new
-/// games. The buffer's standard tags, initial comment, position and move tree
+/// `raw_tags` supplies custom (non-standard) tags — the viewer's current
+/// headers (loaded from the database or entered for a new game) for
+/// cbdb-backed games, and the stored file tags for a PGN-backed game. The
+/// buffer's standard tags, initial comment, position and move tree
 /// (including unsaved edits) are taken from `tags`/`annotations`.
 pub fn serialize_buffer_to_pgn(
     raw_tags: &[(String, String)],
@@ -139,6 +141,9 @@ pub struct PasteRequest<'a> {
     pub game_id: u32,
     pub buffer_annotations: &'a AnnotatedGame,
     pub buffer_tags: &'a GameTags,
+    /// Custom (non-standard) headers of the viewer buffer. Merged with the
+    /// pasted game's headers using the same precedence as `buffer_tags`.
+    pub buffer_custom_tags: &'a [(String, String)],
     pub buffer_initial_fen: &'a str,
     pub pasted: ParsedPgnGame,
     pub mode: PasteMode,
@@ -172,10 +177,19 @@ pub fn apply_paste(req: PasteRequest<'_>) -> Result<PasteOutcome> {
     let pasted = req.pasted;
     let buffer = req.buffer_annotations;
     let buffer_tags = req.buffer_tags;
+    let pasted_customs = crate::types::split_custom_tags(&pasted.raw_tags);
     let same_fen = pasted.initial_fen == req.buffer_initial_fen;
 
     if !same_fen {
-        return apply_different_position(req.game_id, buffer, buffer_tags, pasted, req.mode);
+        return apply_different_position(
+            req.game_id,
+            buffer,
+            buffer_tags,
+            req.buffer_custom_tags,
+            pasted_customs,
+            pasted,
+            req.mode,
+        );
     }
 
     let pasted_moves = &pasted.annotations.moves;
@@ -190,6 +204,7 @@ pub fn apply_paste(req: PasteRequest<'_>) -> Result<PasteOutcome> {
             moves.extend(pasted_moves[i..].iter().cloned());
         }
         let tags = fill_empty_tags(buffer_tags, &pasted.tags);
+        let custom_tags = merge_custom_tags(req.buffer_custom_tags, &pasted_customs);
         return build_view(
             req.game_id,
             req.buffer_initial_fen.to_string(),
@@ -200,8 +215,11 @@ pub fn apply_paste(req: PasteRequest<'_>) -> Result<PasteOutcome> {
                 moves,
             },
         )
-        .map(|data| PasteOutcome::Applied {
-            data: Box::new(data),
+        .map(|mut data| {
+            data.tags.custom_tags = custom_tags;
+            PasteOutcome::Applied {
+                data: Box::new(data),
+            }
         });
     }
 
@@ -246,6 +264,7 @@ pub fn apply_paste(req: PasteRequest<'_>) -> Result<PasteOutcome> {
                 buffer.initial_tags.clone()
             };
             let tags = overwrite_tags(buffer_tags, &pasted.tags);
+            let custom_tags = merge_custom_tags(&pasted_customs, req.buffer_custom_tags);
             build_view(
                 req.game_id,
                 req.buffer_initial_fen.to_string(),
@@ -256,8 +275,11 @@ pub fn apply_paste(req: PasteRequest<'_>) -> Result<PasteOutcome> {
                     moves,
                 },
             )
-            .map(|data| PasteOutcome::Applied {
-                data: Box::new(data),
+            .map(|mut data| {
+                data.tags.custom_tags = custom_tags;
+                PasteOutcome::Applied {
+                    data: Box::new(data),
+                }
             })
         }
         PasteMode::Variation => {
@@ -286,8 +308,11 @@ pub fn apply_paste(req: PasteRequest<'_>) -> Result<PasteOutcome> {
                     moves,
                 },
             )
-            .map(|data| PasteOutcome::Applied {
-                data: Box::new(data),
+            .map(|mut data| {
+                data.tags.custom_tags = req.buffer_custom_tags.to_vec();
+                PasteOutcome::Applied {
+                    data: Box::new(data),
+                }
             })
         }
     }
@@ -301,6 +326,8 @@ fn apply_different_position(
     game_id: u32,
     buffer: &AnnotatedGame,
     buffer_tags: &GameTags,
+    buffer_custom_tags: &[(String, String)],
+    pasted_customs: Vec<(String, String)>,
     pasted: ParsedPgnGame,
     mode: PasteMode,
 ) -> Result<PasteOutcome> {
@@ -340,8 +367,12 @@ fn apply_different_position(
         annotations.initial_tags = buffer.initial_tags.clone();
     }
     let tags = overwrite_tags(buffer_tags, &pasted.tags);
-    build_view(game_id, pasted.initial_fen, tags, annotations).map(|data| PasteOutcome::Applied {
-        data: Box::new(data),
+    let custom_tags = merge_custom_tags(&pasted_customs, buffer_custom_tags);
+    build_view(game_id, pasted.initial_fen, tags, annotations).map(|mut data| {
+        data.tags.custom_tags = custom_tags;
+        PasteOutcome::Applied {
+            data: Box::new(data),
+        }
     })
 }
 
@@ -400,6 +431,23 @@ fn build_view(
 
 fn is_blank(s: Option<&str>) -> bool {
     s.map(|v| v.trim().is_empty()).unwrap_or(true)
+}
+
+/// Merges custom header lists by tag name: `preferred` entries win on
+/// duplicate names and keep their order, unique `other` entries are appended
+/// in their original order. Mirrors the per-name precedence of
+/// [`fill_empty_tags`]/[`overwrite_tags`] for the standard roster.
+fn merge_custom_tags(
+    preferred: &[(String, String)],
+    other: &[(String, String)],
+) -> Vec<(String, String)> {
+    let mut result = preferred.to_vec();
+    for (name, value) in other {
+        if !result.iter().any(|(existing, _)| existing == name) {
+            result.push((name.clone(), value.clone()));
+        }
+    }
+    result
 }
 
 /// Buffer takes precedence: a non-empty buffer tag wins, otherwise the pasted
@@ -575,6 +623,7 @@ mod tests {
             game_id: 7,
             buffer_annotations: buffer,
             buffer_tags: buf_tags,
+            buffer_custom_tags: &[],
             buffer_initial_fen: STD_FEN,
             pasted,
             mode,
@@ -630,6 +679,112 @@ mod tests {
         assert_eq!(data.tags.white, "Alice");
         assert_eq!(data.tags.site, "Home");
         assert_eq!(data.tags.result, "1-0");
+    }
+
+    #[test]
+    fn paste_extend_merges_custom_tags_with_buffer_precedence() {
+        let buffer = ann(vec![mv("e4", "e2e4")]);
+        let pasted = concat!(
+            "[White \"P\"][Black \"Q\"][Event \"E\"]\n",
+            "[Annotator \"Kasparov\"][TimeControl \"60+0\"][SetUp \"1\"]\n\n",
+            "1. e4 e5 1-0\n"
+        );
+        let tags = buf_tags();
+        let buffer_customs = vec![("TimeControl".to_string(), "300+2".to_string())];
+        let mut req = request(&buffer, &tags, pasted, PasteMode::Auto);
+        req.buffer_custom_tags = &buffer_customs;
+        let out = apply_paste(req).unwrap();
+        let PasteOutcome::Applied { data } = out else {
+            panic!("expected applied");
+        };
+        // Buffer wins the shared name; pasted fills the gap; SetUp is
+        // filtered out of the customs.
+        assert_eq!(
+            data.tags.custom_tags,
+            vec![
+                ("TimeControl".to_string(), "300+2".to_string()),
+                ("Annotator".to_string(), "Kasparov".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn paste_mainline_pasted_custom_tags_win() {
+        let buffer = ann(vec![mv("e4", "e2e4"), mv("e5", "e7e5")]);
+        let pasted = concat!(
+            "[White \"P\"][Black \"Q\"][Event \"E\"]\n[Annotator \"Someone\"]\n\n",
+            "1. e4 c5 2. Nf3 1-0\n"
+        );
+        let tags = buf_tags();
+        let buffer_customs = vec![
+            ("Annotator".to_string(), "Old".to_string()),
+            ("PuzzleID".to_string(), "42".to_string()),
+        ];
+        let mut req = request(&buffer, &tags, pasted, PasteMode::Mainline);
+        req.buffer_custom_tags = &buffer_customs;
+        let out = apply_paste(req).unwrap();
+        let PasteOutcome::Applied { data } = out else {
+            panic!("expected applied");
+        };
+        // Pasted wins the shared name; buffer-only names survive.
+        assert_eq!(
+            data.tags.custom_tags,
+            vec![
+                ("Annotator".to_string(), "Someone".to_string()),
+                ("PuzzleID".to_string(), "42".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn paste_variation_keeps_buffer_custom_tags() {
+        let buffer = ann(vec![mv("e4", "e2e4"), mv("e5", "e7e5")]);
+        let pasted = concat!(
+            "[White \"P\"][Black \"Q\"][Event \"E\"]\n[Annotator \"Var\"]\n\n",
+            "1. e4 c5 2. Nf3 1-0\n"
+        );
+        let tags = buf_tags();
+        let buffer_customs = vec![("Annotator".to_string(), "Buffer".to_string())];
+        let mut req = request(&buffer, &tags, pasted, PasteMode::Variation);
+        req.buffer_custom_tags = &buffer_customs;
+        let out = apply_paste(req).unwrap();
+        let PasteOutcome::Applied { data } = out else {
+            panic!("expected applied");
+        };
+        // The pasted branch becomes a variation; the buffer headers win.
+        assert_eq!(data.tags.custom_tags, buffer_customs);
+    }
+
+    #[test]
+    fn paste_into_different_position_replaces_custom_tags() {
+        let buffer = ann(vec![mv("e4", "e2e4")]);
+        let fen = "r1bqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        let pasted = format!(
+            concat!(
+                "[FEN \"{fen}\"][SetUp \"1\"]\n[White \"P\"][Black \"Q\"][Event \"E\"]\n",
+                "[Annotator \"New\"]\n\n1. d4 d5 1-0\n"
+            ),
+            fen = fen
+        );
+        let tags = buf_tags();
+        let buffer_customs = vec![
+            ("Annotator".to_string(), "Old".to_string()),
+            ("PuzzleID".to_string(), "99".to_string()),
+        ];
+        let mut req = request(&buffer, &tags, &pasted, PasteMode::Mainline);
+        req.buffer_custom_tags = &buffer_customs;
+        let out = apply_paste(req).unwrap();
+        let PasteOutcome::Applied { data } = out else {
+            panic!("expected applied");
+        };
+        assert_eq!(data.initial_fen, fen);
+        assert_eq!(
+            data.tags.custom_tags,
+            vec![
+                ("Annotator".to_string(), "New".to_string()),
+                ("PuzzleID".to_string(), "99".to_string()),
+            ]
+        );
     }
 
     #[test]
