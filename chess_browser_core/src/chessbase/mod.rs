@@ -152,6 +152,24 @@ impl ChessbaseDb {
         }
     }
 
+    /// Record ids of all listed games. These are CBH record indices (which
+    /// skip guiding-text and deleted records), NOT dense `0..num_games` —
+    /// use these for whole-database transfers.
+    pub fn all_game_ids(&self) -> Vec<u32> {
+        match self {
+            Self::Classic(db) => db.game_indices().to_vec(),
+        }
+    }
+
+    /// Converts one game to canonical PGN text (tags + replayed movetext).
+    /// Chess960-flagged games additionally carry `Variant "Chess960"`
+    /// next to the FEN/SetUp tags.
+    pub fn game_pgn_text(&self, id: u32) -> Result<String> {
+        match self {
+            Self::Classic(db) => db.game_pgn_text(id),
+        }
+    }
+
     pub fn path(&self) -> &Path {
         match self {
             Self::Classic(db) => db.path(),

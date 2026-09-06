@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use chess_browser_core::{
-	AnnotatedGame, AnnotatedMove, BoardState, CbdbGameId, ChessbaseDb, Database, ImportPhase,
-	ImportProgress, IngestOptions, PgnDatabase, is_chessbase_path,
+	CbdbGameId, ChessbaseDb, Database, ImportPhase, ImportProgress, IngestOptions, PgnDatabase,
+	is_chessbase_path,
 };
 use tauri::{Emitter, Manager};
 
@@ -21,47 +21,59 @@ pub(crate) fn phase_work(phase: ImportPhase, completed: u64, file_games: u64) ->
     chess_browser_core::import_pipeline::transfer_units(phase, completed, file_games)
 }
 
-fn chessbase_games_pgn_texts(path: &str, ids: &[u32]) -> Result<Vec<String>, CommandError> {
+/// Outcome of CBH→PGN extraction: converted texts plus per-game skips as
+/// `(record id, reason)`. Whole-database transfers must not abort on a
+/// single undecodable/annotated game (skip-and-report); the caller merges
+/// `skipped` into the ingest report.
+pub(crate) struct CbhExtractOutcome {
+    pub texts: Vec<String>,
+    pub skipped: Vec<(usize, String)>,
+    pub skipped_total: usize,
+}
+
+/// Cap on reported per-game CBH extraction errors per call so a badly
+/// decoded database cannot blow up task DTOs / IPC payloads.
+/// `skipped_total` still carries the exact count.
+const MAX_CBH_EXTRACT_ERRORS: usize = 100;
+
+fn chessbase_game_pgn_text(db: &ChessbaseDb, id: u32) -> Result<String, CommandError> {
+    // Conversion (replay + Variant/FEN/SetUp tags) lives in the core so it
+    // is testable without the Tauri crate.
+    db.game_pgn_text(id).map_err(cmd_error)
+}
+
+fn chessbase_games_pgn_texts_outcome(
+    path: &str,
+    ids: &[u32],
+) -> Result<CbhExtractOutcome, CommandError> {
     let db = ChessbaseDb::open(Path::new(path)).map_err(cmd_error)?;
-    let mut out = Vec::with_capacity(ids.len());
+    let mut texts = Vec::with_capacity(ids.len());
+    let mut skipped = Vec::new();
+    let mut skipped_total = 0usize;
     for &id in ids {
-        let idx = id as usize;
-        let (tags, decoded) = match &db {
-            ChessbaseDb::Classic(c) => {
-                let tags = c
-                    .tags_for(idx)
-                    .ok_or_else(|| CommandError::new("error", format!("Game {id} not found")))?;
-                let decoded = c.decoded_moves(idx).map_err(cmd_error)?;
-                (tags, decoded)
+        match chessbase_game_pgn_text(&db, id) {
+            Ok(pgn) => texts.push(pgn),
+            Err(e) => {
+                skipped_total += 1;
+                if skipped.len() < MAX_CBH_EXTRACT_ERRORS {
+                    skipped.push((id as usize, e.to_string()));
+                }
             }
-        };
-        let initial_fen = decoded
-            .initial_fen
-            .unwrap_or_else(|| "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string());
-        let mut board = BoardState::new(Some(&initial_fen)).map_err(cmd_error)?;
-        let mut moves = Vec::with_capacity(decoded.moves.len());
-        for uci in decoded.moves {
-            let san = board.san_for_uci(&uci).map_err(cmd_error)?;
-            moves.push(AnnotatedMove {
-                san,
-                uci: uci.clone(),
-                nags: vec![],
-                comment: None,
-                tags: vec![],
-                variations: vec![],
-            });
-            board.apply_uci(&uci).map_err(cmd_error)?;
         }
-        let annotated = AnnotatedGame {
-            initial_comment: None,
-            initial_tags: vec![],
-            moves,
-        };
-        let pgn = chess_browser_core::serialize_buffer_to_pgn(&[], &tags, &initial_fen, None, &annotated)
-            .map_err(cmd_error)?;
-        out.push(pgn);
     }
-    Ok(out)
+    Ok(CbhExtractOutcome {
+        texts,
+        skipped,
+        skipped_total,
+    })
+}
+
+fn chessbase_games_pgn_texts(path: &str, ids: &[u32]) -> Result<Vec<String>, CommandError> {
+    // Best-effort wrapper for flows without a report channel (streaming
+    // clipboard copies count successes via `for_each_game_text`). Flows
+    // with an ingest report must use `chessbase_games_pgn_texts_outcome`
+    // so skips are reported instead of silently dropped.
+    chessbase_games_pgn_texts_outcome(path, ids).map(|o| o.texts)
 }
 
 fn resolve_chessbase_ids(
@@ -290,8 +302,14 @@ fn resolve_transfer_ids(
             }
         }
         "chessbase" => {
+            // Whole-database transfer: record ids (which skip guiding-text
+            // and deleted records), never dense `0..num_games`. The selector
+            // is deliberately ignored here — dragging the database (or
+            // Convert) always means the whole DB plus file registration;
+            // filtered copies go through explicit row selection (`source_ids`)
+            // or the clipboard `resolve_chessbase_ids` path.
             let db = ChessbaseDb::open(Path::new(&source.source_path)).map_err(cmd_error)?;
-            Ok((0..db.num_games() as u32).collect())
+            Ok(db.all_game_ids())
         }
         _ => Err(CommandError::new(
             "invalid_transfer",
@@ -416,6 +434,12 @@ fn resolve_transfer_ids_cached(
             }
         }
         "chessbase" => {
+            // Same whole-database contract as `resolve_transfer_ids`:
+            // record ids via `all_game_ids`, selector ignored (see above).
+            // The `.cbh` hash precompute is kept so chunked phase-2 ingests
+            // can reuse it instead of re-streaming the file per chunk; the
+            // count from `hash_and_count_reader` is meaningless on binary
+            // CBH data and intentionally discarded.
             if source.all_games && !file_hash_cache.contains_key(&source.source_path) {
                 if let Ok(mut file) = File::open(&source.source_path) {
                     if let Ok((hash, _)) =
@@ -426,12 +450,31 @@ fn resolve_transfer_ids_cached(
                 }
             }
             let db = ChessbaseDb::open(Path::new(&source.source_path)).map_err(cmd_error)?;
-            Ok((0..db.num_games() as u32).collect())
+            Ok(db.all_game_ids())
         }
         _ => Err(CommandError::new(
             "invalid_transfer",
             "Unsupported game transfer source",
         )),
+    }
+}
+
+/// Extracted transfer texts plus extraction skips as `(game index, reason)`.
+/// Only the chessbase arm can skip today (CBH decode/replay failures);
+/// pgn/cbdb/clipboard arms always return empty `skipped`.
+struct ExtractedTransferTexts {
+    texts: Vec<String>,
+    skipped: Vec<(usize, String)>,
+    skipped_total: usize,
+}
+
+impl ExtractedTransferTexts {
+    fn complete(texts: Vec<String>) -> Self {
+        Self {
+            texts,
+            skipped: Vec::new(),
+            skipped_total: 0,
+        }
     }
 }
 
@@ -442,29 +485,50 @@ fn extract_transfer_texts_cached(
     ids: &[u32],
     pgn_cache: &PgnSourceCache,
     cbdb_cache: &mut CbdbSourceCache,
-) -> Result<Vec<String>, CommandError> {
+) -> Result<ExtractedTransferTexts, CommandError> {
     match source_kind {
         "pgn" => {
             if let Some(db) = pgn_cache.get(source_path) {
-                Ok(db.raw_games_text(ids))
+                Ok(ExtractedTransferTexts::complete(db.raw_games_text(ids)))
             } else {
-                extract_game_texts(source_path, source_kind, ids)
+                Ok(ExtractedTransferTexts::complete(extract_game_texts(
+                    source_path,
+                    source_kind,
+                    ids,
+                )?))
             }
         }
         "chess_browser" => {
             if let Some(db) = cbdb_cache.get_mut(source_path) {
                 let game_ids = ids.iter().copied().map(CbdbGameId).collect::<Vec<_>>();
-                return Ok(db
-                    .game_pgn_texts(&game_ids)
-                    .map_err(cmd_error)?
-                    .into_iter()
-                    .map(|t| t.trim_end().to_string())
-                    .collect());
+                return Ok(ExtractedTransferTexts::complete(
+                    db.game_pgn_texts(&game_ids)
+                        .map_err(cmd_error)?
+                        .into_iter()
+                        .map(|t| t.trim_end().to_string())
+                        .collect(),
+                ));
             }
-            extract_game_texts(source_path, source_kind, ids)
+            Ok(ExtractedTransferTexts::complete(extract_game_texts(
+                source_path,
+                source_kind,
+                ids,
+            )?))
         }
-        "chessbase" => chessbase_games_pgn_texts(source_path, ids),
-        "clipboard" => extract_transfer_texts(source_kind, source_path, source_pane, ids),
+        "chessbase" => {
+            let outcome = chessbase_games_pgn_texts_outcome(source_path, ids)?;
+            Ok(ExtractedTransferTexts {
+                texts: outcome.texts,
+                skipped: outcome.skipped,
+                skipped_total: outcome.skipped_total,
+            })
+        }
+        "clipboard" => Ok(ExtractedTransferTexts::complete(extract_transfer_texts(
+            source_kind,
+            source_path,
+            source_pane,
+            ids,
+        )?)),
         _ => Err(CommandError::new(
             "invalid_transfer",
             "Unsupported game transfer source",
@@ -1037,6 +1101,17 @@ fn append_pgn_batch(
     })
 }
 
+/// Games extracted + ingested per chunk while streaming a transfer source.
+/// Bounds peak memory (CBH whole-database transfers over CIFS can be
+/// millions of games) and gives the cancel flag + progress reporting a
+/// chance to fire between chunks.
+const TRANSFER_INGEST_CHUNK: usize = 512;
+
+/// Cap on extraction-skip entries merged into a single transfer report, so a
+/// badly decoded source cannot blow up task DTOs / IPC payloads. The exact
+/// skip count is still carried by `games_skipped`.
+const MAX_TRANSFER_SKIP_ERRORS: usize = 100;
+
 /// Synchronous worker for the game-transfer background task. Mirrors the
 /// former `import_game_transfer` command: resolve per-source ids, extract
 /// PGN text source-by-source (with cancellation between every unit) and
@@ -1120,6 +1195,8 @@ pub fn run_game_transfer_job(
             .unwrap_or(crate::clipboard::PANE_APP);
 
         let mut all_texts: Vec<String> = Vec::new();
+        let mut all_skipped: Vec<(usize, String)> = Vec::new();
+        let mut all_skipped_total: usize = 0;
         for (index, source) in sources.iter().enumerate() {
             ensure_active()?;
             if source_games[index] == 0 {
@@ -1130,7 +1207,7 @@ pub fn run_game_transfer_job(
                 Some(operation_total),
                 format!("{} · preparing", source.source_name),
             );
-            let texts = extract_transfer_texts_cached(
+            let extracted = extract_transfer_texts_cached(
                 &source.source_kind,
                 &source.source_path,
                 source.source_pane.as_deref(),
@@ -1138,16 +1215,25 @@ pub fn run_game_transfer_job(
                 &pgn_cache,
                 &mut cbdb_cache,
             )?;
-            all_texts.extend(texts);
+            all_texts.extend(extracted.texts);
+            all_skipped_total += extracted.skipped_total;
+            let remaining = MAX_TRANSFER_SKIP_ERRORS.saturating_sub(all_skipped.len());
+            all_skipped.extend(extracted.skipped.into_iter().take(remaining));
         }
 
-        let pgn = all_texts.join("\n\n");
-        if pgn.trim().is_empty() {
-            return Err(CommandError::new(
-                "empty_transfer",
-                "The selected games could not be exported",
-            ));
+        if all_texts.is_empty() {
+            // Nothing convertible (e.g. every CBH game skipped): report the
+            // skips instead of an opaque export error.
+            return Ok(vec![IngestReportDto {
+                file: "Game transfer".into(),
+                games_added: 0,
+                games_restored: 0,
+                games_skipped: all_skipped_total as u32,
+                errors: all_skipped,
+                error: None,
+            }]);
         }
+        let pgn = all_texts.join("\n\n");
 
         ensure_active()?;
         ctx.report(
@@ -1166,8 +1252,8 @@ pub fn run_game_transfer_job(
                 file: "Game transfer".into(),
                 games_added: all_texts.len() as u32,
                 games_restored: 0,
-                games_skipped: 0,
-                errors: Vec::new(),
+                games_skipped: all_skipped_total as u32,
+                errors: all_skipped,
                 error: None,
             }]);
         }
@@ -1187,8 +1273,8 @@ pub fn run_game_transfer_job(
                 file: "Game transfer".into(),
                 games_added: all_texts.len() as u32,
                 games_restored: 0,
-                games_skipped: 0,
-                errors: Vec::new(),
+                games_skipped: all_skipped_total as u32,
+                errors: all_skipped,
                 error: None,
             }]);
         }
@@ -1199,9 +1285,10 @@ pub fn run_game_transfer_job(
     }
 
     // Phase 2b: PGN file destination – extract and append one source at a
-    // time. Appending is atomic per operation and does not dedup, matching
+    // time, in chunks so whole-database transfers stay memory-bounded.
+    // Appending is atomic per operation and does not dedup, matching
     // the clipboard-paste behavior for PGN panes; the cancel flag is checked
-    // between every source.
+    // between every chunk.
     if destination_kind == "pgn" {
         let mut db = PgnDatabase::open(Path::new(destination_path)).map_err(cmd_error)?;
         let mut reports = Vec::new();
@@ -1218,24 +1305,59 @@ pub fn run_game_transfer_job(
                 format!("{} · preparing", source.source_name),
             );
 
-            let texts = extract_transfer_texts_cached(
-                &source.source_kind,
-                &source.source_path,
-                source.source_pane.as_deref(),
-                &source_id_lists[index],
-                &pgn_cache,
-                &mut cbdb_cache,
-            )?;
-
-            ensure_active()?;
-
-            let source_pgn = texts.join("\n\n");
-            ctx.report(
-                source_work_offsets[index] + source_games[index],
-                Some(operation_total),
-                format!("{} · appending to PGN", source.source_name),
-            );
-            reports.push(append_pgn_batch(&mut db, &source.source_name, &source_pgn)?);
+            let mut games_added = 0u32;
+            let mut errors: Vec<(usize, String)> = Vec::new();
+            let mut extract_skipped_total = 0usize;
+            let mut texts_done = 0usize;
+            for chunk in source_id_lists[index].chunks(TRANSFER_INGEST_CHUNK) {
+                ensure_active()?;
+                let extracted = extract_transfer_texts_cached(
+                    &source.source_kind,
+                    &source.source_path,
+                    source.source_pane.as_deref(),
+                    chunk,
+                    &pgn_cache,
+                    &mut cbdb_cache,
+                )?;
+                extract_skipped_total += extracted.skipped_total;
+                let remaining = MAX_TRANSFER_SKIP_ERRORS.saturating_sub(errors.len());
+                errors.extend(extracted.skipped.into_iter().take(remaining));
+                if extracted.texts.is_empty() {
+                    continue;
+                }
+                let source_pgn = extracted.texts.join("\n\n");
+                let done_base = texts_done;
+                texts_done += extracted.texts.len();
+                ctx.report(
+                    source_work_offsets[index] + texts_done as u64 * 2,
+                    Some(operation_total),
+                    format!(
+                        "{} · appending to PGN ({texts_done}/{})",
+                        source.source_name,
+                        source_games[index]
+                    ),
+                );
+                let batch = append_pgn_batch(&mut db, &source.source_name, &source_pgn)?;
+                games_added += batch.games_added;
+                // Batch error indices are relative to the chunk text; shift
+                // them onto the running total for a stable global numbering.
+                let remaining = MAX_TRANSFER_SKIP_ERRORS.saturating_sub(errors.len());
+                errors.extend(
+                    batch
+                        .errors
+                        .into_iter()
+                        .take(remaining)
+                        .map(|(i, msg)| (i + done_base, msg)),
+                );
+            }
+            reports.push(IngestReportDto {
+                file: source.source_name.clone(),
+                games_added,
+                games_restored: 0,
+                games_skipped: extract_skipped_total as u32,
+                errors,
+                error: None,
+            });
         }
         let _ = app.emit(
             "games-changed",
@@ -1247,8 +1369,9 @@ pub fn run_game_transfer_job(
     }
 
     // Phase 2c: chess_browser database destination – extract and import one
-    // source at a time. This lets the cancel flag be checked between every
-    // source and gives visible progress during the (potentially slow) text
+    // source at a time, in chunks so whole-database transfers stay
+    // memory-bounded. This lets the cancel flag be checked between every
+    // chunk and gives visible progress during the (potentially slow) text
     // extraction.
     let mut db =
         Database::open_writer(Path::new(destination_path).to_path_buf()).map_err(cmd_error)?;
@@ -1266,23 +1389,12 @@ pub fn run_game_transfer_job(
             format!("{} · opening", source.source_name),
         );
 
-        let texts = extract_transfer_texts_cached(
-            &source.source_kind,
-            &source.source_path,
-            source.source_pane.as_deref(),
-            &source_id_lists[index],
-            &pgn_cache,
-            &mut cbdb_cache,
-        )?;
-
-        ensure_active()?;
-
-        let source_pgn = texts.join("\n\n");
         // When the whole source file was transferred, attribute the imported
         // games to the file's ledger and register it as an import source.
         // P2: use precomputed file hash from phase-1 cheap hash_and_count to
         // avoid a second File::open + streaming xxh3 (500 MB read) in
-        // `ingest_pgn_text` (general, not CIFS-specific).
+        // `ingest_pgn_text` (general, not CIFS-specific). The hash is
+        // computed once here and reused for every chunk.
         let source_file = (source.all_games
             && (source.source_kind == "pgn" || source.source_kind == "chessbase"))
             .then(|| Path::new(&source.source_path));
@@ -1292,69 +1404,100 @@ pub fn run_game_transfer_job(
                 .copied()
                 .or_else(|| pgn_cache.get(source.source_path.as_str()).map(|db| db.file_hash()))
         });
-        let report = if let Some(hash) = source_file_hash {
-            db.ingest_pgn_text_with_options_and_hash_progress(
-                &source_pgn,
-                PathBuf::from(&source.source_name),
-                source_file,
-                Some(hash),
-                &IngestOptions::default(),
-                |event| {
-                    if cancelled() {
-                        return Err(chess_browser_core::ChessBrowserError::Other(
-                            TASK_CANCELLED.to_string(),
-                        ));
-                    }
-                    let phase = event.phase.as_str();
-                    let work = source_work_offsets[index]
-                        + phase_work(event.phase, event.completed, source_games[index]);
-                    ctx.report(
-                        work,
-                        Some(operation_total),
-                        format!(
-                            "{} · {} · {} added",
-                            source.source_name, phase, event.games_added
-                        ),
-                    );
-                    Ok(())
-                },
-            )
-            .map_err(cmd_error)?
-        } else {
-            db.ingest_pgn_text_with_progress(
-                &source_pgn,
-                PathBuf::from(&source.source_name),
-                source_file,
-                |event| {
-                    if cancelled() {
-                        return Err(chess_browser_core::ChessBrowserError::Other(
-                            TASK_CANCELLED.to_string(),
-                        ));
-                    }
-                    let phase = event.phase.as_str();
-                    let work = source_work_offsets[index]
-                        + phase_work(event.phase, event.completed, source_games[index]);
-                    ctx.report(
-                        work,
-                        Some(operation_total),
-                        format!(
-                            "{} · {} · {} added",
-                            source.source_name, phase, event.games_added
-                        ),
-                    );
-                    Ok(())
-                },
-            )
-            .map_err(cmd_error)?
-        };
-        let mut report = report;
-        report.file = PathBuf::from(&source.source_name);
+
+        let mut games_added = 0u32;
+        let mut games_restored = 0u32;
+        let mut ingest_skipped = 0u32;
+        let mut errors: Vec<(usize, String)> = Vec::new();
+        let mut extract_skipped_total = 0usize;
+        let mut texts_done = 0usize;
+        for chunk in source_id_lists[index].chunks(TRANSFER_INGEST_CHUNK) {
+            ensure_active()?;
+
+            let extracted = extract_transfer_texts_cached(
+                &source.source_kind,
+                &source.source_path,
+                source.source_pane.as_deref(),
+                chunk,
+                &pgn_cache,
+                &mut cbdb_cache,
+            )?;
+            extract_skipped_total += extracted.skipped_total;
+            let remaining = MAX_TRANSFER_SKIP_ERRORS.saturating_sub(errors.len());
+            errors.extend(extracted.skipped.into_iter().take(remaining));
+            if extracted.texts.is_empty() {
+                continue;
+            }
+
+            let source_pgn = extracted.texts.join("\n\n");
+            let done_base = texts_done;
+            texts_done += extracted.texts.len();
+
+            let ingest = |event: chess_browser_core::ImportProgress| {
+                if cancelled() {
+                    return Err(chess_browser_core::ChessBrowserError::Other(
+                        TASK_CANCELLED.to_string(),
+                    ));
+                }
+                let phase = event.phase.as_str();
+                // Chunk progress maps onto the source's work slice: two work
+                // units per game (extract + ingest) plus the opening unit.
+                let work = source_work_offsets[index]
+                    + phase_work(event.phase, event.completed, source_games[index]);
+                ctx.report(
+                    work,
+                    Some(operation_total),
+                    format!(
+                        "{} · {} · {} added ({texts_done}/{})",
+                        source.source_name,
+                        phase,
+                        event.games_added,
+                        source_games[index]
+                    ),
+                );
+                Ok(())
+            };
+            let report = if let Some(hash) = source_file_hash {
+                db.ingest_pgn_text_with_options_and_hash_progress(
+                    &source_pgn,
+                    PathBuf::from(&source.source_name),
+                    source_file,
+                    Some(hash),
+                    &IngestOptions::default(),
+                    ingest,
+                )
+                .map_err(cmd_error)?
+            } else {
+                db.ingest_pgn_text_with_progress(
+                    &source_pgn,
+                    PathBuf::from(&source.source_name),
+                    source_file,
+                    ingest,
+                )
+                .map_err(cmd_error)?
+            };
+            games_added += report.games_added;
+            games_restored += report.games_restored;
+            ingest_skipped += report.games_skipped;
+            // Chunk ingest error indices are relative to the chunk text;
+            // shift them onto the running total for stable global numbering.
+            let remaining = MAX_TRANSFER_SKIP_ERRORS.saturating_sub(errors.len());
+            errors.extend(
+                report
+                    .errors
+                    .into_iter()
+                    .take(remaining)
+                    .map(|(i, msg)| (i + done_base, msg)),
+            );
+        }
+        // CBH extraction skips are capped in `errors`; the exact count rides
+        // in `games_skipped` alongside ingest-level skips (duplicates).
         reports.push(IngestReportDto {
-            file: report.file.to_string_lossy().to_string(),
-            games_added: report.games_added,
-            games_restored: report.games_restored,
-            games_skipped: report.games_skipped,
-            errors: report.errors,
+            file: PathBuf::from(&source.source_name).to_string_lossy().to_string(),
+            games_added,
+            games_restored,
+            games_skipped: ingest_skipped + extract_skipped_total as u32,
+            errors,
             error: None,
         });
     }
@@ -1389,7 +1532,10 @@ pub async fn clear_app_clipboard(
 #[cfg(test)]
 mod tests {
     use super::append_pgn_batch;
+    use super::chessbase_games_pgn_texts_outcome;
     use super::phase_work;
+    use super::resolve_transfer_ids;
+    use crate::dto::{GameSelectorDto, TransferSourceDto};
     use chess_browser_core::{ImportPhase, PgnDatabase};
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -1466,5 +1612,69 @@ mod tests {
     fn phase_work_clamps_parser_count_mismatches() {
         assert_eq!(phase_work(ImportPhase::Parsing, 99, 2), 2);
         assert_eq!(phase_work(ImportPhase::Persisting, 99, 2), 5);
+    }
+
+    /// Minimal classic-CBH fixture: 4 records (game, guiding text, deleted
+    /// game, game). `corrupt_second` points the second game at an out-of-
+    /// range CBG offset so extraction must skip (not abort) it.
+    fn sparse_cbh_stem(dir: &Path, corrupt_second: bool) -> PathBuf {
+        let stem = dir.join("sparse");
+        let mut cbh = vec![0u8; 46];
+        cbh[6..10].copy_from_slice(&5u32.to_be_bytes());
+        let mut record = |flags: u8, cbg_offset: u32| {
+            let mut raw = [0u8; 46];
+            raw[0] = flags;
+            raw[1..5].copy_from_slice(&cbg_offset.to_be_bytes());
+            cbh.extend_from_slice(&raw);
+        };
+        record(0x01, 26);
+        record(0x02, 0);
+        record(0x81, 0);
+        record(0x01, if corrupt_second { 0x00FF_FFFF } else { 30 });
+        fs::write(stem.with_extension("cbh"), &cbh).expect("write .cbh");
+        let mut cbg = vec![0u8; 26];
+        cbg.extend_from_slice(&4u32.to_be_bytes());
+        cbg.extend_from_slice(&4u32.to_be_bytes());
+        fs::write(stem.with_extension("cbg"), &cbg).expect("write .cbg");
+        stem
+    }
+
+    fn whole_db_source(stem: &Path) -> TransferSourceDto {
+        TransferSourceDto {
+            source_kind: "chessbase".to_string(),
+            source_path: stem.with_extension("cbh").to_string_lossy().to_string(),
+            source_pane: None,
+            source_ids: Vec::new(),
+            all_games: true,
+            // Deliberately present: whole-DB transfers must ignore it.
+            selector: Some(GameSelectorDto::AllMatching {
+                filter: None,
+                exclude_ids: Vec::new(),
+            }),
+            source_name: "sparse".to_string(),
+        }
+    }
+
+    #[test]
+    fn chessbase_whole_db_resolves_record_ids_ignoring_selector() {
+        let root = temp_root("cbh-resolve");
+        let stem = sparse_cbh_stem(&root, false);
+        let ids = resolve_transfer_ids(&whole_db_source(&stem)).expect("resolve");
+        // Record indices, not dense ordinals: ordinal 1 is guiding text.
+        assert_eq!(ids, vec![0, 3]);
+    }
+
+    #[test]
+    fn chessbase_extract_skips_poison_game_instead_of_aborting() {
+        let root = temp_root("cbh-skip");
+        let stem = sparse_cbh_stem(&root, true);
+        let path = stem.with_extension("cbh").to_string_lossy().to_string();
+        let outcome =
+            chessbase_games_pgn_texts_outcome(&path, &[0, 1, 3]).expect("extract outcome");
+        assert_eq!(outcome.texts.len(), 1, "only the healthy game converts");
+        assert_eq!(outcome.skipped_total, 2, "guiding text + corrupt game skip");
+        assert!(outcome.skipped.iter().any(|(id, _)| *id == 1));
+        assert!(outcome.skipped.iter().any(|(id, _)| *id == 3));
+        assert!(!outcome.texts[0].is_empty(), "healthy game yields PGN text");
     }
 }

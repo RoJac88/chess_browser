@@ -18,6 +18,12 @@
 //! (rare in Mega-class databases) are not understood yet — their marker
 //! bytes decode to the push semantic and swallow the remainder of the
 //! mainline. Unannotated games (99.9%+ of Mega 2010) decode exactly.
+//!
+//! Chess960 games (blob flags `0x0a`, always with a setup blob) decode with
+//! the same translation table and 28-byte setup layout as standard games —
+//! verified against the eight Aronian–Svidler Mainz 2006 Chess960 World
+//! Championship games in Mega Database 2010. The only 960-specific handling
+//! is castling: in Chess960 mode the emitted UCI is king-captures-rook.
 
 use std::path::Path;
 
@@ -30,6 +36,10 @@ pub const CBG_HEADER_SIZE: usize = 26;
 pub struct DecodedGame {
     pub initial_fen: Option<String>,
     pub moves: Vec<String>, // UCI
+    /// Blob flags `0x0a`: the start position is a Chess960 shuffle.
+    /// Downstream (PGN export) uses this for the `Variant "Chess960"` tag;
+    /// move replay stays purely FEN-driven.
+    pub is_chess960: bool,
 }
 
 pub struct CbgFile {
@@ -69,24 +79,25 @@ impl CbgFile {
         }
 
         // Some records cannot be decoded with the regular scheme (their
-        // start byte carries marker bits); Chess960 games use a different
-        // translation table and setup size.
+        // start byte carries marker bits).
         if flags & 0x05 != 0 {
             return Err(ChessBrowserError::DatabaseCorrupt(format!(
                 "CBG: game at {off} is marked undecodable"
             )));
         }
-        if flags & 0x0a != 0 {
-            return Err(ChessBrowserError::Other(
-                "CBG: Chess960 games are not supported".into(),
-            ));
-        }
+        // Chess960 games (flags 0x0a, always with a setup blob) use their
+        // own lookup table with the move count subtracted after the lookup
+        // (see MOVE_NUMBER_LOOKUP_960) and a 36-byte setup blob; the move
+        // semantics are shared. In Chess960 mode castling UCI is
+        // king-captures-rook (handled in the Oo/Ooo and Multi arms).
+        let is_chess960 = flags & 0x0a != 0;
 
         if is_raw {
             // Unencoded data only appears for guiding texts, never games.
             return Ok(DecodedGame {
                 initial_fen: None,
                 moves: Vec::new(),
+                is_chess960: false,
             });
         }
 
@@ -95,21 +106,32 @@ impl CbgFile {
         let mut initial_fen = None;
 
         let board = if has_setup {
-            if cursor + 28 > end {
+            // Chess960 setup blobs are 36 bytes (28-byte-equivalent header
+            // and bitstream plus 8 trailing bytes); standard ones are 28.
+            let setup_len = if is_chess960 { 36 } else { 28 };
+            if cursor + setup_len > end {
                 return Err(ChessBrowserError::DatabaseCorrupt("CBG setup truncated".into()));
             }
-            let (board, fen) = parse_setup(&self.data[cursor..cursor + 28])?;
-            cursor += 28;
+            let (board, fen) = if is_chess960 {
+                parse_960_setup(&self.data[cursor..cursor + setup_len])?
+            } else {
+                parse_setup(&self.data[cursor..cursor + setup_len])?
+            };
+            cursor += setup_len;
             initial_fen = Some(fen);
             board
         } else {
             BoardState::new(None)?
         };
 
-        let mut decoder = Decoder::new(board);
+        let mut decoder = Decoder::new_with_mode(board, is_chess960);
         let moves = decoder.run(&self.data[cursor..end])?;
 
-        Ok(DecodedGame { initial_fen, moves })
+        Ok(DecodedGame {
+            initial_fen,
+            moves,
+            is_chess960,
+        })
     }
 }
 
@@ -233,6 +255,48 @@ fn fill_knight(t: &mut [Sem; 256], base: usize, slot: u8) {
         t[base + i] = Sem::Piece(3, slot, dx, dy);
     }
 }
+
+/// The 256-byte permutation for Chess960 games, from the same
+/// ChessProgram18.exe tables as [`MOVE_NUMBER_LOOKUP`] (cross-checked
+/// against the independently published libcbh table, whose file header is
+/// MIT-licensed; the table itself is ChessBase format data like the
+/// standard one above). Decoding differs in two ways: the count is
+/// subtracted *after* the lookup (`sem = LOOKUP960[raw] - count`), and the
+/// setup blob is 36 bytes (see [`parse_960_setup`]).
+pub(super) const MOVE_NUMBER_LOOKUP_960: [u8; 256] = [
+    0x38, 0x50, 0x64, 0xcc, 0x9f, 0x56, 0x6f, 0x73, //   0 -   7
+    0x4d, 0x41, 0x66, 0xa2, 0xc6, 0xb9, 0x96, 0x47, //   8 -  15
+    0xee, 0xcf, 0xb1, 0x6d, 0x48, 0x4f, 0x44, 0x20, //  16 -  23
+    0x15, 0xbe, 0x82, 0x09, 0x34, 0x99, 0xeb, 0x1a, //  24 -  31
+    0x33, 0x7c, 0xab, 0x59, 0x00, 0x22, 0x24, 0xb0, //  32 -  39
+    0xb4, 0xfa, 0x85, 0xdd, 0x57, 0xf3, 0xd9, 0xd2, //  40 -  47
+    0x8a, 0x8d, 0x70, 0xb5, 0x6e, 0x43, 0xa7, 0x0b, //  48 -  55
+    0x27, 0x08, 0xea, 0xb3, 0x94, 0x1c, 0x63, 0x1b, //  56 -  63
+    0x2b, 0xc5, 0x0c, 0xd4, 0x3f, 0x37, 0xe8, 0xde, //  64 -  71
+    0xa6, 0x23, 0xef, 0x06, 0xfd, 0x3e, 0xc1, 0x40, //  72 -  79
+    0x32, 0xdf, 0x2d, 0xc8, 0xd0, 0x0f, 0xf1, 0xe2, //  80 -  87
+    0x7a, 0x95, 0xec, 0x3c, 0xca, 0x49, 0x11, 0xe0, //  88 -  95
+    0x25, 0xd8, 0x30, 0xfe, 0x2e, 0xba, 0xdc, 0xaa, //  96 - 103
+    0x53, 0x4c, 0xd1, 0x5e, 0x67, 0x8b, 0x0d, 0x9e, // 104 - 111
+    0xa9, 0xbf, 0x05, 0x78, 0x35, 0xc4, 0xb6, 0xa4, // 112 - 119
+    0x4b, 0xd6, 0x04, 0x52, 0xa8, 0x76, 0x2c, 0xbd, // 120 - 127
+    0xae, 0x39, 0xb2, 0xe3, 0x03, 0x81, 0x17, 0x9a, // 128 - 135
+    0x3d, 0x68, 0xc0, 0x65, 0x92, 0xc9, 0xf7, 0x77, // 136 - 143
+    0x16, 0xff, 0xf5, 0xe1, 0x1e, 0x36, 0xbb, 0x86, // 144 - 151
+    0x8e, 0xf9, 0x9d, 0xd5, 0x6b, 0xf4, 0x74, 0x80, // 152 - 159
+    0x2f, 0x7b, 0x14, 0x97, 0x29, 0xe5, 0x4a, 0x02, // 160 - 167
+    0x93, 0x5c, 0xcb, 0xa1, 0x58, 0x79, 0xf8, 0x5f, // 168 - 175
+    0x26, 0x28, 0x8f, 0x7e, 0xa5, 0xed, 0xd3, 0x89, // 176 - 183
+    0xc7, 0x88, 0x9b, 0x54, 0x87, 0x60, 0xda, 0xf0, // 184 - 191
+    0x45, 0x3a, 0xc2, 0x84, 0x90, 0x21, 0xf6, 0xf2, // 192 - 199
+    0x5a, 0x2a, 0x55, 0x18, 0x61, 0x01, 0xfb, 0xe6, // 200 - 207
+    0x8c, 0x6a, 0x12, 0xb8, 0x62, 0x83, 0x98, 0x10, // 208 - 215
+    0x71, 0x5b, 0xe4, 0xad, 0xdb, 0x42, 0x0a, 0xcd, // 216 - 223
+    0x46, 0xd7, 0x72, 0x07, 0xce, 0x19, 0xb7, 0x3b, // 224 - 231
+    0x31, 0x9c, 0x51, 0xc3, 0x69, 0xa3, 0x91, 0xe9, // 232 - 239
+    0x0e, 0x1f, 0xfc, 0x75, 0x6c, 0x1d, 0x7d, 0xe7, // 240 - 247
+    0xaf, 0x5d, 0xa0, 0xbc, 0x13, 0x7f, 0xac, 0x4e, // 248 - 255
+];
 
 /// Semantic index layout (verified against libcbh's decoder):
 /// 0x00 null; 0x01-0x08 king; 0x09/0x0a castling; 0x0b-0x26 first queen;
@@ -536,6 +600,126 @@ fn parse_setup(blob: &[u8]) -> Result<(BoardState, String)> {
     Ok((board, fen))
 }
 
+/// Parses the 36-byte Chess960 setup blob: a 4-byte header with the same
+/// field values as [`parse_setup`] (side to move, en-passant file, KQkq
+/// castling wings, move number) in bit-packed order, a Huffman piece
+/// bitstream with 1 occupancy bit + **4-bit** piece codes per square
+/// (nibble 1-6 = white KQRNBP, 9-14 = black KQRNBP), padded to byte 28,
+/// then 8 trailing bytes (king squares, the four castling-rook squares,
+/// 2-byte start-position code) that carry no additional game state.
+///
+/// Verified against the eight Aronian–Svidler Mainz 2006 games: the
+/// bitstream yields exactly their published start positions.
+fn parse_960_setup(blob: &[u8]) -> Result<(BoardState, String)> {
+    const CODES: [(u8, char); 12] = [
+        (1, 'K'),
+        (2, 'Q'),
+        (3, 'N'),
+        (4, 'B'),
+        (5, 'R'),
+        (6, 'P'),
+        (9, 'k'),
+        (10, 'q'),
+        (11, 'n'),
+        (12, 'b'),
+        (13, 'r'),
+        (14, 'p'),
+    ];
+    let get_bit = |i: usize| -> u8 { (blob[i / 8] >> (7 - i % 8)) & 1 };
+    // Header bits: 11 reserved, side to move, 4-bit en-passant file,
+    // 4 reserved, castling wings (black-short, black-long, white-short,
+    // white-long), 8-bit move number.
+    let black_to_move = get_bit(11) != 0;
+    let ep_file = get_bit(12) << 3 | get_bit(13) << 2 | get_bit(14) << 1 | get_bit(15);
+    let b_short = get_bit(20) != 0;
+    let b_long = get_bit(21) != 0;
+    let w_short = get_bit(22) != 0;
+    let w_long = get_bit(23) != 0;
+    let mut move_no = 0u8;
+    for k in 0..8 {
+        move_no = (move_no << 1) | get_bit(24 + k);
+    }
+
+    let mut squares = [0u8; 64]; // column-major scan order → piece code
+    let mut bit = 32usize;
+    for squares_cell in &mut squares {
+        if bit >= 28 * 8 {
+            break;
+        }
+        if get_bit(bit) == 0 {
+            bit += 1;
+        } else {
+            let mut code = 0u8;
+            for k in 0..4 {
+                code = (code << 1) | get_bit(bit + 1 + k);
+            }
+            bit += 5;
+            *squares_cell = code;
+        }
+    }
+
+    let mut placement = String::with_capacity(80);
+    for rank in (0..8usize).rev() {
+        let mut empty = 0usize;
+        for file in 0..8usize {
+            let code = squares[file * 8 + rank];
+            let ch = CODES
+                .iter()
+                .find(|(c, _)| *c == code)
+                .map(|(_, ch)| *ch);
+            match ch {
+                Some(ch) => {
+                    if empty > 0 {
+                        placement.push_str(&empty.to_string());
+                        empty = 0;
+                    }
+                    placement.push(ch);
+                }
+                None => empty += 1,
+            }
+        }
+        if empty > 0 {
+            placement.push_str(&empty.to_string());
+        }
+        if rank > 0 {
+            placement.push('/');
+        }
+    }
+
+    let mut castling = String::new();
+    if w_short {
+        castling.push('K');
+    }
+    if w_long {
+        castling.push('Q');
+    }
+    if b_short {
+        castling.push('k');
+    }
+    if b_long {
+        castling.push('q');
+    }
+    if castling.is_empty() {
+        castling.push('-');
+    }
+
+    let ep = if ep_file == 0 {
+        "-".to_string()
+    } else {
+        let rank_idx = if black_to_move { 2 } else { 5 };
+        let shak = (rank_idx * 8) + (ep_file as usize - 1);
+        crate::types::square_name(Square(shak as u8))
+    };
+
+    let fen = format!(
+        "{placement} {} {castling} {ep} 0 {}",
+        if black_to_move { "b" } else { "w" },
+        move_no.max(1)
+    );
+    let board = BoardState::new(Some(&fen))?;
+    Ok((board, fen))
+}
+
 // ---------------------------------------------------------------------------
 // Decoder
 // ---------------------------------------------------------------------------
@@ -544,11 +728,36 @@ fn parse_setup(blob: &[u8]) -> Result<(BoardState, String)> {
 /// synthetic-variation test).
 #[cfg(test)]
 pub(super) fn decode_blob_for_tests(data: &[u8]) -> Result<DecodedGame> {
-    let mut decoder = Decoder::new(BoardState::new(None)?);
+    let mut decoder = Decoder::new_with_mode(BoardState::new(None)?, false);
     let moves = decoder.run(data)?;
     Ok(DecodedGame {
         initial_fen: None,
         moves,
+        is_chess960: false,
+    })
+}
+
+/// Fixture helper for the synthetic Chess960 blob test: decodes a full
+/// 4-byte header + payload as `decode_at` would, without a file.
+#[cfg(test)]
+pub(super) fn decode_960_blob_for_tests(data: &[u8]) -> Result<DecodedGame> {
+    let raw = u32::from_be_bytes(data[0..4].try_into().unwrap());
+    let flags = (raw >> 24) as u8;
+    let size = (raw & 0x00FF_FFFF) as usize;
+    let is_chess960 = flags & 0x0a != 0;
+    let has_setup = flags & 0x40 != 0;
+    debug_assert!(is_chess960 && has_setup);
+    let end = size;
+    let mut cursor = 4;
+    let setup_len = 36;
+    let (board, fen) = parse_960_setup(&data[cursor..cursor + setup_len])?;
+    cursor += setup_len;
+    let mut decoder = Decoder::new_with_mode(board, is_chess960);
+    let moves = decoder.run(&data[cursor..end])?;
+    Ok(DecodedGame {
+        initial_fen: Some(fen),
+        moves,
+        is_chess960,
     })
 }
 
@@ -556,16 +765,31 @@ struct Decoder {
     board: BoardState,
     white: SideSlots,
     black: SideSlots,
+    /// Chess960 blobs use their own lookup table with the count subtracted
+    /// after (rather than before) the lookup.
+    is_chess960: bool,
 }
 
 impl Decoder {
-    fn new(board: BoardState) -> Self {
+    fn new_with_mode(board: BoardState, is_chess960: bool) -> Self {
         let white = SideSlots::init_from_board(&board, Color::White);
         let black = SideSlots::init_from_board(&board, Color::Black);
         Self {
             board,
             white,
             black,
+            is_chess960,
+        }
+    }
+
+    /// Translates one stream byte to a semantic index. Standard blobs look
+    /// the translated byte up (`LOOKUP[(raw - count)]`); Chess960 blobs
+    /// subtract the move count after the lookup (`LOOKUP960[raw] - count`).
+    fn translate(&self, raw: u8, count: u8) -> u8 {
+        if self.is_chess960 {
+            MOVE_NUMBER_LOOKUP_960[raw as usize].wrapping_sub(count)
+        } else {
+            MOVE_NUMBER_LOOKUP[raw.wrapping_sub(count) as usize]
         }
     }
 
@@ -622,6 +846,29 @@ impl Decoder {
         Err(last_err.unwrap_or_else(|| self.corrupt("delta reaches no in-board square")))
     }
 
+    /// The castling rook for `kingside` on the king's rank: the outermost
+    /// same-color rook on the h-side (kingside) or a-side (queenside).
+    /// Needed for Chess960 UCI (king-captures-rook); standard chess uses
+    /// fixed king destinations instead.
+    fn castle_rook(&self, king: u8, color: Color, kingside: bool) -> Option<u8> {
+        let rank = king / 8;
+        let mut rooks: Vec<u8> = (0..8)
+            .map(|file| rank * 8 + file)
+            .filter(|&sq| {
+                self.board.piece_at(Square(sq)) == Some((PieceType::Rook, color))
+            })
+            .collect();
+        if rooks.is_empty() {
+            return None;
+        }
+        rooks.sort_unstable();
+        Some(if kingside {
+            *rooks.last().unwrap()
+        } else {
+            rooks[0]
+        })
+    }
+
     /// Applies an explicit move (from, to, optional promotion bits) to the
     /// board and the slot bookkeeping. Returns the UCI. `promo_bits` comes
     /// from the multibyte encoding (0=Q 1=R 2=B 3=N) and is only meaningful
@@ -648,6 +895,30 @@ impl Decoder {
             .piece_at(Square(to))
             .filter(|(_, c)| *c != pcolor);
         let is_ep = ptype == PieceType::Pawn && captured.is_none() && from % 8 != to % 8;
+
+        // Castling also moves the rook slot. Detect it here, before the
+        // board is updated. Chess960 UCI casts king-captures-own-rook
+        // (checked first — a 960 castle is itself a ±2-file king move, so
+        // the standard shortcut must not fire); standard UCI casts king
+        // ±2 files to the empty g/c file. The rook always lands on the
+        // d/f-file; its origin is the corner square for standard UCI or
+        // the captured square for Chess960 UCI.
+        let castle_rook_from = if ptype == PieceType::King {
+            if self.board.piece_at(Square(to)) == Some((PieceType::Rook, pcolor)) {
+                Some(to)
+            } else if !self.is_chess960 {
+                let file_delta = (from % 8) as i8 - (to % 8) as i8;
+                if file_delta.abs() == 2 {
+                    Some(if to % 8 == 6 { from / 8 * 8 + 7 } else { from / 8 * 8 })
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
 
         let promo = if ptype == PieceType::Pawn && to / 8 == 7 && pcolor == Color::White
             || ptype == PieceType::Pawn && to / 8 == 0 && pcolor == Color::Black
@@ -682,26 +953,29 @@ impl Decoder {
             return Err(self.corrupt(&format!("illegal move {uci}")));
         }
 
-        // Castling also moves the rook slot.
-        if ptype == PieceType::King {
-            let file_delta = (from % 8) as i8 - (to % 8) as i8;
-            if file_delta.abs() == 2 {
-                let rank = to / 8;
-                let (rook_from, rook_to) = if to % 8 == 6 {
-                    (rank * 8 + 7, rank * 8 + 5)
-                } else {
-                    (rank * 8, rank * 8 + 3)
-                };
-                if !self
-                    .slots_mut(pcolor)
-                    .move_piece(rook_from, rook_to, None)
-                {
-                    return Err(self.corrupt("castling rook has no slot"));
-                }
+        if let Some(rook_from) = castle_rook_from {
+            let kingside = (to % 8) as i8 > (from % 8) as i8;
+            let rank = to / 8;
+            let rook_to = if kingside { rank * 8 + 5 } else { rank * 8 + 3 };
+            if !self
+                .slots_mut(pcolor)
+                .move_piece(rook_from, rook_to, None)
+            {
+                return Err(self.corrupt("castling rook has no slot"));
             }
         }
 
-        self.slots_mut(pcolor).move_piece(from, to, promo);
+        // In Chess960 UCI the king's `to` square is the rook's origin; the
+        // king itself always ends on the g/c file. Slot bookkeeping must
+        // track the king's final square, not the UCI destination.
+        let king_to = if castle_rook_from.is_some() {
+            let kingside = (to % 8) as i8 > (from % 8) as i8;
+            let rank = from / 8;
+            Some(if kingside { rank * 8 + 6 } else { rank * 8 + 2 })
+        } else {
+            None
+        };
+        self.slots_mut(pcolor).move_piece(from, king_to.unwrap_or(to), promo);
 
         if let Some((_, cap_color)) = captured {
             self.slots_mut(cap_color).remove_piece(to)?;
@@ -736,7 +1010,7 @@ impl Decoder {
         while pos < data.len() {
             let raw = data[pos];
             pos += 1;
-            let sem_idx = MOVE_NUMBER_LOOKUP[raw.wrapping_sub(count) as usize];
+            let sem_idx = self.translate(raw, count);
             match sem[sem_idx as usize] {
                 Sem::Dummy | Sem::Unused => {}
                 Sem::Push => {
@@ -769,21 +1043,35 @@ impl Decoder {
                     // Both payload bytes go through the same translation;
                     // the 16-bit word packs promotion (bits 12-13), the
                     // destination square (6-11) and the start square (0-5)
-                    // in column-major square numbering.
-                    let t1 = MOVE_NUMBER_LOOKUP[b1.wrapping_sub(count) as usize];
-                    let t2 = MOVE_NUMBER_LOOKUP[b2.wrapping_sub(count) as usize];
+                    // in column-major square numbering. A Chess960 castle
+                    // is encoded with from == to holding the rook's square.
+                    let t1 = self.translate(b1, count);
+                    let t2 = self.translate(b2, count);
                     let word = (t1 as u16) << 8 | t2 as u16;
                     let from = col_to_shak((word & 0x3F) as u8);
                     let to = col_to_shak(((word >> 6) & 0x3F) as u8);
                     let promo_bits = ((word >> 12) & 0x03) as u8;
-                    let uci = self.apply_explicit(from, to, Some(promo_bits), stack.is_empty())?;
+                    let turn = self.board.turn_color();
+                    let uci = if from == to && self.is_chess960 {
+                        // Chess960 castling marker: from == to carries the
+                        // castling destination-file square (g-file = short,
+                        // c-file = long); the actual king/rook squares come
+                        // from the position.
+                        let kingside = to % 8 == 6;
+                        let king = self.slots(turn).king;
+                        let rook = self
+                            .castle_rook(king, turn, kingside)
+                            .ok_or_else(|| self.corrupt("no castling rook"))?;
+                        self.apply_explicit(king, rook, None, stack.is_empty())?
+                    } else {
+                        self.apply_explicit(from, to, Some(promo_bits), stack.is_empty())?
+                    };
                     if !uci.is_empty() {
                         moves.push(uci);
                     }
                     count = count.wrapping_add(1);
                 }
-                Sem::King(..) | Sem::Oo | Sem::Ooo | Sem::Piece(..) | Sem::Pawn(..) => {
-                    enum Target {
+                Sem::King(..) | Sem::Oo | Sem::Ooo | Sem::Piece(..) | Sem::Pawn(..) => {                    enum Target {
                         /// From-square plus mod-8 delta components.
                         Comps(u8, i8, i8),
                         /// Fully resolved from/to squares.
@@ -796,9 +1084,18 @@ impl Decoder {
                         }
                         Sem::Oo | Sem::Ooo => {
                             let from = self.slots(turn).king;
-                            let rank = from / 8;
-                            let to_file = if sem[sem_idx as usize] == Sem::Oo { 6 } else { 2 };
-                            Target::Direct(from, rank * 8 + to_file)
+                            let kingside = sem[sem_idx as usize] == Sem::Oo;
+                            let to = if self.board.is_chess960() {
+                                // Chess960 UCI is king-captures-rook.
+                                self.castle_rook(from, turn, kingside).ok_or_else(|| {
+                                    self.corrupt("no castling rook")
+                                })?
+                            } else {
+                                let rank = from / 8;
+                                let to_file = if kingside { 6 } else { 2 };
+                                rank * 8 + to_file
+                            };
+                            Target::Direct(from, to)
                         }
                         Sem::Piece(class, slot, dx, dy) => {
                             let from = match

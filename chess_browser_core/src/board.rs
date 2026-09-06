@@ -88,6 +88,13 @@ impl BoardState {
         }
     }
 
+    /// True when the position parses in Chess960 castling mode (displaced
+    /// king or rooks with castling rights). Castling UCI must then be
+    /// king-captures-rook; in standard mode it is king from→to (e1g1).
+    pub fn is_chess960(&self) -> bool {
+        self.castling_mode == CastlingMode::Chess960
+    }
+
     /// 1-based fullmove number (see PGN: a fullmove is a white move and the
     /// following black move).
     pub fn fullmoves(&self) -> u32 {
