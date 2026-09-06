@@ -59,12 +59,45 @@ skipped by the transfer pipeline; nothing poisons the destination database.
 
 | Test | What it pins |
 | --- | --- |
-| `mega_chess960_mainz_2006_replays_exactly` | All eight real 960 games vs published PGNs: start FEN and every SAN move (gated on a mounted Mega; skipped silently otherwise). |
-| `sample_decodes_cleanly` | 2,000-game sample: decode error rate < 0.5%, byte-45 mainline length agreement, plausible dates/Elos. |
 | `sparse_db_uses_record_indices_not_ordinals` | Guiding/deleted records must not shift game ids (regression for the whole-DB transfer bug). |
 | `synthetic_chess960_blob_decodes`, `synthetic_chess960_db_exports_pgn_with_variant_tag` | 960 setup bitstream, 960 cipher, and `Variant`-tagged PGN export without any mounted database. |
 | `synthetic_variation_counts_globally` | Standard-cipher push/pop count semantics. |
-| `mega_header_invariants`, Elo/date fixtures | Big-endian header decoding against exact historical values. |
+
+### Real-database tests (currently removed, available off-tree)
+
+The tests below originally ran against a locally mounted "Mega Database 2010"
+image and expected hard-coded real-world values. They were removed because no
+test may require a multi-GB commercial database on the developer machine.
+Recreate them (with exact record ids/searches adapted to games in the sample)
+when a small sample CBH database — a few hundred real games committed
+in-tree, generated from a ChessBase export — is available.
+
+* **Big-endian tag decoding (Elo/date):** `fischer_spassky_1972_game6_castles`
+  (locates the game by opponent search + UCI move prefix
+  `c2c4 e7e6 g1f3 d7d5 d2d4 g8f6 b1c3 f8e7 c1g5 e8g8` — black castles
+  kingside, a path the synthetic fixtures never exercise — then asserts
+  `white_elo 2785`, `black_elo 2660`, date `1972-07-23`,
+  `WhiteWins`, round `"6"`). Companion: `carlsen_kramnik_tal_2009_elo_and_date`
+  (Carlsen as white vs Kramnik, Nimzo-Indian draw prefix
+  `d2d4 g8f6 c2c4 e7e6 b1c3 f8b4 d1c2 e8g8 a2a3 b4c3 c2c3 d7d5 c4d5 f6e4 c3c2 e6d5`,
+  white/black Elo `2801/2772`, date `2009-11-05`, `Draw`, white
+  `"Carlsen, Magnus"`, black `"Kramnik, Vladimir"`).
+  Regression guard: record Elo/date fields are big-endian, NOT little-endian
+  with a historic +1800 date offset misread.
+* **Header invariants** (`mega_header_invariants` in `cbh.rs`): total cbh size
+  equals `records * 46` with no trailing bytes, `read_cbh` entry count, and
+  `games_plus_one` header field within ±2 of the game-record count.
+* **Sample-wide decode health** (`sample_decodes_cleanly`): over a ≥500-game
+  sample, decode error rate (excluding deliberately undecodable games flagged
+  0x05) < 0.5%; stored byte-45 mainline length agrees with decoded move count
+  (2n or 2n-1 plies) in >95% of games with that field; >99% of per-game dates
+  calendar-plausible (1400–2010, month ≤ 12, day ≤ 31); >99.9% of Elo slots
+  unset or plausible (400–3000).
+* **Chess960 PGN replay** (`mega_chess960_mainz_2006_replays_exactly`): the
+  eight real Chess960 games (Wch Chess960 Mainz 2006) decode with correct 960
+  start FENs and replay ply-for-ply against the published pgn4web SAN text
+  (the reference table of FEN/SAN pairs is recorded in git history, commit
+  `55637dd`).
 
 ## Known gaps (future work)
 

@@ -192,19 +192,4 @@ mod tests {
         let e3 = CbhEntry { raw };
         assert!(e3.is_deleted());
     }
-
-    #[test]
-    fn mega_header_invariants() {
-        let path = std::path::Path::new("/home/rodrigo/iso-mnt/Mega Database 2010.cbh");
-        if !path.exists() {
-            return;
-        }
-        let data = std::fs::read(path).unwrap();
-        assert_eq!(data.len(), 205311524);
-        assert_eq!(data.len() % 46, 0);
-        let (hdr, entries) = read_cbh(path).unwrap();
-        assert_eq!(entries.len(), 4463293);
-        // games_plus_one should be ~4463294
-        assert!((hdr.games_plus_one as usize).abs_diff(4463294) <= 2);
-    }
 }
