@@ -859,6 +859,15 @@ pub(crate) fn collect_hashes_only_reader<R: Read>(reader: R) -> Result<HashSet<u
     Ok(hashes)
 }
 
+/// Identity hashes of every decodable game in a PGN file, streamed
+/// (headers + SAN replay only — no games are built or persisted). Used by
+/// the transfer fast path to decide whether a registered source is already
+/// fully present in the destination database.
+pub fn pgn_file_identity_hashes(path: &Path) -> Result<HashSet<u64>> {
+    let file = File::open(path)?;
+    collect_hashes_only_reader(BufReader::new(file))
+}
+
 pub(crate) fn hash_file(path: &Path) -> Result<u64> {
     use xxhash_rust::xxh3::Xxh3;
 

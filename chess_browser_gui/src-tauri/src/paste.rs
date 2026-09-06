@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
@@ -347,6 +347,19 @@ fn resolve_transfer_ids_cached(
                 }
             }
         }
+        // A cbdb source's registry key is its identity-set digest, which only
+        // a games.idx pass can compute; hashing the source path itself would
+        // hash a directory. Only whole-database transfers ever need it.
+        if source.source_kind == "chess_browser"
+            && source.all_games
+            && !file_hash_cache.contains_key(&source.source_path)
+        {
+            if let Ok(hash) =
+                chess_browser_core::source_digest_from_path(Path::new(&source.source_path))
+            {
+                file_hash_cache.insert(source.source_path.clone(), hash);
+            }
+        }
         return Ok(source.source_ids.clone());
     }
     if !source.all_games && source.selector.is_none() {
@@ -354,6 +367,16 @@ fn resolve_transfer_ids_cached(
     }
     match source.source_kind.as_str() {
         "chess_browser" => {
+            // Whole-database transfers later attribute to the source's ledger
+            // and check it against the ingested-files registry; both need the
+            // identity-set digest, computed once here (games.idx read only).
+            if source.all_games && !file_hash_cache.contains_key(&source.source_path) {
+                if let Ok(hash) =
+                    chess_browser_core::source_digest_from_path(Path::new(&source.source_path))
+                {
+                    file_hash_cache.insert(source.source_path.clone(), hash);
+                }
+            }
             if let Some(cached) = cbdb_cache.get_mut(&source.source_path) {
                 if let Some(selector) = &source.selector {
                     let ids = selector.to_core().resolve_ids(cached).map_err(cmd_error)?;
@@ -542,6 +565,73 @@ pub fn ingest_pgn_blocking(
     pgn: &str,
 ) -> Result<IngestReportDto, CommandError> {
     ingest_pgn_blocking_with_progress(path, format, pgn, |_| Ok(()))
+}
+
+/// Identity hashes of the games a whole-source transfer would move, derived
+/// per source kind. Each collector is cheaper than a real transfer — no PGN
+/// serialization, no per-game ingest — but yields exactly the identity
+/// hashes the ingest would compute, so `registered_source_is_complete` can
+/// decide the "already ingested" fast path. PGN streams the file once with a
+/// hashes-only visitor; CBH decodes CBG blobs without serializing PGN; cbdb
+/// maps the resolved game ids through one `games.idx` pass.
+fn transfer_source_identity_hashes(
+    source: &TransferSourceDto,
+    ids: &[u32],
+) -> Result<HashSet<u64>, CommandError> {
+    match source.source_kind.as_str() {
+        "pgn" => {
+            chess_browser_core::pgn_file_identity_hashes(Path::new(&source.source_path))
+                .map_err(cmd_error)
+        }
+        "chessbase" => {
+            let db = ChessbaseDb::open(Path::new(&source.source_path)).map_err(cmd_error)?;
+            let (hashes, _skipped) = db.identity_hashes(ids);
+            Ok(hashes)
+        }
+        "chess_browser" => chess_browser_core::identity_hashes_for_ids(
+            Path::new(&source.source_path),
+            ids,
+        )
+        .map_err(cmd_error),
+        _ => Ok(HashSet::new()),
+    }
+}
+
+/// Whole-source "already ingested" fast path — the transfer counterpart of
+/// the direct PGN import's registry check. Returns `Some(report)` when the
+/// whole source was transferred into this database before and every game it
+/// would now transfer is still live: the transfer would be pure work, so it
+/// is skipped entirely. Any missing game (soft-deleted, purged, or edited to
+/// a new identity) returns `None` so the transfer runs and restores it.
+/// Partial/selector transfers (`all_games == false`) never skip: presence
+/// semantics belong to whole-file sources, mirroring the registration gate.
+pub fn transfer_already_ingested(
+    db: &mut Database,
+    source: &TransferSourceDto,
+    ids: &[u32],
+    source_hash: Option<u64>,
+) -> Result<Option<IngestReportDto>, CommandError> {
+    let Some(source_hash) = source_hash.filter(|_| source.all_games && !ids.is_empty()) else {
+        return Ok(None);
+    };
+    if !db.imported_files().contains_key(&source_hash) {
+        return Ok(None);
+    }
+    let hashes = transfer_source_identity_hashes(source, ids)?;
+    if !db
+        .registered_source_is_complete(source_hash, &hashes)
+        .map_err(cmd_error)?
+    {
+        return Ok(None);
+    }
+    Ok(Some(IngestReportDto {
+        file: source.source_name.clone(),
+        games_added: 0,
+        games_restored: 0,
+        games_skipped: ids.len() as u32,
+        errors: vec![(0, "File already ingested".to_string())],
+        error: None,
+    }))
 }
 
 pub fn ingest_pgn_blocking_with_progress<F>(
@@ -1401,9 +1491,14 @@ pub fn run_game_transfer_job(
         // P2: use precomputed file hash from phase-1 cheap hash_and_count to
         // avoid a second File::open + streaming xxh3 (500 MB read) in
         // `ingest_pgn_text` (general, not CIFS-specific). The hash is
-        // computed once here and reused for every chunk.
+        // computed once here and reused for every chunk. For cbdb sources
+        // the key is the identity-set digest precomputed in the resolve
+        // phase; the guard below keeps the text ingest from ever falling
+        // back to hashing that path, which is a directory.
         let source_file = (source.all_games
-            && (source.source_kind == "pgn" || source.source_kind == "chessbase"))
+            && (source.source_kind == "pgn"
+                || source.source_kind == "chessbase"
+                || source.source_kind == "chess_browser"))
             .then(|| Path::new(&source.source_path));
         let source_file_hash = source_file.and_then(|_| {
             file_hash_cache
@@ -1411,6 +1506,26 @@ pub fn run_game_transfer_job(
                 .copied()
                 .or_else(|| pgn_cache.get(source.source_path.as_str()).map(|db| db.file_hash()))
         });
+        let source_file = match source_file_hash {
+            Some(_) => source_file,
+            None => source_file.filter(|_| source.source_kind != "chess_browser"),
+        };
+
+        // Whole-source re-transfer fast path (see
+        // `transfer_already_ingested`): registered source, nothing missing →
+        // skip extraction and ingest entirely. Missing games do not qualify:
+        // the transfer must run so it can restore/re-add them.
+        if let Some(report) =
+            transfer_already_ingested(&mut db, source, &source_id_lists[index], source_file_hash)?
+        {
+            ctx.report(
+                source_work_offsets[index] + source_work_totals[index],
+                Some(operation_total),
+                format!("{} · already ingested", source.source_name),
+            );
+            reports.push(report);
+            continue;
+        }
 
         let mut games_added = 0u32;
         let mut games_restored = 0u32;
@@ -1542,6 +1657,7 @@ mod tests {
     use super::chessbase_games_pgn_texts_outcome;
     use super::phase_work;
     use super::resolve_transfer_ids;
+    use super::transfer_already_ingested;
     use crate::dto::{GameSelectorDto, TransferSourceDto};
     use chess_browser_core::{ImportPhase, PgnDatabase};
     use std::fs;
@@ -1683,5 +1799,335 @@ mod tests {
         assert!(outcome.skipped.iter().any(|(id, _)| *id == 1));
         assert!(outcome.skipped.iter().any(|(id, _)| *id == 3));
         assert!(!outcome.texts[0].is_empty(), "healthy game yields PGN text");
+    }
+
+    // -- Import-source registration / "already ingested" fast path ----------
+
+    const TWO_GAME_PGN: &str = "[Event \"One\"]\n[White \"Alice\"]\n[Black \"Bob\"]\n[Result \"1-0\"]\n\n1. e4 e5 1-0\n\n[Event \"Two\"]\n[White \"Carol\"]\n[Black \"Dave\"]\n[Result \"1-0\"]\n\n1. d4 d5 1-0\n";
+
+    /// Creates a cbdb database (a directory) holding the given PGN text.
+    fn make_cbdb(dir: &Path, name: &str, pgn: &str) -> PathBuf {
+        let path = dir.join(name);
+        let mut db =
+            chess_browser_core::Database::open_or_create(path.clone()).expect("create cbdb");
+        db.ingest_pgn_text_with_progress(pgn, PathBuf::from(name), None, |_| Ok(()))
+            .expect("ingest fixture games");
+        db.close().expect("close cbdb");
+        path
+    }
+
+    fn cbdb_source(path: &Path, all_games: bool) -> TransferSourceDto {
+        TransferSourceDto {
+            source_kind: "chess_browser".to_string(),
+            source_path: path.to_string_lossy().to_string(),
+            source_pane: None,
+            source_ids: Vec::new(),
+            all_games,
+            selector: None,
+            source_name: "source".to_string(),
+        }
+    }
+
+    /// The per-chunk ingest `run_game_transfer_job` performs into a cbdb
+    /// destination, with whole-file attribution/registration.
+    fn transfer_into(
+        dest: &mut chess_browser_core::Database,
+        source_path: &Path,
+        source_hash: Option<u64>,
+        pgn: &str,
+    ) -> chess_browser_core::IngestReport {
+        dest.ingest_pgn_text_with_options_and_hash_progress(
+            pgn,
+            PathBuf::from("source"),
+            Some(source_path),
+            source_hash,
+            &chess_browser_core::IngestOptions::default(),
+            |_| Ok(()),
+        )
+        .expect("ingest transfer chunk")
+    }
+
+    fn first_source_presence(db_path: &Path) -> chess_browser_core::SourcePresence {
+        chess_browser_core::maintenance_report(db_path)
+            .expect("maintenance report")
+            .status
+            .imported_files[0]
+            .presence
+            .expect("source is tracked")
+    }
+
+    #[test]
+    fn cbdb_whole_transfer_registers_and_attributes_source() {
+        let root = temp_root("cbdb-register");
+        let src_path = make_cbdb(&root, "source.cbdb", TWO_GAME_PGN);
+        let dst_path = root.join("dest.cbdb");
+        let digest = chess_browser_core::source_digest_from_path(&src_path).expect("digest");
+
+        // Extract + ingest, exactly as the transfer job does per chunk.
+        let src = chess_browser_core::Database::open_reader(src_path.clone()).unwrap();
+        let texts = src
+            .game_pgn_texts(&[
+                chess_browser_core::CbdbGameId(0),
+                chess_browser_core::CbdbGameId(1),
+            ])
+            .unwrap();
+        drop(src);
+        let mut dst = chess_browser_core::Database::open_or_create(dst_path.clone()).unwrap();
+        let report = transfer_into(&mut dst, &src_path, Some(digest), &texts.join("\n\n"));
+        assert_eq!(report.games_added, 2);
+        assert_eq!(dst.imported_files().len(), 1);
+        dst.close().unwrap();
+
+        // The registry names the source path and the ledger credits it with
+        // both games — the Properties "Imported files" view relies on this.
+        let status = chess_browser_core::maintenance_report(&dst_path).unwrap();
+        assert_eq!(status.status.imported_files[0].path, src_path);
+        let presence = first_source_presence(&dst_path);
+        assert_eq!(presence.expected, Some(2));
+        assert_eq!(presence.live, 2);
+        assert!(presence.is_complete());
+    }
+
+    #[test]
+    fn cbdb_retransfer_skips_and_renamed_copy_still_skips() {
+        let root = temp_root("cbdb-skip");
+        let src_path = make_cbdb(&root, "source.cbdb", TWO_GAME_PGN);
+        let mut dst =
+            chess_browser_core::Database::open_or_create(root.join("dest.cbdb")).unwrap();
+        let digest = chess_browser_core::source_digest_from_path(&src_path).unwrap();
+        let dto = cbdb_source(&src_path, true);
+
+        // Fresh destination: nothing registered yet, no skip.
+        assert!(transfer_already_ingested(&mut dst, &dto, &[0, 1], Some(digest))
+            .unwrap()
+            .is_none());
+
+        transfer_into(&mut dst, &src_path, Some(digest), TWO_GAME_PGN);
+
+        // Second transfer of the same source: registered, nothing missing →
+        // skip completely.
+        let report = transfer_already_ingested(&mut dst, &dto, &[0, 1], Some(digest))
+            .unwrap()
+            .expect("skip on retransfer");
+        assert_eq!(report.games_added, 0);
+        assert_eq!(report.games_skipped, 2);
+        assert_eq!(report.errors, vec![(0, "File already ingested".to_string())]);
+
+        // A renamed copy of the source digests identically: the skip must
+        // not depend on the file name.
+        let renamed = root.join("renamed.cbdb");
+        fs::create_dir_all(&renamed).unwrap();
+        for name in ["games.dat", "games.idx", "metadata.db"] {
+            fs::copy(src_path.join(name), renamed.join(name)).unwrap();
+        }
+        assert_eq!(
+            chess_browser_core::source_digest_from_path(&renamed).unwrap(),
+            digest
+        );
+        let renamed_dto = cbdb_source(&renamed, true);
+        assert!(transfer_already_ingested(&mut dst, &renamed_dto, &[0, 1], Some(digest))
+            .unwrap()
+            .is_some());
+
+        // An unknown digest never skips.
+        assert!(transfer_already_ingested(&mut dst, &dto, &[0, 1], Some(digest ^ 1))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn cbdb_missing_game_blocks_skip_until_restored() {
+        let root = temp_root("cbdb-restore");
+        let src_path = make_cbdb(&root, "source.cbdb", TWO_GAME_PGN);
+        let mut dst =
+            chess_browser_core::Database::open_or_create(root.join("dest.cbdb")).unwrap();
+        let digest = chess_browser_core::source_digest_from_path(&src_path).unwrap();
+        transfer_into(&mut dst, &src_path, Some(digest), TWO_GAME_PGN);
+
+        // A soft-deleted game is missing: no skip, the transfer must run to
+        // restore it.
+        dst.delete_game(chess_browser_core::CbdbGameId(0)).unwrap();
+        let dto = cbdb_source(&src_path, true);
+        assert!(transfer_already_ingested(&mut dst, &dto, &[0, 1], Some(digest))
+            .unwrap()
+            .is_none());
+
+        let report = transfer_into(&mut dst, &src_path, Some(digest), TWO_GAME_PGN);
+        assert_eq!(report.games_restored, 1);
+        assert_eq!(report.games_added, 0);
+        assert!(transfer_already_ingested(&mut dst, &dto, &[0, 1], Some(digest))
+            .unwrap()
+            .is_some());
+    }
+
+    #[test]
+    fn cbdb_partial_transfer_never_skips() {
+        let root = temp_root("cbdb-partial");
+        let src_path = make_cbdb(&root, "source.cbdb", TWO_GAME_PGN);
+        let mut dst =
+            chess_browser_core::Database::open_or_create(root.join("dest.cbdb")).unwrap();
+        let digest = chess_browser_core::source_digest_from_path(&src_path).unwrap();
+        transfer_into(&mut dst, &src_path, Some(digest), TWO_GAME_PGN);
+
+        // Selector/row-subset transfers are not whole-file sources: presence
+        // semantics belong to all-games transfers only.
+        let dto = cbdb_source(&src_path, false);
+        assert!(transfer_already_ingested(&mut dst, &dto, &[0], Some(digest))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn pgn_source_transfer_skips_until_identity_edited() {
+        let root = temp_root("pgn-skip");
+        let src_path = write_pgn(&root, "source.pgn", TWO_GAME_PGN);
+        let mut dst =
+            chess_browser_core::Database::open_or_create(root.join("dest.cbdb")).unwrap();
+        let mut file = fs::File::open(&src_path).unwrap();
+        let (hash, _) = chess_browser_core::hash_and_count_reader(&mut file).unwrap();
+
+        // No registry entry yet: no skip.
+        let dto = TransferSourceDto {
+            source_kind: "pgn".to_string(),
+            source_path: src_path.to_string_lossy().to_string(),
+            source_pane: None,
+            source_ids: Vec::new(),
+            all_games: true,
+            selector: None,
+            source_name: "source.pgn".to_string(),
+        };
+        assert!(transfer_already_ingested(&mut dst, &dto, &[0, 1], Some(hash))
+            .unwrap()
+            .is_none());
+
+        // Whole-file PGN transfer registers the file by content hash.
+        let report = transfer_into(&mut dst, &src_path, Some(hash), TWO_GAME_PGN);
+        assert_eq!(report.games_added, 2);
+        assert!(transfer_already_ingested(&mut dst, &dto, &[0, 1], Some(hash))
+            .unwrap()
+            .is_some());
+
+        // Editing a destination game's identity makes the original missing:
+        // the next transfer must run and re-add it.
+        let mut tags = dst
+            .get_game(chess_browser_core::CbdbGameId(0))
+            .unwrap()
+            .unwrap()
+            .tags;
+        tags.white = Some("Mallory".into());
+        dst.save_game(
+            chess_browser_core::CbdbGameId(0),
+            &tags,
+            &[],
+            &chess_browser_core::AnnotatedGame {
+                initial_comment: None,
+                initial_tags: Vec::new(),
+                moves: vec![
+                    chess_browser_core::AnnotatedMove {
+                        san: "e4".into(),
+                        uci: "e2e4".into(),
+                        nags: vec![],
+                        comment: None,
+                        tags: vec![],
+                        variations: vec![],
+                    },
+                    chess_browser_core::AnnotatedMove {
+                        san: "e5".into(),
+                        uci: "e7e5".into(),
+                        nags: vec![],
+                        comment: None,
+                        tags: vec![],
+                        variations: vec![],
+                    },
+                ],
+            },
+        )
+        .unwrap();
+        assert!(transfer_already_ingested(&mut dst, &dto, &[0, 1], Some(hash))
+            .unwrap()
+            .is_none());
+        let restored = transfer_into(&mut dst, &src_path, Some(hash), TWO_GAME_PGN);
+        assert_eq!(restored.games_added, 1);
+    }
+
+    #[test]
+    fn cbh_source_transfer_skips_on_retransfer() {
+        let root = temp_root("cbh-retransfer");
+        let stem = sparse_cbh_stem(&root, false);
+        let cbh_path = stem.with_extension("cbh");
+        let mut dst =
+            chess_browser_core::Database::open_or_create(root.join("dest.cbdb")).unwrap();
+        let mut file = fs::File::open(&cbh_path).unwrap();
+        let (hash, _) = chess_browser_core::hash_and_count_reader(&mut file).unwrap();
+
+        // Extract the two healthy games exactly like the transfer job does,
+        // then ingest with whole-file attribution. The identity hashes the
+        // CBH collector derives must match what the ingest computes —
+        // otherwise the re-transfer below could never skip.
+        let outcome = chessbase_games_pgn_texts_outcome(
+            &cbh_path.to_string_lossy(),
+            &resolve_transfer_ids(&whole_db_source(&stem)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(outcome.texts.len(), 2);
+        // Both fixture games are empty with no tags, so they share one
+        // identity and the ingest dedups them into a single stored game.
+        let report = transfer_into(&mut dst, &cbh_path, Some(hash), &outcome.texts.join("\n\n"));
+        assert_eq!(report.games_added, 1);
+
+        let dto = whole_db_source(&stem);
+        let skipped = transfer_already_ingested(&mut dst, &dto, &[0, 3], Some(hash))
+            .unwrap()
+            .expect("cbh retransfer skips");
+        assert_eq!(skipped.games_skipped, 2);
+    }
+
+    #[test]
+    fn resolve_caches_cbdb_digest_for_whole_db_sources() {
+        let root = temp_root("cbdb-resolve-cache");
+        let src_path = make_cbdb(&root, "source.cbdb", TWO_GAME_PGN);
+        let digest = chess_browser_core::source_digest_from_path(&src_path).unwrap();
+        let dto = cbdb_source(&src_path, true);
+
+        // Fresh resolve (no ids): digest lands in the cache for phase 2.
+        let mut pgn_cache = super::PgnSourceCache::new();
+        let mut cbdb_cache = super::CbdbSourceCache::new();
+        let mut hash_cache = super::FileHashCache::new();
+        let ids = super::resolve_transfer_ids_cached(
+            &dto,
+            &mut pgn_cache,
+            &mut cbdb_cache,
+            &mut hash_cache,
+        )
+        .unwrap();
+        assert_eq!(ids, vec![0, 1]);
+        assert_eq!(hash_cache.get(dto.source_path.as_str()), Some(&digest));
+
+        // Pre-resolved ids (inspect flow): the early-return branch must
+        // populate the digest cache as well.
+        let mut dto_inspect = cbdb_source(&src_path, true);
+        dto_inspect.source_ids = vec![0, 1];
+        let mut hash_cache = super::FileHashCache::new();
+        super::resolve_transfer_ids_cached(
+            &dto_inspect,
+            &mut pgn_cache,
+            &mut cbdb_cache,
+            &mut hash_cache,
+        )
+        .unwrap();
+        assert_eq!(hash_cache.get(dto.source_path.as_str()), Some(&digest));
+
+        // Partial (selector/row) transfers never need a digest: none is
+        // computed for them.
+        let partial = cbdb_source(&src_path, false);
+        let mut hash_cache = super::FileHashCache::new();
+        super::resolve_transfer_ids_cached(
+            &partial,
+            &mut pgn_cache,
+            &mut cbdb_cache,
+            &mut hash_cache,
+        )
+        .unwrap();
+        assert!(!hash_cache.contains_key(partial.source_path.as_str()));
     }
 }

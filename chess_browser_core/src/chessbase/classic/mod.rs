@@ -10,6 +10,7 @@ mod page;
 pub use cbh::{CbhEntry, CbhHeader, CBH_ENTRY_SIZE, CBH_HEADER_SIZE};
 pub use cbg::DecodedGame;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::{ChessBrowserError, Result};
@@ -206,6 +207,43 @@ impl ClassicDb {
             Vec::new()
         };
         crate::serialize_buffer_to_pgn(&raw_tags, &tags, &initial_fen, None, &annotated)
+    }
+
+    /// Identity hashes for the given game ids, decoded straight from CBG.
+    /// Unlike [`Self::game_pgn_text`] this skips PGN serialization and SAN
+    /// generation entirely; the FEN is still normalized through the board so
+    /// the hashes match what the PGN ingest computes for the same games.
+    /// Returns the hashes (deduplicated) plus how many ids could not be
+    /// decoded (guiding text, undecodable records, missing tags).
+    pub fn identity_hashes(&self, ids: &[u32]) -> (HashSet<u64>, usize) {
+        let mut hashes = HashSet::with_capacity(ids.len());
+        let mut skipped = 0usize;
+        for &id in ids {
+            match self.identity_hash(id) {
+                Some(hash) => {
+                    hashes.insert(hash);
+                }
+                None => skipped += 1,
+            }
+        }
+        (hashes, skipped)
+    }
+
+    fn identity_hash(&self, id: u32) -> Option<u64> {
+        let idx = id as usize;
+        let tags = self.tags_for(idx)?;
+        let decoded = self.decoded_moves(idx).ok()?;
+        let board = match decoded.initial_fen.as_deref() {
+            Some(fen) => crate::BoardState::new(Some(fen)).ok()?,
+            None => crate::BoardState::new(None).ok()?,
+        };
+        Some(crate::pgn::game_identity_from_ucis(
+            &board.fen(),
+            tags.white.as_deref().unwrap_or_default(),
+            tags.black.as_deref().unwrap_or_default(),
+            tags.date.and_then(|d| d.year),
+            &decoded.moves,
+        ))
     }
 }
 

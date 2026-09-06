@@ -2523,6 +2523,111 @@ mod tests {
         let _ = std::fs::remove_dir_all(&db_path);
     }
 
+    #[test]
+    fn test_cbdb_source_digest_is_content_addressed() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+        let digest = crate::source_digest_from_path(&db_path).unwrap();
+
+        // Digests are readable while a writer handle holds the database
+        // (lock-free games.idx read), and stable across maintenance that
+        // never changes the game set.
+        db.vacuum().unwrap();
+        assert_eq!(crate::source_digest_from_path(&db_path).unwrap(), digest);
+
+        // Growing the game set changes the digest.
+        let other_path = db_path.join("other.pgn");
+        write_pgn_event(&other_path, "Other");
+        db.ingest_pgn(&other_path).unwrap();
+        assert_ne!(crate::source_digest_from_path(&db_path).unwrap(), digest);
+        let grown = crate::source_digest_from_path(&db_path).unwrap();
+        db.close().unwrap();
+
+        // A copied database digests identically: renaming or copying a
+        // source cannot defeat re-import detection.
+        let copy_path = temp_db();
+        std::fs::create_dir_all(&copy_path).unwrap();
+        for name in ["games.dat", "games.idx", "metadata.db"] {
+            std::fs::copy(db_path.join(name), copy_path.join(name)).unwrap();
+        }
+        assert_eq!(crate::source_digest_from_path(&copy_path).unwrap(), grown);
+        let _ = std::fs::remove_dir_all(&copy_path);
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_identity_hashes_for_ids_match_ingest_identities() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let first_path = db_path.join("first.pgn");
+        let second_path = db_path.join("second.pgn");
+        std::fs::write(
+            &first_path,
+            "[Event \"One\"]\n[White \"Alice\"]\n[Black \"Bob\"]\n[Result \"1-0\"]\n\n1. e4 e5 1-0\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &second_path,
+            "[Event \"Two\"]\n[White \"Carol\"]\n[Black \"Dave\"]\n[Result \"1-0\"]\n\n1. d4 d5 1-0\n",
+        )
+        .unwrap();
+        db.ingest_pgn(&first_path).unwrap();
+        db.ingest_pgn(&second_path).unwrap();
+
+        // The id → hash mapping read from games.idx must agree with the
+        // identities the ingest computes from the source files — otherwise
+        // the "already ingested" fast path could never trigger.
+        let both = crate::identity_hashes_for_ids(&db_path, &[0, 1]).unwrap();
+        let expected: HashSet<u64> = crate::pgn::pgn_file_identity_hashes(&first_path)
+            .unwrap()
+            .into_iter()
+            .chain(crate::pgn::pgn_file_identity_hashes(&second_path).unwrap())
+            .collect();
+        assert_eq!(both, expected);
+
+        let only_first = crate::identity_hashes_for_ids(&db_path, &[0]).unwrap();
+        assert_eq!(only_first.len(), 1);
+        assert!(expected.contains(only_first.iter().next().unwrap()));
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_registered_source_is_complete_requires_live_games() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("games.pgn");
+        two_game_pgn(&pgn_path);
+        db.ingest_pgn(&pgn_path).unwrap();
+        let file_hash = *db.imported_files().keys().next().unwrap();
+        let hashes = crate::pgn::pgn_file_identity_hashes(&pgn_path).unwrap();
+        assert_eq!(hashes.len(), 2);
+
+        // Fully imported: registry hit and every game live → skip is due.
+        assert!(db.registered_source_is_complete(file_hash, &hashes).unwrap());
+
+        // A soft-deleted game is missing from the database: the source must
+        // NOT skip, so the re-import can restore it.
+        db.delete_game(CbdbGameId(0)).unwrap();
+        assert!(!db
+            .registered_source_is_complete(file_hash, &hashes)
+            .unwrap());
+        db.ingest_pgn(&pgn_path).unwrap();
+        assert!(db.registered_source_is_complete(file_hash, &hashes).unwrap());
+
+        // An unregistered hash never completes, whatever the games say.
+        assert!(!db
+            .registered_source_is_complete(file_hash.wrapping_add(1), &hashes)
+            .unwrap());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
     /// Ledger presence of the first imported file in the database's status
     /// snapshot (lock-free; works while a writer handle is open).
     fn first_source_presence(db_path: &Path) -> crate::SourcePresence {

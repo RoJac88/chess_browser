@@ -170,6 +170,16 @@ impl ChessbaseDb {
         }
     }
 
+    /// Identity hashes for the given games, decoded without PGN
+    /// serialization. Returns the deduplicated hashes plus the number of ids
+    /// that could not be decoded. Used by the import fast path to decide
+    /// whether a registered ChessBase source is already fully present.
+    pub fn identity_hashes(&self, ids: &[u32]) -> (std::collections::HashSet<u64>, usize) {
+        match self {
+            Self::Classic(db) => db.identity_hashes(ids),
+        }
+    }
+
     pub fn path(&self) -> &Path {
         match self {
             Self::Classic(db) => db.path(),

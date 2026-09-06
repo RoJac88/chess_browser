@@ -14,7 +14,7 @@ export function PropertiesImportedFiles(props: {
 			<div class="properties-dialog__collection-header">
 				<div>
 					<h3>Imported files</h3>
-					<p>PGN sources used to build this database</p>
+					<p>Sources used to build this database</p>
 				</div>
 				<FileEntryIcon type="pgn_file" />
 			</div>

@@ -942,7 +942,9 @@ pub struct MigrationReportDto {
 pub struct ImportedFileDto {
     pub name: String,
     pub path: String,
-    /// xxh3-64 of the file bytes at import time (registry key), hex-encoded.
+    /// Content digest at import time (registry key), hex-encoded: xxh3-64 of
+    /// the file bytes for PGN/CBH sources, the seeded digest of the game
+    /// identity set for cbdb sources.
     pub file_hash: String,
     /// Ledger-derived presence of the games this file contributed;
     /// `None` when the file is untracked.

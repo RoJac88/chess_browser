@@ -464,6 +464,28 @@ impl Database {
         }))
     }
 
+    /// Transfer-side import check, mirroring what the direct PGN-file ingest
+    /// does before parsing: `source_hash` must be in the ingested-files
+    /// registry *and* every one of the source's game identity hashes must be
+    /// live here (not soft-deleted, not purged, not edited away). True means
+    /// a re-import would transfer nothing but work — callers skip it.
+    ///
+    /// The attribution ledger alone cannot drive this decision: a cancelled
+    /// partial import leaves `expected` short while everything it did
+    /// persist is live, which `SourcePresence::is_complete` would wrongly
+    /// report as complete. The identity set derived from the source itself
+    /// is the source of truth.
+    pub fn registered_source_is_complete(
+        &mut self,
+        source_hash: u64,
+        source_hashes: &HashSet<u64>,
+    ) -> Result<bool> {
+        if !self.ingested_files.contains_key(&source_hash) {
+            return Ok(false);
+        }
+        self.source_is_complete(source_hashes)
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }

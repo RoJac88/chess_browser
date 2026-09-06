@@ -247,6 +247,35 @@ Registration without import (`register_source_file`, used when pasted text
 is known to be a whole PGN file) creates no ledger row: the file is listed
 but untracked until an import credits it.
 
+### Registered source kinds
+
+The registry key is a *content* digest of the source, so renaming a source
+cannot defeat re-import detection:
+
+* **PGN / CBH sources** — xxh3-64 of the file's bytes at import time.
+* **cbdb sources** — a seeded digest (`CBDB_SOURCE_DIGEST_SEED`) over the
+  sorted set of game identity hashes in the source's `games.idx`
+  (`source_digest_from_path`). Databases mutate over time and reorganize on
+  disk, so a byte hash of `games.dat` would treat every edit, vacuum or
+  migration as a new source; the identity-set digest instead changes only
+  when the game set changes, and two copies of the same database digest
+  identically. It costs one `games.idx` read (~24 bytes per game) and no
+  lock, so it is safe on databases open (even write-locked) elsewhere.
+
+Whole-file transfers into a cbdb destination (a full PGN file, a whole CBH
+database, or a whole cbdb database) attribute their games to the source's
+ledger and register it. Before transferring, the same registry check the
+direct PGN import performs decides a fast path
+(`registered_source_is_complete`): when the source digest is registered and
+*every* game identity it would transfer is still live in the destination,
+the transfer is skipped entirely ("already ingested"). Missing games —
+soft-deleted, purged, or edited into a new identity — do not qualify: the
+transfer runs so it can restore/re-add them and refill the ledger slots.
+The ledger alone cannot drive this decision, because a cancelled partial
+import leaves `expected` short while everything it did persist is live;
+the identity set derived from the source itself is the source of truth.
+Partial (selector/row-subset) transfers neither register nor skip.
+
 ## Position Indexes
 
 Two derived, append-only indexes:

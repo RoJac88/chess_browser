@@ -238,6 +238,69 @@ pub(crate) fn read_hash_ids_from_path(idx_path: &Path) -> Result<HashMap<u64, Ve
     Ok(hashes)
 }
 
+/// Domain-separation seed for cbdb source digests. The `ingested_files`
+/// registry and the attribution ledger share one `u64` hash namespace with
+/// PGN/CBH file-byte hashes; this distinct seed keeps a digest of game
+/// identities from ever colliding with a byte hash by construction.
+pub const CBDB_SOURCE_DIGEST_SEED: u64 = 0x6A09_E667_BB67_AE85;
+
+/// Content digest of a cbdb database's *game set*: xxh3-64 (seeded) over the
+/// sorted unique identity hashes of every record in `games.idx`. Unlike a
+/// byte hash of `games.dat`, this survives vacuum, reindex and migration, and
+/// two copies of the same database digest identically — so re-importing a
+/// renamed or copied source is still recognized as the same content. Costs
+/// one `games.idx` read (~24 bytes per game), no `games.dat` pass and no
+/// lock, so it is safe on databases open (even write-locked) elsewhere.
+pub fn source_digest_from_path(db_path: &Path) -> Result<u64> {
+    let idx_file = File::open(db_path.join("games.idx"))?;
+    let count = Storage::idx_entry_count(idx_file.metadata()?.len());
+    let mut idx_file = BufReader::new(idx_file);
+    idx_file.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
+
+    let mut hashes = HashSet::with_capacity(count as usize);
+    for slot in 0..count as usize {
+        let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
+        idx_file.read_exact(&mut entry)?;
+        let (_, hash) = decode_idx_entry(&entry, slot)?;
+        hashes.insert(hash);
+    }
+
+    let mut sorted: Vec<u64> = hashes.into_iter().collect();
+    sorted.sort_unstable();
+    let bytes: Vec<u8> = sorted.iter().flat_map(|h| h.to_le_bytes()).collect();
+    Ok(xxhash_rust::xxh3::xxh3_64_with_seed(
+        &bytes,
+        CBDB_SOURCE_DIGEST_SEED,
+    ))
+}
+
+/// Identity hashes of the given game ids, read straight from `games.idx`
+/// (no lock, no `games.dat` access). Restricting to resolved — i.e. live —
+/// ids keeps source-side soft-deleted or edited-away records from blocking
+/// an "already imported" skip that is legitimately due.
+pub fn identity_hashes_for_ids(db_path: &Path, ids: &[u32]) -> Result<HashSet<u64>> {
+    let mut wanted: HashSet<u32> = ids.iter().copied().collect();
+    let idx_file = File::open(db_path.join("games.idx"))?;
+    let count = Storage::idx_entry_count(idx_file.metadata()?.len());
+    let mut idx_file = BufReader::new(idx_file);
+    idx_file.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
+
+    let mut hashes = HashSet::with_capacity(wanted.len());
+    for slot in 0..count as usize {
+        if wanted.is_empty() {
+            break;
+        }
+        let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
+        idx_file.read_exact(&mut entry)?;
+        let (_, hash) = decode_idx_entry(&entry, slot)?;
+        if wanted.remove(&(slot as u32)) {
+            hashes.insert(hash);
+        }
+    }
+
+    Ok(hashes)
+}
+
 /// One decoded record's wire size, for migration passes that must rebuild
 /// offsets without re-encoding. The decoded fields are intentionally
 /// discarded by the caller; decoding validates the CRC along the way.
