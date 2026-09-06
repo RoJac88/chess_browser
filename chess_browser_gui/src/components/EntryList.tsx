@@ -1,5 +1,5 @@
-import { For } from "solid-js";
-import type { FsEntry } from "../dto";
+import { For, Show } from "solid-js";
+import type { FsEntry, PinnedFolderEntry } from "../dto";
 import { EntryRow } from "./EntryRow";
 import { EmptyState } from "./ui/EmptyState";
 import "./EntryList.css";
@@ -8,6 +8,11 @@ interface EntryListProps {
 	entries: FsEntry[];
 	selectedIndex: number | null;
 	activePath?: string | null;
+	/** Pinned folders, already sorted: rendered as the top rows. */
+	pinnedEntries?: PinnedFolderEntry[];
+	/** Current explorer directory: a pin matching it gets the active indicator. */
+	currentPath?: string | null;
+	onPinnedActivate?: (entry: PinnedFolderEntry) => void;
 	onSelect: (index: number) => void;
 	onActivate: (entry: FsEntry) => void;
 	onOpenInWindow?: (entry: FsEntry) => void;
@@ -52,6 +57,35 @@ export function EntryList(props: EntryListProps) {
 			onClick={handleContainerClick}
 			onContextMenu={handleContainerContextMenu}
 		>
+			<Show when={(props.pinnedEntries ?? []).length > 0}>
+				<div class="entry-list__pinned">
+					<For each={props.pinnedEntries ?? []}>
+						{(pin) => (
+							<EntryRow
+								entry={pin}
+								pinned
+								selected={false}
+								active={pin.path === props.currentPath}
+								unavailable={pin.status !== "available"}
+								unavailableReason={pin.error}
+								dragOver={props.dragOverPath === pin.path}
+								dragging={props.draggingPath === pin.path}
+								onSelect={() => {}}
+								onActivate={() => props.onPinnedActivate?.(pin)}
+								onOpenInWindow={undefined}
+								onContextMenu={(e: MouseEvent) => props.onContextMenu?.(pin, e)}
+								onDragStart={props.onDragStart}
+								onDragEnd={props.onDragEnd}
+								onDragOver={props.onDragOver}
+								onDragEnter={props.onDragEnter}
+								onDragLeave={props.onDragLeave}
+								onDrop={props.onDrop}
+							/>
+						)}
+					</For>
+				</div>
+				<div class="entry-list__pinned-separator" aria-hidden="true" />
+			</Show>
 			<For each={props.entries}>
 				{(entry, index) => (
 					<EntryRow

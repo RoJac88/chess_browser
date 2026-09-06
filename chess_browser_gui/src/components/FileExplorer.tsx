@@ -13,6 +13,7 @@ import {
 	moveEntries,
 	renameEntry,
 	resolveFavorites,
+	resolvePinnedFolders,
 	trashEntries,
 } from "../commands";
 import type {
@@ -21,6 +22,7 @@ import type {
 	FavoriteEntry,
 	FsEntry,
 	OpenDatabase,
+	PinnedFolderEntry,
 } from "../dto";
 import { emitDatabasesChanged, OPEN_SETTINGS_EVENT } from "../fsEvents";
 import {
@@ -68,6 +70,7 @@ import {
 	GearIcon,
 	InfoIcon,
 	PgnFileIcon,
+	PinIcon,
 	StarIcon,
 } from "./icons";
 import { ContextMenu } from "./ui/ContextMenu";
@@ -101,6 +104,10 @@ export function FileExplorer(props: FileExplorerProps) {
 	const [inputResetToken, setInputResetToken] = createSignal(0);
 	const [favorites, setFavorites] = createSignal<FavoriteEntry[]>([]);
 	const [favoritePaths, setFavoritePaths] = createSignal<string[]>([]);
+	const [pinnedEntries, setPinnedEntries] = createSignal<PinnedFolderEntry[]>(
+		[],
+	);
+	const [pinnedPaths, setPinnedPaths] = createSignal<string[]>([]);
 	const [contextMenu, setContextMenu] = createSignal<{
 		x: number;
 		y: number;
@@ -162,8 +169,13 @@ export function FileExplorer(props: FileExplorerProps) {
 		setError(null);
 		try {
 			const result = await listDirectory(path);
-			// Keep current behavior: hide executable binaries in the main explorer
-			const filtered = result.filter((e) => e.entry_type !== "executable");
+			// Keep current behavior: hide executable binaries in the main explorer.
+			// Pinned folders render in their own top section, so they are
+			// filtered out of the main listing to avoid showing them twice.
+			const pinned = new Set(pinnedPaths());
+			const filtered = result.filter(
+				(e) => e.entry_type !== "executable" && !pinned.has(e.path),
+			);
 			setEntries(sortEntries(filtered, sortConfig()));
 		} catch (e) {
 			const err = extractError(e);
@@ -189,6 +201,21 @@ export function FileExplorer(props: FileExplorerProps) {
 		if (paths.length > 0) {
 			void resolveFavorites(paths)
 				.then(setFavorites)
+				.catch(() => {});
+		}
+		const pinPaths = (config.pinnedFolders || []).map(normalizeExplorerPath);
+		setPinnedPaths(pinPaths);
+		if (pinPaths.length > 0) {
+			void resolvePinnedFolders(pinPaths)
+				.then((resolved) => {
+					setPinnedEntries(resolved);
+					// The initial listing may have loaded before the config
+					// arrived; drop any now-pinned folders from the main list.
+					const pinned = new Set(pinPaths);
+					setEntries((current) =>
+						current.filter((entry) => !pinned.has(entry.path)),
+					);
+				})
 				.catch(() => {});
 		}
 	});
@@ -245,6 +272,52 @@ export function FileExplorer(props: FileExplorerProps) {
 		} else {
 			setFavorites([]);
 		}
+	};
+
+	const savePinned = async (paths: string[]) => {
+		void configStore.save({ pinnedFolders: paths }).catch(() => {});
+	};
+
+	const loadPinned = async () => {
+		const paths = pinnedPaths();
+		if (paths.length > 0) {
+			try {
+				const resolved = await resolvePinnedFolders(paths);
+				setPinnedEntries(resolved);
+			} catch {
+				setPinnedEntries([]);
+			}
+		} else {
+			setPinnedEntries([]);
+		}
+	};
+
+	const isPinned = (path: string) => pinnedPaths().includes(path);
+
+	const pinFolder = async (entry: FsEntry) => {
+		closeContextMenu();
+		if (entry.entry_type !== "directory") return;
+		const path = normalizeExplorerPath(entry.path);
+		if (isPinned(path)) return;
+		const updated = [...pinnedPaths(), path];
+		setPinnedPaths(updated);
+		// The folder moves to the pinned top section immediately.
+		setEntries((current) => current.filter((e) => e.path !== entry.path));
+		setSelectedIndex(null);
+		await savePinned(updated);
+		await loadPinned();
+	};
+
+	const unpinFolder = async (path: string) => {
+		closeContextMenu();
+		if (!isPinned(path)) return;
+		const updated = pinnedPaths().filter((p) => p !== path);
+		setPinnedPaths(updated);
+		setSelectedIndex(null);
+		await savePinned(updated);
+		await loadPinned();
+		// The folder belongs to the main listing again.
+		await loadDirectory(currentPath());
 	};
 
 	const clearFavoriteStatus = (path: string) => {
@@ -358,6 +431,14 @@ export function FileExplorer(props: FileExplorerProps) {
 		} else if (entry.entry_type === "directory") {
 			await navigateTo(entry.path);
 		}
+	};
+
+	/** Pinned folders share the active sort rule with the main listing. */
+	const sortedPinned = () => sortEntries(pinnedEntries(), sortConfig());
+
+	const handlePinnedActivate = async (entry: PinnedFolderEntry) => {
+		if (entry.status !== "available") return;
+		await navigateTo(entry.path);
 	};
 
 	const handleOpenClipboard = () => {
@@ -561,9 +642,20 @@ export function FileExplorer(props: FileExplorerProps) {
 		await loadFavorites();
 	};
 
+	const prunePinned = async (removedPaths: string[]) => {
+		const remaining = pinnedPaths().filter(
+			(path) => !removedPaths.includes(path),
+		);
+		if (remaining.length === pinnedPaths().length) return;
+		setPinnedPaths(remaining);
+		await savePinned(remaining);
+		await loadPinned();
+	};
+
 	const handleRefresh = async () => {
 		const anchorIndex = selectedIndex();
 		const anchor = anchorIndex != null ? entries()[anchorIndex]?.path : null;
+		await loadPinned();
 		if (!(await loadDirectory(currentPath()))) return;
 		if (anchor != null) {
 			const idx = entries().findIndex((entry) => entry.path === anchor);
@@ -587,6 +679,16 @@ export function FileExplorer(props: FileExplorerProps) {
 			deletedPaths: [],
 			renamedPaths: [{ from: target.path, to: renamed.path }],
 		});
+		// Remap pins before reloading so the renamed folder stays deduped
+		// from the main listing when it is pinned.
+		if (pinnedPaths().includes(target.path)) {
+			const updated = pinnedPaths().map((path) =>
+				path === target.path ? renamed.path : path,
+			);
+			setPinnedPaths(updated);
+			await savePinned(updated);
+			await loadPinned();
+		}
 		await loadDirectory(currentPath());
 		const idx = entries().findIndex((entry) => entry.path === renamed.path);
 		if (idx >= 0) setSelectedIndex(idx);
@@ -630,6 +732,7 @@ export function FileExplorer(props: FileExplorerProps) {
 				});
 				await loadDirectory(currentPath());
 				await pruneFavorites(report.succeeded);
+				await prunePinned(report.succeeded);
 				showSuccess(
 					"Moved to trash",
 					`Moved ${report.succeeded.length} ${pluralize(report.succeeded.length, "item")} to the trash.`,
@@ -686,6 +789,7 @@ export function FileExplorer(props: FileExplorerProps) {
 				});
 				await loadDirectory(currentPath());
 				await pruneFavorites(report.succeeded);
+				await prunePinned(report.succeeded);
 				showSuccess(
 					"Deleted",
 					`Permanently deleted ${report.succeeded.length} ${pluralize(report.succeeded.length, "item")}.`,
@@ -727,6 +831,20 @@ export function FileExplorer(props: FileExplorerProps) {
 					setFavoritePaths(updated);
 					await saveFavorites(updated);
 					await loadFavorites();
+				}
+				const movedPins = pinnedPaths().filter((pin) =>
+					movedSources.includes(pin),
+				);
+				if (movedPins.length > 0) {
+					const destination = destinationDir.replace(/\/$/, "");
+					const updatedPins = pinnedPaths().map((pin) => {
+						if (!movedSources.includes(pin)) return pin;
+						const base = pin.substring(pin.lastIndexOf("/") + 1);
+						return `${destination}/${base}`;
+					});
+					setPinnedPaths(updatedPins);
+					await savePinned(updatedPins);
+					await loadPinned();
 				}
 				const renamedPaths = report.moved.map((moved) => {
 					const base = moved.path.substring(moved.path.lastIndexOf("/") + 1);
@@ -783,6 +901,17 @@ export function FileExplorer(props: FileExplorerProps) {
 	});
 
 	const isFavorite = (path: string) => favoritePaths().includes(path);
+
+	/** True when the context menu targets a pinned folder that is currently
+	 * missing or inaccessible: Unpin stays available, but Rename/Delete
+	 * would only produce backend errors. */
+	const isMenuPinUnavailable = () => {
+		const entry = contextMenu()?.entry;
+		if (!entry) return false;
+		return pinnedEntries().some(
+			(pin) => pin.path === entry.path && pin.status !== "available",
+		);
+	};
 
 	const setReferenceDatabase = async (path: string) => {
 		const saved = await configStore.save({ referenceDatabase: path });
@@ -960,6 +1089,22 @@ export function FileExplorer(props: FileExplorerProps) {
 			),
 	});
 	useAction({
+		id: "explorer.pin-folder",
+		run: (ctx) => {
+			const entry = (ctx as FsEntry | undefined) ?? contextMenu()?.entry;
+			if (!entry) return;
+			void pinFolder(entry);
+		},
+	});
+	useAction({
+		id: "explorer.unpin-folder",
+		run: (ctx) => {
+			const entry = (ctx as FsEntry | undefined) ?? contextMenu()?.entry;
+			if (!entry) return;
+			void unpinFolder(entry.path);
+		},
+	});
+	useAction({
 		id: "explorer.open-properties",
 		run: (ctx) => {
 			const entry = (ctx as FsEntry | undefined) ?? contextMenu()?.entry;
@@ -1116,6 +1261,9 @@ export function FileExplorer(props: FileExplorerProps) {
 				entries={entries()}
 				selectedIndex={selectedIndex()}
 				activePath={props.activeDbPath}
+				pinnedEntries={sortedPinned()}
+				currentPath={currentPath()}
+				onPinnedActivate={(entry) => void handlePinnedActivate(entry)}
 				busyPaths={[...busyPaths()]}
 				onSelect={handleSelect}
 				onActivate={(entry) => handleActivate(entry, "explorer")}
@@ -1258,36 +1406,63 @@ export function FileExplorer(props: FileExplorerProps) {
 								</span>
 							</button>
 						</Show>
-						<button
-							type="button"
-							class="context-menu__item"
-							onClick={() =>
-								dispatch("explorer.toggle-favorite", getContextMenuEntries())
+						<Show
+							when={menu().entry.entry_type === "directory"}
+							fallback={
+								<button
+									type="button"
+									class="context-menu__item"
+									onClick={() =>
+										dispatch(
+											"explorer.toggle-favorite",
+											getContextMenuEntries(),
+										)
+									}
+								>
+									<span class="context-menu__item-icon">
+										<StarIcon size={14} />
+									</span>
+									<span class="context-menu__item-label">
+										{(() => {
+											const entries = getContextMenuEntries();
+											if (entries.length <= 1) {
+												return isFavorite(entries[0]?.path)
+													? "Remove from favorites"
+													: "Add to favorites";
+											}
+											const favCount = entries.filter((e) =>
+												isFavorite(e.path),
+											).length;
+											const nonFavCount = entries.length - favCount;
+											if (favCount === 0)
+												return `Add to favorites (${entries.length})`;
+											if (nonFavCount === 0)
+												return `Remove from favorites (${entries.length})`;
+											return `Add to favorites (${nonFavCount})`;
+										})()}
+									</span>
+								</button>
 							}
 						>
-							<span class="context-menu__item-icon">
-								<StarIcon size={14} />
-							</span>
-							<span class="context-menu__item-label">
-								{(() => {
-									const entries = getContextMenuEntries();
-									if (entries.length <= 1) {
-										return isFavorite(entries[0]?.path)
-											? "Remove from favorites"
-											: "Add to favorites";
+							<button
+								type="button"
+								class="context-menu__item"
+								onClick={() => {
+									if (isPinned(menu().entry.path)) {
+										dispatch("explorer.unpin-folder", menu().entry);
+									} else {
+										dispatch("explorer.pin-folder", menu().entry);
 									}
-									const favCount = entries.filter((e) =>
-										isFavorite(e.path),
-									).length;
-									const nonFavCount = entries.length - favCount;
-									if (favCount === 0)
-										return `Add to favorites (${entries.length})`;
-									if (nonFavCount === 0)
-										return `Remove from favorites (${entries.length})`;
-									return `Add to favorites (${nonFavCount})`;
-								})()}
-							</span>
-						</button>
+								}}
+							>
+								<span class="context-menu__item-icon">
+									<PinIcon size={14} />
+								</span>
+								<span class="context-menu__item-label">
+									{isPinned(menu().entry.path) ? "Unpin" : "Pin"}
+								</span>
+							</button>
+						</Show>
 						<Show
 							when={
 								getContextMenuEntries().length === 1 &&
@@ -1297,6 +1472,7 @@ export function FileExplorer(props: FileExplorerProps) {
 							<button
 								type="button"
 								class="context-menu__item"
+								disabled={isMenuPinUnavailable()}
 								onClick={() => dispatch("explorer.rename", [menu().entry])}
 							>
 								<span class="context-menu__item-icon">
@@ -1308,6 +1484,7 @@ export function FileExplorer(props: FileExplorerProps) {
 						<button
 							type="button"
 							class="context-menu__item"
+							disabled={isMenuPinUnavailable()}
 							onClick={() =>
 								dispatch("explorer.delete", getContextMenuEntries())
 							}

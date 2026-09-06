@@ -209,6 +209,7 @@ pub fn run() {
             config::save_config,
             config::save_keybindings,
             filesystem::resolve_favorites,
+            filesystem::resolve_pinned_folders,
             filesystem::get_file_properties,
             filesystem::get_db_deep_properties,
             db_settings::get_compression_level,

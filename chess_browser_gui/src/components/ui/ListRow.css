@@ -48,6 +48,18 @@
 	font-size: var(--font-size-lg);
 }
 
+.list-row__icon--pinned {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	width: auto;
+}
+
+.list-row__pin {
+	display: inline-flex;
+	color: var(--color-text-secondary);
+}
+
 .list-row--selected .list-row__icon,
 .list-row--multi-selected .list-row__icon,
 .list-row[data-selected="true"] .list-row__icon,

@@ -48,6 +48,24 @@ pub struct FavoriteEntry {
     pub error: Option<String>,
 }
 
+/// A pinned folder row for the file explorer: always a directory, resolved
+/// with the same availability reporting as favorites so missing or
+/// inaccessible pins render as dimmed error rows instead of vanishing.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinnedFolderEntry {
+    pub name: String,
+    pub path: String,
+    #[serde(rename = "entry_type")]
+    pub entry_type: FsEntryType,
+    #[serde(rename = "size_bytes")]
+    pub size_bytes: Option<u64>,
+    #[serde(rename = "modifiedMs")]
+    pub modified_ms: Option<u64>,
+    pub status: FavoriteStatus,
+    pub error: Option<String>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FsEntryType {

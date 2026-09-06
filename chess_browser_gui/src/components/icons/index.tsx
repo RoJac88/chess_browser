@@ -48,6 +48,7 @@ import {
 	FaSolidWrench,
 	FaSolidXmark,
 } from "solid-icons/fa";
+import { TiPin } from "solid-icons/ti";
 
 export function FilterIcon(props: IconProps) {
 	return <FaSolidFilter {...props} />;
@@ -200,6 +201,10 @@ export function ExecutableIcon(props: IconProps) {
 
 export function StarIcon(props: IconProps) {
 	return <FaSolidStar {...props} />;
+}
+
+export function PinIcon(props: IconProps) {
+	return <TiPin {...props} />;
 }
 
 export function ClipboardIcon(props: IconProps) {

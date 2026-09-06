@@ -3,8 +3,10 @@ import { Show } from "solid-js";
 import type { FsEntry } from "../dto";
 import { FILE_MOVE_MIME, GAME_TRANSFER_MIME } from "../gameTransfer";
 import { formatMtime } from "../lib/explorer";
+import { toolbarIconSize } from "../uiPreferences";
 import { formatBytes } from "../utils";
 import { FileEntryIcon } from "./FileEntryIcon";
+import { PinIcon } from "./icons";
 
 interface EntryRowProps {
 	entry: FsEntry;
@@ -15,6 +17,12 @@ interface EntryRowProps {
 	multiSelected?: boolean;
 	dragOver?: boolean;
 	dragging?: boolean;
+	/** Rendered in the pinned top section: shows a pin glyph and a single
+	 * click navigates instead of selecting. */
+	pinned?: boolean;
+	/** Dimmed error styling for missing or inaccessible pinned folders. */
+	unavailable?: boolean;
+	unavailableReason?: string | null;
 	onSelect: () => void;
 	onActivate: () => void;
 	onOpenInWindow?: () => void;
@@ -31,6 +39,11 @@ interface EntryRowProps {
 
 export function EntryRow(props: EntryRowProps) {
 	const handleClick = (e: MouseEvent) => {
+		// Pinned folders navigate on a single click.
+		if (props.pinned) {
+			if (!props.unavailable) props.onActivate();
+			return;
+		}
 		if (e.ctrlKey || e.metaKey) {
 			if (props.entry.entry_type !== "directory") props.onMultiSelect?.();
 			return;
@@ -89,12 +102,22 @@ export function EntryRow(props: EntryRowProps) {
 		if (size != null) parts.push(formatBytes(size));
 		const m = props.entry.modifiedMs;
 		if (m != null) parts.push(formatMtime(m));
+		if (props.unavailable && props.unavailableReason)
+			parts.push(props.unavailableReason);
 		return parts.join(" · ");
 	};
 
 	const content = (
 		<>
-			<span class="list-row__icon">
+			<span
+				class="list-row__icon"
+				classList={{ "list-row__icon--pinned": props.pinned }}
+			>
+				<Show when={props.pinned}>
+					<span class="list-row__pin" title="Pinned folder">
+						<PinIcon size={toolbarIconSize(12)} />
+					</span>
+				</Show>
 				<FileEntryIcon type={props.entry.entry_type} />
 			</span>
 			<span class="list-row__name">{props.entry.name}</span>
@@ -120,6 +143,7 @@ export function EntryRow(props: EntryRowProps) {
 	const common = {
 		title,
 		"data-entry-type": props.entry.entry_type,
+		"data-pinned": props.pinned ? "true" : undefined,
 		onContextMenu: props.onContextMenu,
 		onDragOver: handleDragOver,
 		onDragEnter: props.onDragEnter
@@ -148,6 +172,7 @@ export function EntryRow(props: EntryRowProps) {
 					"list-row--multi-selected": props.multiSelected,
 					"list-row--drag-over": props.dragOver,
 					"list-row--dragging": props.dragging,
+					"list-row--unavailable": props.unavailable,
 				}}
 				draggable
 				onDblClick={handleDoubleClick}
@@ -175,6 +200,7 @@ export function EntryRow(props: EntryRowProps) {
 				"list-row--multi-selected": props.multiSelected,
 				"list-row--drag-over": props.dragOver,
 				"list-row--dragging": props.dragging,
+				"list-row--unavailable": props.unavailable,
 			}}
 			onDblClick={handleDoubleClick}
 			draggable={

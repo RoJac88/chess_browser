@@ -8,6 +8,12 @@
 	container-name: entry-list;
 }
 
+.entry-list__pinned-separator {
+	height: 1px;
+	margin: var(--spacing-xs) 0;
+	background: var(--color-separator);
+}
+
 .list-row__busy {
 	flex-shrink: 0;
 	width: 8px;

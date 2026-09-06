@@ -71,6 +71,7 @@ import type {
 	PasteMode,
 	PasteOutcome,
 	PgnParseError,
+	PinnedFolderEntry,
 	PositionInfoDto,
 	StyleCatalog,
 } from "./dto";
@@ -528,6 +529,12 @@ export function saveConfig(patch: ConfigPatch): Promise<void> {
 
 export function resolveFavorites(paths: string[]): Promise<FavoriteEntry[]> {
 	return call<FavoriteEntry[]>("resolveFavorites", { paths });
+}
+
+export function resolvePinnedFolders(
+	paths: string[],
+): Promise<PinnedFolderEntry[]> {
+	return call<PinnedFolderEntry[]>("resolvePinnedFolders", { paths });
 }
 
 export function copyGamesPgn(

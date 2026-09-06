@@ -316,6 +316,14 @@ export const actionRegistry = {
 		id: "explorer.toggle-favorite",
 		label: "Toggle favorite",
 	},
+	"explorer.pin-folder": {
+		id: "explorer.pin-folder",
+		label: "Pin folder",
+	},
+	"explorer.unpin-folder": {
+		id: "explorer.unpin-folder",
+		label: "Unpin folder",
+	},
 	"explorer.open-properties": {
 		id: "explorer.open-properties",
 		label: "Open properties",

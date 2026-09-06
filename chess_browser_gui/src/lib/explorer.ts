@@ -25,10 +25,10 @@ const typeOrder: Record<FsEntry["entry_type"], number> = {
 	pgn_file: 4,
 };
 
-export function sortEntries(
-	entries: FsEntry[],
+export function sortEntries<T extends FsEntry>(
+	entries: T[],
 	config: ExplorerSortConfig,
-): FsEntry[] {
+): T[] {
 	const direction = config.direction === "asc" ? 1 : -1;
 
 	return [...entries].sort((a, b) => {

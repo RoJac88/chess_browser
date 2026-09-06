@@ -76,6 +76,13 @@ export interface FavoriteEntry extends FsEntry {
 	error: string | null;
 }
 
+/** A pinned folder row: always a directory, with availability reporting so
+ * missing or inaccessible pins render as error rows instead of vanishing. */
+export interface PinnedFolderEntry extends FsEntry {
+	status: FavoriteStatus;
+	error: string | null;
+}
+
 export const GAME_RESULTS = ["1-0", "0-1", "1/2-1/2", "*"] as const;
 
 export type GameResult = (typeof GAME_RESULTS)[number];
@@ -453,6 +460,7 @@ export type ConfigPatch = Partial<Config>;
 
 export interface Config {
 	favorites: string[];
+	pinnedFolders: string[];
 	defaultDirectory: string | null;
 	/** Absolute path of the cbdb directory powering the opening explorer. */
 	referenceDatabase: string | null;

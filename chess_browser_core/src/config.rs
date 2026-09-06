@@ -622,6 +622,7 @@ config_pair! {
     }
     fields {
         favorites: Vec<String> : clone,
+        pinned_folders: Vec<String> : clone,
         default_directory: Option<String> : clone,
         reference_database: Option<String> : clone,
         max_history: Option<u32> : copy,
@@ -690,6 +691,7 @@ impl Default for Config {
         boards.insert("wood".into(), bundled_board("/boards/wood.jpg"));
         Self {
             favorites: Vec::new(),
+            pinned_folders: Vec::new(),
             default_directory: None,
             reference_database: None,
             max_history: Some(100),
@@ -1216,6 +1218,8 @@ pub struct ConfigPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub favorites: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinned_folders: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub default_directory: Option<String>,
     #[serde(deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
     pub reference_database: Option<Option<String>>,
@@ -1278,6 +1282,9 @@ where
 pub fn apply_patch(config: &mut Config, patch: &ConfigPatch) {
     if let Some(value) = &patch.favorites {
         config.favorites = value.clone();
+    }
+    if let Some(value) = &patch.pinned_folders {
+        config.pinned_folders = value.clone();
     }
     if let Some(value) = &patch.default_directory {
         config.default_directory = Some(value.clone());
@@ -1840,6 +1847,47 @@ mod tests {
     }
 
     #[test]
+    fn apply_patch_sets_pinned_folders() {
+        let mut config = Config::default();
+        assert!(config.pinned_folders.is_empty());
+        let patch: ConfigPatch =
+            serde_json::from_str(r#"{"pinnedFolders": ["/home/chess/openings"]}"#)
+                .unwrap();
+        apply_patch(&mut config, &patch);
+        assert_eq!(
+            config.pinned_folders,
+            vec!["/home/chess/openings".to_string()]
+        );
+        // Absent key leaves existing pins untouched.
+        let patch: ConfigPatch = serde_json::from_str(r#"{"fontSize": 0.9}"#).unwrap();
+        apply_patch(&mut config, &patch);
+        assert_eq!(
+            config.pinned_folders,
+            vec!["/home/chess/openings".to_string()]
+        );
+    }
+
+    #[test]
+    fn pinned_folders_round_trip_through_toml() {
+        let content = "pinned_folders = [\"/home/chess/openings\"]\n";
+        let parsed: Config = toml::from_str::<ConfigFile>(content)
+            .expect("parse config")
+            .into();
+        assert_eq!(
+            parsed.pinned_folders,
+            vec!["/home/chess/openings".to_string()]
+        );
+        let canonical =
+            toml::to_string(&ConfigFile::from(&parsed)).expect("serialize config");
+        assert!(canonical.contains("pinned_folders"));
+        // Old configs without the key default to empty.
+        let parsed: Config = toml::from_str::<ConfigFile>("")
+            .expect("parse config")
+            .into();
+        assert!(parsed.pinned_folders.is_empty());
+    }
+
+    #[test]
     fn apply_patch_triple_state_clears_on_null() {
         let mut config = Config {
             light_theme: Some("solarized_light".into()),
@@ -1905,6 +1953,7 @@ mod tests {
         advanced.insert("SyzygyPath".to_string(), serde_json::json!("/root/syzygy"));
         Config {
             favorites: vec!["/home/chess".into()],
+            pinned_folders: Vec::new(),
             default_directory: None,
             reference_database: Some("/home/chess/masters.cbdb".into()),
             max_history: Some(100),

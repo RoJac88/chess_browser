@@ -6,7 +6,7 @@ use chess_browser_core::{Database, DirectoryEntryKind, is_database_dir};
 use crate::dto::{
     CompressionStatsDto, DeepChecksDto, EntryMoveReport, EntryOperationFailure,
     EntryOperationReport, FavoriteEntry, FavoriteStatus, FilePropertiesDto, FsEntry, FsEntryType,
-    ImportedFileDto, IndexDto, IntegrityProblemDto, SourcePresenceDto,
+    ImportedFileDto, IndexDto, IntegrityProblemDto, PinnedFolderEntry, SourcePresenceDto,
 };
 use crate::error::{cmd_error, io_error_code, task_panicked, CommandError};
 
@@ -620,6 +620,64 @@ fn favorite_status(message: String) -> (FavoriteStatus, Option<String>) {
     } else {
         (FavoriteStatus::Invalid, Some(message))
     }
+}
+
+/// Resolves pinned folder paths into explorer rows. Unlike favorites (which
+/// only accept databases), every pin is expected to be a plain directory;
+/// anything else renders as an error row rather than disappearing.
+fn resolve_pinned_folders_sync(paths: &[String]) -> Vec<PinnedFolderEntry> {
+    let mut entries = Vec::new();
+    for path_str in paths {
+        let path = Path::new(&path_str);
+        let name = match path.file_name() {
+            Some(n) => n.to_string_lossy().to_string(),
+            None => display_path(path),
+        };
+        let normalized = display_path(path);
+        let (status, error) = match fs::metadata(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (
+                FavoriteStatus::Missing,
+                Some(format!("Path does not exist: {path_str}")),
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => (
+                FavoriteStatus::AccessDenied,
+                Some(format!(
+                    "Permission denied while accessing {path_str}: {error}"
+                )),
+            ),
+            Err(error) => (
+                FavoriteStatus::AccessDenied,
+                Some(format!("Could not access {path_str}: {error}")),
+            ),
+            Ok(metadata) if metadata.is_dir() => (FavoriteStatus::Available, None),
+            Ok(_) => (
+                FavoriteStatus::Invalid,
+                Some(format!("Pinned path is not a folder: {path_str}")),
+            ),
+        };
+        entries.push(PinnedFolderEntry {
+            name,
+            path: normalized,
+            entry_type: FsEntryType::Directory,
+            size_bytes: None,
+            modified_ms: entry_modified_ms(path),
+            status,
+            error,
+        });
+    }
+    entries
+}
+
+#[tauri::command]
+pub async fn resolve_pinned_folders(
+    paths: Vec<String>,
+) -> Result<Vec<PinnedFolderEntry>, CommandError> {
+    // Same rationale as favorites: pins can live on slow or dead mounts, so
+    // resolution stays off the main thread.
+    run_blocking(move || -> Result<Vec<PinnedFolderEntry>, CommandError> {
+        Ok(resolve_pinned_folders_sync(&paths))
+    })
+    .await
 }
 
 #[tauri::command]
