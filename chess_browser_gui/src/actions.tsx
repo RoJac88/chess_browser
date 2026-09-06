@@ -63,6 +63,8 @@ export const actionRegistry = {
 		label: "Insert engine move as variation",
 	},
 	"move.jump-to-ply": { id: "move.jump-to-ply", label: "Jump to move" },
+	"game.next": { id: "game.next", label: "Next game in list" },
+	"game.previous": { id: "game.previous", label: "Previous game in list" },
 	"move.user-move": { id: "move.user-move", label: "Play board move" },
 	"move.promote-pawn": { id: "move.promote-pawn", label: "Promote pawn" },
 	"move.cancel-promotion": {

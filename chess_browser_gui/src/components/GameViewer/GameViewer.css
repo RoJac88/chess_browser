@@ -111,6 +111,7 @@
 	flex-direction: column;
 	overflow: hidden;
 	min-width: 180px;
+	min-height: 0;
 }
 
 .game-viewer__game-info {

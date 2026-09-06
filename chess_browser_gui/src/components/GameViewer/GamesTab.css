@@ -1,0 +1,17 @@
+.games-tab {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-height: 0;
+}
+
+.games-tab__banner {
+	flex-shrink: 0;
+}
+
+.games-tab__table-area {
+	flex: 1;
+	min-height: 0;
+	position: relative;
+	display: flex;
+}

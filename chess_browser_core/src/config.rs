@@ -748,6 +748,8 @@ pub fn default_keybindings() -> HashMap<String, Vec<String>> {
     bind!("move.back" => ["ArrowLeft", "K"]);
     bind!("move.first" => ["ArrowUp"]);
     bind!("move.last" => ["ArrowDown"]);
+    bind!("game.next" => ["Ctrl+PageDown"]);
+    bind!("game.previous" => ["Ctrl+PageUp"]);
     bind!("move.insert" => []);
     bind!("move.insert-mainline" => []);
     bind!("move.insert-variation" => []);

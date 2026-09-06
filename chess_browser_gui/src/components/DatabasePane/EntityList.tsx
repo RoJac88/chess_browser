@@ -8,12 +8,12 @@ import {
 	useColumnWidths,
 } from "../../lib/composables";
 import { toolbarIconSize } from "../../uiPreferences";
+import type { DataTableColumn } from "../DataTable";
+import { DataTable } from "../DataTable";
 import { CloseIcon, SearchIcon } from "../icons";
 import { IconButton } from "../ui/IconButton";
 import { StatusBar } from "../ui/StatusBar";
 import { Toolbar } from "../ui/Toolbar";
-import type { DataTableColumn } from "./DataTable";
-import { DataTable } from "./DataTable";
 import "./EntityList.css";
 
 const MIN_QUERY_LENGTH = 2;

@@ -116,7 +116,14 @@ export function openNewGameWindow(target: NewGameTarget): void {
 
 /** Which stored game to open in its own window. */
 export type StoredGameTarget =
-	| { kind: "database"; path: string; format: DbKind; gameId: number }
+	| {
+			kind: "database";
+			path: string;
+			format: DbKind;
+			gameId: number;
+			/** localStorage key of the games playlist for the Games tab. */
+			playlistKey?: string;
+	  }
 	| { kind: "clipboard"; pane: ClipboardPaneKind; gameId: number };
 
 /** Opens a stored game window; the label is stable per game so callers can
@@ -137,11 +144,15 @@ export function openStoredGameWindow(target: StoredGameTarget): void {
 			: target.format === "pgn"
 				? "&format=pgn"
 				: "";
+	const playlist =
+		target.kind === "database" && target.playlistKey
+			? `&playlist=${encodeURIComponent(target.playlistKey)}`
+			: "";
 	openGameWindow(
 		target.format === "pgn"
 			? `game-pgn-${hashString(target.path)}-${target.gameId}`
 			: `game-${target.gameId}`,
-		`/index.html?db=${encodeURIComponent(target.path)}&game=${target.gameId}${format}`,
+		`/index.html?db=${encodeURIComponent(target.path)}&game=${target.gameId}${format}${playlist}`,
 		title,
 	);
 }

@@ -5,8 +5,10 @@ import {
 	BackwardStepIcon,
 	ForwardIcon,
 	ForwardStepIcon,
+	NextGameIcon,
 	PauseIcon,
 	PlayIcon,
+	PrevGameIcon,
 } from "../icons";
 import { IconButton } from "../ui/IconButton";
 import { ToolbarButton } from "../ui/ToolbarButton";
@@ -16,12 +18,22 @@ interface MoveNavigatorProps {
 	dispatch: (id: ActionId) => void;
 	canGoBack: boolean;
 	canGoForward: boolean;
+	canGoPrevGame: boolean;
+	canGoNextGame: boolean;
 	isPlaying: boolean;
 }
 
 export function MoveNavigator(props: MoveNavigatorProps) {
 	return (
 		<div class="move-navigator">
+			<ToolbarButton
+				dispatch={props.dispatch}
+				action="game.previous"
+				icon={PrevGameIcon}
+				title="Previous game in list (Ctrl+PageUp)"
+				disabled={!props.canGoPrevGame}
+				iconSize={16}
+			/>
 			<ToolbarButton
 				dispatch={props.dispatch}
 				action="move.first"
@@ -63,6 +75,14 @@ export function MoveNavigator(props: MoveNavigatorProps) {
 				icon={ForwardStepIcon}
 				title="Go to end (ArrowDown)"
 				disabled={!props.canGoForward}
+				iconSize={16}
+			/>
+			<ToolbarButton
+				dispatch={props.dispatch}
+				action="game.next"
+				icon={NextGameIcon}
+				title="Next game in list (Ctrl+PageDown)"
+				disabled={!props.canGoNextGame}
 				iconSize={16}
 			/>
 		</div>

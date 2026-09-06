@@ -1,6 +1,8 @@
 import type { IconProps } from "solid-icons";
 import {
 	FaRegularCopy,
+	FaSolidAnglesLeft,
+	FaSolidAnglesRight,
 	FaSolidArrowDown,
 	FaSolidArrowLeft,
 	FaSolidArrowRightArrowLeft,
@@ -330,6 +332,16 @@ export function ForwardIcon(props: IconProps) {
 
 export function ForwardStepIcon(props: IconProps) {
 	return <FaSolidForwardStep {...props} />;
+}
+
+/** Playlist navigation (previous/next game in list): double chevrons to
+ * distinguish from the single-step move navigation icons. */
+export function PrevGameIcon(props: IconProps) {
+	return <FaSolidAnglesLeft {...props} />;
+}
+
+export function NextGameIcon(props: IconProps) {
+	return <FaSolidAnglesRight {...props} />;
 }
 
 export function HandIcon(props: IconProps) {

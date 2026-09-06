@@ -7,6 +7,8 @@ export interface GameViewerParams {
 	gameId: number;
 	format: AppFormat;
 	pane?: ClipboardPaneKind;
+	/** localStorage key of the games playlist built by the database pane. */
+	playlistKey?: string;
 }
 
 export interface NewGameViewerParams {
@@ -47,7 +49,8 @@ export function getGameViewerParams(
 	}
 	const dbPath = params.get("db");
 	if (dbPath) {
-		return { dbPath, gameId: parseInt(gameId, 10), format };
+		const playlistKey = params.get("playlist") ?? undefined;
+		return { dbPath, gameId: parseInt(gameId, 10), format, playlistKey };
 	}
 	return null;
 }

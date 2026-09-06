@@ -82,6 +82,7 @@
 .data-table__scroll {
 	flex: 1;
 	overflow-y: auto;
+	scrollbar-gutter: stable;
 	outline: none;
 	background: var(--color-bg-surface);
 }
@@ -112,6 +113,14 @@
 .data-table__row--selected:hover {
 	background: var(--color-selection-bg);
 	color: var(--color-selection-fg);
+}
+
+.data-table__row--active {
+	box-shadow: inset 3px 0 0 var(--color-accent);
+}
+
+.data-table__row--active.data-table__row--selected {
+	box-shadow: inset 3px 0 0 var(--color-accent);
 }
 
 .data-table__row--deleted {

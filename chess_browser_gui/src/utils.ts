@@ -144,11 +144,17 @@ export function loadMovesWidth(): number | null {
 	return loadNumber("chessBrowser.movesWidth");
 }
 
-export type ViewerSideTab = "notation" | "book" | "training";
+export type ViewerSideTab = "notation" | "games" | "book" | "training";
 
 export function loadViewerSideTab(): ViewerSideTab {
 	const v = loadString("chessBrowser.viewerSideTab");
-	return v === "book" ? "book" : v === "training" ? "training" : "notation";
+	return v === "book"
+		? "book"
+		: v === "games"
+			? "games"
+			: v === "training"
+				? "training"
+				: "notation";
 }
 
 export function saveViewerSideTab(tab: ViewerSideTab): void {

@@ -1,9 +1,9 @@
 import { createMemo } from "solid-js";
-import type { GameRecord, GameResult } from "../../dto";
-import type { GameTransferPayload } from "../../gameTransfer";
-import { setGameTransfer } from "../../gameTransfer";
+import type { GameRecord, GameResult } from "../dto";
+import type { GameTransferPayload } from "../gameTransfer";
+import { setGameTransfer } from "../gameTransfer";
 
-import type { SortState } from "../../lib/composables";
+import type { SortState } from "../lib/composables";
 import type { DataTableColumn } from "./DataTable";
 import { DataTable } from "./DataTable";
 
@@ -12,13 +12,18 @@ interface GamesTableProps {
 	displayIds: number[];
 	rowCount?: number;
 	getGameAt?: (index: number) => GameRecord | undefined;
-	selection: Set<number>;
+	/** Omitted for read-only consumers (e.g. the game-viewer Games tab). */
+	selection?: Set<number>;
 	selectAllActive?: boolean;
-	lastClickedIndex: number | null;
+	lastClickedIndex?: number | null;
+	/** Game ids rendered with the open/active indicator. */
+	activeIds?: ReadonlySet<number>;
+	/** Extra gate for the table's keyboard actions (modal guard). */
+	tableActionsEnabled?: () => boolean;
 	columns: ColumnDef[];
 	sortState: SortState;
 	onSortChange: (column: keyof GameRecord) => void;
-	onSelectionChange: (
+	onSelectionChange?: (
 		keys: Set<number>,
 		lastClickedIndex: number | null,
 	) => void;
@@ -27,9 +32,9 @@ interface GamesTableProps {
 	onColumnResize: (key: string, width: number) => void;
 	onColumnReorder?: (newOrder: string[]) => void;
 	onActivate: (id: number) => void;
-	onDeleteKey: () => void;
-	onCopyKey: () => void;
-	onPasteKey: () => void;
+	onDeleteKey?: () => void;
+	onCopyKey?: () => void;
+	onPasteKey?: () => void;
 	transfer?: GameTransferPayload;
 	onDrop?: (e: DragEvent) => void;
 	onDragOver?: (e: DragEvent) => void;
@@ -40,6 +45,10 @@ const RESULT_CLASS: Partial<Record<GameResult, string>> = {
 	"0-1": "data-table__cell--result-b",
 	"1/2-1/2": "data-table__cell--result-d",
 };
+
+/** Shared fallbacks for read-only consumers without a selection model. */
+const EMPTY_SELECTION: ReadonlySet<number> = new Set();
+function noopSelectionChange(): void {}
 
 export function GamesTable(props: GamesTableProps) {
 	const gameMap = createMemo(
@@ -75,10 +84,12 @@ export function GamesTable(props: GamesTableProps) {
 			getKey={(g) => g.id}
 			columns={columns()}
 			multiSelect
-			selectedKeys={props.selection}
+			selectedKeys={props.selection ?? EMPTY_SELECTION}
 			selectAllActive={props.selectAllActive}
-			lastClickedIndex={props.lastClickedIndex}
-			onSelectionChange={props.onSelectionChange}
+			activeKeys={props.activeIds}
+			actionsEnabled={props.tableActionsEnabled}
+			lastClickedIndex={props.lastClickedIndex ?? null}
+			onSelectionChange={props.onSelectionChange ?? noopSelectionChange}
 			onToggleExclude={props.onToggleExclude}
 			onSelectAll={props.onSelectAll}
 			onActivate={props.onActivate}

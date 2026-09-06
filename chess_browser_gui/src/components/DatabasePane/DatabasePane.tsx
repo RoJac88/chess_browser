@@ -64,6 +64,11 @@ import {
 	useTauriEvent,
 } from "../../lib/composables";
 import { runGameTransferTask } from "../../lib/gameTransferTasks";
+import {
+	buildPlaylist,
+	playlistKeyFor,
+	writePlaylist,
+} from "../../lib/playlist";
 import { showError, showInfo, showSuccess } from "../../notify";
 import { useConfig } from "../../stores/configStore";
 import {
@@ -87,6 +92,8 @@ import {
 } from "../../utils";
 import { openNewGameWindow, openStoredGameWindow } from "../../webview";
 import { getWindowKind } from "../../windowKind";
+import { ROW_HEIGHT } from "../DataTable";
+import { DEFAULT_COLUMNS, GamesTable } from "../GamesTable";
 import { PropertiesDialog } from "../PropertiesDialog";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { LoadingState } from "../ui/LoadingState";
@@ -94,13 +101,11 @@ import { StatusBar } from "../ui/StatusBar";
 import type { ClipboardSource } from "./ClipboardSourceDialog";
 import { ClipboardSourceDialog } from "./ClipboardSourceDialog";
 import type { DatabaseTab } from "./DatabaseTabs";
-import { ROW_HEIGHT } from "./DataTable";
 import { DbEmptyContextMenu } from "./DbEmptyContextMenu";
 import { DbEntityTab } from "./DbEntityTab";
 import { DbPickers } from "./DbPickers";
 import { DbStatusBanners } from "./DbStatusBanners";
 import { FilterDialog } from "./FilterDialog";
-import { DEFAULT_COLUMNS, GamesTable } from "./GamesTable";
 import { GamesToolbar } from "./GamesToolbar";
 import "./DatabasePane.css";
 
@@ -799,14 +804,52 @@ export function DatabasePane(props: DatabasePaneProps) {
 	});
 
 	const handleActivate = (id: number) => {
-		const game = [...pageCache.values()].flat().find((g) => g.id === id);
-		if (game?.deleted) return;
-		openStoredGameWindow({
-			kind: "database",
-			path: props.database.path,
-			format: props.database.kind,
-			gameId: id,
-		});
+		const openWithoutPlaylist = () =>
+			openStoredGameWindow({
+				kind: "database",
+				path: props.database.path,
+				format: props.database.kind,
+				gameId: id,
+			});
+		// Positional index of the activated game in the active filter/sort
+		// order, resolved from the paged cache (activation always targets a
+		// loaded row, so its page is present).
+		let index: number | null = null;
+		for (const [page, games] of pageCache.entries()) {
+			const at = games.findIndex((g) => g.id === id);
+			if (at < 0) continue;
+			if (games[at].deleted) return;
+			index = page * PAGE_SIZE + at;
+			break;
+		}
+		if (index === null || totalCount() <= 1) {
+			openWithoutPlaylist();
+			return;
+		}
+		// Snapshot the current game plus its neighbours for the viewer
+		// Games tab; a slow or failed build must never block opening.
+		void buildPlaylist(
+			{
+				format: props.database.kind,
+				path: props.database.path,
+				filter: activeFilter(),
+				sort: sortState(),
+			},
+			index,
+			id,
+		)
+			.then((payload) => {
+				const key = playlistKeyFor(props.database.path, id);
+				writePlaylist(key, payload);
+				openStoredGameWindow({
+					kind: "database",
+					path: props.database.path,
+					format: props.database.kind,
+					gameId: id,
+					playlistKey: key,
+				});
+			})
+			.catch(() => openWithoutPlaylist());
 	};
 
 	const handleOpenPlayer = (player: EntityEntry) => {

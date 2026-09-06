@@ -189,6 +189,7 @@ function AppContent() {
 					gameId={params.gameId}
 					format={params.format}
 					pane={params.pane}
+					playlistKey={params.playlistKey}
 				/>
 				<WindowChrome />
 			</>

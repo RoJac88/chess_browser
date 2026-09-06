@@ -29,6 +29,13 @@ import {
 	composeOverlayShapes,
 } from "../../lib/boardOverlays";
 import { nagBadgeShapes } from "../../lib/nagBadges";
+import {
+	type PlaylistPayload,
+	playlistIndexOf,
+	readPlaylist,
+	refreshPlaylist,
+	removePlaylist,
+} from "../../lib/playlist";
 import { createPaneResize } from "../../lib/usePaneResize";
 import { showError, showSuccess } from "../../notify";
 import { useConfig } from "../../stores/configStore";
@@ -53,6 +60,7 @@ import { EditInitialCommentDialog } from "./EditInitialCommentDialog";
 import { EditMoveDialog } from "./EditMoveDialog";
 import { EngineSettingsModal } from "./EngineSettingsModal";
 import { EvalPane } from "./EvalPane";
+import { GamesTab, type GamesTabNotice } from "./GamesTab";
 import { GameToolbar } from "./GameToolbar";
 import { useEvalWriter } from "./hooks/useEvalWriter";
 import { useGameNavigation } from "./hooks/useGameNavigation";
@@ -67,7 +75,7 @@ import {
 } from "./hooks/useViewerActions";
 import { useViewerMenus } from "./hooks/useViewerMenus";
 import { useWindowLifecycle } from "./hooks/useWindowLifecycle";
-import { buildGameWindowTitle } from "./hooks/windowTitle";
+import { buildGameWindowTitle, refreshWindowTitle } from "./hooks/windowTitle";
 import { InitialCommentContextMenu } from "./InitialCommentContextMenu";
 import { InsertMoveDialog } from "./InsertMoveDialog";
 import { MoveContextMenu } from "./MoveContextMenu";
@@ -77,6 +85,7 @@ import { PasteConflictDialog } from "./PasteConflictDialog";
 import { PromotionDialog } from "./PromotionDialog";
 import { SaveGameDialog } from "./SaveGameDialog";
 import { SetPositionDialog } from "./SetPositionDialog";
+import { SwitchGameDialog } from "./SwitchGameDialog";
 import { TrainingTab } from "./TrainingTab";
 import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
 import { VariationSelector } from "./VariationSelector";
@@ -89,6 +98,8 @@ interface GameViewerProps {
 	format?: DbKind | "clipboard";
 	pane?: ClipboardPaneKind;
 	mode?: "view" | "new";
+	/** localStorage key of the games playlist built by the database pane. */
+	playlistKey?: string;
 }
 
 export function GameViewer(props: GameViewerProps) {
@@ -129,7 +140,7 @@ export function GameViewer(props: GameViewerProps) {
 		// The Book tab previews its hovered row as a heavily faded arrow; the
 		// signal can outlive the row (tab switch), so it only applies while
 		// the Book tab is the active pane.
-		if (sideTab.tab() === "book") {
+		if (effectiveTab() === "book") {
 			const hover = bookHoverArrowShape(hoveredBookMove());
 			if (hover) shapes.push(hover);
 		}
@@ -156,27 +167,69 @@ export function GameViewer(props: GameViewerProps) {
 	};
 	const shortcutsAllowed = () => shortcutsAllowedRef.current();
 
+	// The game actually shown. Starts at the game from the URL; playlist
+	// navigation swaps it in place without opening a new window.
+	const [currentGameId, setCurrentGameId] = createSignal(props.gameId ?? 0);
+	/**
+	 * Live view of the viewer props for hooks that address the game by id:
+	 * after a playlist switch, saving and pasting target the shown game
+	 * instead of the one from the URL.
+	 */
+	const liveGameProps = {
+		get dbPath() {
+			return props.dbPath;
+		},
+		get gameId() {
+			return currentGameId();
+		},
+		get format() {
+			return props.format;
+		},
+		get pane() {
+			return props.pane;
+		},
+		get mode() {
+			return props.mode;
+		},
+	};
+
 	const menus = useViewerMenus();
 	const evalWriter = useEvalWriter(gameStore, configStore);
+	/**
+	 * While keyboard focus sits in the Games-tab table, arrows/J/K drive
+	 * the list — move navigation stays out so one press never does both.
+	 */
+	const gamesTableOwnsFocus = () =>
+		(document.activeElement as HTMLElement | null)?.closest(
+			".games-tab__table-area",
+		) != null;
 	const navigation = useGameNavigation(gameStore, configStore, {
-		shortcutsAllowed,
+		shortcutsAllowed: () => shortcutsAllowed() && !gamesTableOwnsFocus(),
 	});
 	const insertion = useMoveInsertion(gameStore, configStore, {
 		stopPlay: navigation.stopPlay,
 		shortcutsAllowed,
 		bumpBoardReset,
 	});
-	const persistence = useGamePersistence(props, gameStore, evalWriter, {
+	const persistence = useGamePersistence(liveGameProps, gameStore, evalWriter, {
 		shortcutsAllowed,
 	});
 	const positionSetup = usePositionSetup(gameStore, {
 		shortcutsAllowed,
 		bumpBoardReset,
 	});
-	const paste = usePasteHandling({ gameId: props.gameId }, gameStore, {
-		shortcutsAllowed,
-		applyInitialPosition: positionSetup.applyInitialPosition,
-	});
+	const paste = usePasteHandling(
+		{
+			get gameId() {
+				return currentGameId();
+			},
+		},
+		gameStore,
+		{
+			shortcutsAllowed,
+			applyInitialPosition: positionSetup.applyInitialPosition,
+		},
+	);
 	const lifecycle = useWindowLifecycle(gameStore);
 	const editor = useMoveEditor(gameStore, configStore, menus);
 	useEnginePaneActions(configStore);
@@ -184,6 +237,18 @@ export function GameViewer(props: GameViewerProps) {
 		toggleNavButtons: () =>
 			setLocalShowNavButtons((v) => !(v ?? configStore.showNavButtons())),
 	});
+
+	// Games playlist ("Games" tab): snapshot built by the database pane from
+	// the active filter/sort order. Shown only when it holds more than one
+	// game; owned via `playlistKey` and deleted when this window closes.
+	const [playlist, setPlaylist] = createSignal<PlaylistPayload | null>(null);
+	const [playlistNotice, setPlaylistNotice] =
+		createSignal<GamesTabNotice | null>(null);
+	const [playlistRefreshing, setPlaylistRefreshing] = createSignal(false);
+	const hasPlaylist = () => (playlist()?.games.length ?? 0) > 1;
+	// Pending dirty-guarded playlist switch (target game id).
+	const [switchTarget, setSwitchTarget] = createSignal<number | null>(null);
+	const [switchingGame, setSwitchingGame] = createSignal(false);
 
 	shortcutsAllowedRef.current = () =>
 		!(
@@ -197,10 +262,11 @@ export function GameViewer(props: GameViewerProps) {
 			showEngineSettings() ||
 			showBoardSettings() ||
 			lifecycle.showUnsavedDialog() ||
-			positionSetup.showSetPositionDialog()
+			positionSetup.showSetPositionDialog() ||
+			switchTarget() !== null
 		);
 
-	const gameId = () => props.gameId ?? 0;
+	const gameId = () => currentGameId();
 
 	const dispatch = useDispatch();
 	useAction({ id: "game.new-game", run: handleNewGame });
@@ -245,6 +311,20 @@ export function GameViewer(props: GameViewerProps) {
 				return gameStore.hasClocks();
 		}
 	});
+
+	// A persisted "games" tab with no playlist (direct open, single-game
+	// database, expired key) falls back to notation; the tab bar hides Games.
+	const effectiveTab = () =>
+		sideTab.tab() === "games" && !hasPlaylist() ? "notation" : sideTab.tab();
+
+	function dismissPlaylistNotice() {
+		const current = playlist();
+		setPlaylistNotice(
+			current
+				? { variant: "info", message: describePlaylistSnapshot(current) }
+				: null,
+		);
+	}
 
 	onMount(async () => {
 		try {
@@ -349,6 +429,162 @@ export function GameViewer(props: GameViewerProps) {
 		await lifecycle.teardownGuardAndClose();
 	}
 
+	/** Loads `id` from the same source database, replacing the shown game
+	 * in place (position, undo history and saved snapshot are reset). */
+	async function loadGameById(id: number) {
+		if (switchingGame()) return;
+		setSwitchingGame(true);
+		navigation.stopPlay();
+		try {
+			const isPgn = props.format === "pgn";
+			const isChessbase = props.format === "chessbase";
+			const data = isPgn
+				? await pgnLoadGame(props.dbPath, id)
+				: isChessbase
+					? await cbhLoadGame(props.dbPath, id)
+					: await loadGame(props.dbPath, id);
+			gameStore.setGameData(data);
+			gameStore.setSavedSnapshot(gameStore.editableGameSnapshot(data));
+			gameStore.setCurrentPath([]);
+			gameStore.clearHistory();
+			setCurrentGameId(id);
+			syncGameUrl(id);
+			await refreshWindowTitle(data.tags, id);
+		} catch (e) {
+			showError("Could not open game", extractError(e).message);
+		} finally {
+			setSwitchingGame(false);
+		}
+	}
+
+	/** Keeps `?game=` in sync so a reload reopens the shown game. */
+	function syncGameUrl(id: number) {
+		try {
+			const url = new URL(window.location.href);
+			url.searchParams.set("game", String(id));
+			window.history.replaceState(null, "", url.toString());
+		} catch {
+			// best-effort
+		}
+	}
+
+	/** Dirty-guarded playlist switch: clean games swap immediately, edited
+	 * games arm the switch dialog (same Save/Discard/Cancel pattern as the
+	 * window-close guard). Refused while any modal owns the keyboard. */
+	function requestSwitchGame(id: number) {
+		if (!shortcutsAllowed()) return;
+		if (id === currentGameId() || switchingGame()) return;
+		if (playlist()?.games.find((g) => g.id === id)?.deleted) {
+			showError(
+				"Game deleted",
+				`Game #${id} was deleted and can no longer be opened.`,
+			);
+			return;
+		}
+		if (!gameStore.isDirty()) {
+			void loadGameById(id);
+			return;
+		}
+		setSwitchTarget(id);
+	}
+
+	async function saveAndSwitch() {
+		const target = switchTarget();
+		if (target === null || switchingGame() || persistence.isSaving()) return;
+		const data = gameStore.gameData();
+		if (!data) return;
+		try {
+			await persistence.handleSave(data.tags);
+		} catch (e) {
+			setSwitchTarget(null);
+			showError("Save failed", extractError(e).message);
+			return;
+		}
+		persistence.handleSaved(data.tags);
+		setSwitchTarget(null);
+		await loadGameById(target);
+	}
+
+	function discardAndSwitch() {
+		const target = switchTarget();
+		if (target === null || switchingGame()) return;
+		setSwitchTarget(null);
+		void loadGameById(target);
+	}
+
+	const playlistPosition = () => {
+		const games = playlist()?.games;
+		if (!games) return -1;
+		return playlistIndexOf(games, currentGameId());
+	};
+	const prevGameId = () => {
+		const games = playlist()?.games;
+		const at = playlistPosition();
+		return games && at > 0 ? games[at - 1].id : null;
+	};
+	const nextGameId = () => {
+		const games = playlist()?.games;
+		const at = playlistPosition();
+		return games && at >= 0 && at + 1 < games.length ? games[at + 1].id : null;
+	};
+
+	useAction({
+		id: "game.previous",
+		when: () => shortcutsAllowed() && prevGameId() !== null,
+		run: () => {
+			const id = prevGameId();
+			if (id !== null) requestSwitchGame(id);
+		},
+	});
+	useAction({
+		id: "game.next",
+		when: () => shortcutsAllowed() && nextGameId() !== null,
+		run: () => {
+			const id = nextGameId();
+			if (id !== null) requestSwitchGame(id);
+		},
+	});
+
+	function describePlaylistSnapshot(payload: PlaylistPayload): string {
+		const parsed = Date.parse(payload.builtAt);
+		const when = Number.isNaN(parsed)
+			? payload.builtAt
+			: new Date(parsed).toLocaleString();
+		const count = payload.games.length;
+		return `List snapshot from ${when} — ${count} ${count === 1 ? "game" : "games"}. Sorting and filtering as opened from the database.`;
+	}
+
+	/** Explicit refresh of the playlist window (refresh button only — the
+	 * viewer never re-queries on its own). */
+	async function handleRefreshPlaylist() {
+		const current = playlist();
+		if (!current || playlistRefreshing()) return;
+		setPlaylistRefreshing(true);
+		try {
+			const rebuilt = await refreshPlaylist(
+				{
+					format: current.format,
+					path: current.dbPath,
+					filter: current.filter,
+					sort: current.sort,
+				},
+				currentGameId(),
+			);
+			setPlaylist(rebuilt);
+			setPlaylistNotice({
+				variant: "info",
+				message: describePlaylistSnapshot(rebuilt),
+			});
+		} catch (e) {
+			setPlaylistNotice({
+				variant: "danger",
+				message: `Could not refresh the list: ${extractError(e).message}`,
+			});
+		} finally {
+			setPlaylistRefreshing(false);
+		}
+	}
+
 	useAction({
 		id: "board.change-drawings",
 		run: (ctx) => {
@@ -387,7 +623,13 @@ export function GameViewer(props: GameViewerProps) {
 	function handleWheel(e: WheelEvent) {
 		if (!e.shiftKey) {
 			const target = e.target as HTMLElement | null;
-			const scroller = target?.closest(".move-list");
+			// Native scrolling wins mid-list (notation moves and the Games
+			// tab table alike); move navigation only takes over at the
+			// edges. No other DataTable exists in game windows, so the
+			// selector cannot misfire.
+			const scroller = target?.closest(
+				".move-list, .games-tab .data-table__scroll",
+			);
 			if (scroller) {
 				const atBottom =
 					scroller.scrollTop + scroller.clientHeight >=
@@ -410,8 +652,37 @@ export function GameViewer(props: GameViewerProps) {
 
 	onMount(() => {
 		movesPane.installWindowHandlers(() => contentElement);
+		// The playlist payload is owned by this window: drop it on close so
+		// abandoned keys cannot accumulate in shared localStorage. `pagehide`
+		// covers Tauri window destruction racing unmount cleanup.
+		const forgetPlaylist = () => {
+			if (props.playlistKey) removePlaylist(props.playlistKey);
+		};
+		window.addEventListener("pagehide", forgetPlaylist);
 		onCleanup(() => {
 			navigation.stopPlay();
+			window.removeEventListener("pagehide", forgetPlaylist);
+			forgetPlaylist();
+		});
+	});
+
+	onMount(() => {
+		const key = props.playlistKey;
+		if (!key || props.format === "clipboard" || props.mode === "new") return;
+		const payload = readPlaylist(key);
+		if (
+			!payload ||
+			payload.dbPath !== props.dbPath ||
+			payload.games.length === 0
+		) {
+			// Key unknown, expired, or for another database: the Games tab
+			// stays hidden and nothing re-queries silently.
+			return;
+		}
+		setPlaylist(payload);
+		setPlaylistNotice({
+			variant: "info",
+			message: describePlaylistSnapshot(payload),
 		});
 	});
 
@@ -434,8 +705,9 @@ export function GameViewer(props: GameViewerProps) {
 								style={{ width: `${movesWidth()}%` }}
 							>
 								<ViewerSideTabs
-									value={sideTab.tab()}
+									value={effectiveTab()}
 									onChange={sideTab.setTab}
+									showGames={hasPlaylist()}
 								/>
 							</div>
 						</Show>
@@ -499,6 +771,8 @@ export function GameViewer(props: GameViewerProps) {
 										dispatch={dispatch}
 										canGoBack={gameStore.canGoBack()}
 										canGoForward={gameStore.canGoForward()}
+										canGoPrevGame={prevGameId() !== null}
+										canGoNextGame={nextGameId() !== null}
 										isPlaying={configStore.isPlaying()}
 									/>
 								</Show>
@@ -513,7 +787,7 @@ export function GameViewer(props: GameViewerProps) {
 								onWheel={handleWheel}
 							>
 								<div class="game-viewer__tab-panels">
-									<Show when={sideTab.tab() === "notation"}>
+									<Show when={effectiveTab() === "notation"}>
 										<div class="game-viewer__game-info">
 											<div class="game-viewer__game-info-row1">
 												<span class="game-viewer__players">
@@ -561,13 +835,27 @@ export function GameViewer(props: GameViewerProps) {
 											onDrawingContextMenu={menus.handleDrawingContextMenu}
 										/>
 									</Show>
-									<Show when={sideTab.tab() === "book"}>
+									<Show when={effectiveTab() === "games" && playlist()}>
+										{(list) => (
+											<GamesTab
+												playlist={list()}
+												notice={playlistNotice()}
+												refreshing={playlistRefreshing()}
+												currentGameId={currentGameId()}
+												inputEnabled={shortcutsAllowed}
+												onActivate={requestSwitchGame}
+												onRefresh={handleRefreshPlaylist}
+												onDismissNotice={dismissPlaylistNotice}
+											/>
+										)}
+									</Show>
+									<Show when={effectiveTab() === "book"}>
 										<BookTab
 											onHoverMove={setHoveredBookMove}
 											onPlayMove={(uci) => void insertion.playBookMove(uci)}
 										/>
 									</Show>
-									<Show when={sideTab.tab() === "training"}>
+									<Show when={effectiveTab() === "training"}>
 										<TrainingTab />
 									</Show>
 								</div>
@@ -771,6 +1059,18 @@ export function GameViewer(props: GameViewerProps) {
 								onDiscard={discardAndClose}
 								onSaveAndQuit={saveAndQuit}
 								onCancel={() => lifecycle.setShowUnsavedDialog(false)}
+							/>
+						</Show>
+						<Show
+							when={switchTarget() !== null && !lifecycle.showUnsavedDialog()}
+						>
+							<SwitchGameDialog
+								targetId={switchTarget() ?? 0}
+								busy={switchingGame() || persistence.isSaving()}
+								saving={persistence.isSaving()}
+								onSaveAndSwitch={() => void saveAndSwitch()}
+								onDiscard={discardAndSwitch}
+								onCancel={() => setSwitchTarget(null)}
 							/>
 						</Show>
 					</Show>

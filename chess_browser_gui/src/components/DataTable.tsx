@@ -2,9 +2,9 @@ import { Button } from "@kobalte/core/button";
 import { createVirtualizer } from "@tanstack/solid-virtual";
 import type { JSX } from "solid-js";
 import { createEffect, createMemo, createSignal, For } from "solid-js";
-import { type SelectionContext, useAction, useDispatch } from "../../actions";
-import type { SortState } from "../../lib/composables";
-import { EmptyState } from "../ui/EmptyState";
+import { type SelectionContext, useAction, useDispatch } from "../actions";
+import type { SortState } from "../lib/composables";
+import { EmptyState } from "./ui/EmptyState";
 import "./DataTable.css";
 
 export const ROW_HEIGHT = 28;
@@ -31,6 +31,17 @@ interface DataTableProps<T, K extends string | number> {
 	columns: DataTableColumn<T>[];
 	multiSelect?: boolean;
 	selectedKeys: ReadonlySet<K>;
+	/**
+	 * Extra gate for every keyboard action, combined with table focus.
+	 * Lets hosts (e.g. the game-viewer Games tab) suspend list keys while
+	 * a modal owns the keyboard.
+	 */
+	actionsEnabled?: () => boolean;
+	/**
+	 * Keys rendered with the open/active indicator (same accent treatment
+	 * as the file explorer's active rows). Independent from selection.
+	 */
+	activeKeys?: ReadonlySet<K>;
 	/**
 	 * When true the selection is inverted: every row is considered selected
 	 * except the keys in `selectedKeys` (exclusions). Used for huge
@@ -332,6 +343,8 @@ export function DataTable<T, K extends string | number>(
 	const tableOwnsFocus = (e: KeyboardEvent | Event) =>
 		(e.target as HTMLElement | null)?.closest(".data-table__scroll") ===
 		containerRef;
+	const actionsAllowed = (e: KeyboardEvent | Event) =>
+		tableOwnsFocus(e) && (props.actionsEnabled?.() ?? true);
 	const activate = (ctx?: unknown) => {
 		if (ctx !== undefined) {
 			props.onActivate(ctx as K);
@@ -364,7 +377,7 @@ export function DataTable<T, K extends string | number>(
 
 	useAction({
 		id: "table.select-row",
-		when: tableOwnsFocus,
+		when: actionsAllowed,
 		run: (ctx) => {
 			const c = ctx as SelectionContext;
 			setLastExtendIndex(null);
@@ -373,7 +386,7 @@ export function DataTable<T, K extends string | number>(
 	});
 	useAction({
 		id: "table.range-select",
-		when: tableOwnsFocus,
+		when: actionsAllowed,
 		run: (ctx) => {
 			const c = ctx as SelectionContext;
 			setLastExtendIndex(null);
@@ -384,7 +397,7 @@ export function DataTable<T, K extends string | number>(
 	});
 	useAction({
 		id: "table.toggle-select",
-		when: tableOwnsFocus,
+		when: actionsAllowed,
 		run: (ctx) => {
 			const c = ctx as SelectionContext;
 			setLastExtendIndex(null);
@@ -400,62 +413,62 @@ export function DataTable<T, K extends string | number>(
 	});
 	useAction({
 		id: "table.select-next",
-		when: tableOwnsFocus,
+		when: actionsAllowed,
 		run: () => moveSelection("down"),
 	});
 	useAction({
 		id: "table.select-previous",
-		when: tableOwnsFocus,
+		when: actionsAllowed,
 		run: () => moveSelection("up"),
 	});
 	useAction({
 		id: "table.select-first",
-		when: tableOwnsFocus,
+		when: actionsAllowed,
 		run: () => selectBoundary(0, false),
 	});
 	useAction({
 		id: "table.select-last",
-		when: tableOwnsFocus,
+		when: actionsAllowed,
 		run: () => selectBoundary(count() - 1, false),
 	});
 	useAction({
 		id: "table.extend-selection-down",
-		when: tableOwnsFocus,
+		when: actionsAllowed,
 		run: () => moveSelection("down", true),
 	});
 	useAction({
 		id: "table.extend-selection-up",
-		when: tableOwnsFocus,
+		when: actionsAllowed,
 		run: () => moveSelection("up", true),
 	});
 	useAction({
 		id: "table.extend-selection-first",
-		when: tableOwnsFocus,
+		when: actionsAllowed,
 		run: () => selectBoundary(0, true),
 	});
 	useAction({
 		id: "table.extend-selection-last",
-		when: tableOwnsFocus,
+		when: actionsAllowed,
 		run: () => selectBoundary(count() - 1, true),
 	});
 	useAction({
 		id: "table.page-up",
-		when: tableOwnsFocus,
+		when: actionsAllowed,
 		run: () => page("up"),
 	});
 	useAction({
 		id: "table.page-down",
-		when: tableOwnsFocus,
+		when: actionsAllowed,
 		run: () => page("down"),
 	});
 	useAction({
 		id: "table.activate",
-		when: (e) => tableOwnsFocus(e) && props.selectedKeys.size > 0,
+		when: (e) => actionsAllowed(e) && props.selectedKeys.size > 0,
 		run: activate,
 	});
 	useAction({
 		id: "table.clear-selection",
-		when: tableOwnsFocus,
+		when: actionsAllowed,
 		run: () => {
 			setLastExtendIndex(null);
 			props.onSelectionChange(new Set<K>(), null);
@@ -463,22 +476,22 @@ export function DataTable<T, K extends string | number>(
 	});
 	useAction({
 		id: "table.select-all",
-		when: (e) => tableOwnsFocus(e) && !!props.multiSelect,
+		when: (e) => actionsAllowed(e) && !!props.multiSelect,
 		run: selectAll,
 	});
 	useAction({
 		id: "table.copy",
-		when: tableOwnsFocus,
+		when: actionsAllowed,
 		run: () => props.onCopyKey?.(),
 	});
 	useAction({
 		id: "table.paste",
-		when: tableOwnsFocus,
+		when: actionsAllowed,
 		run: () => props.onPasteKey?.(),
 	});
 	useAction({
 		id: "table.delete",
-		when: (e) => tableOwnsFocus(e) && props.selectedKeys.size > 0,
+		when: (e) => actionsAllowed(e) && props.selectedKeys.size > 0,
 		run: () => props.onDeleteKey?.(),
 	});
 
@@ -644,13 +657,23 @@ export function DataTable<T, K extends string | number>(
 								}
 								const key = props.getKey(data, row.index);
 								const rowClass = props.getRowClass?.(data) ?? "";
+								// NB: read activeKeys inline (not via a local const):
+								// only inline member/call expressions become
+								// reactive bindings, so a precomputed boolean
+								// would freeze the indicator until the next
+								// scroll-triggered row re-render.
 								return (
 									<div
 										class="data-table__row"
+										data-active={
+											(props.activeKeys?.has(key) ?? false) ? "true" : undefined
+										}
 										classList={{
 											"data-table__row--selected": props.selectAllActive
 												? !props.selectedKeys.has(key)
 												: props.selectedKeys.has(key),
+											"data-table__row--active":
+												props.activeKeys?.has(key) ?? false,
 											[rowClass]: rowClass !== "",
 										}}
 										style={`position: absolute; top: ${row.item.start}px; width: 100%;`}

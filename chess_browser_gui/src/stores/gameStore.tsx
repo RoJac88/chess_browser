@@ -78,6 +78,7 @@ export interface GameStoreValue {
 	pushHistory: () => void;
 	undo: () => void;
 	redo: () => void;
+	clearHistory: () => void;
 
 	getNodeAt: (tree: GameTreeNode, path: number[]) => GameTreeNode;
 	insertMoveAsMainline: (uci: string, result: MoveResultDto) => void;
@@ -271,6 +272,15 @@ export function createGameStore(): GameStoreValue {
 		]);
 		setGameData(structuredClone(entry.data));
 		setCurrentPath(entry.path);
+	}
+
+	/**
+	 * Drops undo/redo history. Used when the viewer loads a different game
+	 * in the same window so undo can never resurrect the previous game.
+	 */
+	function clearHistory() {
+		setUndoStack([]);
+		setRedoStack([]);
 	}
 
 	function buildNode(uci: string, result: MoveResultDto): GameTreeNode {
@@ -538,6 +548,7 @@ export function createGameStore(): GameStoreValue {
 		pushHistory,
 		undo,
 		redo,
+		clearHistory,
 		getNodeAt,
 		insertMoveAsMainline,
 		insertMoveAsVariation,

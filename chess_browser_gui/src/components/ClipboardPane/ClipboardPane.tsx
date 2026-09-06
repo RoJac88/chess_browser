@@ -44,7 +44,7 @@ import {
 } from "../../utils";
 import { openNewGameWindow, openStoredGameWindow } from "../../webview";
 import { DatabasePane } from "../DatabasePane/DatabasePane";
-import { DEFAULT_COLUMNS, GamesTable } from "../DatabasePane/GamesTable";
+import { DEFAULT_COLUMNS, GamesTable } from "../GamesTable";
 import { DeleteIcon, MoveIcon, NewGameIcon, OpenGameIcon } from "../icons";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { IconButton } from "../ui/IconButton";
