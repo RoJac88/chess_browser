@@ -6,7 +6,7 @@ use chess_browser_core::{Database, DirectoryEntryKind, is_database_dir};
 use crate::dto::{
     CompressionStatsDto, DeepChecksDto, EntryMoveReport, EntryOperationFailure,
     EntryOperationReport, FavoriteEntry, FavoriteStatus, FilePropertiesDto, FsEntry, FsEntryType,
-    ImportedFileDto, IndexDto, IntegrityProblemDto, SourcePresenceDto, SourceStatInfoDto,
+    ImportedFileDto, IndexDto, IntegrityProblemDto, SourcePresenceDto,
 };
 use crate::error::{cmd_error, io_error_code, task_panicked, CommandError};
 
@@ -678,8 +678,6 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
                         .unwrap_or_default(),
                     path: display_path(&f.path),
                     file_hash: format!("{:016x}", f.file_hash),
-                    exists: f.exists,
-                    size_bytes: f.size_bytes,
                     presence: f.presence.map(|p| SourcePresenceDto {
                         expected: p.expected,
                         live: p.live,
@@ -846,9 +844,9 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
 }
 
 /// The O(database size) checks (exact compression stats over `games.dat`,
-/// structural integrity over `games.idx` and the index segments, and
-/// statting the registered source paths) that `get_file_properties` defers.
-/// Runs lock-free, so it is safe while the database is open elsewhere.
+/// structural integrity over `games.idx` and the index segments) that
+/// `get_file_properties` defers. Runs lock-free, so it is safe while the
+/// database is open elsewhere.
 #[tauri::command]
 pub async fn get_db_deep_properties(path: String) -> Result<DeepChecksDto, CommandError> {
     tauri::async_runtime::spawn_blocking(move || -> Result<DeepChecksDto, CommandError> {
@@ -861,16 +859,6 @@ pub async fn get_db_deep_properties(path: String) -> Result<DeepChecksDto, Comma
                 .problems
                 .into_iter()
                 .map(|(file, problem)| IntegrityProblemDto { file, problem })
-                .collect(),
-            sources: deep
-                .sources
-                .into_iter()
-                .map(|stat| SourceStatInfoDto {
-                    file_hash: format!("{:016x}", stat.file_hash),
-                    exists: stat.exists,
-                    size_bytes: stat.size_bytes,
-                    modified_since_import: stat.modified_since_import,
-                })
                 .collect(),
         })
     })

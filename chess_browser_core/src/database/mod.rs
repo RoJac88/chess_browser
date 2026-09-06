@@ -143,11 +143,6 @@ pub struct ImportedFileInfo {
     /// xxh3-64 of the source file's bytes at import time (registry key).
     pub file_hash: u64,
     pub path: PathBuf,
-    /// `Some` when the path was stat'd; `None` when the caller asked for a
-    /// stat-free snapshot — statting registry paths can block for a long
-    /// time on slow/unmounted mounts, so interactive callers skip it.
-    pub exists: Option<bool>,
-    pub size_bytes: Option<u64>,
     /// Ledger-derived presence of the games this file contributed, computed
     /// entirely from `metadata.db` (no source-file access). `None` when the
     /// file is untracked.
@@ -180,20 +175,9 @@ impl SourcePresence {
     }
 }
 
-/// Cheap per-file metadata recorded in the ingested-files registry so
-/// "modified since import" checks need one stat instead of re-reading the
-/// whole source file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RegistryMeta {
-    pub size: u64,
-    pub mtime: Option<i64>,
-}
-
-/// The parsed ingested-files registry: file-hash → source path plus the
-/// optional size/mtime metadata (absent for pre-v2 registry lines).
+/// The parsed ingested-files registry: file-hash → source path.
 pub(crate) struct FileRegistry {
     pub files: HashMap<u64, Option<PathBuf>>,
-    pub meta: HashMap<u64, RegistryMeta>,
 }
 
 pub struct Database {
@@ -206,7 +190,6 @@ pub struct Database {
     mask_index: PositionIndex,
     metadata_db: MetadataDb,
     ingested_files: HashMap<u64, Option<PathBuf>>,
-    registry_meta: HashMap<u64, RegistryMeta>,
     /// Lazily loaded once and kept current while importing multiple files.
     hash_to_ids: Option<HashMap<u64, Vec<CbdbGameId>>>,
     /// Optional progress sink invoked during index rebuilds.
@@ -252,7 +235,6 @@ impl Database {
             mask_index,
             metadata_db,
             ingested_files: registry.files,
-            registry_meta: registry.meta,
             hash_to_ids: None,
             rebuild_observer: None,
             rebuild_cancel: None,
@@ -373,7 +355,6 @@ impl Database {
             mask_index,
             metadata_db,
             ingested_files: registry.files,
-            registry_meta: registry.meta,
             hash_to_ids: None,
             rebuild_observer: None,
             rebuild_cancel: None,
@@ -395,7 +376,6 @@ impl Database {
         let registry_path = Self::registry_path(db_path);
         let mut registry = FileRegistry {
             files: HashMap::new(),
-            meta: HashMap::new(),
         };
 
         if !registry_path.exists() {
@@ -411,17 +391,13 @@ impl Database {
             if trimmed.is_empty() || trimmed.starts_with('#') {
                 continue;
             }
-            // v2 lines: `hash\tpath\tsize\tmtime`; v1 lines (`hash`,
-            // `hash\tpath`) carry no metadata and stay loadable.
+            // Current lines are `hash\tpath`; older builds also wrote
+            // `hash`, `hash\tpath\tsize` and `hash\tpath\tsize\tmtime` —
+            // the trailing fields are ignored and such lines stay loadable.
             let mut parts = trimmed.split('\t');
             let hash = parts.next().and_then(|h| h.trim().parse::<u64>().ok());
             let path = parts.next().map(|p| PathBuf::from(p.trim()));
-            let size = parts.next().and_then(|s| s.trim().parse::<u64>().ok());
-            let mtime = parts.next().and_then(|m| m.trim().parse::<i64>().ok());
             if let Some(hash) = hash {
-                if let (Some(size), mtime) = (size, mtime) {
-                    registry.meta.insert(hash, RegistryMeta { size, mtime });
-                }
                 registry.files.insert(hash, path);
             }
         }
@@ -432,13 +408,6 @@ impl Database {
     fn register_file(&mut self, file_hash: u64, path: &Path) -> Result<()> {
         self.ingested_files
             .insert(file_hash, Some(path.to_path_buf()));
-        // Best-effort stat: records size/mtime so later "modified since
-        // import" checks never need to re-read the file.
-        if let Some(meta) = Self::stat_source(path) {
-            self.registry_meta.insert(file_hash, meta);
-        } else {
-            self.registry_meta.remove(&file_hash);
-        }
 
         let registry_path = Self::registry_path(&self.path);
         let tmp_path = Self::registry_path(&self.path).with_extension("tmp");
@@ -452,15 +421,7 @@ impl Database {
         entries.sort_by_key(|(h, _)| *h);
         for (hash, path) in entries {
             match path {
-                Some(path) => match self.registry_meta.get(&hash) {
-                    Some(meta) => content.push_str(&format!(
-                        "{hash}\t{}\t{}\t{}\n",
-                        path.display(),
-                        meta.size,
-                        meta.mtime.map_or(String::new(), |m| m.to_string())
-                    )),
-                    None => content.push_str(&format!("{hash}\t{}\n", path.display())),
-                },
+                Some(path) => content.push_str(&format!("{hash}\t{}\n", path.display())),
                 None => content.push_str(&format!("{hash}\n")),
             }
         }
@@ -478,23 +439,6 @@ impl Database {
         self.ensure_writable()?;
         let file_hash = pgn::hash_file(path)?;
         self.register_file(file_hash, path)
-    }
-
-    /// Stats a source path for registry metadata; `None` when it is not a
-    /// regular file (or cannot be stat'd).
-    pub(crate) fn stat_source(path: &Path) -> Option<RegistryMeta> {
-        let meta = std::fs::metadata(path).ok()?;
-        if !meta.is_file() {
-            return None;
-        }
-        Some(RegistryMeta {
-            size: meta.len(),
-            mtime: meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs() as i64),
-        })
     }
 
     fn ensure_hash_to_ids(&mut self) -> Result<&HashMap<u64, Vec<CbdbGameId>>> {

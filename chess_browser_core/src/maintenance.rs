@@ -17,8 +17,7 @@
 //! Everything is read-only; the one caveat is that the compression scan does
 //! a sequential pass over `games.dat` record prefixes (25 bytes per game).
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::Serialize;
 
@@ -102,10 +101,6 @@ pub struct MaintenanceReport {
     pub journal: Option<PendingJournal>,
     pub filters: Vec<FilterCoverage>,
     pub integrity: QuickIntegrity,
-    /// Stat of every registered source file (existence, size, modification
-    /// since import). Empty in quick reports; statted in parallel in deep
-    /// reports.
-    pub sources: Vec<SourceStatInfo>,
 }
 
 /// Assembles the report. Read-only; safe while other processes browse.
@@ -115,12 +110,11 @@ pub fn maintenance_report(db_path: &Path) -> Result<MaintenanceReport> {
 
 /// Like [`maintenance_report`] but skips everything that can block on slow
 /// I/O so interactive callers (the GUI properties dialog) can render
-/// instantly: the exact compression stats over `games.dat`, the structural
-/// integrity pass over `games.idx` and the index segments, and statting the
-/// registered source paths (`sources` stays empty and `exists` stays
-/// `None`). Fetch the heavy checks with [`maintenance_deep_checks`]; the
-/// per-file game presence is part of the snapshot already, computed from
-/// the attribution ledger inside `metadata.db`.
+/// instantly: the exact compression stats over `games.dat` and the
+/// structural integrity pass over `games.idx` and the index segments. Fetch
+/// the heavy checks with [`maintenance_deep_checks`]; the per-file game
+/// presence is part of the snapshot already, computed from the attribution
+/// ledger inside `metadata.db`. Registered source paths are never stat'd.
 pub fn maintenance_report_quick(db_path: &Path) -> Result<MaintenanceReport> {
     build_report(db_path, false)
 }
@@ -131,8 +125,6 @@ pub fn maintenance_report_quick(db_path: &Path) -> Result<MaintenanceReport> {
 pub struct DeepChecks {
     pub compression: Option<CompressionStats>,
     pub integrity: QuickIntegrity,
-    /// Stat of every registered source file (see [`SourceStatInfo`]).
-    pub sources: Vec<SourceStatInfo>,
 }
 
 /// Runs the heavy scans [`maintenance_report_quick`] leaves out. Read-only;
@@ -147,12 +139,11 @@ pub fn maintenance_deep_checks(db_path: &Path) -> Result<DeepChecks> {
                 problems,
             }
         },
-        sources: source_stat_infos(db_path)?,
     })
 }
 
 fn build_report(db_path: &Path, deep: bool) -> Result<MaintenanceReport> {
-    let status = crate::Database::inspect_status_opts(db_path, deep)?;
+    let status = crate::Database::inspect_status(db_path)?;
     let storage = storage_breakdown(db_path);
     let pending_edits =
         index_maintenance::read_list(db_path, index_maintenance::DIRTY_IDS_FILE)?.len() as u64;
@@ -162,11 +153,6 @@ fn build_report(db_path: &Path, deep: bool) -> Result<MaintenanceReport> {
         op: entry.op,
     });
     let filters = filter_coverage(db_path);
-    let sources = if deep {
-        source_stat_infos(db_path)?
-    } else {
-        Vec::new()
-    };
     let (compression, integrity) = if deep {
         let problems = verify::structural_problems(db_path);
         (
@@ -195,107 +181,7 @@ fn build_report(db_path: &Path, deep: bool) -> Result<MaintenanceReport> {
         journal,
         filters,
         integrity,
-        sources,
     })
-}
-
-/// Deferred stat of one registered source file, reported by the deep
-/// checks. Game presence is *not* part of this: it comes from the
-/// attribution ledger in `metadata.db` and is included in every status
-/// snapshot (`ImportedFileInfo::presence`).
-#[derive(Debug, Clone, Serialize)]
-pub struct SourceStatInfo {
-    /// xxh3-64 of the source file's bytes at import time (registry key).
-    pub file_hash: u64,
-    /// Whether the path still exists on disk. Purely informational: game
-    /// presence is known from the ledger even when the file is gone.
-    pub exists: bool,
-    /// Size of the source file on disk; `None` when it is missing.
-    pub size_bytes: Option<u64>,
-    /// The file on disk no longer matches the size/mtime recorded at import
-    /// time, so reimporting it would see different content.
-    pub modified_since_import: bool,
-}
-
-/// Size/mtime of a stat'd regular file.
-#[derive(Debug, Clone, Copy)]
-struct SourceStat {
-    size: u64,
-    mtime: Option<i64>,
-}
-
-/// Stats every path in parallel with a small worker pool: one blocked stat
-/// (e.g. a dead automount taking tens of seconds) then costs its wall time
-/// once instead of once per path. Paths that are not regular files map to
-/// `None`.
-fn stat_source_paths(paths: &[PathBuf]) -> HashMap<PathBuf, Option<SourceStat>> {
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::thread;
-
-    const MAX_THREADS: usize = 16;
-    let next = AtomicUsize::new(0);
-    let results = Mutex::new(HashMap::with_capacity(paths.len()));
-    thread::scope(|scope| {
-        for _ in 0..paths.len().min(MAX_THREADS) {
-            scope.spawn(|| loop {
-                let index = next.fetch_add(1, Ordering::SeqCst);
-                if index >= paths.len() {
-                    break;
-                }
-                let path = &paths[index];
-                let stat = crate::Database::stat_source(path).map(|meta| SourceStat {
-                    size: meta.size,
-                    mtime: meta.mtime,
-                });
-                results.lock().unwrap().insert(path.clone(), stat);
-            });
-        }
-    });
-    results.into_inner().unwrap()
-}
-
-/// Stats every registered source file: existence, size and whether the file
-/// changed on disk since its import was recorded. Stat-only — the source
-/// files are never parsed.
-fn source_stat_infos(db_path: &Path) -> Result<Vec<SourceStatInfo>> {
-    let registry = crate::Database::load_file_registry(db_path)?;
-    let mut entries: Vec<(u64, PathBuf)> = registry
-        .files
-        .into_iter()
-        .map(|(hash, path)| (hash, path.unwrap_or_default()))
-        .collect();
-    entries.sort_unstable_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
-
-    // Several registry hashes can share one path (the file changed on disk
-    // and was re-imported); stat each distinct path only once.
-    let mut unique_paths: Vec<PathBuf> = entries.iter().map(|(_, path)| path.clone()).collect();
-    unique_paths.sort();
-    unique_paths.dedup();
-    let stats = stat_source_paths(&unique_paths);
-
-    Ok(entries
-        .into_iter()
-        .map(|(file_hash, path)| {
-            let stat = stats.get(&path).copied().flatten();
-            let modified_since_import = match (stat, registry.meta.get(&file_hash)) {
-                (Some(stat), Some(imported)) => {
-                    stat.size != imported.size
-                        || match (stat.mtime, imported.mtime) {
-                            (Some(current), Some(recorded)) => current != recorded,
-                            _ => false,
-                        }
-                }
-                _ => false,
-            };
-            SourceStatInfo {
-                file_hash,
-                exists: stat.is_some(),
-                size_bytes: stat.map(|stat| stat.size),
-                modified_since_import,
-            }
-        })
-        .collect())
 }
 
 /// Sizes for the fixed components plus the two index directories.

@@ -15,19 +15,9 @@ impl Database {
     /// Health report for a database directory, assembled from the filesystem
     /// and metadata store without opening the CBDB files. Safe on databases
     /// whose format version differs from this build — `format_version` tells
-    /// the caller whether a migration applies.
+    /// the caller whether a migration applies. Registered source paths are
+    /// never stat'd: presence comes entirely from the attribution ledger.
     pub fn inspect_status(db_path: &Path) -> Result<DatabaseStatus> {
-        Self::inspect_status_opts(db_path, true)
-    }
-
-    /// Like [`Self::inspect_status`] but able to skip statting the registered
-    /// source paths: those stats can block for a long time on slow or
-    /// unmounted mounts, so interactive snapshots run without them and leave
-    /// `ImportedFileInfo::exists` as `None`.
-    pub(crate) fn inspect_status_opts(
-        db_path: &Path,
-        stat_imported_paths: bool,
-    ) -> Result<DatabaseStatus> {
         let format_version = crate::migration::detect_format_version(db_path)?;
         let game_count = Self::game_count_on_disk(db_path)?;
 
@@ -45,7 +35,7 @@ impl Database {
             None => Vec::new(),
         };
 
-        let imported_files = Self::imported_files_on_disk(db_path, stat_imported_paths, &source_counts)?;
+        let imported_files = Self::imported_files_on_disk(db_path, &source_counts)?;
 
         let mut indexes = Vec::with_capacity(2);
         for index in [DbIndex::Positions, DbIndex::Mask] {
@@ -162,7 +152,6 @@ impl Database {
 
     fn imported_files_on_disk(
         db_path: &Path,
-        stat_paths: bool,
         source_counts: &[crate::metadata_db::SourceCountsRow],
     ) -> Result<Vec<ImportedFileInfo>> {
         // Attribution ledger counts by file hash. Counts for hashes without
@@ -173,20 +162,10 @@ impl Database {
             .map(|&(hash, live, restorable, expected)| (hash, (live, restorable, expected)))
             .collect();
         let registry = Self::load_file_registry(db_path)?;
-        let mut files: Vec<ImportedFileInfo> = registry
+        let files: Vec<ImportedFileInfo> = registry
             .files
             .into_iter()
             .map(|(file_hash, path)| {
-                // Registry paths are only stat'd on request: a single stat on
-                // a dead automount can block for tens of seconds.
-                let (exists, size_bytes) = if stat_paths {
-                    match path.as_ref().and_then(|p| Database::stat_source(p)) {
-                        Some(meta) => (Some(true), Some(meta.size)),
-                        None => (Some(false), None),
-                    }
-                } else {
-                    (None, None)
-                };
                 let presence = counts.get(&file_hash).map(|&(live, restorable, expected)| {
                     let missing = expected
                         .map(|expected| expected.saturating_sub(live + restorable))
@@ -201,12 +180,11 @@ impl Database {
                 ImportedFileInfo {
                     file_hash,
                     path: path.unwrap_or_default(),
-                    exists,
-                    size_bytes,
                     presence,
                 }
             })
             .collect();
+        let mut files = files;
         files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(files)
     }

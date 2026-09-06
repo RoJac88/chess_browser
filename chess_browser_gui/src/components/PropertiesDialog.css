@@ -310,7 +310,9 @@
 }
 
 .properties-dialog__badge {
-	display: inline-block;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
 	padding: 1px 8px;
 	border-radius: 999px;
 	font-size: var(--font-size-2xs);

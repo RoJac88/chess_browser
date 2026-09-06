@@ -36,6 +36,19 @@ export function displayNameFromPath(path: string): string {
 	return basename(path).replace(/\.cbdb$/i, "");
 }
 
+/**
+ * File-explorer icon type for a registered import source, derived from the
+ * path extension alone — source paths are never stat'd.
+ */
+export function sourceEntryType(
+	path: string,
+): "pgn_file" | "database" | "chessbase" {
+	const lower = path.toLowerCase();
+	if (lower.endsWith(".cbh") || lower.endsWith(".2cbh")) return "chessbase";
+	if (lower.endsWith(".cbdb")) return "database";
+	return "pgn_file";
+}
+
 /** FNV-1a hash used for window labels (non-crypto). */
 export function hashString(s: string): string {
 	let h = 0x811c9dc5;

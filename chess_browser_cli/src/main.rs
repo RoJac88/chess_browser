@@ -378,19 +378,16 @@ fn run_migrate(db_path: &Path, dry_run_flag: bool) -> Result<()> {
 
 /// One line of `status` output per ingested source: how many of its games
 /// are still live, plus deleted/missing counts (reimport restores them).
-/// Presence comes from the database's attribution ledger; `stat` (from the
-/// deep checks) only adds the on-disk caveats.
-fn describe_imported_file(
-    file: &chess_browser_core::ImportedFileInfo,
-    stat: Option<&chess_browser_core::SourceStatInfo>,
-) -> String {
+/// Presence comes from the database's attribution ledger; source files are
+/// never stat'd.
+fn describe_imported_file(file: &chess_browser_core::ImportedFileInfo) -> String {
     let name = file
         .path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| file.path.display().to_string());
     let not_tracked = || format!("{name} — presence not tracked (reimport to track)");
-    let mut line = match &file.presence {
+    match &file.presence {
         Some(presence) => match presence.expected {
             Some(expected) if presence.is_complete() => {
                 format!("{name} — complete ({expected} games)")
@@ -408,15 +405,7 @@ fn describe_imported_file(
             None => not_tracked(),
         },
         None => not_tracked(),
-    };
-    if let Some(stat) = stat {
-        if !stat.exists {
-            line.push_str(" (source file missing on disk)");
-        } else if stat.modified_since_import {
-            line.push_str(" (modified since import)");
-        }
     }
-    line
 }
 
 fn run_status(db_path: &Path, json: bool) -> Result<()> {
@@ -463,16 +452,8 @@ fn run_status(db_path: &Path, json: bool) -> Result<()> {
             " (database default)"
         }
     );
-    let source_stats: std::collections::HashMap<u64, &chess_browser_core::SourceStatInfo> = report
-        .sources
-        .iter()
-        .map(|stat| (stat.file_hash, stat))
-        .collect();
     for file in &status.imported_files {
-        println!(
-            "  {}",
-            describe_imported_file(file, source_stats.get(&file.file_hash).copied())
-        );
+        println!("  {}", describe_imported_file(file));
     }
     println!();
 

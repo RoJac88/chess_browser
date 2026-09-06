@@ -295,7 +295,6 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 										<div class="properties-dialog__split">
 											<PropertiesImportedFiles
 												importedFiles={p().importedFiles}
-												deep={deep()}
 											/>
 
 											<PropertiesIndexes

@@ -88,7 +88,7 @@ pub use game_view::{
 };
 pub use maintenance::{
     CompressionStats, DeepChecks, FilterCoverage, MaintenanceReport, PendingJournal,
-    QuickIntegrity, SourceStatInfo, StorageEntry, maintenance_deep_checks, maintenance_report,
+    QuickIntegrity, StorageEntry, maintenance_deep_checks, maintenance_report,
     maintenance_report_quick,
 };
 pub use migration::{

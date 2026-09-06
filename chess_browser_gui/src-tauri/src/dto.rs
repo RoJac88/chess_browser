@@ -923,10 +923,6 @@ pub struct ImportedFileDto {
     pub path: String,
     /// xxh3-64 of the file bytes at import time (registry key), hex-encoded.
     pub file_hash: String,
-    /// `None` when the quick snapshot did not stat the path (interactive
-    /// loads); `Some(false)` means the file is confirmed missing.
-    pub exists: Option<bool>,
-    pub size_bytes: Option<u64>,
     /// Ledger-derived presence of the games this file contributed;
     /// `None` when the file is untracked.
     pub presence: Option<SourcePresenceDto>,
@@ -948,28 +944,13 @@ pub struct SourcePresenceDto {
     pub missing: u64,
 }
 
-/// Deferred stat of one registered source file (deep checks only).
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SourceStatInfoDto {
-    /// Registry key the row's `fileHash` matches on, hex-encoded.
-    pub file_hash: String,
-    pub exists: bool,
-    /// Size of the source file on disk; `null` when it is missing.
-    pub size_bytes: Option<u64>,
-    /// The file changed on disk after (or since) this import.
-    pub modified_since_import: bool,
-}
-
 /// The deferred O(database size) checks (exact compression stats, structural
-/// integrity, source-file stats) that the instant properties snapshot leaves
-/// out.
+/// integrity) that the instant properties snapshot leaves out.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeepChecksDto {
     pub compression: Option<CompressionStatsDto>,
     pub integrity_problems: Vec<IntegrityProblemDto>,
-    pub sources: Vec<SourceStatInfoDto>,
 }
 
 #[derive(Serialize)]

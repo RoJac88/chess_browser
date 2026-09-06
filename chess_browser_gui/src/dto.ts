@@ -171,12 +171,6 @@ export interface ImportedFileInfo {
 	path: string;
 	/** xxh3-64 of the file bytes at import time (registry key), hex-encoded. */
 	fileHash: string;
-	/**
-	 * Null when the quick snapshot did not stat the path (interactive
-	 * loads); false means the file is confirmed missing.
-	 */
-	exists: boolean | null;
-	sizeBytes: number | null;
 	/** Ledger-derived presence of the games this file contributed. */
 	presence: SourcePresence | null;
 }
@@ -202,25 +196,11 @@ export interface SourcePresence {
 
 /**
  * The deferred O(database size) checks (exact compression stats, structural
- * integrity, source-file stats) that the instant properties snapshot leaves
- * out.
+ * integrity) that the instant properties snapshot leaves out.
  */
 export interface DeepChecks {
 	compression: CompressionStats | null;
 	integrityProblems: IntegrityProblem[];
-	/** Stat of every registered source file (existence, size, modification). */
-	sources: SourceStatInfo[];
-}
-
-/** Deferred stat of one registered source file (deep checks only). */
-export interface SourceStatInfo {
-	/** Registry key the row's `fileHash` matches on, hex-encoded. */
-	fileHash: string;
-	exists: boolean;
-	/** Size of the source file on disk; null when it is missing. */
-	sizeBytes: number | null;
-	/** The file changed on disk after (or since) this import. */
-	modifiedSinceImport: boolean;
 }
 
 export interface ComponentVersion {
