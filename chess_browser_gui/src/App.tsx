@@ -5,7 +5,7 @@ import { useAction, useDispatch } from "./actions";
 import { events } from "./bindings";
 import { applyBoardStyles } from "./boardStyles";
 import type { OpenDatabase } from "./commands";
-import { extractError, requestExit } from "./commands";
+import { ensureAppClipboard, extractError, requestExit } from "./commands";
 import { ClipboardPane } from "./components/ClipboardPane/ClipboardPane";
 import { DatabaseHeader } from "./components/DatabasePane/DatabaseHeader";
 import { DatabasePane } from "./components/DatabasePane/DatabasePane";
@@ -158,6 +158,14 @@ function AppContent() {
 		if (key === appliedBoardKey) return;
 		appliedBoardKey = key;
 		void applyBoardStyles(config);
+	});
+
+	// Create the app clipboard PGN file at startup if missing, so the
+	// DatabasePane-backed clipboard has a database to open.
+	onMount(() => {
+		void ensureAppClipboard().catch((e) => {
+			showError("Could not open the app clipboard", extractError(e).message);
+		});
 	});
 
 	if (newGameParams) {

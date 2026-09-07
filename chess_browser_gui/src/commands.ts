@@ -1191,6 +1191,10 @@ export function getAppClipboardPath(): Promise<string> {
 	return fromRaw(gen.getAppClipboardPath());
 }
 
+export function ensureAppClipboard(): Promise<void> {
+	return fromResult(gen.ensureAppClipboard(), { silent: true }).then(() => {});
+}
+
 export function clipboardLoadGame(
 	pane: ClipboardPaneKind,
 	gameId: number,

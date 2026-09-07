@@ -149,6 +149,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         pgn::pgn_delete_game,
         pgn::pgn_delete_games,
         clipboard::clipboard_list,
+        clipboard::ensure_app_clipboard,
         clipboard::clipboard_system_list,
         clipboard::get_app_clipboard_path,
         clipboard::clipboard_load_game,

@@ -123,6 +123,12 @@ export const commands = {
 	pgnDeleteGame: (path: string, gameId: number) => typedError<null, CommandError>(__TAURI_INVOKE("pgn_delete_game", { path, gameId })),
 	pgnDeleteGames: (path: string, indices: number[]) => typedError<number, CommandError>(__TAURI_INVOKE("pgn_delete_games", { path, indices })),
 	clipboardList: () => typedError<ClipboardDbDto, CommandError>(__TAURI_INVOKE("clipboard_list")),
+	/**
+	 *  Creates the app clipboard PGN file (and its directory) if missing so the
+	 *  DatabasePane-backed clipboard can open it; called by the frontend on
+	 *  startup.
+	 */
+	ensureAppClipboard: () => typedError<null, CommandError>(__TAURI_INVOKE("ensure_app_clipboard")),
 	clipboardSystemList: () => typedError<ClipboardSourceDto, CommandError>(__TAURI_INVOKE("clipboard_system_list")),
 	getAppClipboardPath: () => __TAURI_INVOKE<string>("get_app_clipboard_path"),
 	clipboardLoadGame: (pane: string, gameId: number) => typedError<GameViewData, CommandError>(__TAURI_INVOKE("clipboard_load_game", { pane, gameId })),

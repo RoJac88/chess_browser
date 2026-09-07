@@ -280,6 +280,15 @@ pub fn get_app_clipboard_path() -> String {
     app_clipboard_path_str()
 }
 
+/// Creates the app clipboard PGN file (and its directory) if missing so the
+/// DatabasePane-backed clipboard can open it; called by the frontend on
+/// startup.
+#[tauri::command]
+#[specta::specta]
+pub fn ensure_app_clipboard() -> Result<(), CommandError> {
+    open_app_clipboard().map(|_| ())
+}
+
 pub fn clear_app_clipboard(state: &tauri::State<'_, crate::AppState>) {
     if let Some(slot) = state.pgn_clipboard.lock().unwrap().take() {
         let _ = fs::remove_file(&slot.path);
