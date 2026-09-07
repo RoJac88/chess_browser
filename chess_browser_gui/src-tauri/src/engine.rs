@@ -20,6 +20,7 @@ pub fn engine_name_from_path(path: &str) -> String {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn engine_handshake(path: String) -> Result<EngineHandshakeDto, CommandError> {
     let mut process = UciEngine::spawn(&path)?;
     let result = process.handshake().await;
@@ -144,6 +145,7 @@ pub fn kill_all_engines(registry: &EngineTasks) {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn engine_start(
     label: String,
     config: EngineConfig,
@@ -199,6 +201,7 @@ pub async fn engine_start(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn engine_set_position(
     label: String,
     fen: String,
@@ -219,6 +222,7 @@ pub async fn engine_set_position(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn engine_pause(
     label: String,
     state: tauri::State<'_, crate::AppState>,
@@ -238,6 +242,7 @@ pub async fn engine_pause(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn engine_continue(
     label: String,
     state: tauri::State<'_, crate::AppState>,
@@ -257,6 +262,7 @@ pub async fn engine_continue(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn engine_stop(
     label: String,
     state: tauri::State<'_, crate::AppState>,
@@ -407,6 +413,7 @@ async fn probe_first_successful(candidates: &[String]) -> Option<(String, String
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn autodetect_stockfish(
     app: tauri::AppHandle,
 ) -> Result<Option<EngineConfig>, CommandError> {

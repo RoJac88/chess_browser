@@ -712,6 +712,7 @@ pub fn finalize_ingest(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn copy_game_pgn(
     path: String,
     format: String,
@@ -747,6 +748,7 @@ pub async fn copy_game_pgn(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn apply_paste_game(
     state: tauri::State<'_, crate::AppState>,
     req: crate::dto::PasteGameRequest,
@@ -791,6 +793,7 @@ pub async fn apply_paste_game(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn copy_games_pgn(
     path: String,
     format: String,
@@ -942,6 +945,7 @@ pub async fn copy_games_pgn(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn paste_from_clipboard(
     _path: String,
     _format: String,
@@ -1018,6 +1022,7 @@ pub async fn paste_from_clipboard(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn paste_games_app_clipboard(
     path: String,
     format: String,
@@ -1037,6 +1042,7 @@ pub async fn paste_games_app_clipboard(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn paste_games_both(
     path: String,
     format: String,
@@ -1067,6 +1073,7 @@ pub async fn paste_games_both(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn paste_games(
     path: String,
     format: String,
@@ -1088,13 +1095,14 @@ pub async fn paste_games(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn append_games_to_app_clipboard(
     path: String,
     format: String,
     selector: crate::dto::GameSelectorDto,
     state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
-) -> Result<usize, CommandError> {
+) -> Result<u32, CommandError> {
     state.bump_generation();
     let resolve_path = path.clone();
     let resolve_sessions = state.pgn_sessions.clone();
@@ -1148,10 +1156,14 @@ pub async fn append_games_to_app_clipboard(
             },
         );
     }
-    Ok(count)
+    // Game counts cannot approach the u32 range; narrows the core usize for
+    // the `number`-typed IPC contract (same `as u32` style as the transfer
+    // inspection count below).
+    Ok(count as u32)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn inspect_game_transfer(
     sources: Vec<TransferSourceDto>,
 ) -> Result<Vec<TransferInspectionDto>, CommandError> {
@@ -1625,6 +1637,7 @@ pub fn run_game_transfer_job(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn clear_app_clipboard(
     state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,

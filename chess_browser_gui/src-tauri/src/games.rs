@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use chess_browser_core::{CbdbGameId, CbhQueryable, Database, DbKind, MetadataQueryable, PgnQueryable, is_chessbase_path};
+use chess_browser_core::{CbdbGameId, CbhQueryable, Database, DbKind, EventEntry, MetadataQueryable, PgnQueryable, PlayerEntry, is_chessbase_path};
 use tauri::{Emitter, Manager};
 
 use crate::dto::{
@@ -129,12 +129,13 @@ fn selector_candidates(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn query_games(
     app: tauri::AppHandle,
     state: tauri::State<'_, crate::AppState>,
     path: String,
     query: GamesQueryDto,
-) -> Result<tauri::ipc::Response, CommandError> {
+) -> Result<GamesPageDto, CommandError> {
     // PGN / CBH have their own session caches and no position index; route
     // through the capability traits (`PgnQueryable` / `CbhQueryable`) so the
     // same `GamesQueryDto` shape works for every container.
@@ -179,13 +180,7 @@ pub async fn query_games(
             )
             .await
             .map_err(task_panicked)??;
-            let json = serde_json::to_string(&dto).map_err(|e| {
-                CommandError::new(
-                    "serialization_error",
-                    format!("Failed to serialize games: {e}"),
-                )
-            })?;
-            return Ok(tauri::ipc::Response::new(json));
+            return Ok(dto);
         }
         DbKind::Cbh => {
             let sessions = state.inner().chessbase_sessions.clone();
@@ -224,13 +219,7 @@ pub async fn query_games(
             )
             .await
             .map_err(task_panicked)??;
-            let json = serde_json::to_string(&dto).map_err(|e| {
-                CommandError::new(
-                    "serialization_error",
-                    format!("Failed to serialize games: {e}"),
-                )
-            })?;
-            return Ok(tauri::ipc::Response::new(json));
+            return Ok(dto);
         }
         DbKind::Cbdb => {}
     }
@@ -282,19 +271,14 @@ pub async fn query_games(
     .await
     .map_err(task_panicked)??;
 
-    let json = serde_json::to_string(&dto).map_err(|e| {
-        CommandError::new(
-            "serialization_error",
-            format!("Failed to serialize games: {e}"),
-        )
-    })?;
-    Ok(tauri::ipc::Response::new(json))
+    Ok(dto)
 }
 
 // Tauri commands keep flat parameters: each maps 1:1 to a frontend invoke()
 // argument, so grouping them into a struct would change the IPC payload shape.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
+#[specta::specta]
 pub async fn query_game_ids(
     app: tauri::AppHandle,
     state: tauri::State<'_, crate::AppState>,
@@ -302,9 +286,13 @@ pub async fn query_game_ids(
     filter: Option<FilterDto>,
     sort_column: Option<String>,
     descending: Option<bool>,
-    offset: u64,
+    offset: u32,
     limit: u32,
-) -> Result<tauri::ipc::Response, CommandError> {
+) -> Result<GameIdsPageDto, CommandError> {
+    // The IPC/TS contract is `number`: game-list offsets cannot approach the
+    // u32 range, so the command takes u32 and widens infallibly for the
+    // core query APIs (which stay u64).
+    let offset = u64::from(offset);
     // PGN / CBH have no position index; return metadata-only ids via their
     // `*Queryable` traits. CBDB keeps the candidate-cache + SQLite path.
     match db_kind_for_path(&path) {
@@ -346,13 +334,7 @@ pub async fn query_game_ids(
             )
             .await
             .map_err(task_panicked)??;
-            let json = serde_json::to_string(&dto).map_err(|e| {
-                CommandError::new(
-                    "serialization_error",
-                    format!("Failed to serialize ids: {e}"),
-                )
-            })?;
-            return Ok(tauri::ipc::Response::new(json));
+            return Ok(dto);
         }
         DbKind::Cbh => {
             let sessions = state.inner().chessbase_sessions.clone();
@@ -391,13 +373,7 @@ pub async fn query_game_ids(
             )
             .await
             .map_err(task_panicked)??;
-            let json = serde_json::to_string(&dto).map_err(|e| {
-                CommandError::new(
-                    "serialization_error",
-                    format!("Failed to serialize ids: {e}"),
-                )
-            })?;
-            return Ok(tauri::ipc::Response::new(json));
+            return Ok(dto);
         }
         DbKind::Cbdb => {}
     }
@@ -447,19 +423,14 @@ pub async fn query_game_ids(
     .await
     .map_err(task_panicked)??;
 
-    let json = serde_json::to_string(&dto).map_err(|e| {
-        CommandError::new(
-            "serialization_error",
-            format!("Failed to serialize ids: {e}"),
-        )
-    })?;
-    Ok(tauri::ipc::Response::new(json))
+    Ok(dto)
 }
 
 /// Aborts an in-flight lazy index rebuild for the given database. The rebuild
 /// stops between work units; the database stays flagged dirty so the next
 /// board search retries from scratch.
 #[tauri::command]
+#[specta::specta]
 pub async fn cancel_index_rebuild(
     state: tauri::State<'_, crate::AppState>,
     path: String,
@@ -479,6 +450,7 @@ pub async fn cancel_index_rebuild(
 /// rows are deletable/restorable. All-matching selections are resolved with
 /// SQL COUNTs so multi-million-game selections stay cheap.
 #[tauri::command]
+#[specta::specta]
 pub async fn selection_stats(
     app: tauri::AppHandle,
     state: tauri::State<'_, crate::AppState>,
@@ -598,28 +570,17 @@ pub(crate) fn apply_selection_deleted(
     selector.to_core().set_deleted(db, deleted).map_err(cmd_error)
 }
 
-/// Serializes an entity list straight into an IPC response. Returning the
-/// pre-built response avoids cloning a potentially six-figure entry vec per
-/// request; the cached `Arc` keeps repeated tab activations allocation-free.
-fn entities_response<T: serde::Serialize>(
-    entries: &[T],
-) -> Result<tauri::ipc::Response, CommandError> {
-    let json = serde_json::to_string(entries).map_err(|e| {
-        CommandError::new(
-            "serialization_error",
-            format!("Failed to serialize entities: {e}"),
-        )
-    })?;
-    Ok(tauri::ipc::Response::new(json))
-}
-
+/// Players tab rows. Returns the cached `Arc` directly instead of a cloned
+/// `Vec` so repeated tab activations stay allocation-free apart from JSON
+/// serialization; the emitted JSON array shape is unchanged.
 #[tauri::command]
+#[specta::specta]
 pub async fn list_players(
     state: tauri::State<'_, crate::AppState>,
     path: String,
-) -> Result<tauri::ipc::Response, CommandError> {
+) -> Result<Arc<Vec<PlayerEntry>>, CommandError> {
     if let Some(cached) = state.entity_cache.cached_players(&path) {
-        return entities_response(&cached);
+        return Ok(cached);
     }
     match db_kind_for_path(&path) {
         DbKind::Pgn => {
@@ -636,7 +597,7 @@ pub async fn list_players(
             state
                 .entity_cache
                 .store_players(&cache_key, Arc::clone(&entries));
-            return entities_response(&entries);
+            return Ok(entries);
         }
         DbKind::Cbh => {
             let sessions = state.chessbase_sessions.clone();
@@ -652,7 +613,7 @@ pub async fn list_players(
             state
                 .entity_cache
                 .store_players(&cache_key, Arc::clone(&entries));
-            return entities_response(&entries);
+            return Ok(entries);
         }
         DbKind::Cbdb => {}
     }
@@ -667,16 +628,18 @@ pub async fn list_players(
     state
         .entity_cache
         .store_players(&path, Arc::clone(&entries));
-    entities_response(&entries)
+    Ok(entries)
 }
 
+/// Events tab rows. Same `Arc` rationale as [`list_players`].
 #[tauri::command]
+#[specta::specta]
 pub async fn list_events(
     state: tauri::State<'_, crate::AppState>,
     path: String,
-) -> Result<tauri::ipc::Response, CommandError> {
+) -> Result<Arc<Vec<EventEntry>>, CommandError> {
     if let Some(cached) = state.entity_cache.cached_events(&path) {
-        return entities_response(&cached);
+        return Ok(cached);
     }
     match db_kind_for_path(&path) {
         DbKind::Pgn => {
@@ -693,7 +656,7 @@ pub async fn list_events(
             state
                 .entity_cache
                 .store_events(&cache_key, Arc::clone(&entries));
-            return entities_response(&entries);
+            return Ok(entries);
         }
         DbKind::Cbh => {
             let sessions = state.chessbase_sessions.clone();
@@ -709,7 +672,7 @@ pub async fn list_events(
             state
                 .entity_cache
                 .store_events(&cache_key, Arc::clone(&entries));
-            return entities_response(&entries);
+            return Ok(entries);
         }
         DbKind::Cbdb => {}
     }
@@ -722,13 +685,14 @@ pub async fn list_events(
     .map_err(task_panicked)??;
     let entries = Arc::new(entries);
     state.entity_cache.store_events(&path, Arc::clone(&entries));
-    entities_response(&entries)
+    Ok(entries)
 }
 
 /// Reports what the shared entity cache currently stores for `path`. Pure
 /// state read, so no blocking task is needed. A missing slot reports the
 /// documented all-zeros "nothing cached" value.
 #[tauri::command]
+#[specta::specta]
 pub fn db_cache_info(
     state: tauri::State<'_, crate::AppState>,
     path: String,
@@ -740,6 +704,7 @@ pub fn db_cache_info(
 /// every window (including the caller) forgets its JS-side snapshot and can
 /// reload an open pane from fresh queries.
 #[tauri::command]
+#[specta::specta]
 pub fn clear_db_cache(
     app: tauri::AppHandle,
     state: tauri::State<'_, crate::AppState>,

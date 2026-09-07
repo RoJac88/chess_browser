@@ -201,6 +201,7 @@ fn list_directory_raw(path: &str) -> Result<Vec<FsEntry>, CommandError> {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn list_directory(path: String) -> Result<Vec<FsEntry>, CommandError> {
     // Listing runs off the main thread: stats on a slow or dead network mount
     // (CIFS/autofs) can block for many seconds each and must never freeze the
@@ -218,6 +219,7 @@ pub async fn list_directory(path: String) -> Result<Vec<FsEntry>, CommandError> 
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn get_default_directory() -> Result<String, CommandError> {
     std::env::home_dir()
         .map(|p| display_path(&p))
@@ -225,6 +227,7 @@ pub fn get_default_directory() -> Result<String, CommandError> {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn open_database(path: String) -> Result<(), crate::error::CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let db_path = Path::new(&path).to_path_buf();
@@ -241,6 +244,7 @@ pub async fn open_database(path: String) -> Result<(), crate::error::CommandErro
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn create_database(parent_path: String, name: String) -> Result<FsEntry, CommandError> {
     let name = validate_entry_name("Database", &name)?;
 
@@ -274,6 +278,7 @@ pub fn create_database(parent_path: String, name: String) -> Result<FsEntry, Com
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn create_pgn_database(parent_path: String, name: String) -> Result<FsEntry, CommandError> {
     let name = with_extension_suffix(&validate_entry_name("PGN database", &name)?, "pgn");
     let path = Path::new(&parent_path).join(&name);
@@ -301,6 +306,7 @@ pub fn create_pgn_database(parent_path: String, name: String) -> Result<FsEntry,
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn create_folder(parent_path: String, name: String) -> Result<FsEntry, CommandError> {
     // Off the main thread: the parent may be a slow or dead network mount.
     run_blocking(move || create_folder_sync(&parent_path, &name)).await
@@ -334,6 +340,7 @@ fn create_folder_sync(parent_path: &str, name: &str) -> Result<FsEntry, CommandE
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn rename_entry(
     state: tauri::State<'_, crate::AppState>,
     path: String,
@@ -404,6 +411,7 @@ fn remove_entry(path: &Path) -> Result<(), String> {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn trash_entries(
     state: tauri::State<'_, crate::AppState>,
     paths: Vec<String>,
@@ -439,6 +447,7 @@ fn trash_paths_sync(paths: &[String]) -> Result<EntryOperationReport, String> {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn delete_entries(
     state: tauri::State<'_, crate::AppState>,
     paths: Vec<String>,
@@ -471,6 +480,7 @@ fn delete_paths_sync(paths: Vec<String>) -> Result<EntryOperationReport, String>
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn move_entries(
     state: tauri::State<'_, crate::AppState>,
     paths: Vec<String>,
@@ -538,6 +548,7 @@ fn is_within(root: &Path, candidate: &Path) -> bool {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn resolve_favorites(paths: Vec<String>) -> Result<Vec<FavoriteEntry>, CommandError> {
     // Off the main thread: favorites can live on slow or dead network mounts,
     // and this runs at startup, where blocking used to freeze the whole app.
@@ -669,6 +680,7 @@ fn resolve_pinned_folders_sync(paths: &[String]) -> Vec<PinnedFolderEntry> {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn resolve_pinned_folders(
     paths: Vec<String>,
 ) -> Result<Vec<PinnedFolderEntry>, CommandError> {
@@ -681,6 +693,7 @@ pub async fn resolve_pinned_folders(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, CommandError> {
     tauri::async_runtime::spawn_blocking(move || -> Result<FilePropertiesDto, CommandError> {
         let path_buf = Path::new(&path).to_path_buf();
@@ -906,6 +919,7 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
 /// `get_file_properties` defers. Runs lock-free, so it is safe while the
 /// database is open elsewhere.
 #[tauri::command]
+#[specta::specta]
 pub async fn get_db_deep_properties(path: String) -> Result<DeepChecksDto, CommandError> {
     tauri::async_runtime::spawn_blocking(move || -> Result<DeepChecksDto, CommandError> {
         let path_buf = Path::new(&path).to_path_buf();

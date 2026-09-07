@@ -277,6 +277,7 @@ pub fn app_clipboard_file_path() -> PathBuf {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn get_app_clipboard_path() -> String {
     app_clipboard_path_str()
 }
@@ -293,10 +294,10 @@ pub fn read_app_clipboard(state: &tauri::State<'_, crate::AppState>) -> Option<S
 }
 
 #[tauri::command]
-pub async fn clipboard_list() -> Result<tauri::ipc::Response, CommandError> {
+#[specta::specta]
+pub async fn clipboard_list() -> Result<ClipboardDbDto, CommandError> {
     let app_path = ensure_app_clipboard_path()?;
-    let dto: ClipboardDbDto =
-        tauri::async_runtime::spawn_blocking(move || -> Result<ClipboardDbDto, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<ClipboardDbDto, CommandError> {
             let system_text = read_os_clipboard_blocking();
             // Read-only inspection: parse the clipboard text in memory instead of
             // round-tripping it through a snapshot file.
@@ -329,38 +330,23 @@ pub async fn clipboard_list() -> Result<tauri::ipc::Response, CommandError> {
             Ok(ClipboardDbDto { system, app })
         })
         .await
-        .map_err(task_panicked)??;
-
-    let json = serde_json::to_string(&dto).map_err(|e| {
-        CommandError::new(
-            "serialization_error",
-            format!("Failed to serialize games: {e}"),
-        )
-    })?;
-    Ok(tauri::ipc::Response::new(json))
+        .map_err(task_panicked)?
 }
 
 #[tauri::command]
-pub async fn clipboard_system_list() -> Result<tauri::ipc::Response, CommandError> {
-    let dto: ClipboardSourceDto =
-        tauri::async_runtime::spawn_blocking(move || -> Result<ClipboardSourceDto, CommandError> {
+#[specta::specta]
+pub async fn clipboard_system_list() -> Result<ClipboardSourceDto, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<ClipboardSourceDto, CommandError> {
             let system_text = read_os_clipboard_blocking();
             let system_db = PgnDatabase::from_text(&system_text).map_err(cmd_error)?;
             Ok(build_source(&system_text, &system_db))
         })
         .await
-        .map_err(task_panicked)??;
-
-    let json = serde_json::to_string(&dto).map_err(|e| {
-        CommandError::new(
-            "serialization_error",
-            format!("Failed to serialize games: {e}"),
-        )
-    })?;
-    Ok(tauri::ipc::Response::new(json))
+        .map_err(task_panicked)?
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn clipboard_load_game(
     pane: String,
     game_id: u32,
@@ -380,6 +366,7 @@ pub async fn clipboard_load_game(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn clipboard_save_game(
     pane: String,
     game_id: u32,
@@ -436,6 +423,7 @@ pub async fn clipboard_save_game(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn clipboard_create_game(
     pane: String,
     req: crate::dto::CreateGameRequest,
@@ -513,6 +501,7 @@ pub async fn clipboard_create_game(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn clipboard_delete_games(
     pane: String,
     ids: Vec<u32>,
@@ -568,6 +557,7 @@ pub async fn clipboard_delete_games(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn clipboard_move(
     source_pane: String,
     ids: Vec<u32>,
@@ -672,6 +662,7 @@ pub async fn clipboard_move(
 /// `pane`/`game_id` only identify the source pane for the frontend and are
 /// otherwise unused.
 #[tauri::command]
+#[specta::specta]
 pub async fn clipboard_copy_game(
     pane: String,
     game_id: u32,

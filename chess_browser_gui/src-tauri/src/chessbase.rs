@@ -3,17 +3,18 @@
 
 use std::path::Path;
 
-use chess_browser_core::{CbhQueryable, ChessbaseDb, is_chessbase_path};
+use chess_browser_core::{CbhQueryable, ChessbaseDb, EventEntry, PlayerEntry, is_chessbase_path};
 
 use crate::dto::{GamesPageDto, to_dto};
 use crate::error::{cmd_error, CommandError, task_panicked};
 
 #[tauri::command]
+#[specta::specta]
 pub async fn cbh_query_games(
     state: tauri::State<'_, crate::AppState>,
     path: String,
     query: crate::dto::GamesQueryDto,
-) -> Result<tauri::ipc::Response, CommandError> {
+) -> Result<GamesPageDto, CommandError> {
     if !is_chessbase_path(Path::new(&path)) {
         return Err(CommandError::new("error", format!("Not a ChessBase database: {path}")));
     }
@@ -53,11 +54,11 @@ pub async fn cbh_query_games(
     .await
     .map_err(task_panicked)??;
 
-    let json = serde_json::to_string(&dto).map_err(|e| CommandError::new("serialization_error", format!("{e}")))?;
-    Ok(tauri::ipc::Response::new(json))
+    Ok(dto)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn cbh_load_game(
     state: tauri::State<'_, crate::AppState>,
     path: String,
@@ -82,35 +83,33 @@ pub async fn cbh_load_game(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn cbh_list_players(
     state: tauri::State<'_, crate::AppState>,
     path: String,
-) -> Result<tauri::ipc::Response, CommandError> {
+) -> Result<Vec<PlayerEntry>, CommandError> {
     let sessions = state.chessbase_sessions.clone();
-    let entries = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<chess_browser_core::PlayerEntry>, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<Vec<chess_browser_core::PlayerEntry>, CommandError> {
         sessions
             .with(&path, |db| Ok(CbhQueryable::cbh_list_players(db)))
             .map_err(cmd_error)
     })
     .await
-    .map_err(task_panicked)??;
-    let json = serde_json::to_string(&entries).map_err(|e| CommandError::new("serialization_error", format!("{e}")))?;
-    Ok(tauri::ipc::Response::new(json))
+    .map_err(task_panicked)?
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn cbh_list_events(
     state: tauri::State<'_, crate::AppState>,
     path: String,
-) -> Result<tauri::ipc::Response, CommandError> {
+) -> Result<Vec<EventEntry>, CommandError> {
     let sessions = state.chessbase_sessions.clone();
-    let entries = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<chess_browser_core::EventEntry>, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<Vec<chess_browser_core::EventEntry>, CommandError> {
         sessions
             .with(&path, |db| Ok(CbhQueryable::cbh_list_events(db)))
             .map_err(cmd_error)
     })
     .await
-    .map_err(task_panicked)??;
-    let json = serde_json::to_string(&entries).map_err(|e| CommandError::new("serialization_error", format!("{e}")))?;
-    Ok(tauri::ipc::Response::new(json))
+    .map_err(task_panicked)?
 }

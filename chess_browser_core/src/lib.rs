@@ -113,8 +113,8 @@ pub use pgn_db::{
 pub use types::{
     BoardFilter, CbdbGameId, CbhGameId, CbhListedGame, CbdbListedGame, Color, DeferIndexes,
     EventEntry, FilterSpec, GameDate, GameId, GameInfo, GameResult, GameTags, ImportPhase,
-    ImportProgress, IngestOptions, IngestReport, ListParams, ListedGame, MaskConstraint,
-    MetadataQuery, PieceType, PlayerEntry, PlayerFilter, PositionMatch, RangeFilter, Square,
+    ImportProgress, IngestOptions, IngestReport, JsonScalar, ListParams, ListedGame,
+    MaskConstraint, MetadataQuery, PieceType, PlayerEntry, PlayerFilter, PositionMatch, RangeFilter, Square,
     parse_square, piece_square_key, square_name,
 };
 pub use any_db::AnyDatabase;

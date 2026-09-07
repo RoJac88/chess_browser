@@ -542,12 +542,16 @@ macro_rules! config_pair {
     (
         $(#[$wire_doc:meta])*
         wire $wire:ident {
-            derives($($wire_derive:ident),* $(,)?)
+            // `:path` (not `:ident`) so derivations can name helper-owning
+            // derive macros by full path (`specta::Type`): a bare imported
+            // name in macro-generated `#[derive(..)]` does not register its
+            // helper attributes for likewise-generated `#[specta(..)]` fields.
+            derives($($wire_derive:path),* $(,)?)
             attrs($($wire_attr:meta),* $(,)?)
         }
         $(#[$file_doc:meta])*
         file $file:ident {
-            derives($($file_derive:ident),* $(,)?)
+            derives($($file_derive:path),* $(,)?)
             attrs($($file_attr:meta),* $(,)?)
             default($file_default:ident)
         }
@@ -610,7 +614,7 @@ macro_rules! config_pair {
 
 config_pair! {
     wire Config {
-        derives(Serialize, Deserialize, Clone)
+        derives(Serialize, Deserialize, Clone, specta::Type)
         attrs(serde(rename_all = "camelCase"), serde(default))
     }
     /// The on-disk representation. Keep this separate from the Tauri DTO because
@@ -874,7 +878,7 @@ pub fn default_keybindings() -> HashMap<String, Vec<String>> {
 
 config_pair! {
     wire PieceSetConfig {
-        derives(Serialize, Deserialize, Clone, Default)
+        derives(Serialize, Deserialize, Clone, Default, specta::Type)
         attrs(serde(rename_all = "camelCase"))
     }
     file PieceSetConfigFile {
@@ -901,7 +905,7 @@ config_pair! {
 
 config_pair! {
     wire BoardStyleConfig {
-        derives(Serialize, Deserialize, Clone, Default)
+        derives(Serialize, Deserialize, Clone, Default, specta::Type)
         attrs(serde(rename_all = "camelCase"))
     }
     file BoardStyleConfigFile {
@@ -922,7 +926,7 @@ config_pair! {
 
 config_pair! {
     wire ExplorerSortConfig {
-        derives(Serialize, Deserialize, Clone)
+        derives(Serialize, Deserialize, Clone, specta::Type)
         attrs(serde(rename_all = "camelCase"), serde(default))
     }
     file ExplorerSortConfigFile {
@@ -956,7 +960,7 @@ impl Default for ExplorerSortConfigFile {
 
 config_pair! {
     wire BoardBehaviorConfig {
-        derives(Serialize, Deserialize, Clone)
+        derives(Serialize, Deserialize, Clone, specta::Type)
         attrs(serde(rename_all = "camelCase"), serde(default))
     }
     file BoardBehaviorConfigFile {
@@ -1031,7 +1035,7 @@ fn default_move_input() -> String {
 
 config_pair! {
     wire GameViewerConfig {
-        derives(Serialize, Deserialize, Clone)
+        derives(Serialize, Deserialize, Clone, specta::Type)
         attrs(serde(rename_all = "camelCase"), serde(default))
     }
     file GameViewerConfigFile {
@@ -1091,11 +1095,13 @@ impl Default for GameViewerConfigFile {
 
 config_pair! {
     wire EngineConfig {
-        derives(Serialize, Deserialize, Clone, Default)
+        derives(Serialize, Deserialize, Clone, Default, specta::Type)
         attrs(serde(rename_all = "camelCase"), serde(default))
     }
     file EngineConfigFile {
-        derives(Serialize, Deserialize, Clone, Default)
+        // `Type` only so the wire `#[specta(..)]` override below (copied onto
+        // this mirror struct by `config_pair!`) resolves; never exported.
+        derives(Serialize, Deserialize, Clone, Default, specta::Type)
         attrs(serde(default))
         default(none)
     }
@@ -1104,24 +1110,36 @@ config_pair! {
         path: String : clone,
         settings: EngineSettings => EngineSettingsFile : direct,
         #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+        // Specta override: advanced values are JSON scalars (see JsonScalar);
+        // the full `Value` union is unexportable (BigInt-style `Number`).
+        #[specta(type = HashMap<String, crate::JsonScalar>)]
         advanced: HashMap<String, serde_json::Value> : clone,
     }
 }
 
 config_pair! {
     wire EngineSettings {
-        derives(Serialize, Deserialize, Clone)
+        derives(Serialize, Deserialize, Clone, specta::Type)
         attrs(serde(rename_all = "camelCase"), serde(default))
     }
     file EngineSettingsFile {
-        derives(Serialize, Deserialize, Clone)
+        // `Type` only so the wire `#[specta(..)]` field overrides (copied
+        // onto this mirror struct by `config_pair!`, like all wire field
+        // attributes) resolve: this TOML-side type is never exported.
+        derives(Serialize, Deserialize, Clone, specta::Type)
         attrs(serde(default))
         default(from_wire)
     }
     fields {
+        // Specta overrides: UCI spin values are BigInt-style i64 in Rust but
+        // cross IPC as JSON numbers; the frontend contract is `number`.
+        #[specta(type = specta_typescript::Number)]
         threads: i64 : copy,
+        #[specta(type = specta_typescript::Number)]
         hash: i64 : copy,
+        #[specta(type = specta_typescript::Number)]
         multi_pv: i64 : copy,
+        #[specta(type = specta_typescript::Number)]
         move_overhead: i64 : copy,
         ponder: bool : copy,
         own_book: bool : copy,
@@ -1145,7 +1163,7 @@ impl Default for EngineSettings {
 
 config_pair! {
     wire ColumnConfig {
-        derives(Serialize, Deserialize, Clone)
+        derives(Serialize, Deserialize, Clone, specta::Type)
         attrs(serde(rename_all = "camelCase"))
     }
     file ColumnConfigFile {
@@ -1160,14 +1178,14 @@ config_pair! {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StyleCatalog {
     pub piece_sets: Vec<String>,
     pub board_styles: Vec<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigDiagnostic {
     pub category: String,
@@ -1176,7 +1194,7 @@ pub struct ConfigDiagnostic {
     pub message: String,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigLoadStatus {
     pub kind: String,
@@ -1214,7 +1232,7 @@ pub fn config_path() -> PathBuf {
 /// `light_theme`, `dark_theme`, `reference_database`) are tri-state
 /// `Option<Option<T>>`: absent key leaves the field untouched, an explicit
 /// JSON `null` clears it, a value sets it.
-#[derive(Serialize, Deserialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone, Default, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ConfigPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1224,6 +1242,9 @@ pub struct ConfigPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_directory: Option<String>,
     #[serde(deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    // Specta override: the custom deserializer collapses the Rust tri-state
+    // onto the wire shape `string | null` (absent key = untouched).
+    #[specta(type = Option<String>)]
     pub reference_database: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_history: Option<u32>,
@@ -1234,10 +1255,19 @@ pub struct ConfigPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub columns: Option<Vec<ColumnConfig>>,
     #[serde(deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    // Specta override: the custom deserializer collapses the Rust tri-state
+    // onto the wire shape `string | null` (absent key = untouched).
+    #[specta(type = Option<String>)]
     pub theme_mode: Option<Option<String>>,
     #[serde(deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    // Specta override: the custom deserializer collapses the Rust tri-state
+    // onto the wire shape `string | null` (absent key = untouched).
+    #[specta(type = Option<String>)]
     pub light_theme: Option<Option<String>>,
     #[serde(deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    // Specta override: the custom deserializer collapses the Rust tri-state
+    // onto the wire shape `string | null` (absent key = untouched).
+    #[specta(type = Option<String>)]
     pub dark_theme: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub themes: Option<HashMap<String, HashMap<String, String>>>,

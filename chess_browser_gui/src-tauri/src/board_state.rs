@@ -3,13 +3,13 @@ use tauri::Emitter;
 
 use crate::AppState;
 
-#[derive(Serialize, serde::Deserialize, Clone)]
+#[derive(Serialize, serde::Deserialize, Clone, specta::Type)]
 pub struct BoardStateEntry {
     pub title: String,
     pub fen: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 pub struct BoardStateInfo {
     pub label: String,
     pub title: String,
@@ -17,6 +17,7 @@ pub struct BoardStateInfo {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn set_board_state(
     label: String,
     title: String,
@@ -33,12 +34,14 @@ pub fn set_board_state(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn remove_board_state(label: String, state: tauri::State<'_, AppState>, app: tauri::AppHandle) {
     state.board_states.lock().unwrap().remove(&label);
     let _ = app.emit("board-states-changed", ());
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn list_board_states(state: tauri::State<'_, AppState>) -> Vec<BoardStateInfo> {
     state
         .board_states

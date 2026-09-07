@@ -14,6 +14,7 @@ use crate::dto::ConfigStartupResult;
 use crate::error::{io_error_code, CommandError};
 
 #[tauri::command]
+#[specta::specta]
 pub fn get_config_startup() -> ConfigStartupResult {
     let result = config::load_config_from_path(&config::config_path(), true);
     ConfigStartupResult {
@@ -24,6 +25,7 @@ pub fn get_config_startup() -> ConfigStartupResult {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn get_config_directory() -> String {
     config::config_path()
         .parent()
@@ -55,6 +57,7 @@ fn resolve_asset_path(config_file: &Path, configured: &Path) -> PathBuf {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn resolve_config_asset(path: String) -> Result<String, CommandError> {
     let configured = Path::new(&path);
     let candidate = resolve_asset_path(&config::config_path(), configured);
@@ -94,11 +97,13 @@ pub fn resolve_config_asset(path: String) -> Result<String, CommandError> {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn get_style_catalog() -> StyleCatalog {
     config::style_catalog()
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn save_config(patch: ConfigPatch, app: tauri::AppHandle) -> Result<(), CommandError> {
     // The patch is applied on top of the config as currently on disk, so a
     // save never resurrects state from a stale frontend snapshot.
@@ -115,6 +120,7 @@ pub fn save_config(patch: ConfigPatch, app: tauri::AppHandle) -> Result<(), Comm
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn save_keybindings(
     keybindings: HashMap<String, Vec<String>>,
     app: tauri::AppHandle,

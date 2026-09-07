@@ -82,11 +82,115 @@ impl AppState {
     }
 }
 
+/// Builds the tauri-specta command registry: the single source of truth for
+/// both the runtime invoke handler and the generated TypeScript bindings
+/// (`chess_browser_gui/src/bindings.ts`, via [`export_bindings`]).
+/// Every `#[tauri::command]` must be listed here; the generated file carries
+/// the verbatim command names, argument types and `Result` error shapes, so
+/// the frontend never reconstructs names (see the former `commandName`
+/// regex in `commands.ts`).
+fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
+    tauri_specta::Builder::new().commands(tauri_specta::collect_commands![
+        filesystem::list_directory,
+        filesystem::get_default_directory,
+        filesystem::open_database,
+        filesystem::create_database,
+        filesystem::create_pgn_database,
+        filesystem::create_folder,
+        filesystem::rename_entry,
+        filesystem::trash_entries,
+        filesystem::delete_entries,
+        filesystem::move_entries,
+        games::query_games,
+        games::query_game_ids,
+        games::selection_stats,
+        games::cancel_index_rebuild,
+        games::list_players,
+        games::list_events,
+        games::db_cache_info,
+        games::clear_db_cache,
+        tasks::list_tasks,
+        tasks::create_import_task,
+        tasks::create_game_transfer_task,
+        tasks::create_maintenance_task,
+        tasks::start_task,
+        tasks::cancel_task,
+        tasks::remove_task,
+        tasks::clear_finished_tasks,
+        tasks::request_exit,
+        book::book_index_status,
+        book::book_moves,
+        game_viewer::load_game,
+        game_viewer::save_game,
+        game_viewer::new_game_view,
+        chessbase::cbh_query_games,
+        chessbase::cbh_load_game,
+        chessbase::cbh_list_players,
+        chessbase::cbh_list_events,
+        paste::copy_game_pgn,
+        paste::apply_paste_game,
+        paste::copy_games_pgn,
+        paste::paste_from_clipboard,
+        paste::paste_games_app_clipboard,
+        paste::paste_games_both,
+        paste::paste_games,
+        paste::inspect_game_transfer,
+        game_crud::create_game,
+        game_crud::delete_game,
+        pgn::pgn_query_games,
+        pgn::pgn_parse_errors,
+        pgn::pgn_matching_ids,
+        pgn::pgn_load_game,
+        pgn::pgn_save_game,
+        pgn::pgn_create_game,
+        pgn::pgn_delete_game,
+        pgn::pgn_delete_games,
+        clipboard::clipboard_list,
+        clipboard::clipboard_system_list,
+        clipboard::get_app_clipboard_path,
+        clipboard::clipboard_load_game,
+        clipboard::clipboard_save_game,
+        clipboard::clipboard_create_game,
+        clipboard::clipboard_delete_games,
+        clipboard::clipboard_move,
+        clipboard::clipboard_copy_game,
+        paste::append_games_to_app_clipboard,
+        paste::clear_app_clipboard,
+        game_viewer::validate_move,
+        game_viewer::reply_moves,
+        game_viewer::position_info,
+        board_state::set_board_state,
+        board_state::remove_board_state,
+        board_state::list_board_states,
+        config::get_config_startup,
+        config::get_config_directory,
+        config::resolve_config_asset,
+        config::get_style_catalog,
+        config::save_config,
+        config::save_keybindings,
+        filesystem::resolve_favorites,
+        filesystem::resolve_pinned_folders,
+        filesystem::get_file_properties,
+        filesystem::get_db_deep_properties,
+        db_settings::get_compression_level,
+        db_settings::set_compression_level,
+        engine::engine_handshake,
+        engine::autodetect_stockfish,
+        engine::engine_start,
+        engine::engine_pause,
+        engine::engine_set_position,
+        engine::engine_continue,
+        engine::engine_stop,
+    ])
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let builder = specta_builder();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .invoke_handler(builder.invoke_handler())
         .on_window_event(|window, event| {
             match event {
                 tauri::WindowEvent::Destroyed => {
@@ -130,98 +234,6 @@ pub fn run() {
             tasks: TaskManager::new(),
             force_exit: AtomicBool::new(false),
         })
-        .invoke_handler(tauri::generate_handler![
-            filesystem::list_directory,
-            filesystem::get_default_directory,
-            filesystem::open_database,
-            filesystem::create_database,
-            filesystem::create_pgn_database,
-            filesystem::create_folder,
-            filesystem::rename_entry,
-            filesystem::trash_entries,
-            filesystem::delete_entries,
-            filesystem::move_entries,
-            games::query_games,
-            games::query_game_ids,
-            games::selection_stats,
-            games::cancel_index_rebuild,
-            games::list_players,
-            games::list_events,
-            games::db_cache_info,
-            games::clear_db_cache,
-            tasks::list_tasks,
-            tasks::create_import_task,
-            tasks::create_game_transfer_task,
-            tasks::create_maintenance_task,
-            tasks::start_task,
-            tasks::cancel_task,
-            tasks::remove_task,
-            tasks::clear_finished_tasks,
-            tasks::request_exit,
-            book::book_index_status,
-            book::book_moves,
-            game_viewer::load_game,
-            game_viewer::save_game,
-            game_viewer::new_game_view,
-            chessbase::cbh_query_games,
-            chessbase::cbh_load_game,
-            chessbase::cbh_list_players,
-            chessbase::cbh_list_events,
-            paste::copy_game_pgn,
-            paste::apply_paste_game,
-            paste::copy_games_pgn,
-            paste::paste_from_clipboard,
-            paste::paste_games_app_clipboard,
-            paste::paste_games_both,
-            paste::paste_games,
-            paste::inspect_game_transfer,
-            game_crud::create_game,
-            game_crud::delete_game,
-            pgn::pgn_query_games,
-            pgn::pgn_parse_errors,
-            pgn::pgn_matching_ids,
-            pgn::pgn_load_game,
-            pgn::pgn_save_game,
-            pgn::pgn_create_game,
-            pgn::pgn_delete_game,
-            pgn::pgn_delete_games,
-            clipboard::clipboard_list,
-            clipboard::clipboard_system_list,
-            clipboard::get_app_clipboard_path,
-            clipboard::clipboard_load_game,
-            clipboard::clipboard_save_game,
-            clipboard::clipboard_create_game,
-            clipboard::clipboard_delete_games,
-            clipboard::clipboard_move,
-            clipboard::clipboard_copy_game,
-            paste::append_games_to_app_clipboard,
-            paste::clear_app_clipboard,
-            game_viewer::validate_move,
-            game_viewer::reply_moves,
-            game_viewer::position_info,
-            board_state::set_board_state,
-            board_state::remove_board_state,
-            board_state::list_board_states,
-            config::get_config_startup,
-            config::get_config_directory,
-            config::resolve_config_asset,
-            config::get_style_catalog,
-            config::save_config,
-            config::save_keybindings,
-            filesystem::resolve_favorites,
-            filesystem::resolve_pinned_folders,
-            filesystem::get_file_properties,
-            filesystem::get_db_deep_properties,
-            db_settings::get_compression_level,
-            db_settings::set_compression_level,
-            engine::engine_handshake,
-            engine::autodetect_stockfish,
-            engine::engine_start,
-            engine::engine_pause,
-            engine::engine_set_position,
-            engine::engine_continue,
-            engine::engine_stop,
-        ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
@@ -235,6 +247,22 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use crate::dto::*;
+
+    /// Regenerates the typed frontend bindings from the command registry.
+    /// Run via `cargo test -p chess_browser_gui export_bindings` (working
+    /// directory is the crate root, so the path lands in
+    /// `chess_browser_gui/src/bindings.ts`). The file is committed so the
+    /// frontend builds without running Rust; CI can enforce freshness by
+    /// re-running this test and checking `git diff --exit-code`.
+    #[test]
+    fn export_bindings() {
+        super::specta_builder()
+            .export(
+                specta_typescript::Typescript::default(),
+                "../src/bindings.ts",
+            )
+            .expect("failed to export TypeScript bindings");
+    }
 
     #[test]
     fn book_status_dto_state_serializes_kebab_case() {

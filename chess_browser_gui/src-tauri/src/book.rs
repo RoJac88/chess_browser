@@ -18,6 +18,7 @@ use crate::error::{cmd_error, CommandError, task_panicked};
 const DEFAULT_MOVE_LIMIT: usize = 50;
 
 #[tauri::command]
+#[specta::specta]
 pub async fn book_index_status(path: String) -> Result<BookIndexStatusDto, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let db = Database::open_reader(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
@@ -28,10 +29,11 @@ pub async fn book_index_status(path: String) -> Result<BookIndexStatusDto, Comma
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn book_moves(
     path: String,
     fen: String,
-    limit: Option<usize>,
+    limit: Option<u32>,
 ) -> Result<BookPositionStatsDto, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let db = Database::open_reader(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
@@ -41,7 +43,11 @@ pub async fn book_moves(
                 "The position index of this database has not been built yet",
             ));
         }
-        db.book_position_stats(&fen, limit.unwrap_or(DEFAULT_MOVE_LIMIT))
+        // The IPC/TS contract is `number`: per-position move caps cannot
+        // approach the u32 range, so the command takes u32 and widens for
+        // the core query API.
+        let limit = limit.map_or(DEFAULT_MOVE_LIMIT, |v| v as usize);
+        db.book_position_stats(&fen, limit)
             .map(BookPositionStatsDto::from)
             .map_err(cmd_error)
     })

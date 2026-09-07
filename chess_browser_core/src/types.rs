@@ -129,13 +129,29 @@ pub struct GameInfo {
     pub tags: GameTags,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+/// TypeScript-visible shape for JSON scalar slots (UCI option defaults,
+/// engine `advanced` map values): string, number or boolean. This type is
+/// never constructed, serialized, or deserialized — the Rust fields stay
+/// `serde_json::Value` because the producers build them as such — it exists
+/// only so specta can export the honest wire shape instead of inlining the
+/// full `Value` union (whose `Number` variant specta-typescript refuses to
+/// emit). `u32` is just the vehicle for emitting plain `number`; the wire
+/// values are small by construction (UCI defaults, user-set scalars).
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(untagged)]
+pub enum JsonScalar {
+    Text(String),
+    Num(u32),
+    Flag(bool),
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct PlayerEntry {
     pub name: String,
     pub games: u32,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct EventEntry {
     pub name: String,
@@ -201,7 +217,7 @@ pub struct IngestOptions {
     pub defer: DeferIndexes,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum Color {
     White,

@@ -7,6 +7,7 @@ use crate::dto::GamesChangedDto;
 use crate::error::{cmd_error, CommandError, task_panicked};
 
 #[tauri::command]
+#[specta::specta]
 pub async fn create_game(
     state: tauri::State<'_, crate::AppState>,
     path: String,
@@ -41,6 +42,7 @@ pub async fn create_game(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn delete_game(
     state: tauri::State<'_, crate::AppState>,
     path: String,

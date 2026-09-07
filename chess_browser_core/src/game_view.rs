@@ -7,7 +7,7 @@ use crate::annotation::{AnnotatedGame, AnnotatedMove};
 use crate::board::BoardState;
 use crate::types::{CbdbGameId, Color, GameDate, GameTags};
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct GameTreeNode {
     pub fen: String,
     pub turn_color: Color,
@@ -22,7 +22,7 @@ pub struct GameTreeNode {
     pub children: Vec<GameTreeNode>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 pub struct GameViewData {
     pub game_id: u32,
     pub initial_fen: String,
@@ -34,7 +34,7 @@ pub struct GameViewData {
     pub has_eval_tags: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 pub struct GameTagsDto {
     pub white: String,
     pub black: String,

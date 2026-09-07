@@ -960,11 +960,13 @@ fn run_bulk_edit(
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
+#[specta::specta]
 pub async fn list_tasks(state: tauri::State<'_, AppState>) -> Result<Vec<TaskDto>, CommandError> {
     Ok(state.tasks.list())
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn create_import_task(
     app: tauri::AppHandle,
     db_path: String,
@@ -998,6 +1000,7 @@ pub async fn create_import_task(
 // argument, so grouping them into a struct would change the IPC payload shape.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
+#[specta::specta]
 pub async fn create_game_transfer_task(
     app: tauri::AppHandle,
     sources: Vec<TransferSourceDto>,
@@ -1005,7 +1008,7 @@ pub async fn create_game_transfer_task(
     destination_path: String,
     destination_pane: Option<String>,
     destination_name: String,
-    auto_confirm_ms: Option<u64>,
+    auto_confirm_ms: Option<u32>,
     state: tauri::State<'_, AppState>,
 ) -> Result<TaskDto, CommandError> {
     if sources.is_empty() {
@@ -1023,7 +1026,7 @@ pub async fn create_game_transfer_task(
     } else {
         Some(destination_path.clone())
     };
-    let deadline = auto_confirm_ms.map(|ms| now_ms() + ms);
+    let deadline = auto_confirm_ms.map(|ms| now_ms() + u64::from(ms));
     let shared = state.tasks.register(
         TaskJob::GameTransfer(GameTransferParams {
             sources,
@@ -1080,6 +1083,7 @@ fn register_and_start(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn create_maintenance_task(
     app: tauri::AppHandle,
     kind: String,
@@ -1137,12 +1141,13 @@ pub async fn create_maintenance_task(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn start_task(
     app: tauri::AppHandle,
-    id: u64,
+    id: u32,
     state: tauri::State<'_, AppState>,
 ) -> Result<TaskDto, CommandError> {
-    let shared = state.tasks.begin_start(id)?;
+    let shared = state.tasks.begin_start(u64::from(id))?;
     let dto = snapshot(&shared);
     let _ = app.emit(TASK_UPDATED_EVENT, &dto);
     state.tasks.pump(&app);
@@ -1150,29 +1155,32 @@ pub async fn start_task(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn cancel_task(
     app: tauri::AppHandle,
-    id: u64,
+    id: u32,
     state: tauri::State<'_, AppState>,
 ) -> Result<TaskDto, CommandError> {
-    let shared = state.tasks.cancel(id)?;
+    let shared = state.tasks.cancel(u64::from(id))?;
     let dto = snapshot(&shared);
     let _ = app.emit(TASK_UPDATED_EVENT, &dto);
     Ok(dto)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn remove_task(
     app: tauri::AppHandle,
-    id: u64,
+    id: u32,
     state: tauri::State<'_, AppState>,
 ) -> Result<TaskDto, CommandError> {
-    let dto = state.tasks.remove(id)?;
+    let dto = state.tasks.remove(u64::from(id))?;
     let _ = app.emit(TASK_UPDATED_EVENT, &dto);
     Ok(dto)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn clear_finished_tasks(state: tauri::State<'_, AppState>) -> Result<u32, CommandError> {
     Ok(state.tasks.clear_finished() as u32)
 }
@@ -1180,6 +1188,7 @@ pub async fn clear_finished_tasks(state: tauri::State<'_, AppState>) -> Result<u
 /// Called by the frontend after the user confirms quitting despite active
 /// background tasks; allows the pending main-window close to proceed.
 #[tauri::command]
+#[specta::specta]
 pub async fn request_exit(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,

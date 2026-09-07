@@ -28,13 +28,16 @@ const MAX_CACHED_DATABASES: usize = 8;
 ///
 /// Serialized directly over IPC for the properties dialog's Cache section;
 /// the all-zeros value is the documented "nothing cached" report.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct EntityCacheInfo {
     pub players_cached: bool,
     pub events_cached: bool,
+    #[specta(type = specta_typescript::Number)]
     pub player_entries: usize,
+    #[specta(type = specta_typescript::Number)]
     pub event_entries: usize,
+    #[specta(type = specta_typescript::Number)]
     pub estimated_bytes: u64,
 }
 

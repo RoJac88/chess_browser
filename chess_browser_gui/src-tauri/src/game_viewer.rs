@@ -7,12 +7,14 @@ use crate::error::{cmd_error, task_panicked, CommandError};
 /// Per-root-move engine intel (check flag, post-move threat, opponent reply
 /// map) for the Heumas suggester's strategic ranking.
 #[tauri::command]
+#[specta::specta]
 pub fn reply_moves(fen: String) -> Result<ReplyMoves, CommandError> {
     let board = BoardState::new(Some(&fen)).map_err(cmd_error)?;
     Ok(board.reply_moves())
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn load_game(
     path: String,
     game_id: u32,
@@ -37,6 +39,7 @@ pub async fn load_game(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn save_game(
     path: String,
     req: crate::dto::SaveGameRequest,
@@ -75,6 +78,7 @@ pub async fn save_game(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn new_game_view() -> Result<chess_browser_core::GameViewData, CommandError> {
     let board = BoardState::new(None).map_err(cmd_error)?;
     chess_browser_core::build_game_view(
@@ -89,6 +93,7 @@ pub fn new_game_view() -> Result<chess_browser_core::GameViewData, CommandError>
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn validate_move(
     fen: String,
     uci: String,
@@ -101,6 +106,7 @@ pub fn validate_move(
 /// "set up position" feature). Also validates the FEN (shakmaty rejects
 /// illegal positions such as missing kings).
 #[tauri::command]
+#[specta::specta]
 pub fn position_info(fen: String) -> Result<chess_browser_core::PositionInfo, CommandError> {
     let board = BoardState::new(Some(&fen)).map_err(cmd_error)?;
     Ok(board.position_info())

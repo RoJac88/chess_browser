@@ -359,7 +359,7 @@ impl BoardState {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct MoveResult {
     pub fen: String,
     pub turn_color: Color,
@@ -372,7 +372,7 @@ pub struct MoveResult {
 /// Static description of a position (no move applied): canonical FEN, side
 /// to move, check flag and legal-move map for the tree root of an edited
 /// initial position.
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct PositionInfo {
     pub fen: String,
     pub turn_color: Color,
@@ -386,14 +386,14 @@ pub struct PositionInfo {
 /// Engine intel for the Heumas suggester: the standing material threat
 /// against the side to move plus per-root-move analysis (see
 /// [`BoardState::reply_moves`]).
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct ReplyMoves {
     pub threat: i32,
     pub moves: HashMap<String, MoveIntel>,
 }
 
 /// Engine intel for one root move.
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct MoveIntel {
     pub gives_check: bool,
     pub threat_after: i32,

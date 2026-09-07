@@ -8,7 +8,7 @@ use chess_browser_core::{
 
 /// The startup configuration payload: one config file read per window, with
 /// diagnostics computed from the already-loaded config.
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigStartupResult {
     pub config: Config,
@@ -16,7 +16,7 @@ pub struct ConfigStartupResult {
     pub diagnostics: Vec<ConfigDiagnostic>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FsEntry {
     pub name: String,
@@ -24,12 +24,14 @@ pub struct FsEntry {
     #[serde(rename = "entry_type")]
     pub entry_type: FsEntryType,
     #[serde(rename = "size_bytes")]
+    #[specta(type = specta_typescript::Number)]
     pub size_bytes: Option<u64>,
     #[serde(rename = "modifiedMs")]
+    #[specta(type = specta_typescript::Number)]
     pub modified_ms: Option<u64>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum FavoriteStatus {
     Available,
@@ -38,7 +40,7 @@ pub enum FavoriteStatus {
     AccessDenied,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 pub struct FavoriteEntry {
     pub name: String,
     pub path: String,
@@ -51,7 +53,7 @@ pub struct FavoriteEntry {
 /// A pinned folder row for the file explorer: always a directory, resolved
 /// with the same availability reporting as favorites so missing or
 /// inaccessible pins render as dimmed error rows instead of vanishing.
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PinnedFolderEntry {
     pub name: String,
@@ -59,14 +61,16 @@ pub struct PinnedFolderEntry {
     #[serde(rename = "entry_type")]
     pub entry_type: FsEntryType,
     #[serde(rename = "size_bytes")]
+    #[specta(type = specta_typescript::Number)]
     pub size_bytes: Option<u64>,
     #[serde(rename = "modifiedMs")]
+    #[specta(type = specta_typescript::Number)]
     pub modified_ms: Option<u64>,
     pub status: FavoriteStatus,
     pub error: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum FsEntryType {
     Directory,
@@ -76,25 +80,25 @@ pub enum FsEntryType {
     Executable,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 pub struct EntryOperationFailure {
     pub path: String,
     pub message: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 pub struct EntryOperationReport {
     pub succeeded: Vec<String>,
     pub failed: Vec<EntryOperationFailure>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 pub struct EntryMoveReport {
     pub moved: Vec<FsEntry>,
     pub failed: Vec<EntryOperationFailure>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 pub struct GameRecordDto {
     pub id: u32,
     pub white: String,
@@ -113,7 +117,7 @@ pub struct GameRecordDto {
     pub deleted: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GamesQueryDto {
     #[serde(default)]
@@ -121,6 +125,7 @@ pub struct GamesQueryDto {
     #[serde(default = "default_page_limit")]
     pub limit: u32,
     #[serde(default)]
+    #[specta(type = specta_typescript::Number)]
     pub offset: u64,
     #[serde(default = "default_sort_column")]
     pub sort_column: String,
@@ -142,37 +147,49 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GamesPageDto {
+    #[specta(type = specta_typescript::Number)]
     pub total: u64,
+    #[specta(type = specta_typescript::Number)]
     pub offset: u64,
     pub games: Vec<GameRecordDto>,
 }
 
 // --- Book tab (opening explorer) ---
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BookMoveStatsDto {
     pub uci: String,
     pub san: String,
+    #[specta(type = specta_typescript::Number)]
     pub games: u64,
+    #[specta(type = specta_typescript::Number)]
     pub white_wins: u64,
+    #[specta(type = specta_typescript::Number)]
     pub draws: u64,
+    #[specta(type = specta_typescript::Number)]
     pub black_wins: u64,
+    #[specta(type = specta_typescript::Number)]
     pub unknown: u64,
     pub avg_rating: Option<u16>,
     pub performance: Option<i32>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BookPositionStatsDto {
+    #[specta(type = specta_typescript::Number)]
     pub total_games: u64,
+    #[specta(type = specta_typescript::Number)]
     pub white_wins: u64,
+    #[specta(type = specta_typescript::Number)]
     pub draws: u64,
+    #[specta(type = specta_typescript::Number)]
     pub black_wins: u64,
+    #[specta(type = specta_typescript::Number)]
     pub unknown: u64,
     pub avg_rating: Option<u16>,
     pub performance: Option<i32>,
@@ -208,7 +225,7 @@ impl From<BookPositionStats> for BookPositionStatsDto {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "kebab-case")]
 pub enum BookIndexStateDto {
     Ready,
@@ -217,13 +234,16 @@ pub enum BookIndexStateDto {
     Missing,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BookIndexStatusDto {
     pub state: BookIndexStateDto,
     /// Edited games awaiting incremental re-indexing (stale state only).
+    #[specta(type = specta_typescript::Number)]
     pub pending: u64,
+    #[specta(type = specta_typescript::Number)]
     pub exact_segments: u64,
+    #[specta(type = specta_typescript::Number)]
     pub game_count: u64,
 }
 
@@ -249,7 +269,7 @@ impl From<BookIndexStatus> for BookIndexStatusDto {
 /// Selects a set of games either by explicit ids (user clicks, bounded) or as
 /// "all games matching a filter" with optional exclusions, resolved entirely
 /// on the backend so huge selections never cross the IPC boundary.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, specta::Type)]
 #[serde(tag = "kind")]
 pub enum GameSelectorDto {
     #[serde(rename = "ids")]
@@ -287,18 +307,23 @@ impl GameSelectorDto {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SelectionStatsDto {
+    #[specta(type = specta_typescript::Number)]
     pub total: u64,
+    #[specta(type = specta_typescript::Number)]
     pub deletable: u64,
+    #[specta(type = specta_typescript::Number)]
     pub restorable: u64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GameIdsPageDto {
+    #[specta(type = specta_typescript::Number)]
     pub total: u64,
+    #[specta(type = specta_typescript::Number)]
     pub offset: u64,
     pub ids: Vec<u32>,
 }
@@ -416,7 +441,7 @@ pub fn parse_date(s: &str) -> Option<GameDate> {
     GameDate::from_html_string(s)
 }
 
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Default, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FilterDto {
     pub player: Option<String>,
@@ -443,7 +468,7 @@ pub struct FilterDto {
     pub board_pieces: Option<Vec<BoardPieceDto>>,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BoardPieceDto {
     pub piece: String,
@@ -545,21 +570,24 @@ pub fn filter_to_board_filter(f: &FilterDto) -> Option<chess_browser_core::Board
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CopyGamesPgnDto {
+    #[specta(type = specta_typescript::Number)]
     pub bytes: usize,
+    #[specta(type = specta_typescript::Number)]
     pub count: usize,
     pub destination: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PasteSourceDto {
+    #[specta(type = specta_typescript::Number)]
     pub count: usize,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PasteResolveDto {
     pub status: String,
@@ -567,33 +595,41 @@ pub struct PasteResolveDto {
     pub sources: Option<PasteSourcesDto>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PasteSourcesDto {
     pub system: PasteSourceDto,
     pub app: PasteSourceDto,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportProgressDto {
     pub phase: String,
+    #[specta(type = specta_typescript::Number)]
     pub file_index: usize,
+    #[specta(type = specta_typescript::Number)]
     pub total_files: usize,
     pub file: String,
+    #[specta(type = specta_typescript::Number)]
     pub completed: u64,
+    #[specta(type = specta_typescript::Number)]
     pub total: Option<u64>,
+    #[specta(type = specta_typescript::Number)]
     pub completed_work: u64,
+    #[specta(type = specta_typescript::Number)]
     pub total_work: u64,
     pub games_added: u32,
     pub games_restored: u32,
     pub games_skipped: u32,
+    #[specta(type = specta_typescript::Number)]
     pub error_count: usize,
+    #[specta(type = Vec<(u32, String)>)]
     pub errors: Vec<(usize, String)>,
     pub error: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[derive(Clone)]
 pub struct TransferSourceDto {
@@ -611,20 +647,21 @@ pub struct TransferSourceDto {
     pub source_name: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferInspectionDto {
     pub source_ids: Vec<u32>,
     pub count: u32,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct IngestReportDto {
     pub file: String,
     pub games_added: u32,
     pub games_restored: u32,
     pub games_skipped: u32,
+    #[specta(type = Vec<(u32, String)>)]
     pub errors: Vec<(usize, String)>,
     pub error: Option<String>,
 }
@@ -633,7 +670,7 @@ pub struct IngestReportDto {
 /// frontend passes the viewer's `GameTagsView` object through verbatim with
 /// snake_case keys (`white_elo`, `custom_tags`), so this struct must not use
 /// `rename_all = "camelCase"`.
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 pub struct SaveGameTagsDto {
     pub white: Option<String>,
     pub black: Option<String>,
@@ -667,7 +704,7 @@ impl SaveGameTagsDto {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveGameRequest {
     pub game_id: u32,
@@ -685,7 +722,7 @@ pub struct SaveGameRequest {
 /// The viewer ships its full draft state for PGN text rendering; no game id
 /// is needed because every source (including PGN files) renders from the
 /// in-memory headers, position and moves.
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CopyGameRequest {
     pub initial_fen: String,
@@ -696,7 +733,7 @@ pub struct CopyGameRequest {
     pub tags: SaveGameTagsDto,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PasteGameRequest {
     pub game_id: u32,
@@ -710,13 +747,14 @@ pub struct PasteGameRequest {
     pub mode: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PasteOutcomeDto {
     Applied {
         data: Box<chess_browser_core::GameViewData>,
     },
     Conflict {
+        #[specta(type = specta_typescript::Number)]
         ply: usize,
         buffer_san: String,
         pasted_san: String,
@@ -724,7 +762,7 @@ pub enum PasteOutcomeDto {
     },
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateGameRequest {
     pub initial_fen: String,
@@ -750,18 +788,19 @@ pub fn assemble_annotations(
     }
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, specta::Type)]
 pub struct GamesChangedDto {
     pub path: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 pub struct PgnErrorDto {
+    #[specta(type = specta_typescript::Number)]
     pub section: usize,
     pub message: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ClipboardSourceDto {
     pub status: String,
@@ -770,40 +809,43 @@ pub struct ClipboardSourceDto {
     pub error: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ClipboardDbDto {
     pub system: ClipboardSourceDto,
     pub app: ClipboardSourceDto,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ClipboardWriteBackDto {
     pub write_back_failed: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ClipboardMoveDto {
     pub moved: u32,
     pub write_back_failed: bool,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ClipboardChangedDto {
     pub pane: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FilePropertiesDto {
     pub name: String,
     pub path: String,
     pub entry_type: String,
+    #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
+    #[specta(type = specta_typescript::Number)]
     pub created_at: Option<u64>,
+    #[specta(type = specta_typescript::Number)]
     pub game_count: u64,
     /// CBDB format version of `games.dat`; `None` for plain PGN files.
     pub format_version: Option<u16>,
@@ -817,6 +859,7 @@ pub struct FilePropertiesDto {
     pub components: Vec<ComponentVersionDto>,
     /// Soft-deleted games awaiting purge.
     #[serde(default)]
+    #[specta(type = specta_typescript::Number)]
     pub deleted_games: u64,
     #[serde(default)]
     pub storage: Vec<StorageEntryDto>,
@@ -824,9 +867,11 @@ pub struct FilePropertiesDto {
     pub compression: Option<CompressionStatsDto>,
     /// Games queued for incremental re-indexing.
     #[serde(default)]
+    #[specta(type = specta_typescript::Number)]
     pub pending_edits: u64,
     /// Tombstoned postings awaiting physical pruning by compaction.
     #[serde(default)]
+    #[specta(type = specta_typescript::Number)]
     pub tombstones: u64,
     /// Operation kind found unfinished in the journal, if any.
     #[serde(default)]
@@ -841,59 +886,69 @@ pub struct FilePropertiesDto {
     pub associated_files: Vec<StorageEntryDto>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ComponentVersionDto {
     pub name: String,
     pub version: u16,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageEntryDto {
     pub name: String,
+    #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CompressionStatsDto {
+    #[specta(type = specta_typescript::Number)]
     pub records: u64,
+    #[specta(type = specta_typescript::Number)]
     pub compressed_records: u64,
+    #[specta(type = specta_typescript::Number)]
     pub stored_bytes: u64,
+    #[specta(type = specta_typescript::Number)]
     pub uncompressed_bytes: u64,
     /// Precomputed on the backend: `uncompressed_bytes - stored_bytes`. The
     /// frontend must treat these as plain numbers — serde never emits Rust
     /// methods, only fields.
+    #[specta(type = specta_typescript::Number)]
     pub saved_bytes: u64,
     /// Saved fraction as a whole percentage, 0–100.
     pub ratio_percent: u32,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FilterCoverageDto {
     pub index: String,
+    #[specta(type = specta_typescript::Number)]
     pub segments_with_filter: u64,
+    #[specta(type = specta_typescript::Number)]
     pub total_segments: u64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct IntegrityProblemDto {
     pub file: String,
     pub problem: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct VerifyReportDto {
     pub files: Vec<VerifyFileDto>,
+    #[specta(type = specta_typescript::Number)]
     pub records_checked: u64,
+    #[specta(type = specta_typescript::Number)]
     pub idx_entries_checked: u64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct VerifyFileDto {
     pub path: String,
@@ -901,26 +956,31 @@ pub struct VerifyFileDto {
     pub problem: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CompactionResultDto {
     pub indexes: Vec<IndexCompactionDto>,
     pub tombstones_cleared: bool,
+    #[specta(type = specta_typescript::Number)]
     pub filters_backfilled: usize,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexCompactionDto {
     pub name: String,
+    #[specta(type = specta_typescript::Number)]
     pub segments_before: usize,
+    #[specta(type = specta_typescript::Number)]
     pub segments_after: usize,
+    #[specta(type = specta_typescript::Number)]
     pub bytes_before: u64,
+    #[specta(type = specta_typescript::Number)]
     pub bytes_after: u64,
     pub merged: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MigrationResultDto {
     /// True when the database was upgraded; false when already current.
@@ -930,16 +990,20 @@ pub struct MigrationResultDto {
     pub report: Option<MigrationReportDto>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MigrationReportDto {
+    #[specta(type = specta_typescript::Number)]
     pub files_scanned: usize,
+    #[specta(type = specta_typescript::Number)]
     pub game_records_rewritten: u64,
+    #[specta(type = specta_typescript::Number)]
     pub files_rewritten: usize,
+    #[specta(type = specta_typescript::Number)]
     pub bytes_written: u64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportedFileDto {
     pub name: String,
@@ -955,33 +1019,38 @@ pub struct ImportedFileDto {
 
 /// Per-file game presence computed from the attribution ledger in
 /// `metadata.db` — no source-file access involved.
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SourcePresenceDto {
     /// Ledger count of games this file contributed; `null` when untracked.
+    #[specta(type = specta_typescript::Number)]
     pub expected: Option<u64>,
     /// Contributed games that are still live (not soft-deleted).
+    #[specta(type = specta_typescript::Number)]
     pub live: u64,
     /// Contributed games that are soft-deleted; reimport restores them.
+    #[specta(type = specta_typescript::Number)]
     pub restorable: u64,
     /// Contributed games with no rows left (purged) or edited into a
     /// different identity; reimport adds the original back.
+    #[specta(type = specta_typescript::Number)]
     pub missing: u64,
 }
 
 /// The deferred O(database size) checks (exact compression stats, structural
 /// integrity) that the instant properties snapshot leaves out.
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DeepChecksDto {
     pub compression: Option<CompressionStatsDto>,
     pub integrity_problems: Vec<IntegrityProblemDto>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexDto {
     pub name: String,
+    #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
     /// Number of on-disk segments the index is spread across.
     pub segment_count: u32,
@@ -990,14 +1059,19 @@ pub struct IndexDto {
     pub dirty: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UciOptionDto {
     pub name: String,
     #[serde(rename = "type")]
     pub option_type: String,
+    // Specta override: UCI defaults are always JSON scalars; the full
+    // `Value` union is unexportable (its `Number` variant is BigInt-style).
+    #[specta(type = Option<chess_browser_core::JsonScalar>)]
     pub default: Option<serde_json::Value>,
+    #[specta(type = specta_typescript::Number)]
     pub min: Option<i64>,
+    #[specta(type = specta_typescript::Number)]
     pub max: Option<i64>,
     pub vars: Option<Vec<String>>,
 }
@@ -1055,7 +1129,7 @@ impl From<&vampirc_uci::UciOptionConfig> for UciOptionDto {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineHandshakeDto {
     pub name: String,
@@ -1063,7 +1137,7 @@ pub struct EngineHandshakeDto {
     pub options: Vec<UciOptionDto>,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineLineDto {
     pub pv: Vec<String>,
@@ -1072,12 +1146,13 @@ pub struct EngineLineDto {
     pub score_mate: Option<i32>,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineInfoDto {
     pub fen: String,
     pub depth: u32,
     pub max_depth_reached: bool,
+    #[specta(type = specta_typescript::Number)]
     pub nps: u64,
     pub supports_multi_pv: bool,
     pub lines: Vec<EngineLineDto>,
@@ -1090,15 +1165,17 @@ pub struct EngineInfoDto {
 
 /// Snapshot of a task's progress. `total` is `None` when the operation
 /// cannot know its total work upfront (indeterminate progress).
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskProgressDto {
+    #[specta(type = specta_typescript::Number)]
     pub current: u64,
+    #[specta(type = specta_typescript::Number)]
     pub total: Option<u64>,
     pub message: String,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskTransferSourceDto {
     pub name: String,
@@ -1107,7 +1184,7 @@ pub struct TaskTransferSourceDto {
 
 /// Structured content shown while a task awaits confirmation, so the Tasks
 /// pane can render the same summary the old dialogs did.
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, specta::Type)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum TaskPayloadDto {
     ImportPgn {
@@ -1121,7 +1198,7 @@ pub enum TaskPayloadDto {
     },
 }
 
-#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug, specta::Type)]
 #[serde(rename_all = "kebab-case")]
 pub enum TaskStatusDto {
     AwaitingConfirmation,
@@ -1145,9 +1222,10 @@ impl TaskStatusDto {
 /// One entry of the background task list. `result` carries the kind-specific
 /// success payload (`IngestReportDto[]`, `CompactionResultDto`,
 /// `VerifyReportDto`, ...), mirroring what the old modal dialogs displayed.
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskDto {
+    #[specta(type = specta_typescript::Number)]
     pub id: u64,
     /// Machine-readable kind: `import-pgn`, `import-transfer`, `verify`,
     /// `verify-deep`, `migrate`, `compact`, `vacuum`, `reindex`,
@@ -1159,13 +1237,20 @@ pub struct TaskDto {
     pub status: TaskStatusDto,
     pub cancellable: bool,
     /// Unix epoch milliseconds.
+    #[specta(type = specta_typescript::Number)]
     pub created_at: u64,
+    #[specta(type = specta_typescript::Number)]
     pub started_at: Option<u64>,
+    #[specta(type = specta_typescript::Number)]
     pub ended_at: Option<u64>,
     /// Deadline for the awaiting-confirmation auto-confirm countdown.
+    #[specta(type = specta_typescript::Number)]
     pub auto_confirm_deadline: Option<u64>,
     pub payload: Option<TaskPayloadDto>,
     pub progress: Option<TaskProgressDto>,
+    // Specta override: task results are arbitrary report JSON; `unknown`
+    // matches the frontend contract (the full `Value` union is unexportable).
+    #[specta(type = Option<specta_typescript::Unknown>)]
     pub result: Option<serde_json::Value>,
     pub error: Option<String>,
 }

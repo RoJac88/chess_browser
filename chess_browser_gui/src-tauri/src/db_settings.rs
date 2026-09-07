@@ -13,6 +13,7 @@ use crate::error::{cmd_error, CommandError, task_panicked};
 /// is given; `None` when the database has no stored default (the built-in
 /// default applies).
 #[tauri::command]
+#[specta::specta]
 pub async fn get_compression_level(db_path: String) -> Result<Option<i32>, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let db =
@@ -26,6 +27,7 @@ pub async fn get_compression_level(db_path: String) -> Result<Option<i32>, Comma
 /// Stores (`Some`) or clears (`None`) the database's default compression
 /// level for imports. Returns the effective default afterwards.
 #[tauri::command]
+#[specta::specta]
 pub async fn set_compression_level(
     db_path: String,
     level: Option<i32>,

@@ -5,14 +5,14 @@ use crate::dto::{pgn_to_dto, GamesPageDto, GamesQueryDto, PgnErrorDto};
 use crate::error::{cmd_error, task_panicked, CommandError};
 
 #[tauri::command]
+#[specta::specta]
 pub async fn pgn_query_games(
     state: tauri::State<'_, crate::AppState>,
     path: String,
     query: GamesQueryDto,
-) -> Result<tauri::ipc::Response, CommandError> {
+) -> Result<GamesPageDto, CommandError> {
     let sessions = state.pgn_sessions.clone();
-    let dto =
-        tauri::async_runtime::spawn_blocking(move || -> Result<GamesPageDto, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<GamesPageDto, CommandError> {
             let GamesQueryDto {
                 filter,
                 limit,
@@ -48,25 +48,17 @@ pub async fn pgn_query_games(
             })
         })
         .await
-        .map_err(task_panicked)??;
-
-    let json = serde_json::to_string(&dto).map_err(|e| {
-        CommandError::new(
-            "serialization_error",
-            format!("Failed to serialize games: {e}"),
-        )
-    })?;
-    Ok(tauri::ipc::Response::new(json))
+        .map_err(task_panicked)?
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn pgn_parse_errors(
     state: tauri::State<'_, crate::AppState>,
     path: String,
-) -> Result<tauri::ipc::Response, CommandError> {
+) -> Result<Vec<PgnErrorDto>, CommandError> {
     let sessions = state.pgn_sessions.clone();
-    let dto =
-        tauri::async_runtime::spawn_blocking(move || -> Result<Vec<PgnErrorDto>, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<Vec<PgnErrorDto>, CommandError> {
             let raw_errors = sessions
                 .with(&path, |db| Ok(db.errors().to_vec()))
                 .map_err(cmd_error)?;
@@ -80,18 +72,11 @@ pub async fn pgn_parse_errors(
             Ok(dto)
         })
         .await
-        .map_err(task_panicked)??;
-
-    let json = serde_json::to_string(&dto).map_err(|e| {
-        CommandError::new(
-            "serialization_error",
-            format!("Failed to serialize parse errors: {e}"),
-        )
-    })?;
-    Ok(tauri::ipc::Response::new(json))
+        .map_err(task_panicked)?
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn pgn_load_game(
     state: tauri::State<'_, crate::AppState>,
     path: String,
@@ -108,6 +93,7 @@ pub async fn pgn_load_game(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn pgn_save_game(
     state: tauri::State<'_, crate::AppState>,
     path: String,
@@ -131,6 +117,7 @@ pub async fn pgn_save_game(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn pgn_create_game(
     state: tauri::State<'_, crate::AppState>,
     path: String,
@@ -173,6 +160,7 @@ pub async fn pgn_create_game(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn pgn_delete_game(
     state: tauri::State<'_, crate::AppState>,
     path: String,
@@ -194,6 +182,7 @@ pub async fn pgn_delete_game(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn pgn_delete_games(
     state: tauri::State<'_, crate::AppState>,
     path: String,
@@ -232,6 +221,7 @@ pub fn resolve_pgn_selector(
 /// so bulk operations can act on a filtered set without materializing it in
 /// any window.
 #[tauri::command]
+#[specta::specta]
 pub async fn pgn_matching_ids(
     state: tauri::State<'_, crate::AppState>,
     path: String,
