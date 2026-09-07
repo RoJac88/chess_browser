@@ -699,23 +699,29 @@ impl PgnDatabase {
     /// atomic and refused if the file changed on disk since it was opened,
     /// after which the database is re-parsed from the new file.
     ///
+    /// `raw_tags` carries the viewer's custom (non-standard) headers — e.g.
+    /// an auto-added `Variant "Chess960"` — exactly like
+    /// [`GameEdit::raw_tags`]; `FEN`, `SetUp` and standard names in it are
+    /// skipped by the serializer.
+    ///
     /// Returns the new game's index (the number of games before this one).
     pub fn create_game(
         &mut self,
         initial_fen: &str,
         tags: &GameTags,
+        raw_tags: &[(String, String)],
         annotations: &AnnotatedGame,
     ) -> Result<u32> {
         self.ensure_file_backed()?;
-        self.append_validated_game(initial_fen, tags, None, &[], annotations)
+        self.append_validated_game(initial_fen, tags, None, raw_tags, annotations)
     }
 
     /// Appends a validated game to the end of the PGN file.
     ///
-    /// Shared by [`Self::create_game`] (no custom tags) and pasting parsed
-    /// PGN text via [`Self::append_pgn_text`] (custom tags preserved). The
-    /// mainline is replayed from `initial_fen` to validate legality, the game
-    /// is serialized to PGN text, must re-parse back to exactly the intended
+    /// Shared by [`Self::create_game`] and pasting parsed PGN text via
+    /// [`Self::append_pgn_text`] (custom tags preserved). The mainline is
+    /// replayed from `initial_fen` to validate legality, the game is
+    /// serialized to PGN text, must re-parse back to exactly the intended
     /// game, then is spliced in atomically. The write is refused if the file
     /// changed on disk since this database was opened.
     fn append_validated_game(
@@ -1050,7 +1056,9 @@ impl crate::db_traits::MutableGameStore for PgnDatabase {
         tags: &crate::types::GameTags,
         annotations: &crate::AnnotatedGame,
     ) -> crate::Result<Self::Id> {
-        Ok(PgnGameIndex(self.create_game(initial_fen, tags, annotations)?))
+        Ok(PgnGameIndex(
+            self.create_game(initial_fen, tags, &[], annotations)?,
+        ))
     }
 
     fn delete_games(&mut self, ids: &[Self::Id]) -> crate::Result<u32> {
@@ -1499,6 +1507,7 @@ mod tests {
                     result: Some(GameResult::Unknown),
                     ..Default::default()
                 },
+                &[],
                 &crate::AnnotatedGame {
                     initial_comment: None,
                     initial_tags: Vec::new(),
@@ -1543,6 +1552,7 @@ mod tests {
                     result: Some(GameResult::WhiteWins),
                     ..Default::default()
                 },
+                &[],
                 &annotations,
             )
             .unwrap();
@@ -1577,6 +1587,7 @@ mod tests {
                 white: Some("Alice".into()),
                 ..Default::default()
             },
+            &[],
             &crate::AnnotatedGame {
                 initial_comment: None,
                 initial_tags: Vec::new(),
@@ -1590,6 +1601,75 @@ mod tests {
         let view = reopened.load_game_view(0).unwrap();
         assert_eq!(view.initial_fen, fen);
         assert_eq!(view.tree.children.len(), 1);
+    }
+
+    #[test]
+    fn test_create_game_persists_variant_chess960_tag() {
+        // The viewer auto-adds `Variant "Chess960"` to the draft for strict
+        // 960 starts; creating the game must carry it into the file next to
+        // the FEN/SetUp pair.
+        let path = write_pgn("");
+        let mut db = PgnDatabase::open(&path).unwrap();
+
+        let fen960 = "rkbrnnqb/pppppppp/8/8/8/8/PPPPPPPP/RKBRNNQB w KQkq - 0 1";
+        let raw_tags = vec![("Variant".to_string(), "Chess960".to_string())];
+        db.create_game(
+            fen960,
+            &GameTags {
+                white: Some("Alice".into()),
+                ..Default::default()
+            },
+            &raw_tags,
+            &crate::AnnotatedGame {
+                initial_comment: None,
+                initial_tags: Vec::new(),
+                moves: vec![],
+            },
+        )
+        .unwrap();
+
+        let text = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+        assert!(text.contains("[Variant \"Chess960\"]\n"), "{text}");
+        assert!(text.contains("[SetUp \"1\"]\n"), "{text}");
+
+        let reopened = PgnDatabase::open(&path).unwrap();
+        let view = reopened.load_game_view(0).unwrap();
+        assert_eq!(view.initial_fen, fen960);
+        assert_eq!(view.tags.custom_tags, raw_tags);
+    }
+
+    #[test]
+    fn test_save_game_replaces_variant_tag_wholesale() {
+        // Deleting the auto-added Variant tag in the metadata dialog must
+        // stick: the dialog's custom list replaces the stored one.
+        let path = write_pgn("");
+        let mut db = PgnDatabase::open(&path).unwrap();
+
+        let fen960 = "rkbrnnqb/pppppppp/8/8/8/8/PPPPPPPP/RKBRNNQB w KQkq - 0 1";
+        db.create_game(
+            fen960,
+            &GameTags {
+                white: Some("Alice".into()),
+                ..Default::default()
+            },
+            &[("Variant".to_string(), "Chess960".to_string())],
+            &crate::AnnotatedGame {
+                initial_comment: None,
+                initial_tags: Vec::new(),
+                moves: vec![],
+            },
+        )
+        .unwrap();
+
+        let mut edit = db.get_game_edit(0).unwrap();
+        edit.raw_tags = vec![];
+        db.save_game(0, &edit).unwrap();
+
+        let text = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+        assert!(!text.contains("[Variant"), "{text}");
+        assert!(text.contains("[SetUp \"1\"]\n"), "{text}");
+        let reopened = PgnDatabase::open(&path).unwrap();
+        assert!(reopened.load_game_view(0).unwrap().tags.custom_tags.is_empty());
     }
 
     #[test]
@@ -2552,6 +2632,7 @@ mod tests {
                 result: Some(GameResult::Unknown),
                 ..Default::default()
             },
+            &[],
             &crate::AnnotatedGame {
                 initial_comment: None,
                 initial_tags: Vec::new(),
@@ -2865,6 +2946,7 @@ mod tests {
             db.create_game(
                 "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
                 &GameTags::default(),
+                &[],
                 &crate::AnnotatedGame {
                     initial_comment: None,
                     initial_tags: Vec::new(),

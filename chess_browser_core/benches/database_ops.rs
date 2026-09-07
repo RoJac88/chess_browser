@@ -226,7 +226,7 @@ fn bench_pgn_create_game(c: &mut Criterion) {
                 PgnDatabase::open(&pgn_path).unwrap()
             },
             |mut db| {
-                db.create_game(STANDARD_FEN, &tags, &annotations).unwrap();
+                db.create_game(STANDARD_FEN, &tags, &[], &annotations).unwrap();
             },
         );
     });

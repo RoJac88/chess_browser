@@ -718,22 +718,14 @@ pub async fn copy_game_pgn(
     new_game: bool,
     req: crate::dto::CopyGameRequest,
 ) -> Result<String, CommandError> {
-    let copy_path = path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // The viewer's custom (non-standard) headers travel in the request:
-        // for cbdb sources they are the loaded database values, for unsaved
-        // new games what the user entered. PGN-file sources re-read the raw
-        // file tags so unsaved standard-tag edits cannot desync them.
-        let custom_tags = req.tags.custom_tags.clone();
-        let raw_tags: Vec<(String, String)> = if format == "pgn" && !new_game {
-            PgnDatabase::open(Path::new(&copy_path))
-                .map_err(cmd_error)?
-                .get_game_edit(req.game_id)
-                .map(|edit| edit.raw_tags)
-                .unwrap_or_default()
-        } else {
-            custom_tags
-        };
+        // loaded database values plus viewer edits such as an auto-added
+        // `Variant "Chess960"` from a fresh set-up position. They are used
+        // for every source so copied PGN text matches the viewer state, just
+        // like the moves and standard tags already do.
+        let _ = (path, format, new_game);
+        let raw_tags: Vec<(String, String)> = req.tags.custom_tags.clone();
         let tags = req.tags.into_tags();
         let initial_comment = req.initial_comment.clone();
         let annotations = crate::dto::assemble_annotations(

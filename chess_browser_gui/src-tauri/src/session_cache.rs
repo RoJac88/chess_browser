@@ -243,6 +243,7 @@ mod tests {
                         black: Some("D".into()),
                         ..Default::default()
                     },
+                    &[],
                     &chess_browser_core::AnnotatedGame {
                         initial_comment: None,
                         initial_tags: Vec::new(),

@@ -682,10 +682,12 @@ pub struct SaveGameRequest {
     pub tags: SaveGameTagsDto,
 }
 
+/// The viewer ships its full draft state for PGN text rendering; no game id
+/// is needed because every source (including PGN files) renders from the
+/// in-memory headers, position and moves.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CopyGameRequest {
-    pub game_id: u32,
     pub initial_fen: String,
     pub initial_comment: Option<String>,
     #[serde(default)]

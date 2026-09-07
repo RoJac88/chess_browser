@@ -27,6 +27,9 @@ import "./SaveGameDialog.css";
 // Standard PGN tag names plus the position tags. These cannot be stored as
 // custom key/value pairs: the standard ones have dedicated fields above, and
 // FEN/SetUp reflect the game's starting position (handled read-only).
+// `Variant` is deliberately not reserved: a Chess960 start auto-adds an
+// editable `Variant "Chess960"` draft tag that the user may keep or delete
+// here.
 const RESERVED_TAGS = new Set([
 	"Event",
 	"Site",

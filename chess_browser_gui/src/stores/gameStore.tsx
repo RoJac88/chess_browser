@@ -15,6 +15,7 @@ import type {
 	MoveResultDto,
 	PositionInfoDto,
 } from "../dto";
+import { INITIAL_FEN } from "../lib/chess/fen";
 import { isClockTag } from "../lib/commentTags";
 import {
 	drawingShapesToTags,
@@ -335,8 +336,12 @@ export function createGameStore(): GameStoreValue {
 
 	/** "Set up position": replaces the starting position and erases the
 	 * whole tree (all moves, move annotations and variations). The initial
-	 * comment/tags are kept. Undo restores the previous game state because
-	 * the history snapshots the full GameViewData. */
+	 * comment/tags are kept. A strict Chess960 start (other than the
+	 * standard one, which needs no header) upserts an editable
+	 * `Variant "Chess960"` draft tag; any other position removes a
+	 * previously auto-added one (other Variant values are left alone).
+	 * Undo restores the previous game state because the history snapshots
+	 * the full GameViewData. */
 	function setInitialPosition(fen: string, info: PositionInfoDto) {
 		pushHistory();
 		setGameData((prev) => {
@@ -354,7 +359,23 @@ export function createGameStore(): GameStoreValue {
 				tags: [],
 				children: [],
 			};
-			return { ...prev, initial_fen: fen, tree: root };
+			const customTags: [string, string][] = [...(prev.tags.custom_tags ?? [])];
+			const variantIndex = customTags.findIndex(([name]) => name === "Variant");
+			if (info.is_chess960_start && fen !== INITIAL_FEN) {
+				if (variantIndex === -1) customTags.push(["Variant", "Chess960"]);
+				else customTags[variantIndex] = ["Variant", "Chess960"];
+			} else if (
+				variantIndex !== -1 &&
+				customTags[variantIndex][1] === "Chess960"
+			) {
+				customTags.splice(variantIndex, 1);
+			}
+			return {
+				...prev,
+				initial_fen: fen,
+				tree: root,
+				tags: { ...prev.tags, custom_tags: customTags },
+			};
 		});
 		setCurrentPath([]);
 	}

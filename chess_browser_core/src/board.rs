@@ -68,6 +68,7 @@ impl BoardState {
             is_check: self.is_check(),
             is_checkmate: self.is_checkmate(),
             legal_moves: self.legal_moves_map(),
+            is_chess960_start: self.is_chess960_start(),
         }
     }
 
@@ -93,6 +94,81 @@ impl BoardState {
     /// king-captures-rook; in standard mode it is king from→to (e1g1).
     pub fn is_chess960(&self) -> bool {
         self.castling_mode == CastlingMode::Chess960
+    }
+
+    /// True when the position is one of the 960 legal Chess960 starting
+    /// positions (strict start): standard pawn rows, empty middle, mirrored
+    /// back ranks with a valid 960 array (bishops on opposite colors, king
+    /// between the rooks), white to move with full `KQkq` rights, no en
+    /// passant and `0 1` counters. Includes the standard start (No. 518);
+    /// callers suppress the `Variant` tag for it since no `FEN`/`SetUp` is
+    /// emitted there. Checked against the canonical [`Self::fen`] so
+    /// Shredder-FEN rights spellings still match after normalization.
+    pub fn is_chess960_start(&self) -> bool {
+        let fen = self.fen();
+        let mut parts = fen.split_whitespace();
+        let (Some(placement), Some(turn), Some(castling), Some(ep), Some(half), Some(full)) = (
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+        ) else {
+            return false;
+        };
+        if parts.next().is_some() {
+            return false;
+        }
+        if turn != "w" || castling != "KQkq" || ep != "-" || half != "0" || full != "1" {
+            return false;
+        }
+        let ranks: Vec<&str> = placement.split('/').collect();
+        if ranks.len() != 8 {
+            return false;
+        }
+        if ranks[1] != "pppppppp" || ranks[6] != "PPPPPPPP" {
+            return false;
+        }
+        if ranks[2] != "8" || ranks[3] != "8" || ranks[4] != "8" || ranks[5] != "8" {
+            return false;
+        }
+        let back_rank = ranks[7];
+        if ranks[0] != back_rank.to_ascii_lowercase() {
+            return false;
+        }
+        let back: Vec<char> = back_rank.chars().collect();
+        if back.len() != 8 {
+            return false;
+        }
+        let mut kings = 0;
+        let mut queens = 0;
+        let mut rooks: Vec<usize> = Vec::new();
+        let mut bishops: Vec<usize> = Vec::new();
+        let mut knights = 0;
+        for (i, c) in back.iter().enumerate() {
+            match c {
+                'K' => kings += 1,
+                'Q' => queens += 1,
+                'R' => rooks.push(i),
+                'B' => bishops.push(i),
+                'N' => knights += 1,
+                _ => return false,
+            }
+        }
+        if kings != 1 || queens != 1 || rooks.len() != 2 || bishops.len() != 2 || knights != 2 {
+            return false;
+        }
+        // Bishops on opposite square colors: on rank 1, file parity decides.
+        if bishops[0] % 2 == bishops[1] % 2 {
+            return false;
+        }
+        // King strictly between the two rooks.
+        let king_file = back.iter().position(|c| *c == 'K').unwrap_or(0);
+        if !(rooks[0] < king_file && king_file < rooks[1]) {
+            return false;
+        }
+        true
     }
 
     /// 1-based fullmove number (see PGN: a fullmove is a white move and the
@@ -303,6 +379,8 @@ pub struct PositionInfo {
     pub is_check: bool,
     pub is_checkmate: bool,
     pub legal_moves: HashMap<String, Vec<String>>,
+    /// True when [`BoardState::is_chess960_start`] holds for this position.
+    pub is_chess960_start: bool,
 }
 
 /// Engine intel for the Heumas suggester: the standing material threat
@@ -405,6 +483,50 @@ mod tests {
         assert_eq!(replay.san_for_uci(&uci).unwrap(), "O-O");
         replay.apply_uci(&uci).unwrap();
         assert_eq!(replay.fen(), board.fen());
+    }
+
+    #[test]
+    fn test_chess960_start_accepts_strict_starts() {
+        // Standard start (No. 518) is a valid 960 start; callers suppress
+        // the Variant tag for it, but the detector itself accepts it.
+        for fen in [
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            "rkbrnnqb/pppppppp/8/8/8/8/PPPPPPPP/RKBRNNQB w KQkq - 0 1",
+            "bbrnknqr/pppppppp/8/8/8/8/PPPPPPPP/BBRNKNQR w KQkq - 0 1",
+            "nqbrkbnr/pppppppp/8/8/8/8/PPPPPPPP/NQBRKBNR w KQkq - 0 1",
+        ] {
+            let board = BoardState::new(Some(fen)).unwrap();
+            assert!(board.is_chess960_start(), "{fen}");
+            assert!(board.position_info().is_chess960_start, "{fen}");
+        }
+    }
+
+    #[test]
+    fn test_chess960_start_rejects_non_starts() {
+        // Partial back rank, king outside the rooks, unmirrored back
+        // ranks, moved pawns, developed pieces, occupied middle, black to
+        // move, missing rights, wrong counters, mid-game.
+        for fen in [
+            "rk1r3b/pppppppp/8/8/8/8/PPPPPPPP/RK1R3B w KQkq - 0 1",
+            // King outside the rooks with full rights is rejected by the
+            // FEN parser itself; with no rights it parses and is rejected
+            // by the strict-start check.
+            "krnbbnrq/pppppppp/8/8/8/8/PPPPPPPP/KRNBBNRQ w - - 0 1",
+            // Back ranks that are individually legal but not mirrored.
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RKBRNNQB w KQkq - 0 1",
+            "rkbrnnqb/pppppppp/8/8/8/8/PPPPPPPP/RKBRNNQB b KQkq - 0 1",
+            "rkbrnnqb/pppppppp/8/8/8/8/PPPPPPPP/RKBRNNQB w Kkq - 0 1",
+            "rkbrnnqb/pppppppp/8/8/8/8/PPPPPPPP/RKBRNNQB w KQkq - 0 2",
+            "rkbrnnqb/pppppppp/8/8/4P3/8/PPPP1PPP/RKBRNNQB w KQkq - 0 1",
+            // A knight developed to c3 (back rank no longer complete).
+            "rkbrnnqb/pppppppp/8/8/8/2N5/PPPPPPPP/RKBRN1QB w KQkq - 0 1",
+            "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1",
+        ] {
+            let board =
+                BoardState::new(Some(fen)).unwrap_or_else(|e| panic!("{fen} failed to parse: {e:?}"));
+            assert!(!board.is_chess960_start(), "{fen}");
+            assert!(!board.position_info().is_chess960_start, "{fen}");
+        }
     }
 
     #[test]

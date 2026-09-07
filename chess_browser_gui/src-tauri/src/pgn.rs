@@ -147,7 +147,13 @@ pub async fn pgn_create_game(
                     initial_tags: req.initial_tags,
                     moves: req.annotations,
                 };
-                db.create_game(&req.initial_fen, &req.tags.into_tags(), &annotations)
+                let custom_tags = req.tags.custom_tags.clone();
+                db.create_game(
+                    &req.initial_fen,
+                    &req.tags.into_tags(),
+                    custom_tags.as_slice(),
+                    &annotations,
+                )
             })
             .map_err(cmd_error)
     })
@@ -252,6 +258,12 @@ pub fn apply_pgn_save(
     let mut edit = db
         .get_game_edit(game_id)
         .ok_or_else(|| ChessBrowserError::Other(format!("Game {game_id} not found")))?;
+    // The dialog's custom list replaces the stored one wholesale (same as
+    // the CBDB path): this carries viewer edits such as an auto-added
+    // `Variant "Chess960"` and respects user deletions. `FEN`/`SetUp` and
+    // standard names in it are skipped by the serializer, which regenerates
+    // the position tags from the effective FEN.
+    edit.raw_tags = req.tags.custom_tags.clone();
     edit.tags = req.tags.into_tags();
     edit.annotations = chess_browser_core::AnnotatedGame {
         initial_comment: req.initial_comment,

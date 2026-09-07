@@ -451,8 +451,14 @@ pub async fn clipboard_create_game(
                     initial_tags: req.initial_tags,
                     moves: req.annotations,
                 };
-                db.create_game(&req.initial_fen, &req.tags.into_tags(), &annotations)
-                    .map_err(cmd_error)
+                let custom_tags = req.tags.custom_tags.clone();
+                db.create_game(
+                    &req.initial_fen,
+                    &req.tags.into_tags(),
+                    custom_tags.as_slice(),
+                    &annotations,
+                )
+                .map_err(cmd_error)
             }
         })
         .await
@@ -479,8 +485,14 @@ pub async fn clipboard_create_game(
                 initial_tags: req.initial_tags,
                 moves: req.annotations,
             };
+            let custom_tags = req.tags.custom_tags.clone();
             let id = db
-                .create_game(&req.initial_fen, &req.tags.into_tags(), &annotations)
+                .create_game(
+                    &req.initial_fen,
+                    &req.tags.into_tags(),
+                    custom_tags.as_slice(),
+                    &annotations,
+                )
                 .map_err(cmd_error)?;
             let new_text = std::fs::read_to_string(&snapshot).map_err(|e| {
                 CommandError::new(
@@ -655,26 +667,19 @@ pub async fn clipboard_move(
     })
 }
 
+/// Renders the viewer's draft game as PGN text. Custom headers come from the
+/// request (viewer state, including an auto-added `Variant "Chess960"`);
+/// `pane`/`game_id` only identify the source pane for the frontend and are
+/// otherwise unused.
 #[tauri::command]
 pub async fn clipboard_copy_game(
     pane: String,
     game_id: u32,
     req: crate::dto::CopyGameRequest,
 ) -> Result<String, CommandError> {
+    let _ = (pane, game_id);
     tauri::async_runtime::spawn_blocking(move || {
-        let raw_tags: Vec<(String, String)> = if pane == PANE_APP {
-            open_app_clipboard()?
-                .get_game_edit(game_id)
-                .map(|edit| edit.raw_tags)
-                .unwrap_or_default()
-        } else {
-            let text = read_os_clipboard_blocking();
-            // Read-only: parse the clipboard text in memory, no snapshot file.
-            let db = PgnDatabase::from_text(&text).map_err(cmd_error)?;
-            db.get_game_edit(game_id)
-                .map(|edit| edit.raw_tags)
-                .unwrap_or_default()
-        };
+        let raw_tags: Vec<(String, String)> = req.tags.custom_tags.clone();
         let tags = req.tags.into_tags();
         let initial_comment = req.initial_comment.clone();
         let annotations = chess_browser_core::AnnotatedGame {

@@ -386,6 +386,8 @@ export interface PositionInfoDto {
 	is_check: boolean;
 	is_checkmate: boolean;
 	legal_moves: Record<string, string[]>;
+	/** True when the position is a strict Chess960 starting position. */
+	is_chess960_start: boolean;
 }
 
 export interface AnnotatedMoveDto {
@@ -421,7 +423,6 @@ export interface PasteApplied {
 export type PasteOutcome = PasteApplied | PasteConflict;
 
 export interface CopyGameRequest {
-	gameId: number;
 	initialFen: string;
 	initialComment: string | null;
 	initialTags: CommentTag[];

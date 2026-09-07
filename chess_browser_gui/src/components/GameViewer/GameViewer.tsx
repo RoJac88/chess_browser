@@ -375,7 +375,6 @@ export function GameViewer(props: GameViewerProps) {
 		try {
 			pgn = isClipboard
 				? await clipboardCopyGame(props.pane ?? "system", gameId(), {
-						gameId: gameId(),
 						initialFen: data.initial_fen,
 						initialComment: data.initial_comment,
 						initialTags: data.initial_tags,
@@ -387,7 +386,6 @@ export function GameViewer(props: GameViewerProps) {
 						isPgn ? "pgn" : "chess_browser",
 						newGame,
 						{
-							gameId: gameId(),
 							initialFen: data.initial_fen,
 							initialComment: data.initial_comment,
 							initialTags: data.initial_tags,

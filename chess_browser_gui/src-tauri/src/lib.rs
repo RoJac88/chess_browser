@@ -466,7 +466,6 @@ mod tests {
     fn copy_game_request_preserves_custom_tags() {
         let req: CopyGameRequest = serde_json::from_str(
             r#"{
-                "gameId": 3,
                 "initialFen": "start",
                 "initialComment": null,
                 "initialTags": [],
