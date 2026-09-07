@@ -1229,7 +1229,7 @@ pub struct TaskDto {
     pub id: u64,
     /// Machine-readable kind: `import-pgn`, `import-transfer`, `verify`,
     /// `verify-deep`, `migrate`, `compact`, `vacuum`, `reindex`,
-    /// `build-indexes`, `purge`, `delete-games`, `restore-games`.
+    /// `build-indexes`, `purge`.
     pub kind: String,
     pub title: String,
     pub target_path: Option<String>,

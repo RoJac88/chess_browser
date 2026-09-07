@@ -80,12 +80,6 @@ export function summarizeTaskResult(task: Task): string | undefined {
 				? "There were no deleted games."
 				: `Removed ${formatCount(count)} deleted games.`;
 		}
-		case "delete-games":
-		case "restore-games": {
-			const count = Number(result);
-			if (Number.isNaN(count)) return undefined;
-			return `${task.kind === "delete-games" ? "Deleted" : "Restored"} ${formatCount(count)} games.`;
-		}
 		default:
 			return undefined;
 	}

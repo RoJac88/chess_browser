@@ -127,15 +127,9 @@ export function TaskResult(props: TaskResultProps): JSX.Element {
 					}
 				/>
 			</Show>
-			<Show
-				when={
-					props.task.kind === "purge" ||
-					props.task.kind === "delete-games" ||
-					props.task.kind === "restore-games"
-				}
-			>
+			<Show when={props.task.kind === "purge"}>
 				<CountView
-					text={`${props.task.kind === "purge" ? "Removed" : props.task.kind === "delete-games" ? "Deleted" : "Restored"} ${Number(result()).toLocaleString()} games.`}
+					text={`Removed ${Number(result()).toLocaleString()} games.`}
 				/>
 			</Show>
 		</Show>

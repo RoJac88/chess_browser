@@ -20,9 +20,9 @@ use tauri_specta::Event;
 use tauri::{AppHandle, Manager};
 
 use crate::dto::{
-    CompactionResultDto, GameSelectorDto, GamesChangedDto, MigrationResultDto, TaskDto,
-    TaskPayloadDto, TaskProgressDto, TaskStatusDto, TaskTransferSourceDto, TransferSourceDto,
-    VerifyFileDto, VerifyReportDto,
+    CompactionResultDto, GamesChangedDto, MigrationResultDto, TaskDto, TaskPayloadDto,
+    TaskProgressDto, TaskStatusDto, TaskTransferSourceDto, TransferSourceDto, VerifyFileDto,
+    VerifyReportDto,
 };
 use crate::error::CommandError;
 use crate::AppState;
@@ -181,7 +181,6 @@ enum TaskJob {
     },
     GameTransfer(GameTransferParams),
     Maintenance(MaintenanceKind, String),
-    BulkEdit(BulkEditKind, String, Box<GameSelectorDto>),
 }
 
 #[derive(Clone)]
@@ -232,21 +231,6 @@ impl MaintenanceKind {
             }
             MaintenanceKind::BuildMask => ("build-mask", "Build mask index", true),
             MaintenanceKind::Purge => ("purge", "Purge deleted games", true),
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum BulkEditKind {
-    DeleteGames,
-    RestoreGames,
-}
-
-impl BulkEditKind {
-    fn spec(self) -> (&'static str, &'static str) {
-        match self {
-            BulkEditKind::DeleteGames => ("delete-games", "Delete games"),
-            BulkEditKind::RestoreGames => ("restore-games", "Restore games"),
         }
     }
 }
@@ -659,9 +643,6 @@ fn build_worker(job: TaskJob) -> Worker {
             serde_json::to_value(reports).map_err(|e| format!("Serialization failed: {e}"))
         }),
         TaskJob::Maintenance(kind, path) => Box::new(move |ctx| run_maintenance(kind, &path, ctx)),
-        TaskJob::BulkEdit(kind, path, selector) => {
-            Box::new(move |ctx| run_bulk_edit(kind, &path, *selector, ctx))
-        }
     }
 }
 
@@ -930,25 +911,6 @@ fn run_build_indexes_task(path: &str, ctx: &TaskContext) -> Result<Vec<String>, 
     Ok(rebuilt)
 }
 
-fn run_bulk_edit(
-    kind: BulkEditKind,
-    path: &str,
-    selector: GameSelectorDto,
-    ctx: &TaskContext,
-) -> Result<Value, String> {
-    use crate::games::apply_selection_deleted;
-    let deleted = matches!(kind, BulkEditKind::DeleteGames);
-    ctx.report_indeterminate(match kind {
-        BulkEditKind::DeleteGames => "Deleting games…",
-        BulkEditKind::RestoreGames => "Restoring games…",
-    });
-    let mut db = crate::maintenance::open_writer(path).map_err(|e| e.to_string())?;
-    let count = apply_selection_deleted(&mut db, &selector, deleted).map_err(|e| e.to_string())?;
-    ctx.bump_generation();
-    ctx.emit_changed(path);
-    serde_json::to_value(count).map_err(|e| format!("Serialization failed: {e}"))
-}
-
 // ---------------------------------------------------------------------------
 // Commands
 // ---------------------------------------------------------------------------
@@ -1082,7 +1044,6 @@ pub async fn create_maintenance_task(
     app: tauri::AppHandle,
     kind: String,
     path: String,
-    selector: Option<GameSelectorDto>,
     state: tauri::State<'_, AppState>,
 ) -> Result<TaskDto, CommandError> {
     let job = match kind.as_str() {
@@ -1096,25 +1057,6 @@ pub async fn create_maintenance_task(
         "build-positions" => MaintenanceKind::BuildPositions,
         "build-mask" => MaintenanceKind::BuildMask,
         "purge" => MaintenanceKind::Purge,
-        "delete-games" | "restore-games" => {
-            let selector = selector
-                .ok_or_else(|| CommandError::new("error", "A game selection is required"))?;
-            let bulk = if kind == "delete-games" {
-                BulkEditKind::DeleteGames
-            } else {
-                BulkEditKind::RestoreGames
-            };
-            let (kind_id, title) = bulk.spec();
-            return Ok(register_and_start(
-                &state.tasks,
-                &app,
-                TaskJob::BulkEdit(bulk, path.clone(), Box::new(selector)),
-                kind_id,
-                title,
-                path,
-                false,
-            ));
-        }
         other => {
             return Err(CommandError::new(
                 "error",

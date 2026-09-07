@@ -867,6 +867,13 @@ impl MetadataDb {
     /// never collides mid-update.
     /// `sentinel_txn`, when given, records the journal sentinel inside this
     /// same transaction so a crash cannot separate the two.
+    ///
+    /// The purged rows are identified by the `deleted` flag rather than a
+    /// `NOT IN` list over the survivors: the purged set is exactly the
+    /// soft-deleted rows at every call site (both `purge_deleted` and the
+    /// journal replay, which runs before any other writer can touch the
+    /// metadata side), and a bind parameter per survivor would exceed
+    /// SQLite's `SQLITE_MAX_VARIABLE_NUMBER` on large databases.
     pub(crate) fn purge(
         &mut self,
         remap: &HashMap<u32, u32>,
@@ -875,10 +882,6 @@ impl MetadataDb {
         if remap.is_empty() {
             return Ok(());
         }
-
-        let old_ids: Vec<i64> = remap.keys().map(|k| *k as i64).collect();
-        let placeholders: Vec<String> = (0..old_ids.len()).map(|i| format!("?{}", i + 1)).collect();
-        let in_clause = placeholders.join(", ");
 
         // Renumbering metadata primary keys mid-transaction would trip the
         // annotations foreign key, so enforcement is disabled for the rewrite
@@ -891,13 +894,11 @@ impl MetadataDb {
         let result = (|| -> Result<()> {
             let tx = self.conn.transaction()?;
             tx.execute(
-                &format!("DELETE FROM annotations WHERE game_id NOT IN ({in_clause})"),
-                rusqlite::params_from_iter(old_ids.iter()),
+                "DELETE FROM annotations WHERE game_id IN \
+                 (SELECT game_id FROM metadata WHERE deleted = 1)",
+                [],
             )?;
-            tx.execute(
-                &format!("DELETE FROM metadata WHERE game_id NOT IN ({in_clause})"),
-                rusqlite::params_from_iter(old_ids.iter()),
-            )?;
+            tx.execute("DELETE FROM metadata WHERE deleted = 1", [])?;
 
             let mut stmt =
                 tx.prepare_cached("UPDATE metadata SET game_id = ? WHERE game_id = ?")?;
@@ -1762,6 +1763,55 @@ mod tests {
                 .unwrap(),
             2
         );
+    }
+
+    /// Regression: purge used to bind one variable per surviving game in a
+    /// `NOT IN (...)` clause, which breaks SQLite's 32766-variable limit
+    /// (`SQLITE_MAX_VARIABLE_NUMBER`) on large databases. The purged set is
+    /// now selected via the `deleted` flag, so no variable count depends on
+    /// the database size.
+    #[test]
+    fn test_purge_beyond_sqlite_variable_limit() {
+        let (_dir, mut db) = setup_db();
+        let total = 33_000u32;
+        {
+            let tx = db.begin_transaction().unwrap();
+            for id in 0..total {
+                db.append(id, &sample_tags(), 10).unwrap();
+            }
+            tx.commit().unwrap();
+        }
+
+        let ann = AnnotatedGame {
+            initial_comment: None,
+            initial_tags: Vec::new(),
+            moves: vec![],
+        };
+        db.write_annotations(0, &ann).unwrap();
+        db.write_annotations(total - 1, &ann).unwrap();
+
+        let deleted_start = total - 5;
+        for id in deleted_start..total {
+            db.soft_delete(id).unwrap();
+        }
+
+        // Every game except the soft-deleted ones survives with its id kept.
+        let remap: HashMap<u32, u32> = (0..deleted_start).map(|id| (id, id)).collect();
+        db.purge(&remap, None).unwrap();
+
+        assert_eq!(
+            db.count_matching(&MetadataQuery::default(), None, &[])
+                .unwrap(),
+            u64::from(deleted_start)
+        );
+        assert!(db.deleted_ids().unwrap().is_empty());
+        // The purged games' annotations went with them; the survivor's stayed.
+        assert!(db.get_annotations(deleted_start).unwrap().is_none());
+        assert!(db.get_annotations(total - 1).unwrap().is_none());
+        assert!(db.get_annotations(0).unwrap().is_some());
+        assert!(db.get_by_id(deleted_start).unwrap().is_none());
+        assert!(db.get_by_id(total - 1).unwrap().is_none());
+        assert!(db.get_by_id(deleted_start - 1).unwrap().is_some());
     }
 
     fn tags_for(name: &str, year: u16, result: GameResult) -> GameTags {

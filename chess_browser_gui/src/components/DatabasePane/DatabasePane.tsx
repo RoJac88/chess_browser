@@ -46,6 +46,7 @@ import {
 	readClipboardText,
 	type SelectionStats,
 	selectionStats,
+	setGamesDeleted,
 } from "../../commands";
 import { type GameTransferPayload, readGameTransfer } from "../../gameTransfer";
 import {
@@ -886,13 +887,17 @@ export function DatabasePane(props: DatabasePaneProps) {
 		const sel = currentSelector();
 		if (!sel) return;
 
+		// Soft delete/restore is a single metadata UPDATE, so it applies
+		// inline; the `games-changed` event refreshes the listing and
+		// clears the selection.
 		const doRestore = restoreMode();
-		createMaintenanceTask(
-			doRestore ? "restore-games" : "delete-games",
-			props.database.path,
-			sel,
-		)
-			.then(() => openTasksTab())
+		setGamesDeleted(props.database.path, sel, !doRestore)
+			.then((count) =>
+				showSuccess(
+					doRestore ? "Restored" : "Deleted",
+					`${count} ${pluralize(count, "game")} ${doRestore ? "restored" : "deleted"}.`,
+				),
+			)
 			.catch((e) => showError("Operation failed", extractError(e).message));
 	};
 

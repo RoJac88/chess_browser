@@ -137,9 +137,7 @@ export type MaintenanceTaskKind =
 	| "build-indexes"
 	| "build-positions"
 	| "build-mask"
-	| "purge"
-	| "delete-games"
-	| "restore-games";
+	| "purge";
 
 // --- Frontend-owned types (kept) -------------------------------------------
 // UI model shapes with no exact backend counterpart, or deliberately
@@ -1324,19 +1322,25 @@ export function createGameTransferTask(params: {
 	);
 }
 
-/** Creates and immediately starts (or queues) a maintenance/bulk-edit task. */
+/** Creates and immediately starts (or queues) a maintenance task. */
 export function createMaintenanceTask(
 	kind: MaintenanceTaskKind,
 	path: string,
-	selector?: GameSelector,
 ): Promise<Task> {
+	return fromResult(gen.createMaintenanceTask(kind, path), { silent: true });
+}
+
+/** Soft-deletes (deleted=true) or restores the selected CBDB games inline. */
+export function setGamesDeleted(
+	dbPath: string,
+	selector: GameSelector,
+	deleted: boolean,
+): Promise<number> {
 	return fromResult(
-		gen.createMaintenanceTask(
-			kind,
-			path,
-			selector ? toSelectorDto(selector) : null,
-		),
-		{ silent: true },
+		gen.setGamesDeleted(dbPath, toSelectorDto(selector), deleted),
+		{
+			silent: true,
+		},
 	);
 }
 

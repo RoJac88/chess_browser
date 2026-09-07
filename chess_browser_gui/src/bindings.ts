@@ -46,6 +46,12 @@ export const commands = {
 	 */
 	selectionStats: (path: string, selector: GameSelectorDto) => typedError<SelectionStatsDto, CommandError>(__TAURI_INVOKE("selection_stats", { path, selector })),
 	/**
+	 *  Soft-deletes or restores the games picked by `selector` immediately: the
+	 *  flag flip is a single SQLite update, so it runs inline instead of going
+	 *  through the background task system.
+	 */
+	setGamesDeleted: (path: string, selector: GameSelectorDto, deleted: boolean) => typedError<number, CommandError>(__TAURI_INVOKE("set_games_deleted", { path, selector, deleted })),
+	/**
 	 *  Aborts an in-flight lazy index rebuild for the given database. The rebuild
 	 *  stops between work units; the database stays flagged dirty so the next
 	 *  board search retries from scratch.
@@ -74,7 +80,7 @@ export const commands = {
 	listTasks: () => typedError<TaskDto[], CommandError>(__TAURI_INVOKE("list_tasks")),
 	createImportTask: (dbPath: string, pgnPaths: string[]) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("create_import_task", { dbPath, pgnPaths })),
 	createGameTransferTask: (sources: TransferSourceDto[], destinationKind: string, destinationPath: string, destinationPane: string | null, destinationName: string, autoConfirmMs: number | null) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("create_game_transfer_task", { sources, destinationKind, destinationPath, destinationPane, destinationName, autoConfirmMs })),
-	createMaintenanceTask: (kind: string, path: string, selector: { kind: "ids"; ids: number[] } | { kind: "allMatching"; filter?: FilterDto | null; excludeIds?: number[] } | null) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("create_maintenance_task", { kind, path, selector })),
+	createMaintenanceTask: (kind: string, path: string) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("create_maintenance_task", { kind, path })),
 	startTask: (id: number) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("start_task", { id })),
 	cancelTask: (id: number) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("cancel_task", { id })),
 	removeTask: (id: number) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("remove_task", { id })),
@@ -1190,7 +1196,7 @@ export type TaskDto = {
 	/**
 	 *  Machine-readable kind: `import-pgn`, `import-transfer`, `verify`,
 	 *  `verify-deep`, `migrate`, `compact`, `vacuum`, `reindex`,
-	 *  `build-indexes`, `purge`, `delete-games`, `restore-games`.
+	 *  `build-indexes`, `purge`.
 	 */
 	kind: string,
 	title: string,

@@ -568,6 +568,30 @@ pub(crate) fn apply_selection_deleted(
     selector.to_core().set_deleted(db, deleted).map_err(cmd_error)
 }
 
+/// Soft-deletes or restores the games picked by `selector` immediately: the
+/// flag flip is a single SQLite update, so it runs inline instead of going
+/// through the background task system.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_games_deleted(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    path: String,
+    selector: GameSelectorDto,
+    deleted: bool,
+) -> Result<u32, CommandError> {
+    let open_path = Path::new(&path).to_path_buf();
+    let count = tauri::async_runtime::spawn_blocking(move || {
+        let mut db = Database::open_writer(open_path).map_err(cmd_error)?;
+        apply_selection_deleted(&mut db, &selector, deleted)
+    })
+    .await
+    .map_err(task_panicked)??;
+    state.bump_generation();
+    let _ = crate::events::GamesChanged(crate::dto::GamesChangedDto { path }).emit(&app);
+    Ok(count)
+}
+
 /// Players tab rows. Returns the cached `Arc` directly instead of a cloned
 /// `Vec` so repeated tab activations stay allocation-free apart from JSON
 /// serialization; the emitted JSON array shape is unchanged.
