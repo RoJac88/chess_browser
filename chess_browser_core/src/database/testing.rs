@@ -4417,3 +4417,236 @@ mod bulk_import_tests {
         let _ = std::fs::remove_dir_all(&db_path);
     }
 }
+
+mod import_session_tests {
+    use super::*;
+    use crate::import_pipeline::{MultiFileImport, RunOutcome};
+    use crate::testutil::temp_db;
+    use std::sync::atomic::AtomicBool;
+
+    fn game_text(i: usize) -> String {
+        format!(
+            "[Event \"Import\"]\n[Site \"Test\"]\n[Date \"2024.01.01\"]\n[White \"P{i}\"]\n[Black \"Q{i}\"]\n[Result \"1-0\"]\n\n1. e4 e5 1-0\n"
+        )
+    }
+
+    fn joined(count: usize, offset: usize) -> String {
+        (offset..offset + count).map(game_text).collect::<Vec<_>>().join("\n\n")
+    }
+
+    /// The parallel file parse must match the scanner's sectioning exactly
+    /// for tricky inputs: `%` line comments, blank lines inside `{...}`
+    /// comments, a tagless-head game, and a blank line inside a variation
+    /// (which does split, matching the parser). Content and hashes must be
+    /// identical to ingesting the same games as text.
+    #[test]
+    fn file_import_parallel_parse_handles_tricky_sections() {
+        let db_path = temp_db();
+        let mut db = Database::create(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("tricky.pgn");
+        std::fs::write(
+            &pgn_path,
+            "% leading line comment\n\n[Event \"One\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"1-0\"]\n\n1. e4 { comment with\n\na blank line inside } e5 1-0\n\n[Event \"Two\"]\n[White \"C\"]\n[Black \"D\"]\n[Result \"1-0\"]\n\n1. d4 { second comment\n\nsplitting nothing } d5 0-1\n\nNf3 Nf6 1/2-1/2\n\n[Event \"Three\"]\n[White \"E\"]\n[Black \"F\"]\n[Result \"*\"]\n\n1. c4 *\n",
+        )
+        .unwrap();
+
+        let report = db.ingest_pgn(&pgn_path).unwrap();
+        assert_eq!(report.games_added, 4);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(db.game_count().unwrap(), 4);
+
+        let text_hashes =
+            crate::pgn::pgn_file_identity_hashes(&pgn_path).unwrap();
+        let stored_hashes =
+            crate::identity_hashes_for_ids(&db_path, &[0, 1, 2, 3]).unwrap();
+        assert_eq!(text_hashes, stored_hashes);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    /// A file large enough to cross several parallel rounds and several
+    /// 10k persist batches must land every game exactly once.
+    #[test]
+    fn file_import_ingests_across_round_and_batch_boundaries() {
+        let db_path = temp_db();
+        let mut db = Database::create(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("big.pgn");
+        std::fs::write(&pgn_path, joined(25_000, 0)).unwrap();
+
+        let report = db.ingest_pgn(&pgn_path).unwrap();
+        assert_eq!(report.games_added, 25_000);
+        assert!(report.errors.is_empty());
+        assert_eq!(db.game_count().unwrap(), 25_000);
+        assert_eq!(
+            db.count_matching_games(&MetadataQuery::default(), None, &[])
+                .unwrap(),
+            25_000
+        );
+        // The session recreated the metadata import indexes at the end.
+        let names: Vec<String> = {
+            let conn = rusqlite::Connection::open(db_path.join("metadata.db")).unwrap();
+            let mut stmt = conn
+                .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_metadata%'")
+                .unwrap();
+            stmt.query_map([], |row| row.get::<_, String>(0))
+                .unwrap()
+                .map(|row| row.unwrap())
+                .collect()
+        };
+        assert_eq!(names.len(), 7, "{names:?}");
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    /// A cancel observed mid-file keeps the batches already committed and
+    /// leaves the database indexed and queryable.
+    #[test]
+    fn file_import_cancel_keeps_committed_batches_and_heals() {
+        let db_path = temp_db();
+        let mut db = Database::create(db_path.clone()).unwrap();
+        let pgn_path = db_path.join("cancelled.pgn");
+        std::fs::write(&pgn_path, joined(25_000, 0)).unwrap();
+        let cancel = AtomicBool::new(false);
+
+        // Trip the flag once the first 10k persist has been reported. The
+        // cancel-taking entry point is used directly: `ingest_pgn` passes no
+        // flag.
+        let deleted = db.deleted_ids().unwrap();
+        let report = db
+            .ingest_pgn_with_progress_cancel(
+                &pgn_path,
+                Some(&cancel),
+                &deleted,
+                &IngestOptions::default(),
+                |progress| {
+                    if progress.phase == ImportPhase::Parsing
+                        && progress.completed >= 10_240
+                    {
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+        // The file "completes" with partial data (historical behavior):
+        // the report counts exactly the games that were committed, the
+        // rest was dropped with the cancelled batches.
+        assert!(report.games_added < 25_000);
+        assert!(report.games_added >= 10_000, "{}", report.games_added);
+        assert_eq!(db.game_count().unwrap(), report.games_added);
+        assert_eq!(
+            db.count_matching_games(&MetadataQuery::default(), None, &[])
+                .unwrap(),
+            u64::from(report.games_added)
+        );
+
+        // The database reopens cleanly with its indexes intact.
+        db.close().unwrap();
+        let db = Database::open_existing(db_path.clone()).unwrap();
+        assert_eq!(
+            db.count_matching_games(&MetadataQuery::default(), None, &[])
+                .unwrap(),
+            u64::from(report.games_added)
+        );
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    /// A multi-file run shares one session: indexes are dropped and
+    /// recreated once for the whole run, dedup works across files, and each
+    /// file's ledger credits exactly its contributed games.
+    #[test]
+    fn multi_file_run_shares_one_session() {
+        let db_path = temp_db();
+        let mut db = Database::create(db_path.clone()).unwrap();
+        let first = db_path.join("first.pgn");
+        let second = db_path.join("second.pgn");
+        std::fs::write(&first, joined(2, 0)).unwrap();
+        // Second file repeats game 0 and adds one new game.
+        let mut second_games = vec![game_text(0), game_text(7)];
+        std::fs::write(&second, second_games.join("\n\n")).unwrap();
+        second_games.clear();
+
+        let paths = vec![
+            first.to_string_lossy().to_string(),
+            second.to_string_lossy().to_string(),
+        ];
+        let outcome: RunOutcome = MultiFileImport {
+            db: &mut db,
+            paths: &paths,
+            cancel: None,
+            options: Default::default(),
+        }
+        .run(|_| Ok(()), |_| Ok(()))
+        .unwrap();
+        assert!(!outcome.aborted);
+        assert_eq!(outcome.files.len(), 2);
+        assert_eq!(outcome.files[0].report.as_ref().unwrap().games_added, 2);
+        assert_eq!(outcome.files[1].report.as_ref().unwrap().games_added, 1);
+        assert_eq!(outcome.files[1].report.as_ref().unwrap().games_skipped, 1);
+        assert_eq!(db.game_count().unwrap(), 3);
+
+        // Both files are registered and ledgers credit their contributions.
+        let status = crate::maintenance_report(&db_path).unwrap();
+        let imported = &status.status.imported_files;
+        assert_eq!(imported.len(), 2);
+        for file in imported {
+            let presence = file.presence.expect("both files are tracked");
+            assert!(presence.is_complete(), "{file:?}");
+        }
+        let total_expected: u64 =
+            imported.iter().map(|f| f.presence.map(|p| p.live).unwrap_or(0)).sum();
+        assert_eq!(total_expected, 3);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    /// A cancel between files aborts the run, recreates the metadata
+    /// indexes and keeps the committed files queryable after reopening.
+    #[test]
+    fn multi_file_run_cancel_aborts_and_heals() {
+        let db_path = temp_db();
+        let mut db = Database::create(db_path.clone()).unwrap();
+        let first = db_path.join("first.pgn");
+        let second = db_path.join("second.pgn");
+        std::fs::write(&first, joined(2, 0)).unwrap();
+        std::fs::write(&second, joined(2, 10)).unwrap();
+        let cancel = AtomicBool::new(false);
+
+        let paths = vec![
+            first.to_string_lossy().to_string(),
+            second.to_string_lossy().to_string(),
+        ];
+        let outcome: RunOutcome = MultiFileImport {
+            db: &mut db,
+            paths: &paths,
+            cancel: Some(&cancel),
+            options: Default::default(),
+        }
+        .run(
+            |_| Ok(()),
+            |_| {
+                // Abort at the first file boundary.
+                cancel.store(Ordering::Relaxed == Ordering::Relaxed, Ordering::Relaxed);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(outcome.aborted);
+        assert_eq!(outcome.files.len(), 1);
+        assert_eq!(db.game_count().unwrap(), 2);
+
+        db.close().unwrap();
+        let db = Database::open_existing(db_path.clone()).unwrap();
+        assert_eq!(
+            db.count_matching_games(&MetadataQuery::default(), None, &[])
+                .unwrap(),
+            2
+        );
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+}

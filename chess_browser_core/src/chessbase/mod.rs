@@ -180,6 +180,35 @@ impl ChessbaseDb {
         }
     }
 
+    /// Decodes many games straight into the ingest representation across the
+    /// rayon pool, preserving id order (so a conversion assigns stable game
+    /// ids). Decode failures come back as skips carrying the CBH record id —
+    /// the same shape the PGN-text extraction path reports. Concurrency is
+    /// safe: the CBG file is a read-only memory map and every other member
+    /// is immutable after open (the listings page sort already runs
+    /// `&ClassicDb` across rayon workers).
+    pub(crate) fn games_to_ingest(
+        &self,
+        ids: &[u32],
+    ) -> (Vec<crate::pgn::GameWithMoves>, Vec<(u32, String)>) {
+        use rayon::prelude::*;
+        let results: Vec<crate::Result<crate::pgn::GameWithMoves>> = ids
+            .par_iter()
+            .map(|&id| match self {
+                Self::Classic(db) => db.game_to_ingest(id),
+            })
+            .collect();
+        let mut games = Vec::with_capacity(ids.len());
+        let mut skipped = Vec::new();
+        for (&id, result) in ids.iter().zip(results) {
+            match result {
+                Ok(game) => games.push(game),
+                Err(e) => skipped.push((id, e.to_string())),
+            }
+        }
+        (games, skipped)
+    }
+
     pub fn path(&self) -> &Path {
         match self {
             Self::Classic(db) => db.path(),

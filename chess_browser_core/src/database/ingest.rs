@@ -3,8 +3,9 @@
 
 use super::*;
 use super::rebuild::position_postings_from_replayed;
+use rayon::prelude::*;
 use std::fs::File;
-use std::io::{BufReader, Seek, SeekFrom};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 
 pub(crate) const PERSIST_BATCH_SIZE: usize = 10_000;
 pub(crate) const PROGRESS_INTERVAL: usize = 100;
@@ -50,6 +51,43 @@ struct PersistConfig<'a> {
     /// Per-call drop/recreate over a growing multi-million-row table is
     /// quadratic overall.
     bulk: bool,
+}
+
+/// Running totals of one file ingest (games + parse errors + the monotone
+/// section counter the Parsing progress events report).
+#[derive(Default)]
+struct FileIngestTotals {
+    added: u32,
+    restored: u32,
+    skipped: u32,
+    section: usize,
+    errors: Vec<(usize, String)>,
+}
+
+impl FileIngestTotals {
+    /// Error count including a sequential path's not-yet-merged batch.
+    fn errors_len(&self, batch: &[(usize, String)]) -> usize {
+        self.errors.len() + batch.len()
+    }
+}
+
+/// Parallel parse fan-out: one worker per core, capped so per-worker range
+/// buffers stay bounded on many-core machines (same cap pattern as the
+/// opening-book and index rebuilds).
+fn parse_worker_count() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .clamp(1, 16)
+}
+
+/// Reads `[start, end)` from `path` into a fresh buffer — one open per
+/// group; the parallel parse reads groups concurrently.
+fn read_file_range(path: &Path, start: u64, end: u64) -> std::io::Result<Vec<u8>> {
+    let mut file = File::open(path)?;
+    file.seek(SeekFrom::Start(start))?;
+    let mut buffer = Vec::with_capacity((end - start) as usize);
+    file.take(end - start).read_to_end(&mut buffer)?;
+    Ok(buffer)
 }
 
 impl Database {
@@ -126,6 +164,12 @@ impl Database {
         Ok(IngestClass::New)
     }
 
+    /// Imports one PGN file. The heavy lifting (hash+scan pass, fast path,
+    /// sequential-or-parallel parse, per-file scope) lives in
+    /// [`BulkImport::ingest_pgn_file`]; this wrapper scopes the file into a
+    /// single-file session so the metadata import indexes are dropped once
+    /// and recreated once, with compaction at the end. The `deleted` snapshot
+    /// and `options` keep their historical per-call meaning.
     pub fn ingest_pgn_with_progress_cancel<F>(
         &mut self,
         path: &Path,
@@ -137,228 +181,11 @@ impl Database {
     where
         F: FnMut(ImportProgress) -> Result<()>,
     {
-        self.ensure_writable()?;
-        let file = path.to_path_buf();
-        on_progress(ImportProgress {
-            file: file.clone(),
-            phase: ImportPhase::Opening,
-            completed: 0,
-            total: None,
-            games_added: 0,
-            games_restored: 0,
-            games_skipped: 0,
-            errors: 0,
-        })?;
-
-        // D4: single handle for hash+count and main parse — saves one File::open
-        // (CIFS RTT) vs previous two separate opens; throughput still 2 passes
-        // but ideal would be TeeReader single pass (deferred to avoid complexity).
-        let mut file_for_hash = File::open(path)?;
-        let (file_hash, estimated_total) =
-            pgn::hash_and_count_reader(BufReader::new(&mut file_for_hash))?;
-        file_for_hash.seek(SeekFrom::Start(0))?;
-        let mut attribution = Some(SourceAttribution::prepare(&self.metadata_db, file_hash)?);
-
-        if self.ingested_files.contains_key(&file_hash) {
-            // P0: reuse same handle + seek instead of second File::open (1 RTT saved on re-import).
-            file_for_hash.seek(SeekFrom::Start(0))?;
-            let source_hashes =
-                pgn::collect_hashes_only_reader(BufReader::new(&mut file_for_hash))?;
-            file_for_hash.seek(SeekFrom::Start(0))?;
-            if self.source_is_complete(&source_hashes)? {
-                let report = IngestReport {
-                    file: path.to_path_buf(),
-                    games_added: 0,
-                    games_restored: 0,
-                    games_skipped: 0,
-                    errors: vec![(0, "File already ingested".to_string())],
-                };
-                let _ = on_progress(ImportProgress {
-                    file: file.clone(),
-                    phase: ImportPhase::Completed,
-                    completed: 1,
-                    total: Some(1),
-                    games_added: 0,
-                    games_restored: 0,
-                    games_skipped: 0,
-                    errors: 1,
-                });
-                return Ok(report);
-            }
-        }
-
-        on_progress(ImportProgress {
-            file: file.clone(),
-            phase: ImportPhase::Opening,
-            completed: 0,
-            total: None,
-            games_added: 0,
-            games_restored: 0,
-            games_skipped: 0,
-            errors: 0,
-        })?;
-        on_progress(ImportProgress {
-            file: file.clone(),
-            phase: ImportPhase::Parsing,
-            completed: 0,
-            total: Some(estimated_total),
-            games_added: 0,
-            games_restored: 0,
-            games_skipped: 0,
-            errors: 0,
-        })?;
-
-        let mut reader = Reader::new(BufReader::new(file_for_hash));
-        let mut visitor = pgn::MoveCollector::new();
-        let mut seen_in_file = HashSet::new();
-        let mut errors: Vec<(usize, String)> = Vec::new();
-        let mut section = 0usize;
-        let deleted = deleted.clone();
-
-        let mut total_games_skipped = 0u32;
-        let mut total_games_restored = 0u32;
-        let mut total_games_added = 0u32;
-
-        let mut batch: Vec<pgn::GameWithMoves> = Vec::new();
-        let mut batch_to_restore: Vec<CbdbGameId> = Vec::new();
-        let mut batch_games_skipped = 0u32;
-        let mut batch_games_restored = 0u32;
-        let mut batch_errors: Vec<(usize, String)> = Vec::new();
-
-        loop {
-            if cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
-                break;
-            }
-            let outcome = reader.read_game(&mut visitor);
-            section += 1;
-            match outcome {
-                Ok(None) => break,
-                Ok(Some(Ok(game))) => {
-                    match self.ingest_classify(&mut seen_in_file, game.identity_hash, &deleted)? {
-                        IngestClass::New => batch.push(game),
-                        IngestClass::Skip => batch_games_skipped += 1,
-                        IngestClass::Restore(ids) => {
-                            batch_to_restore.extend(ids);
-                            batch_games_restored += 1;
-                        }
-                    }
-
-                    if section.is_multiple_of(PROGRESS_INTERVAL) || section == 1 {
-                        on_progress(ImportProgress {
-                            file: file.clone(),
-                            phase: ImportPhase::Parsing,
-                            completed: section as u64,
-                            total: Some(estimated_total),
-                            games_added: total_games_added + batch.len() as u32,
-                            games_restored: total_games_restored + batch_games_restored,
-                            games_skipped: total_games_skipped + batch_games_skipped,
-                            errors: errors.len() + batch_errors.len(),
-                        })?;
-                    }
-                }
-                Ok(Some(Err(_))) => {
-                    let err_msg = visitor
-                        .error
-                        .take()
-                        .unwrap_or_else(|| "unknown error".to_string());
-                    batch_errors.push((section, err_msg));
-                    if section.is_multiple_of(PROGRESS_INTERVAL) {
-                        on_progress(ImportProgress {
-                            file: file.clone(),
-                            phase: ImportPhase::Parsing,
-                            completed: section as u64,
-                            total: Some(estimated_total),
-                            games_added: total_games_added + batch.len() as u32,
-                            games_restored: total_games_restored + batch_games_restored,
-                            games_skipped: total_games_skipped + batch_games_skipped,
-                            errors: errors.len() + batch_errors.len(),
-                        })?;
-                    }
-                }
-                Err(e) => return Err(e.into()),
-            }
-
-            if batch.len() >= PERSIST_BATCH_SIZE {
-                total_games_skipped += batch_games_skipped;
-                total_games_restored += batch_games_restored;
-                errors.append(&mut batch_errors);
-                let report = self.persist_new_games_with_progress(
-                    batch,
-                    &batch_to_restore,
-                    cancel,
-                    PersistConfig {
-                        attribution: &mut attribution,
-                        options,
-                        bulk: false,
-                    },
-                    &mut on_progress,
-                )?;
-                total_games_added += report.games_added;
-                batch = Vec::new();
-                batch_to_restore.clear();
-                batch_games_skipped = 0;
-                batch_games_restored = 0;
-                if cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
-                    break;
-                }
-            }
-        }
-
-        total_games_skipped += batch_games_skipped;
-        total_games_restored += batch_games_restored;
-        errors.append(&mut batch_errors);
-        if !batch.is_empty() || !batch_to_restore.is_empty() {
-            let report = self.persist_new_games_with_progress(
-                batch,
-                &batch_to_restore,
-                cancel,
-                PersistConfig {
-                    attribution: &mut attribution,
-                    options,
-                    bulk: false,
-                },
-                &mut on_progress,
-            )?;
-            total_games_added += report.games_added;
-        }
-
-        // A fully-skipped import (every game already present elsewhere)
-        // still marks the file tracked so its presence is ledger-reported.
-        if let Some(attr) = attribution.as_ref() {
-            self.metadata_db.source_ensure_tracked(attr.file_hash)?;
-        }
-
-        if !cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
-            on_progress(ImportProgress {
-                file: file.clone(),
-                phase: ImportPhase::Parsing,
-                completed: section as u64,
-                total: Some(estimated_total),
-                games_added: total_games_added,
-                games_restored: total_games_restored,
-                games_skipped: total_games_skipped,
-                errors: errors.len(),
-            })?;
-        }
-
-        self.register_file(file_hash, path)?;
-        let _ = on_progress(ImportProgress {
-            file: path.to_path_buf(),
-            phase: ImportPhase::Completed,
-            completed: 1,
-            total: Some(1),
-            games_added: total_games_added,
-            games_restored: total_games_restored,
-            games_skipped: total_games_skipped,
-            errors: errors.len(),
-        });
-        Ok(IngestReport {
-            file: path.to_path_buf(),
-            games_added: total_games_added,
-            games_restored: total_games_restored,
-            games_skipped: total_games_skipped,
-            errors,
-        })
+        let mut session =
+            self.begin_bulk_import_for(None, None, Some(deleted.clone()), *options)?;
+        let report = session.ingest_pgn_file(path, cancel, &mut on_progress)?;
+        session.finish(cancel, on_progress)?;
+        Ok(report)
     }
 
     fn persist_new_games_with_progress<F>(
@@ -794,14 +621,22 @@ impl Database {
 // Bulk import session
 // ---------------------------------------------------------------------------
 
+/// What [`BulkImport::ingest_game`] did with a parsed game; callers count
+/// these for their reports (the classification itself lives in the session).
+pub(crate) enum Accumulated {
+    New,
+    Skip,
+    Restored,
+}
+
 /// Cross-chunk bulk ingest session for streamed transfers (whole-database
-/// conversions and friends). Ingesting a multi-million-game source as N
-/// independent `ingest_pgn_text_...` chunks pays per-chunk costs thousands
-/// of times: the six metadata import indexes are dropped and rebuilt over
-/// the *entire growing table* on every chunk (quadratic overall), the
-/// tombstone set and the source-attribution ledger are re-derived, and every
-/// chunk end compacts the board-search indexes. On Mega-database-sized
-/// sources that overhead dominates the run time.
+/// conversions, PGN file imports and friends). Ingesting a multi-million-game
+/// source as N independent `ingest_pgn_text_...` chunks pays per-chunk costs
+/// thousands of times: the six metadata import indexes are dropped and
+/// rebuilt over the *entire growing table* on every chunk (quadratic
+/// overall), the tombstone set and the source-attribution ledger are
+/// re-derived, and every chunk end compacts the board-search indexes. On
+/// Mega-database-sized sources that overhead dominates the run time.
 ///
 /// The session pays each of them once: metadata indexes are dropped at
 /// [`Database::begin_bulk_import`] and recreated in [`BulkImport::finish`],
@@ -811,6 +646,11 @@ impl Database {
 /// the file ingest. Per-game classification semantics (dedup, skip, restore)
 /// match the per-chunk text ingest: the seen-hash window is cleared at each
 /// persist, after which duplicates are caught via the storage lookup.
+///
+/// File imports scope a whole source *run* into one session through
+/// [`BulkImport::begin_file`]/[`BulkImport::end_file`], so a multi-file
+/// import drops and recreates the metadata indexes once for the run instead
+/// of once per file.
 ///
 /// Dropping the session without `finish`/`abort` (an error return or panic
 /// unwind) recreates the metadata indexes best-effort via [`Drop`], so a
@@ -830,6 +670,7 @@ pub struct BulkImport<'a> {
     /// persist; later duplicates are caught via the storage lookup, which
     /// matches the per-chunk ingest's semantics.
     seen: HashSet<u64>,
+    options: IngestOptions,
     finished: bool,
 }
 
@@ -843,6 +684,20 @@ impl Database {
         source_file: Option<&Path>,
         source_file_hash: Option<u64>,
     ) -> Result<BulkImport<'_>> {
+        self.begin_bulk_import_for(source_file, source_file_hash, None, IngestOptions::default())
+    }
+
+    /// Like [`Self::begin_bulk_import`] with an explicit tombstone snapshot
+    /// and import options. `deleted = None` fetches the set from the
+    /// database; callers that own a snapshot (the multi-file run loads it
+    /// once for every file) pass it here.
+    pub fn begin_bulk_import_for(
+        &mut self,
+        source_file: Option<&Path>,
+        source_file_hash: Option<u64>,
+        deleted: Option<HashSet<u32>>,
+        options: IngestOptions,
+    ) -> Result<BulkImport<'_>> {
         self.ensure_writable()?;
         let attribution = match source_file {
             Some(path) => {
@@ -854,7 +709,10 @@ impl Database {
             }
             None => None,
         };
-        let deleted = self.deleted_ids()?;
+        let deleted = match deleted {
+            Some(deleted) => deleted,
+            None => self.deleted_ids()?,
+        };
         // One-time instead of once per chunk: batch inserts run without the
         // six metadata indexes until `finish` recreates them.
         self.metadata_db.drop_import_indexes()?;
@@ -866,12 +724,383 @@ impl Database {
             pending: Vec::new(),
             pending_restores: Vec::new(),
             seen: HashSet::new(),
+            options,
             finished: false,
         })
     }
 }
 
 impl BulkImport<'_> {
+    /// Scopes one source file into the session: prepares its attribution
+    /// ledger. The file is registered by [`Self::end_file_scope`] (or by
+    /// `finish` for sessions that never open a file scope).
+    fn begin_file_scope(&mut self, path: &Path, file_hash: u64) -> Result<()> {
+        self.source_file = Some(path.to_path_buf());
+        self.attribution = Some(SourceAttribution::prepare(&self.db.metadata_db, file_hash)?);
+        Ok(())
+    }
+
+    /// Ends a file scope: persists the file's leftover window (so its games
+    /// commit under this file's attribution), then ledger-tracks and
+    /// registers the file even when every game was skipped. Returns the
+    /// remainder persist's report.
+    fn end_file_scope<F>(
+        &mut self,
+        cancel: Option<&AtomicBool>,
+        on_progress: &mut F,
+    ) -> Result<IngestReport>
+    where
+        F: FnMut(ImportProgress) -> Result<()>,
+    {
+        let remainder = self.persist_pending(cancel, on_progress)?;
+        if let (Some(attr), Some(path)) =
+            (self.attribution.as_ref(), self.source_file.as_deref())
+        {
+            self.db.metadata_db.source_ensure_tracked(attr.file_hash)?;
+            self.db.register_file(attr.file_hash, path)?;
+        }
+        self.attribution = None;
+        self.source_file = None;
+        Ok(remainder)
+    }
+
+    /// Discards an aborted file scope: the unpersisted window is dropped
+    /// (it was never committed, so it must not leak into the next file's
+    /// attribution) and nothing is tracked or registered — matching the
+    /// historical per-file ingest's error behavior.
+    fn discard_file_scope(&mut self) {
+        self.pending.clear();
+        self.pending_restores.clear();
+        self.seen.clear();
+        self.attribution = None;
+        self.source_file = None;
+    }
+
+    /// Imports one PGN file into the session. The single hash+scan pass
+    /// collects the file hash, attribution hash and exact section-start
+    /// offsets; the already-ingested fast path may skip the file entirely;
+    /// the parse then runs either sequentially (single-section files, so a
+    /// giant game never has to be buffered whole) or in parallel rounds over
+    /// section byte ranges. The file is tracked and registered under the
+    /// run-wide ledger even when cancelled; a failed file leaves no
+    /// attribution and no unpersisted window behind.
+    pub fn ingest_pgn_file<F>(
+        &mut self,
+        path: &Path,
+        cancel: Option<&AtomicBool>,
+        on_progress: &mut F,
+    ) -> Result<IngestReport>
+    where
+        F: FnMut(ImportProgress) -> Result<()>,
+    {
+        match self.ingest_pgn_file_inner(path, cancel, on_progress) {
+            Ok(report) => Ok(report),
+            Err(e) => {
+                self.discard_file_scope();
+                Err(e)
+            }
+        }
+    }
+
+    fn ingest_pgn_file_inner<F>(
+        &mut self,
+        path: &Path,
+        cancel: Option<&AtomicBool>,
+        on_progress: &mut F,
+    ) -> Result<IngestReport>
+    where
+        F: FnMut(ImportProgress) -> Result<()>,
+    {
+        let file = path.to_path_buf();
+        on_progress(ImportProgress {
+            file: file.clone(),
+            phase: ImportPhase::Opening,
+            completed: 0,
+            total: None,
+            games_added: 0,
+            games_restored: 0,
+            games_skipped: 0,
+            errors: 0,
+        })?;
+
+        // Single streaming pass: xxh3 of the bytes plus the exact section
+        // start offsets (the SectionScanner already runs in this pass; the
+        // offsets partition the file into per-section byte ranges for the
+        // parallel parse). The same read the hash pass always did.
+        let mut file_handle = File::open(path)?;
+        let (file_hash, starts) =
+            pgn::hash_count_and_starts_reader(BufReader::new(&mut file_handle))?;
+        file_handle.seek(SeekFrom::Start(0))?;
+        self.begin_file_scope(path, file_hash)?;
+        let estimated_total = starts.len() as u64;
+
+        if self.db.ingested_files.contains_key(&file_hash) {
+            // Reuse the open handle + seek instead of a second File::open.
+            file_handle.seek(SeekFrom::Start(0))?;
+            let source_hashes =
+                pgn::collect_hashes_only_reader(BufReader::new(&mut file_handle))?;
+            file_handle.seek(SeekFrom::Start(0))?;
+            if self.db.source_is_complete(&source_hashes)? {
+                // Already fully present: register nothing and track nothing,
+                // exactly like the historical per-file ingest's fast path.
+                self.attribution = None;
+                self.source_file = None;
+                let _ = on_progress(ImportProgress {
+                    file: file.clone(),
+                    phase: ImportPhase::Completed,
+                    completed: 1,
+                    total: Some(1),
+                    games_added: 0,
+                    games_restored: 0,
+                    games_skipped: 0,
+                    errors: 1,
+                });
+                return Ok(IngestReport {
+                    file: path.to_path_buf(),
+                    games_added: 0,
+                    games_restored: 0,
+                    games_skipped: 0,
+                    errors: vec![(0, "File already ingested".to_string())],
+                });
+            }
+        }
+
+        on_progress(ImportProgress {
+            file: file.clone(),
+            phase: ImportPhase::Opening,
+            completed: 0,
+            total: None,
+            games_added: 0,
+            games_restored: 0,
+            games_skipped: 0,
+            errors: 0,
+        })?;
+        on_progress(ImportProgress {
+            file: file.clone(),
+            phase: ImportPhase::Parsing,
+            completed: 0,
+            total: Some(estimated_total),
+            games_added: 0,
+            games_restored: 0,
+            games_skipped: 0,
+            errors: 0,
+        })?;
+
+        let mut totals = FileIngestTotals::default();
+
+        if starts.len() <= 1 {
+            // Sequential streaming parse: a file with at most one section may
+            // hold a single enormous game; buffering it whole (as the
+            // parallel path would) is unnecessary.
+            let mut reader = Reader::new(BufReader::new(file_handle));
+            let mut visitor = pgn::MoveCollector::new();
+            let mut batch_errors: Vec<(usize, String)> = Vec::new();
+            loop {
+                if cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
+                    break;
+                }
+                match reader.read_game(&mut visitor) {
+                    Ok(None) => break,
+                    Ok(Some(Ok(game))) => {
+                        totals.section += 1;
+                        // Committed counts come from the persist reports
+                        // (a cancelled persist commits fewer games than it
+                        // was handed); classification only feeds `skipped`.
+                        match self.ingest_game(game)? {
+                            Accumulated::New => {}
+                            Accumulated::Skip => totals.skipped += 1,
+                            Accumulated::Restored => {}
+                        }
+                        if totals.section.is_multiple_of(PROGRESS_INTERVAL) || totals.section == 1
+                        {
+                            on_progress(ImportProgress {
+                                file: file.clone(),
+                                phase: ImportPhase::Parsing,
+                                completed: totals.section as u64,
+                                total: Some(estimated_total),
+                                games_added: totals.added,
+                                games_restored: totals.restored,
+                                games_skipped: totals.skipped,
+                                errors: totals.errors_len(&batch_errors),
+                            })?;
+                        }
+                    }
+                    Ok(Some(Err(_))) => {
+                        totals.section += 1;
+                        let err_msg = visitor
+                            .error
+                            .take()
+                            .unwrap_or_else(|| "unknown error".to_string());
+                        batch_errors.push((totals.section, err_msg));
+                        if totals.section.is_multiple_of(PROGRESS_INTERVAL) {
+                            on_progress(ImportProgress {
+                                file: file.clone(),
+                                phase: ImportPhase::Parsing,
+                                completed: totals.section as u64,
+                                total: Some(estimated_total),
+                                games_added: totals.added,
+                                games_restored: totals.restored,
+                                games_skipped: totals.skipped,
+                                errors: totals.errors_len(&batch_errors),
+                            })?;
+                        }
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+                if let Some(persisted) = self.persist_if_full(cancel, on_progress)? {
+                    totals.added += persisted.games_added;
+                    totals.restored += persisted.games_restored;
+                }
+            }
+            totals.errors.append(&mut batch_errors);
+        } else {
+            let file_len = std::fs::metadata(path)?.len();
+            let workers = parse_worker_count();
+            // Groups of contiguous sections; each group's byte range spans
+            // exactly its sections (`starts[j]` is where section j begins),
+            // so a worker's buffer always holds whole sections only.
+            const PARSE_GROUP_SECTIONS: usize = 2048;
+            let mut first_section = 0usize;
+            while first_section < starts.len() {
+                if cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
+                    break;
+                }
+                let remaining = starts.len() - first_section;
+                let group_count = workers.min(remaining.div_ceil(PARSE_GROUP_SECTIONS));
+                let per_group = remaining.div_ceil(group_count);
+                let ranges: Vec<(usize, usize)> = (0..group_count)
+                    .map(|k| {
+                        let start = first_section + k * per_group;
+                        let end = (start + per_group).min(starts.len());
+                        (start, end)
+                    })
+                    .collect();
+                let parsed: Vec<pgn::ParsedRange> = ranges
+                    .par_iter()
+                    .map(|&(g0, g1)| {
+                        let start = starts[g0];
+                        let end = if g1 == starts.len() {
+                            file_len
+                        } else {
+                            starts[g1]
+                        };
+                        let buffer = read_file_range(path, start, end)?;
+                        pgn::parse_range_bytes(&buffer)
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                for (k, (games, errors)) in parsed.into_iter().enumerate() {
+                    let (g0, _g1) = ranges[k];
+                    for game in games {
+                        match self.ingest_game(game)? {
+                            Accumulated::New => {}
+                            Accumulated::Skip => totals.skipped += 1,
+                            Accumulated::Restored => {}
+                        }
+                    }
+                    // Local 1-based section indices rebase onto the file's
+                    // global numbering (section g0 is 0-based).
+                    for (local, msg) in errors {
+                        totals.errors.push((g0 + local, msg));
+                    }
+                    // Persist before reporting the group's Parsing progress:
+                    // a cancel tripped by a progress callback must not
+                    // discard the just-merged batch uncommitted.
+                    if let Some(persisted) = self.persist_if_full(cancel, on_progress)? {
+                        totals.added += persisted.games_added;
+                        totals.restored += persisted.games_restored;
+                    }
+                    totals.section = first_section
+                        + ranges[..=k].iter().map(|&(g0, g1)| g1 - g0).sum::<usize>();
+                    on_progress(ImportProgress {
+                        file: file.clone(),
+                        phase: ImportPhase::Parsing,
+                        completed: totals.section as u64,
+                        total: Some(estimated_total),
+                        games_added: totals.added,
+                        games_restored: totals.restored,
+                        games_skipped: totals.skipped,
+                        errors: totals.errors.len(),
+                    })?;
+                }
+                first_section += ranges.iter().map(|&(g0, g1)| g1 - g0).sum::<usize>();
+            }
+        }
+
+        // A cancelled parse still tracks and registers the file so its
+        // committed games stay attributed (historical behavior).
+        let remainder = self.end_file_scope(cancel, on_progress)?;
+        totals.added += remainder.games_added;
+        totals.restored += remainder.games_restored;
+
+        if !cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
+            on_progress(ImportProgress {
+                file: file.clone(),
+                phase: ImportPhase::Parsing,
+                completed: totals.section as u64,
+                total: Some(estimated_total),
+                games_added: totals.added,
+                games_restored: totals.restored,
+                games_skipped: totals.skipped,
+                errors: totals.errors.len(),
+            })?;
+        }
+
+        let _ = on_progress(ImportProgress {
+            file: path.to_path_buf(),
+            phase: ImportPhase::Completed,
+            completed: 1,
+            total: Some(1),
+            games_added: totals.added,
+            games_restored: totals.restored,
+            games_skipped: totals.skipped,
+            errors: totals.errors.len(),
+        });
+        Ok(IngestReport {
+            file: path.to_path_buf(),
+            games_added: totals.added,
+            games_restored: totals.restored,
+            games_skipped: totals.skipped,
+            errors: totals.errors,
+        })
+    }
+
+    /// Classifies and accumulates one parsed game with the session's dedup
+    /// semantics (dedup, skip, restore — identical to the per-chunk text
+    /// ingest).
+    fn ingest_game(&mut self, game: pgn::GameWithMoves) -> Result<Accumulated> {
+        let class = self
+            .db
+            .ingest_classify(&mut self.seen, game.identity_hash, &self.deleted)?;
+        Ok(match class {
+            IngestClass::New => {
+                self.pending.push(game);
+                Accumulated::New
+            }
+            IngestClass::Skip => Accumulated::Skip,
+            IngestClass::Restore(ids) => {
+                self.pending_restores.extend(ids);
+                Accumulated::Restored
+            }
+        })
+    }
+
+    /// Persists the window when it has reached [`PERSIST_BATCH_SIZE`].
+    /// Returns the persist report so callers can count committed games
+    /// (a cancelled persist commits fewer games than it was handed).
+    fn persist_if_full<F>(
+        &mut self,
+        cancel: Option<&AtomicBool>,
+        on_progress: &mut F,
+    ) -> Result<Option<IngestReport>>
+    where
+        F: FnMut(ImportProgress) -> Result<()>,
+    {
+        if self.pending.len() < PERSIST_BATCH_SIZE {
+            return Ok(None);
+        }
+        Ok(Some(self.persist_pending(cancel, on_progress)?))
+    }
+
     /// Ingests one chunk of PGN text with the same per-game semantics as
     /// [`Database::ingest_pgn_text_with_progress`] (dedup, skip, restore),
     /// accumulating new games into the session. Persist fires at the end of
@@ -926,16 +1155,10 @@ impl BulkImport<'_> {
             match outcome {
                 Ok(None) => break,
                 Ok(Some(Ok(game))) => {
-                    match self
-                        .db
-                        .ingest_classify(&mut self.seen, game.identity_hash, &self.deleted)?
-                    {
-                        IngestClass::New => self.pending.push(game),
-                        IngestClass::Skip => games_skipped += 1,
-                        IngestClass::Restore(ids) => {
-                            self.pending_restores.extend(ids);
-                            games_restored += 1;
-                        }
+                    match self.ingest_game(game)? {
+                        Accumulated::New => {}
+                        Accumulated::Skip => games_skipped += 1,
+                        Accumulated::Restored => games_restored += 1,
                     }
 
                     if section.is_multiple_of(PROGRESS_INTERVAL)
@@ -988,9 +1211,7 @@ impl BulkImport<'_> {
         }
 
         let chunk_added = (self.pending.len() - pending_before) as u32;
-        if self.pending.len() >= PERSIST_BATCH_SIZE {
-            self.persist_pending(cancel, &mut on_progress)?;
-        }
+        self.persist_if_full(cancel, &mut on_progress)?;
 
         Ok(IngestReport {
             file: report_file,
@@ -1001,8 +1222,108 @@ impl BulkImport<'_> {
         })
     }
 
-    /// Persists the accumulated window (one journal transaction). Called
-    /// when the window is full and once more by `finish`.
+    /// Ingests one chunk of CBH record ids directly into the session: games
+    /// are decoded straight into the ingest representation across the rayon
+    /// pool — no PGN serialization, re-parse, or second board walk — and
+    /// classified with the same dedup/skip/restore semantics as the text
+    /// path. Decode failures ride the report as skips carrying the CBH
+    /// record id, exactly like the text path's extraction skips. Persist
+    /// fires when the window reaches [`PERSIST_BATCH_SIZE`]; the persist
+    /// transactions check `cancel`.
+    pub fn ingest_chessbase_ids<F>(
+        &mut self,
+        source: &crate::chessbase::ChessbaseDb,
+        ids: &[u32],
+        cancel: Option<&AtomicBool>,
+        mut on_progress: F,
+    ) -> Result<IngestReport>
+    where
+        F: FnMut(ImportProgress) -> Result<()>,
+    {
+        on_progress(ImportProgress {
+            file: PathBuf::new(),
+            phase: ImportPhase::Opening,
+            completed: 0,
+            total: None,
+            games_added: 0,
+            games_restored: 0,
+            games_skipped: 0,
+            errors: 0,
+        })?;
+        let estimated_total = ids.len() as u64;
+        on_progress(ImportProgress {
+            file: PathBuf::new(),
+            phase: ImportPhase::Parsing,
+            completed: 0,
+            total: Some(estimated_total),
+            games_added: 0,
+            games_restored: 0,
+            games_skipped: 0,
+            errors: 0,
+        })?;
+
+        let pending_before = self.pending.len();
+        let (games, decode_skipped) = source.games_to_ingest(ids);
+        let mut games_skipped = decode_skipped.len() as u32;
+        let mut games_restored = 0u32;
+        let errors: Vec<(usize, String)> = decode_skipped
+            .iter()
+            .map(|(id, msg)| (*id as usize, msg.clone()))
+            .collect();
+        let mut section = 0usize;
+
+        for game in games {
+            match self.ingest_game(game)? {
+                Accumulated::New => {}
+                Accumulated::Skip => games_skipped += 1,
+                Accumulated::Restored => games_restored += 1,
+            }
+            section += 1;
+            if section.is_multiple_of(PROGRESS_INTERVAL) || section == ids.len() {
+                on_progress(ImportProgress {
+                    file: PathBuf::new(),
+                    phase: ImportPhase::Parsing,
+                    completed: section as u64,
+                    total: Some(estimated_total),
+                    games_added: self.pending.len() as u32,
+                    games_restored,
+                    games_skipped,
+                    errors: errors.len(),
+                })?;
+            }
+        }
+
+        if section > 0 && section != ids.len() {
+            on_progress(ImportProgress {
+                file: PathBuf::new(),
+                phase: ImportPhase::Parsing,
+                completed: section as u64,
+                total: Some(estimated_total),
+                games_added: self.pending.len() as u32,
+                games_restored,
+                games_skipped,
+                errors: errors.len(),
+            })?;
+        }
+
+        let chunk_added = (self.pending.len() - pending_before) as u32;
+        self.persist_if_full(cancel, &mut on_progress)?;
+
+        Ok(IngestReport {
+            file: PathBuf::new(),
+            games_added: chunk_added,
+            games_restored,
+            games_skipped,
+            errors,
+        })
+    }
+
+    /// Persists the accumulated window (one journal transaction). A
+    /// completely empty window (nothing new, nothing to restore) is a no-op
+    /// — the historical per-file ingest skipped its remainder persist in
+    /// that case, and its persist-phase progress events must not outlive the
+    /// file's Completed event. Called when the window is full and once more
+    /// by `finish`.
     fn persist_pending<F>(
         &mut self,
         cancel: Option<&AtomicBool>,
@@ -1011,6 +1332,15 @@ impl BulkImport<'_> {
     where
         F: FnMut(ImportProgress) -> Result<()>,
     {
+        if self.pending.is_empty() && self.pending_restores.is_empty() {
+            return Ok(IngestReport {
+                file: PathBuf::new(),
+                games_added: 0,
+                games_restored: 0,
+                games_skipped: 0,
+                errors: Vec::new(),
+            });
+        }
         let games = std::mem::take(&mut self.pending);
         let restores = std::mem::take(&mut self.pending_restores);
         let report = self.db.persist_new_games_with_progress(
@@ -1019,7 +1349,7 @@ impl BulkImport<'_> {
             cancel,
             PersistConfig {
                 attribution: &mut self.attribution,
-                options: &IngestOptions::default(),
+                options: &self.options,
                 bulk: true,
             },
             on_progress,
@@ -1036,9 +1366,9 @@ impl BulkImport<'_> {
     }
 
     /// Ends the session: persists the remaining window, recreates the
-    /// metadata indexes once, registers the source file (when attributing)
-    /// and compacts the board-search indexes. Committed batches are kept
-    /// when `cancel` fires mid-persist.
+    /// metadata indexes once, registers the source file (when a file scope
+    /// is still open) and compacts the board-search indexes. Committed
+    /// batches are kept when `cancel` fires mid-persist.
     pub fn finish<F>(mut self, cancel: Option<&AtomicBool>, on_progress: F) -> Result<()>
     where
         F: FnMut(ImportProgress) -> Result<()>,
@@ -1050,7 +1380,9 @@ impl BulkImport<'_> {
         // One recreate for the whole session (see struct docs).
         self.db.metadata_db.recreate_import_indexes()?;
         // Register the source file and make sure it is ledger-tracked even
-        // when nothing was persisted (every game already present).
+        // when nothing was persisted (every game already present). File
+        // scopes register in `end_file` instead; this only fires for
+        // sessions whose attribution was set at `begin_*_import` time.
         if let (Some(attr), Some(path)) =
             (self.attribution.as_ref(), self.source_file.as_deref())
         {

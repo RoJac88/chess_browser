@@ -245,6 +245,71 @@ impl ClassicDb {
             &decoded.moves,
         ))
     }
+
+    /// Converts one game directly into the ingest representation, skipping
+    /// the PGN text round-trip (serialize + re-parse + SAN walk). Every field
+    /// matches what ingesting the equivalent PGN text produces:
+    ///
+    /// - the start FEN is normalized through the board exactly like the PGN
+    ///   parser's `begin_movetext` (the serializer only emits a FEN tag for
+    ///   non-standard positions, and both paths parse it back through
+    ///   `BoardState::new(...).fen()`),
+    /// - the identity hash feeds the same normalized FEN / players / year /
+    ///   UCI moves as the collector's `game_identity`,
+    /// - the Chess960 variant tag matches the serializer's output, and
+    /// - the comment-derived fields take the values the empty CBH conversion
+    ///   always produces (`annotations: None`, `clock_tag: "clkc"`), while
+    ///   the game outcome rides `tags.result` exactly as the serializer's
+    ///   result terminator round-trips.
+    pub(crate) fn game_to_ingest(&self, id: u32) -> crate::Result<crate::pgn::GameWithMoves> {
+        let idx = id as usize;
+        let tags = self.tags_for(idx).ok_or_else(|| {
+            crate::ChessBrowserError::Other(format!("Game {id} not found"))
+        })?;
+        let decoded = self.decoded_moves(idx)?;
+        let mut board = match decoded.initial_fen.as_deref() {
+            Some(fen) => crate::BoardState::new(Some(fen))?,
+            None => crate::BoardState::new(None)?,
+        };
+        let initial_fen = board.fen();
+        let initial_hash = board.hash();
+        let initial_piece_keys = board.piece_keys();
+        let mut moves = Vec::with_capacity(decoded.moves.len());
+        let mut positions = Vec::with_capacity(decoded.moves.len());
+        for uci in &decoded.moves {
+            board.apply_uci(uci)?;
+            moves.push(crate::pgn::GameMove { uci: uci.clone() });
+            positions.push((board.hash(), board.piece_keys()));
+        }
+        let identity_hash = crate::pgn::game_identity_from_ucis(
+            &initial_fen,
+            tags.white.as_deref().unwrap_or_default(),
+            tags.black.as_deref().unwrap_or_default(),
+            tags.date.and_then(|d| d.year),
+            &decoded.moves,
+        );
+        let raw_tags = if decoded.is_chess960 {
+            vec![("Variant".to_string(), "Chess960".to_string())]
+        } else {
+            Vec::new()
+        };
+        let outcome = tags.result;
+        Ok(crate::pgn::GameWithMoves {
+            moves,
+            initial_fen,
+            tags,
+            raw_tags,
+            outcome,
+            annotations: None,
+            clock_tag: "clkc".to_string(),
+            identity_hash,
+            replay: crate::pgn::ReplayData {
+                initial_hash,
+                initial_piece_keys,
+                positions,
+            },
+        })
+    }
 }
 
 impl crate::db_traits::GameSource for ClassicDb {
@@ -619,5 +684,220 @@ mod tests {
         );
         assert!(pgn.contains("[SetUp \"1\"]"), "{pgn}");
         assert!(pgn.contains("1. e4 e5"), "{pgn}");
+    }
+
+    /// Synthetic CBH database with real metadata and moves: two games
+    /// (standard start with players/elos/date/round/result, and a 960
+    /// setup game), one player pair in a CBP index. Shared by the
+    /// direct-ingest parity and equivalence tests.
+    fn parity_fixture_stem(tag: &str) -> PathBuf {
+        use super::cbg::{PawnKind, Sem, MOVE_NUMBER_LOOKUP};
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock before epoch")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("chess-browser-cbh-parity-{tag}-{suffix}"));
+        std::fs::create_dir_all(&dir).expect("create fixture dir");
+        let stem = dir.join("parity");
+
+        let table = super::cbg::sem_table();
+        let code = |sem: Sem| -> u8 {
+            (0u8..=255)
+                .find(|v| table[*v as usize] == sem)
+                .expect("semantic present")
+        };
+        let cipher = |sem: Sem, count: u8| -> u8 {
+            let idx = code(sem);
+            (0u8..=255)
+                .find(|v| MOVE_NUMBER_LOOKUP[*v as usize] == idx)
+                .expect("lookup is a permutation")
+                .wrapping_add(count)
+        };
+
+        // Game 1 stream: 1. e4 c5 2. Nf3 (count advances per move).
+        let stream1 = [
+            cipher(Sem::Pawn(4, PawnKind::Double), 0),
+            cipher(Sem::Pawn(2, PawnKind::Double), 1),
+            cipher(Sem::Piece(3, 1, 7, 2), 2),
+            cipher(Sem::Pop, 3),
+        ];
+        // Game 2 stream: 960 setup + 1. e4 e5.
+        let mut setup2 = synthetic_960_setup_blob(
+            ['B', 'Q', 'N', 'R', 'K', 'B', 'R', 'N'],
+            ['b', 'q', 'n', 'r', 'k', 'b', 'r', 'n'],
+        );
+        setup2.push(cipher960(Sem::Pawn(4, PawnKind::Double), 0));
+        setup2.push(cipher960(Sem::Pawn(4, PawnKind::Double), 1));
+        setup2.push(cipher960(Sem::Pop, 2));
+
+        // CBG file: header, then blob 1 (flags 0x00: no setup) and blob 2
+        // (flags 0x4a: setup + Chess960) back to back.
+        let mut cbg_file = vec![0u8; super::cbg::CBG_HEADER_SIZE];
+        let blob1_len = 4 + stream1.len();
+        cbg_file.extend_from_slice(&(blob1_len as u32).to_be_bytes());
+        cbg_file.extend_from_slice(&stream1);
+        let blob2_len = 4 + setup2.len();
+        cbg_file.push(0x4a);
+        cbg_file.extend_from_slice(&(blob2_len as u32).to_be_bytes()[1..4]);
+        cbg_file.extend_from_slice(&setup2);
+        std::fs::write(stem.with_extension("cbg"), &cbg_file).expect("write .cbg");
+
+        // CBH: header + two records with full tag fields.
+        let date = |day: u32, month: u32, year: u32| -> [u8; 3] {
+            let raw = day | (month << 5) | (year << 9);
+            [(raw >> 16) as u8, (raw >> 8) as u8, raw as u8]
+        };
+        let mut cbh = vec![0u8; CBH_HEADER_SIZE];
+        cbh[6..10].copy_from_slice(&3u32.to_be_bytes());
+        let mut record0 = [0u8; CBH_ENTRY_SIZE];
+        record0[0] = 0x01; // game
+        record0[1..5].copy_from_slice(&26u32.to_be_bytes());
+        record0[9..12].copy_from_slice(&[0, 0, 0]); // white id 0
+        record0[12..15].copy_from_slice(&[0, 0, 1]); // black id 1
+        record0[24..27].copy_from_slice(&date(10, 11, 1984));
+        record0[27] = 2; // 1-0
+        record0[31..33].copy_from_slice(&2715u16.to_be_bytes());
+        record0[33..35].copy_from_slice(&2700u16.to_be_bytes());
+        cbh.extend_from_slice(&record0);
+        let mut record1 = [0u8; CBH_ENTRY_SIZE];
+        record1[0] = 0x01; // game
+        record1[1..5].copy_from_slice(&((26 + blob1_len) as u32).to_be_bytes());
+        record1[9..12].copy_from_slice(&[0, 0, 0]);
+        record1[12..15].copy_from_slice(&[0, 0, 1]);
+        record1[24..27].copy_from_slice(&date(3, 6, 2006));
+        record1[27] = 1; // draw
+        record1[31..33].copy_from_slice(&2809u16.to_be_bytes());
+        record1[33..35].copy_from_slice(&2772u16.to_be_bytes());
+        cbh.extend_from_slice(&record1);
+        std::fs::write(stem.with_extension("cbh"), &cbh).expect("write .cbh");
+
+        // CBP: header (count LE) + two 67-byte player records; last name at
+        // byte 9, first name at byte 39 (both zero-terminated fields).
+        let player = |last: &str, first: &str| -> [u8; 67] {
+            let mut rec = [0u8; 67];
+            rec[9..9 + last.len()].copy_from_slice(last.as_bytes());
+            rec[39..39 + first.len()].copy_from_slice(first.as_bytes());
+            rec
+        };
+        let mut cbp = vec![0u8; 28];
+        cbp[0..4].copy_from_slice(&2u32.to_le_bytes());
+        cbp.extend_from_slice(&player("Kasparov", "Gary"));
+        cbp.extend_from_slice(&player("Karpov", "Anatoly"));
+        std::fs::write(stem.with_extension("cbp"), &cbp).expect("write .cbp");
+        stem
+    }
+
+    /// Direct conversion (`game_to_ingest`) must produce exactly what
+    /// ingesting the PGN text round-trip would: identity hash, moves, tags,
+    /// raw tags, outcome, clock tag, annotations and replay all match.
+    #[test]
+    fn game_to_ingest_matches_pgn_round_trip() {
+        let stem = parity_fixture_stem("roundtrip");
+        let db = ClassicDb::open(&stem).expect("open fixture");
+        for id in [0u32, 1] {
+            let direct = db.game_to_ingest(id).expect("direct conversion");
+            let pgn = db.game_pgn_text(id).expect("pgn text");
+            let (mut parsed, errors) =
+                crate::pgn::collect_games_bytes(pgn.as_bytes()).expect("parse pgn");
+            assert!(errors.is_empty(), "id {id}: {errors:?}");
+            assert_eq!(parsed.len(), 1);
+            let via_text = parsed.pop().expect("one game");
+
+            assert_eq!(direct.identity_hash, via_text.identity_hash, "id {id}");
+            assert_eq!(direct.initial_fen, via_text.initial_fen, "id {id}");
+            assert_eq!(direct.tags, via_text.tags, "id {id}");
+            // The text path's `raw_tags` additionally carries the standard
+            // tags (the parser collects everything); only the custom split
+            // is stored, and it must be identical.
+            assert_eq!(
+                crate::types::split_custom_tags(&direct.raw_tags),
+                crate::types::split_custom_tags(&via_text.raw_tags),
+                "id {id}"
+            );
+            assert_eq!(direct.outcome, via_text.outcome, "id {id}");
+            assert_eq!(direct.clock_tag, via_text.clock_tag, "id {id}");
+            assert!(direct.annotations.is_none(), "id {id}");
+            assert!(via_text.annotations.is_none(), "id {id}");
+            let direct_ucis: Vec<&str> =
+                direct.moves.iter().map(|m| m.uci.as_str()).collect();
+            let text_ucis: Vec<&str> = via_text.moves.iter().map(|m| m.uci.as_str()).collect();
+            assert_eq!(direct_ucis, text_ucis, "id {id}");
+            assert_eq!(
+                direct.replay.initial_hash,
+                via_text.replay.initial_hash,
+                "id {id}"
+            );
+            assert_eq!(direct.replay.positions, via_text.replay.positions, "id {id}");
+        }
+
+        // Sanity on the fixture itself: the direct conversion carries the
+        // metadata and moves the fixture encodes.
+        let game0 = db.game_to_ingest(0).unwrap();
+        assert_eq!(game0.moves.len(), 3);
+        assert_eq!(game0.initial_fen, "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+        assert!(game0.raw_tags.is_empty());
+        let game1 = db.game_to_ingest(1).unwrap();
+        assert_eq!(
+            game1.raw_tags,
+            vec![("Variant".to_string(), "Chess960".to_string())]
+        );
+        let game1_ucis: Vec<&str> = game1.moves.iter().map(|m| m.uci.as_str()).collect();
+        assert_eq!(game1_ucis, vec!["e2e4", "e7e5"]);
+        let _ = std::fs::remove_dir_all(stem.parent().unwrap());
+    }
+
+    /// The direct path and the PGN text path must produce identical
+    /// databases for the same CBH source: counts, identity hashes and
+    /// stored tags.
+    #[test]
+    fn chessbase_direct_ingest_matches_text_ingest() {
+        use crate::testutil::temp_db;
+        use crate::types::CbdbGameId;
+
+        let stem = parity_fixture_stem("equivalence");
+        let source =
+            crate::ChessbaseDb::open(&stem.with_extension("cbh")).expect("open fixture");
+        let ids = source.all_game_ids();
+        assert_eq!(ids, vec![0, 1]);
+
+        let mut direct_db = crate::Database::create(temp_db()).unwrap();
+        let mut session = direct_db.begin_bulk_import(None, None).unwrap();
+        let report = session
+            .ingest_chessbase_ids(&source, &ids, None, |_| Ok(()))
+            .unwrap();
+        session.finish(None, |_| Ok(())).unwrap();
+        assert_eq!(report.games_added, 2);
+        assert_eq!(report.games_skipped, 0);
+        assert_eq!(direct_db.game_count().unwrap(), 2);
+
+        let texts: Vec<String> = ids
+            .iter()
+            .map(|&id| source.game_pgn_text(id).expect("pgn text"))
+            .collect();
+        let mut text_db = crate::Database::create(temp_db()).unwrap();
+        let mut session = text_db.begin_bulk_import(None, None).unwrap();
+        let report = session
+            .ingest_text_chunk(&texts.join("\n\n"), PathBuf::from("parity"), None, |_| Ok(()))
+            .unwrap();
+        session.finish(None, |_| Ok(())).unwrap();
+        assert_eq!(report.games_added, 2);
+        assert_eq!(text_db.game_count().unwrap(), 2);
+
+        let direct_hashes =
+            crate::identity_hashes_for_ids(direct_db.path(), &[0, 1]).unwrap();
+        let text_hashes =
+            crate::identity_hashes_for_ids(text_db.path(), &[0, 1]).unwrap();
+        assert_eq!(direct_hashes, text_hashes);
+        for id in [0u32, 1] {
+            let direct_game = direct_db.get_game(CbdbGameId(id)).unwrap().unwrap();
+            let text_game = text_db.get_game(CbdbGameId(id)).unwrap().unwrap();
+            assert_eq!(direct_game.tags, text_game.tags, "id {id}");
+        }
+
+        direct_db.close().unwrap();
+        text_db.close().unwrap();
+        let _ = std::fs::remove_dir_all(stem.parent().unwrap());
     }
 }

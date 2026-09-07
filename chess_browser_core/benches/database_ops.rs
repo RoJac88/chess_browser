@@ -400,6 +400,34 @@ fn bench_cbdb_ingest_chunked_session(c: &mut Criterion) {
     });
 }
 
+/// File import through the bulk session (the transfer-shaped alternative to
+/// the chunked benches above): one hash+scan pass with section offsets, then
+/// the parallel parse rounds.
+fn bench_cbdb_ingest_file_session(c: &mut Criterion) {
+    let games = bulk_bench_chunks().join("\n\n");
+    c.bench_function("cbdb_ingest_file_session", |b| {
+        b.iter_with_setup(
+            || {
+                let path = std::env::temp_dir().join(format!(
+                    "cbdb-bench-file-session-{}",
+                    std::process::id()
+                ));
+                let _ = std::fs::remove_dir_all(&path);
+                std::fs::create_dir_all(&path).unwrap();
+                let pgn = path.join("bench.pgn");
+                std::fs::write(&pgn, &games).unwrap();
+                (path, pgn)
+            },
+            |(path, pgn)| {
+                let mut db = Database::open(path.clone()).unwrap();
+                db.ingest_pgn(&pgn).unwrap();
+                db.close().unwrap();
+                std::fs::remove_dir_all(&path).unwrap();
+            },
+        );
+    });
+}
+
 // ─── CBDB: Load Game View ────────────────────────────────────────────────────
 
 fn bench_cbdb_load_game_view(c: &mut Criterion) {
@@ -575,6 +603,7 @@ criterion_group!(
     bench_cbdb_ingest_pgn,
     bench_cbdb_ingest_chunked_separate,
     bench_cbdb_ingest_chunked_session,
+    bench_cbdb_ingest_file_session,
     bench_cbdb_load_game_view,
     bench_pgn_load_game_view,
     bench_cbdb_list_games,

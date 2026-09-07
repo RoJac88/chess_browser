@@ -93,8 +93,14 @@ impl MultiFileImport<'_> {
     /// that file finish with whatever was already committed, then also marks
     /// the run aborted on the next boundary check.
     ///
-    /// The soft-deleted id set is loaded once up front so duplicates of
-    /// deleted games are restored across every file of the run.
+    /// The whole run is one [`BulkImport`] session: the metadata import
+    /// indexes are dropped once and recreated once (not per file or per
+    /// batch), the tombstone snapshot is loaded once for every file of the
+    /// run, and compaction runs once at the end — exactly where the old
+    /// per-batch rebuilds and the caller's post-run compaction used to sit.
+    /// Per-file failures keep the run going (reported as `FileOutcome`
+    /// errors); a failed file leaves no attribution and no unpersisted
+    /// window behind.
     pub fn run(
         self,
         mut on_progress: impl FnMut(&FileProgress<'_>) -> crate::Result<()>,
@@ -102,26 +108,28 @@ impl MultiFileImport<'_> {
     ) -> crate::Result<RunOutcome> {
         let mut files = Vec::new();
         let total = self.paths.len();
-        let deleted = self.db.deleted_ids()?;
+        let mut session = self
+            .db
+            .begin_bulk_import_for(None, None, None, self.options)?;
+        let mut aborted = false;
         for (index, pgn_path) in self.paths.iter().enumerate() {
             if is_cancelled(self.cancel) {
-                return Ok(RunOutcome { files, aborted: true });
+                aborted = true;
+                break;
             }
-            let result = self.db.ingest_pgn_with_progress_cancel(
-                Path::new(pgn_path),
-                self.cancel,
-                &deleted,
-                &self.options,
-                |progress| {
-                    let fp = FileProgress {
-                        index,
-                        total_files: total,
-                        percent: phase_percent(progress.phase, progress.completed, progress.total),
-                        progress: &progress,
-                    };
-                    on_progress(&fp)
-                },
-            );
+            // The per-file closure borrows `on_progress`; the callback runs
+            // sequentially on one thread.
+            let mut per_file = |progress: ImportProgress| {
+                let fp = FileProgress {
+                    index,
+                    total_files: total,
+                    percent: phase_percent(progress.phase, progress.completed, progress.total),
+                    progress: &progress,
+                };
+                on_progress(&fp)
+            };
+            let result =
+                session.ingest_pgn_file(Path::new(pgn_path), self.cancel, &mut per_file);
             let outcome = match result {
                 Ok(report) => FileOutcome {
                     path: PathBuf::from(pgn_path),
@@ -139,6 +147,17 @@ impl MultiFileImport<'_> {
             on_file_done(&outcome)?;
             files.push(outcome);
         }
+        if aborted {
+            session.abort();
+            return Ok(RunOutcome {
+                files,
+                aborted: true,
+            });
+        }
+        // The window is empty at run boundaries (`end_file_scope` persists
+        // every file's remainder under its own attribution); finish recreates
+        // the metadata indexes once and compacts once for the whole run.
+        session.finish(self.cancel, |_progress| Ok(()))?;
         Ok(RunOutcome {
             files,
             aborted: false,

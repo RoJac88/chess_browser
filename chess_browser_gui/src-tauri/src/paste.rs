@@ -508,6 +508,19 @@ impl ExtractedTransferTexts {
     }
 }
 
+/// Returns the job-cached ChessBase reader for `source_path`, opening it
+/// once (the CBH/CBP/CBT parse is far too expensive to repeat per chunk).
+fn cached_cbh<'a>(
+    cache: &'a mut CbhSourceCache,
+    source_path: &str,
+) -> Result<&'a mut ChessbaseDb, CommandError> {
+    if !cache.contains_key(source_path) {
+        let db = ChessbaseDb::open(Path::new(source_path)).map_err(cmd_error)?;
+        cache.insert(source_path.to_string(), db);
+    }
+    Ok(cache.get_mut(source_path).expect("just inserted"))
+}
+
 fn extract_transfer_texts_cached(
     source_kind: &str,
     source_path: &str,
@@ -547,15 +560,7 @@ fn extract_transfer_texts_cached(
             )?))
         }
         "chessbase" => {
-            let db = match cbh_cache.get_mut(source_path) {
-                Some(db) => db,
-                None => {
-                    let db = ChessbaseDb::open(Path::new(source_path)).map_err(cmd_error)?;
-                    cbh_cache.insert(source_path.to_string(), db);
-                    cbh_cache.get_mut(source_path).expect("just inserted")
-                }
-            };
-            let outcome = chessbase_games_pgn_texts_outcome(db, ids)?;
+            let outcome = chessbase_games_pgn_texts_outcome(cached_cbh(cbh_cache, source_path)?, ids)?;
             Ok(ExtractedTransferTexts {
                 texts: outcome.texts,
                 skipped: outcome.skipped,
@@ -1564,71 +1569,120 @@ pub fn run_game_transfer_job(
         for chunk in source_id_lists[index].chunks(TRANSFER_INGEST_CHUNK) {
             ensure_active()?;
 
-            let extracted = extract_transfer_texts_cached(
-                &source.source_kind,
-                &source.source_path,
-                source.source_pane.as_deref(),
-                chunk,
-                &pgn_cache,
-                &mut cbdb_cache,
-                &mut cbh_cache,
-            )?;
-            extract_skipped_total += extracted.skipped_total;
-            let remaining = MAX_TRANSFER_SKIP_ERRORS.saturating_sub(errors.len());
-            errors.extend(extracted.skipped.into_iter().take(remaining));
-            if extracted.texts.is_empty() {
-                continue;
-            }
-
-            let source_pgn = extracted.texts.join("\n\n");
-            let done_base = texts_done;
-            texts_done += extracted.texts.len();
-
-            let ingest = |event: chess_browser_core::ImportProgress| {
-                if cancelled() {
-                    return Err(chess_browser_core::ChessBrowserError::Other(
-                        TASK_CANCELLED.to_string(),
-                    ));
-                }
-                let phase = event.phase.as_str();
-                // Chunk progress maps onto the source's work slice: two work
-                // units per game (extract + ingest) plus the opening unit.
-                let work = source_work_offsets[index]
-                    + phase_work(event.phase, event.completed, source_games[index]);
-                ctx.report(
-                    work,
-                    Some(operation_total),
-                    format!(
-                        "{} · {} · {} added ({texts_done}/{})",
-                        source.source_name,
-                        phase,
-                        event.games_added,
-                        source_games[index]
-                    ),
-                );
-                Ok(())
-            };
-            let report = session
-                .ingest_text_chunk(
-                    &source_pgn,
-                    PathBuf::from(&source.source_name),
-                    Some(&cancel),
-                    ingest,
-                )
-                .map_err(cmd_error)?;
-            games_added += report.games_added;
-            games_restored += report.games_restored;
-            ingest_skipped += report.games_skipped;
-            // Chunk ingest error indices are relative to the chunk text;
-            // shift them onto the running total for stable global numbering.
-            let remaining = MAX_TRANSFER_SKIP_ERRORS.saturating_sub(errors.len());
-            errors.extend(
+            // Whole-database ChessBase conversions decode straight into the
+            // ingest representation (no PGN text round-trip); every other
+            // source — and every ChessBase transfer into a clipboard or PGN
+            // destination — goes through PGN text.
+            let direct_cbh = source.source_kind == "chessbase";
+            let done_base;
+            let chunk_report = if direct_cbh {
+                let cbh = cached_cbh(&mut cbh_cache, &source.source_path)?;
+                texts_done += chunk.len();
+                let ingest = |event: chess_browser_core::ImportProgress| {
+                    if cancelled() {
+                        return Err(chess_browser_core::ChessBrowserError::Other(
+                            TASK_CANCELLED.to_string(),
+                        ));
+                    }
+                    let phase = event.phase.as_str();
+                    // Chunk progress maps onto the source's work slice: two
+                    // work units per game (decode + ingest) plus the opening
+                    // unit.
+                    let work = source_work_offsets[index]
+                        + phase_work(event.phase, event.completed, source_games[index]);
+                    ctx.report(
+                        work,
+                        Some(operation_total),
+                        format!(
+                            "{} · {} · {} added ({texts_done}/{})",
+                            source.source_name,
+                            phase,
+                            event.games_added,
+                            source_games[index]
+                        ),
+                    );
+                    Ok(())
+                };
+                let mut report = session
+                    .ingest_chessbase_ids(cbh, chunk, Some(&cancel), ingest)
+                    .map_err(cmd_error)?;
+                done_base = 0;
+                // Decode-skip entries already carry global CBH record ids.
+                let remaining = MAX_TRANSFER_SKIP_ERRORS.saturating_sub(errors.len());
+                errors.extend(std::mem::take(&mut report.errors).into_iter().take(remaining));
                 report
-                    .errors
-                    .into_iter()
-                    .take(remaining)
-                    .map(|(i, msg)| (i + done_base, msg)),
-            );
+            } else {
+                let extracted = extract_transfer_texts_cached(
+                    &source.source_kind,
+                    &source.source_path,
+                    source.source_pane.as_deref(),
+                    chunk,
+                    &pgn_cache,
+                    &mut cbdb_cache,
+                    &mut cbh_cache,
+                )?;
+                extract_skipped_total += extracted.skipped_total;
+                let remaining = MAX_TRANSFER_SKIP_ERRORS.saturating_sub(errors.len());
+                errors.extend(extracted.skipped.into_iter().take(remaining));
+                if extracted.texts.is_empty() {
+                    continue;
+                }
+
+                let source_pgn = extracted.texts.join("\n\n");
+                done_base = texts_done;
+                texts_done += extracted.texts.len();
+
+                let ingest = |event: chess_browser_core::ImportProgress| {
+                    if cancelled() {
+                        return Err(chess_browser_core::ChessBrowserError::Other(
+                            TASK_CANCELLED.to_string(),
+                        ));
+                    }
+                    let phase = event.phase.as_str();
+                    // Chunk progress maps onto the source's work slice: two
+                    // work units per game (extract + ingest) plus the opening
+                    // unit.
+                    let work = source_work_offsets[index]
+                        + phase_work(event.phase, event.completed, source_games[index]);
+                    ctx.report(
+                        work,
+                        Some(operation_total),
+                        format!(
+                            "{} · {} · {} added ({texts_done}/{})",
+                            source.source_name,
+                            phase,
+                            event.games_added,
+                            source_games[index]
+                        ),
+                    );
+                    Ok(())
+                };
+                session
+                    .ingest_text_chunk(
+                        &source_pgn,
+                        PathBuf::from(&source.source_name),
+                        Some(&cancel),
+                        ingest,
+                    )
+                    .map_err(cmd_error)?
+            };
+            games_added += chunk_report.games_added;
+            games_restored += chunk_report.games_restored;
+            ingest_skipped += chunk_report.games_skipped;
+            // Text-chunk ingest error indices are relative to the chunk
+            // text; shift them onto the running total for stable global
+            // numbering (the direct CBH path's skip entries were already
+            // merged above with their global record ids).
+            if !direct_cbh {
+                let remaining = MAX_TRANSFER_SKIP_ERRORS.saturating_sub(errors.len());
+                errors.extend(
+                    chunk_report
+                        .errors
+                        .into_iter()
+                        .take(remaining)
+                        .map(|(i, msg)| (i + done_base, msg)),
+                );
+            }
         }
         let texts_done_final = texts_done;
         session
@@ -2160,6 +2214,50 @@ mod tests {
         let skipped_report =
             transfer_already_ingested(&mut dst, &dto, &ids, Some(hash)).unwrap();
         assert!(skipped_report.is_some(), "cbh retransfer skips");
+    }
+
+    /// The convert flow's direct arm: `ingest_chessbase_ids` decodes without
+    /// any PGN text, dedups duplicate identities across chunks, and the
+    /// whole-source registration still lets a re-transfer skip.
+    #[test]
+    fn cbh_direct_bulk_session_dedups_and_registers_source() {
+        let root = temp_root("cbh-direct");
+        let stem = sparse_cbh_stem(&root, false);
+        let cbh_path = stem.with_extension("cbh");
+        let mut dst =
+            chess_browser_core::Database::open_or_create(root.join("dest.cbdb")).unwrap();
+        let mut file = fs::File::open(&cbh_path).unwrap();
+        let (hash, _) = chess_browser_core::hash_and_count_reader(&mut file).unwrap();
+
+        let db = chess_browser_core::ChessbaseDb::open(&cbh_path).unwrap();
+        let ids = resolve_transfer_ids(&whole_db_source(&stem)).unwrap();
+
+        let mut session = dst
+            .begin_bulk_import(Some(&cbh_path), Some(hash))
+            .unwrap();
+        let mut added = 0u32;
+        let mut skipped = 0u32;
+        for chunk in ids.chunks(1) {
+            let report = session
+                .ingest_chessbase_ids(&db, chunk, None, |_| Ok(()))
+                .unwrap();
+            added += report.games_added;
+            skipped += report.games_skipped;
+        }
+        session.finish(None, |_| Ok(())).unwrap();
+        // Both fixture games share one identity; the second chunk skips.
+        assert_eq!(added, 1);
+        assert_eq!(skipped, 1);
+        assert_eq!(dst.game_count().unwrap(), 1);
+        assert_eq!(dst.imported_files().len(), 1);
+
+        let dto = whole_db_source(&stem);
+        assert!(
+            transfer_already_ingested(&mut dst, &dto, &ids, Some(hash))
+                .unwrap()
+                .is_some(),
+            "direct-path retransfer skips via the registry"
+        );
     }
 
     #[test]

@@ -917,6 +917,68 @@ pub fn hash_and_count_reader<R: Read>(mut reader: R) -> Result<(u64, u64)> {
     Ok((hasher.digest(), count))
 }
 
+/// Single-pass file hash + section-start offsets. The same one streaming
+/// read as [`hash_and_count_reader`], plus the byte offset where every game
+/// section starts — the exact partition the parallel file parse needs
+/// (section j occupies `[starts[j], starts[j+1])`).
+pub(crate) fn hash_count_and_starts_reader<R: Read>(mut reader: R) -> Result<(u64, Vec<u64>)> {
+    use xxhash_rust::xxh3::Xxh3;
+
+    let mut hasher = Xxh3::new();
+    let mut scanner = SectionScanner::new();
+    let mut starts: Vec<u64> = Vec::new();
+    let mut buffer = [0u8; 64 * 1024];
+    let mut base = 0usize;
+    loop {
+        let n = reader.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+        scanner.feed(&buffer[..n], base, &mut |offset| starts.push(offset as u64));
+        base += n;
+    }
+    // `finish` may anchor a tagless head before every fed emission.
+    scanner.finish(&mut |offset| starts.push(offset as u64));
+    starts.sort_unstable();
+    Ok((hasher.digest(), starts))
+}
+
+/// One worker's share of a parallel file parse: the parsed games plus
+/// per-game parse failures as `(local 1-based section index, message)`.
+pub(crate) type ParsedRange = (Vec<GameWithMoves>, Vec<(usize, String)>);
+
+/// Parses a byte slice that contains whole game sections into
+/// `(games, errors)`, with parse failures carrying 1-based *local* section
+/// indices (callers rebase them onto the file's global section numbering).
+/// Used by the parallel file parse over per-worker byte ranges.
+pub(crate) fn parse_range_bytes(bytes: &[u8]) -> Result<ParsedRange> {
+    let mut reader = Reader::new(bytes);
+    let mut visitor = MoveCollector::new();
+    let mut games = Vec::new();
+    let mut errors = Vec::new();
+    let mut section = 0usize;
+    loop {
+        match reader.read_game(&mut visitor) {
+            Ok(None) => break,
+            Ok(Some(Ok(game))) => {
+                section += 1;
+                games.push(game);
+            }
+            Ok(Some(Err(_))) => {
+                section += 1;
+                let err_msg = visitor
+                    .error
+                    .take()
+                    .unwrap_or_else(|| "unknown error".to_string());
+                errors.push((section, err_msg));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok((games, errors))
+}
+
 pub fn count_game_sections_reader<R: Read>(mut reader: R) -> Result<u64> {
     let mut scanner = SectionScanner::new();
     let mut count = 0u64;
