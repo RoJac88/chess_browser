@@ -552,6 +552,7 @@ mod rebuild;
 mod search;
 pub mod selection;
 pub use book::{BookIndexState, BookIndexStatus, BookMoveStats, BookPositionStats};
+pub use ingest::BulkImport;
 pub use selection::{GameSelector, SelectionFilter, SelectionStats};
 mod status;
 

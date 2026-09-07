@@ -4148,3 +4148,272 @@ mod maintenance_actions_tests {
         let _ = std::fs::remove_dir_all(&db_path);
     }
 }
+
+mod bulk_import_tests {
+    use super::*;
+    use crate::testutil::temp_db;
+    use std::sync::atomic::AtomicBool;
+
+    fn game_text(i: usize) -> String {
+        format!("[Event \"Bulk\"]\n[White \"P{i}\"]\n[Black \"Q{i}\"]\n[Result \"1-0\"]\n\n1. e4 e5 1-0\n")
+    }
+
+    fn chunk_texts(count: usize, offset: usize) -> Vec<String> {
+        (offset..offset + count).map(game_text).collect()
+    }
+
+    /// Ingests `texts` in fixed-size chunks through one bulk session and
+    /// returns the summed (added, restored, skipped) counts.
+    fn ingest_in_chunks(
+        db: &mut Database,
+        texts: &[String],
+        chunk_size: usize,
+        cancel: Option<&AtomicBool>,
+    ) -> (u32, u32, u32) {
+        let mut session = db.begin_bulk_import(None, None).unwrap();
+        let mut added = 0u32;
+        let mut restored = 0u32;
+        let mut skipped = 0u32;
+        for chunk in texts.chunks(chunk_size) {
+            let report = session
+                .ingest_text_chunk(&chunk.join("\n\n"), PathBuf::from("bulk"), cancel, |_| Ok(()))
+                .unwrap();
+            added += report.games_added;
+            restored += report.games_restored;
+            skipped += report.games_skipped;
+        }
+        session.finish(cancel, |_| Ok(())).unwrap();
+        (added, restored, skipped)
+    }
+
+    fn metadata_index_names(db_path: &Path) -> Vec<String> {
+        let conn = rusqlite::Connection::open(db_path.join("metadata.db")).unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_metadata%' ORDER BY name",
+            )
+            .unwrap();
+        stmt.query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn bulk_session_ingests_across_persist_batch_boundaries() {
+        let db_path = temp_db();
+        let mut db = Database::create(db_path.clone()).unwrap();
+
+        // 15,000 games in 512-game chunks: one mid-session persist when the
+        // window passes PERSIST_BATCH_SIZE (10,000) and the remainder at
+        // `finish`.
+        let texts = chunk_texts(15_000, 0);
+        let (added, restored, skipped) = ingest_in_chunks(&mut db, &texts, 512, None);
+
+        assert_eq!(added, 15_000);
+        assert_eq!(restored, 0);
+        assert_eq!(skipped, 0);
+        assert_eq!(db.game_count().unwrap(), 15_000);
+        assert_eq!(
+            db.count_matching_games(&MetadataQuery::default(), None, &[])
+                .unwrap(),
+            15_000
+        );
+        // `finish` recreated the six import indexes.
+        let names = metadata_index_names(&db_path);
+        for expected in [
+            "idx_metadata_black",
+            "idx_metadata_black_elo",
+            "idx_metadata_date",
+            "idx_metadata_deleted",
+            "idx_metadata_event",
+            "idx_metadata_white",
+            "idx_metadata_white_elo",
+        ] {
+            assert!(names.iter().any(|name| name == expected));
+        }
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn bulk_session_dedup_and_restore_match_per_chunk_ingest() {
+        let db_path = temp_db();
+        let mut db = Database::create(db_path.clone()).unwrap();
+
+        // A duplicate spanning two chunks while the first is still
+        // unpersisted is skipped, exactly like the per-chunk ingest.
+        let mut texts = vec![game_text(100), game_text(101)];
+        texts.push(game_text(100));
+        let (added, restored, skipped) = ingest_in_chunks(&mut db, &texts, 2, None);
+        assert_eq!(added, 2);
+        assert_eq!(skipped, 1);
+        assert_eq!(restored, 0);
+        assert_eq!(db.game_count().unwrap(), 2);
+
+        // Soft-deleting a stored game and re-transferring the same source
+        // restores it instead of re-adding.
+        db.delete_game(CbdbGameId(0)).unwrap();
+        let (added, restored, _skipped) = ingest_in_chunks(&mut db, &texts, 1, None);
+        assert_eq!(restored, 1);
+        assert_eq!(added, 0);
+        assert_eq!(db.game_count().unwrap(), 2);
+        assert_eq!(
+            db.count_matching_games(&MetadataQuery::default(), None, &[])
+                .unwrap(),
+            2
+        );
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn bulk_session_cancel_keeps_committed_batches_and_recreates_indexes() {
+        let db_path = temp_db();
+        let mut db = Database::create(db_path.clone()).unwrap();
+
+        // 10,500 games: one mid-session persist commits 10,240 games, the
+        // remaining 260 stay pending.
+        let texts = chunk_texts(10_500, 0);
+        {
+            let mut session = db.begin_bulk_import(None, None).unwrap();
+            for chunk in texts.chunks(512) {
+                session
+                    .ingest_text_chunk(&chunk.join("\n\n"), PathBuf::from("bulk"), None, |_| Ok(()))
+                    .unwrap();
+            }
+            // Cancel between chunks: drop the session without finishing.
+            let cancel = AtomicBool::new(true);
+            session
+                .ingest_text_chunk(
+                    &chunk_texts(512, 10_500).join("\n\n"),
+                    PathBuf::from("bulk"),
+                    Some(&cancel),
+                    |_| Ok(()),
+                )
+                .unwrap();
+            session.abort();
+        }
+        // Committed batches survive the abort; the pending window does not.
+        assert_eq!(db.game_count().unwrap(), 10_240);
+        assert_eq!(metadata_index_names(&db_path).len(), 7);
+
+        // Reopen and query: the database is fully usable.
+        db.close().unwrap();
+        let mut db = Database::open_existing(db_path.clone()).unwrap();
+        assert_eq!(
+            db.count_matching_games(&MetadataQuery::default(), None, &[])
+                .unwrap(),
+            10_240
+        );
+
+        // A persist that observes the cancel flag commits nothing instead of
+        // erroring, and the session still leaves the database indexed.
+        let cancel = AtomicBool::new(true);
+        let mut session = db.begin_bulk_import(None, None).unwrap();
+        session
+            .ingest_text_chunk(
+                &chunk_texts(10_400, 10_500).join("\n\n"),
+                PathBuf::from("bulk"),
+                Some(&cancel),
+                |_| Ok(()),
+            )
+            .unwrap();
+        session.abort();
+        assert_eq!(db.game_count().unwrap(), 10_240);
+        assert_eq!(metadata_index_names(&db_path).len(), 7);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn bulk_session_registers_and_attributes_source_once() {
+        let db_path = temp_db();
+        let mut db = Database::create(db_path.clone()).unwrap();
+        let source_pgn = db_path.join("source.pgn");
+        std::fs::write(&source_pgn, chunk_texts(30, 0).join("\n\n")).unwrap();
+        let file_hash = crate::pgn::hash_file(&source_pgn).unwrap();
+
+        let mut session = db
+            .begin_bulk_import(Some(&source_pgn), Some(file_hash))
+            .unwrap();
+        for chunk in chunk_texts(30, 0).chunks(7) {
+            session
+                .ingest_text_chunk(&chunk.join("\n\n"), PathBuf::from("source"), None, |_| Ok(()))
+                .unwrap();
+        }
+        session.finish(None, |_| Ok(())).unwrap();
+
+        assert_eq!(db.game_count().unwrap(), 30);
+        assert_eq!(db.imported_files().len(), 1);
+        db.close().unwrap();
+        let status = crate::maintenance_report(&db_path).unwrap();
+        let imported = &status.status.imported_files[0];
+        assert_eq!(imported.file_hash, file_hash);
+        assert_eq!(imported.path, source_pgn);
+        let presence = imported.presence.expect("source is tracked");
+        assert_eq!(presence.expected, Some(30));
+        assert_eq!(presence.live, 30);
+        assert!(presence.is_complete());
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn open_existing_recreates_missing_metadata_indexes() {
+        let db_path = temp_db();
+        let mut db = Database::create(db_path.clone()).unwrap();
+        ingest_in_chunks(&mut db, &chunk_texts(3, 0), 2, None);
+        db.close().unwrap();
+
+        // Simulate a crash mid-bulk-import: the session had dropped the
+        // metadata indexes before the process died.
+        {
+            let conn = rusqlite::Connection::open(db_path.join("metadata.db")).unwrap();
+            conn.execute_batch(
+                "DROP INDEX idx_metadata_white;
+                 DROP INDEX idx_metadata_deleted;",
+            )
+            .unwrap();
+        }
+        let db = Database::open_existing(db_path.clone()).unwrap();
+        let names = metadata_index_names(&db_path);
+        assert!(names.iter().any(|name| name == "idx_metadata_white"));
+        assert!(names.iter().any(|name| name == "idx_metadata_deleted"));
+        assert_eq!(db.game_count().unwrap(), 3);
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn deleted_ids_uses_the_partial_index() {
+        let db_path = temp_db();
+        let mut db = Database::create(db_path.clone()).unwrap();
+        ingest_in_chunks(&mut db, &chunk_texts(4, 0), 2, None);
+        db.delete_game(CbdbGameId(1)).unwrap();
+        db.delete_game(CbdbGameId(3)).unwrap();
+
+        let deleted = db.deleted_ids().unwrap();
+        let mut deleted: Vec<u32> = deleted.into_iter().collect();
+        deleted.sort_unstable();
+        assert_eq!(deleted, vec![1, 3]);
+
+        // The planner uses the partial index for the tombstone scan.
+        let conn = rusqlite::Connection::open(db_path.join("metadata.db")).unwrap();
+        let plan: String = conn
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT game_id FROM metadata WHERE deleted = 1",
+                [],
+                |row| row.get(3),
+            )
+            .unwrap();
+        assert!(
+            plan.contains("idx_metadata_deleted"),
+            "planner did not use the partial index: {plan}"
+        );
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+}

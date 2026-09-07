@@ -317,6 +317,89 @@ fn bench_cbdb_ingest_pgn(c: &mut Criterion) {
     });
 }
 
+// ─── CBDB: Chunked ingest (transfer-style) ───────────────────────────────────
+
+/// Games per extraction chunk in the game-transfer worker.
+const BULK_BENCH_CHUNK: usize = 512;
+/// Unique single-move games per bench iteration: enough chunks that the
+/// per-chunk metadata index rebuilds are visible against the bulk session.
+const BULK_BENCH_GAMES: usize = 4_000;
+
+/// `count` unique-identity games joined as one PGN payload.
+fn bench_games_pgn(count: usize, offset: usize) -> String {
+    (offset..offset + count)
+        .map(|i| {
+            format!(
+                "[Event \"Bench\"]\n[White \"P{i}\"]\n[Black \"Q{i}\"]\n[Result \"1-0\"]\n\n1. e4 e5 Nf3 Nc6 1-0\n"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn bulk_bench_chunks() -> Vec<String> {
+    (0..BULK_BENCH_GAMES)
+        .step_by(BULK_BENCH_CHUNK)
+        .map(|offset| bench_games_pgn(BULK_BENCH_CHUNK.min(BULK_BENCH_GAMES - offset), offset))
+        .collect()
+}
+
+fn bench_cbdb_ingest_chunked_separate(c: &mut Criterion) {
+    let chunks = bulk_bench_chunks();
+    c.bench_function("cbdb_ingest_chunked_separate", |b| {
+        b.iter_with_setup(
+            || {
+                let path = std::env::temp_dir().join(format!(
+                    "cbdb-bench-chunked-separate-{}",
+                    std::process::id()
+                ));
+                let _ = std::fs::remove_dir_all(&path);
+                (path, chunks.clone())
+            },
+            |(path, chunks)| {
+                let mut db = Database::open(path.clone()).unwrap();
+                // Per-chunk text ingest: the pre-session transfer behavior —
+                // every chunk drops and rebuilds the metadata indexes over
+                // the whole growing table.
+                for chunk in &chunks {
+                    db.ingest_pgn_text_with_progress(chunk, PathBuf::from("bench"), None, |_| Ok(()))
+                        .unwrap();
+                }
+                db.close().unwrap();
+                std::fs::remove_dir_all(&path).unwrap();
+            },
+        );
+    });
+}
+
+fn bench_cbdb_ingest_chunked_session(c: &mut Criterion) {
+    let chunks = bulk_bench_chunks();
+    c.bench_function("cbdb_ingest_chunked_session", |b| {
+        b.iter_with_setup(
+            || {
+                let path = std::env::temp_dir().join(format!(
+                    "cbdb-bench-chunked-session-{}",
+                    std::process::id()
+                ));
+                let _ = std::fs::remove_dir_all(&path);
+                (path, chunks.clone())
+            },
+            |(path, chunks)| {
+                let mut db = Database::open(path.clone()).unwrap();
+                let mut session = db.begin_bulk_import(None, None).unwrap();
+                for chunk in &chunks {
+                    session
+                        .ingest_text_chunk(chunk, PathBuf::from("bench"), None, |_| Ok(()))
+                        .unwrap();
+                }
+                session.finish(None, |_| Ok(())).unwrap();
+                db.close().unwrap();
+                std::fs::remove_dir_all(&path).unwrap();
+            },
+        );
+    });
+}
+
 // ─── CBDB: Load Game View ────────────────────────────────────────────────────
 
 fn bench_cbdb_load_game_view(c: &mut Criterion) {
@@ -490,6 +573,8 @@ criterion_group!(
     bench_cbdb_delete_game,
     bench_pgn_delete_game,
     bench_cbdb_ingest_pgn,
+    bench_cbdb_ingest_chunked_separate,
+    bench_cbdb_ingest_chunked_session,
     bench_cbdb_load_game_view,
     bench_pgn_load_game_view,
     bench_cbdb_list_games,

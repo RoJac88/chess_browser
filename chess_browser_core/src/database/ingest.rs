@@ -40,7 +40,18 @@ impl SourceAttribution {
     }
 }
 
-/// Upper bound on exact postings buffered before a streaming index rebuild
+/// Per-call persist configuration shared by the file/text ingest loops and
+/// the bulk session.
+struct PersistConfig<'a> {
+    attribution: &'a mut Option<SourceAttribution>,
+    options: &'a IngestOptions,
+    /// Bulk-session mode: the metadata indexes were dropped when the session
+    /// began and are recreated once by its `finish` (see [`BulkImport`]).
+    /// Per-call drop/recreate over a growing multi-million-row table is
+    /// quadratic overall.
+    bulk: bool,
+}
+
 impl Database {
     pub fn ingest_pgn(&mut self, path: &Path) -> Result<IngestReport> {
         self.ingest_pgn_with_options(path, &IngestOptions::default())
@@ -275,8 +286,11 @@ impl Database {
                     batch,
                     &batch_to_restore,
                     cancel,
-                    &mut attribution,
-                    options,
+                    PersistConfig {
+                        attribution: &mut attribution,
+                        options,
+                        bulk: false,
+                    },
                     &mut on_progress,
                 )?;
                 total_games_added += report.games_added;
@@ -298,8 +312,11 @@ impl Database {
                 batch,
                 &batch_to_restore,
                 cancel,
-                &mut attribution,
-                options,
+                PersistConfig {
+                    attribution: &mut attribution,
+                    options,
+                    bulk: false,
+                },
                 &mut on_progress,
             )?;
             total_games_added += report.games_added;
@@ -349,8 +366,7 @@ impl Database {
         new_games: Vec<pgn::GameWithMoves>,
         to_restore: &[CbdbGameId],
         cancel: Option<&AtomicBool>,
-        attribution: &mut Option<SourceAttribution>,
-        options: &IngestOptions,
+        config: PersistConfig<'_>,
         on_progress: &mut F,
     ) -> Result<IngestReport>
     where
@@ -397,7 +413,7 @@ impl Database {
                     self.metadata_db.restore(id.0)?;
                 }
 
-                let compression_level = match options.compression_level {
+                let compression_level = match config.options.compression_level {
                     Some(level) => level,
                     None => self.effective_compression_level()?,
                 };
@@ -424,10 +440,10 @@ impl Database {
 
                     let (mut game_exact, mut game_mask) =
                         position_postings_from_replayed(&game.replay, game_id);
-                    if !options.defer.defer_positions() {
+                    if !config.options.defer.defer_positions() {
                         exact_postings.append(&mut game_exact);
                     }
-                    if !options.defer.defer_mask() {
+                    if !config.options.defer.defer_mask() {
                         mask_postings.append(&mut game_mask);
                     }
 
@@ -447,9 +463,13 @@ impl Database {
                     }
                 }
 
-                self.metadata_db.drop_import_indexes()?;
+                if !config.bulk {
+                    self.metadata_db.drop_import_indexes()?;
+                }
                 self.metadata_db.batch_append(&metadata_entries)?;
-                self.metadata_db.recreate_import_indexes()?;
+                if !config.bulk {
+                    self.metadata_db.recreate_import_indexes()?;
+                }
                 for (game_id, annotations) in &annotation_entries {
                     self.metadata_db.write_annotations(*game_id, annotations)?;
                 }
@@ -462,7 +482,7 @@ impl Database {
                 // with no owner yet change hands, and the expected count
                 // grows only by slots the ledger does not already owe
                 // (refilling purged/edited-away games is free).
-                if let Some(attr) = attribution.as_mut() {
+                if let Some(attr) = config.attribution.as_mut() {
                     let new_ids: Vec<u32> = hash_pairs.iter().map(|(_, id)| id.0).collect();
                     self.metadata_db
                         .attribute_games(attr.file_hash, &new_ids)?;
@@ -492,8 +512,8 @@ impl Database {
                     }
                 }
 
-                let defer_positions = options.defer.defer_positions();
-                let defer_mask = options.defer.defer_mask();
+                let defer_positions = config.options.defer.defer_positions();
+                let defer_mask = config.options.defer.defer_mask();
 
                 if defer_positions && (games_added > 0 || !to_restore.is_empty()) {
                     Self::write_index_dirty_marker(&self.path, crate::position_index::IndexKind::Exact)?;
@@ -731,8 +751,11 @@ impl Database {
                 new_games,
                 &to_restore,
                 None,
-                &mut attribution,
-                options,
+                PersistConfig {
+                    attribution: &mut attribution,
+                    options,
+                    bulk: false,
+                },
                 &mut on_progress,
             )?
         };
@@ -764,6 +787,299 @@ impl Database {
             errors: report.errors.len(),
         })?;
         Ok(report)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Bulk import session
+// ---------------------------------------------------------------------------
+
+/// Cross-chunk bulk ingest session for streamed transfers (whole-database
+/// conversions and friends). Ingesting a multi-million-game source as N
+/// independent `ingest_pgn_text_...` chunks pays per-chunk costs thousands
+/// of times: the six metadata import indexes are dropped and rebuilt over
+/// the *entire growing table* on every chunk (quadratic overall), the
+/// tombstone set and the source-attribution ledger are re-derived, and every
+/// chunk end compacts the board-search indexes. On Mega-database-sized
+/// sources that overhead dominates the run time.
+///
+/// The session pays each of them once: metadata indexes are dropped at
+/// [`Database::begin_bulk_import`] and recreated in [`BulkImport::finish`],
+/// the deleted set and attribution are prepared once, and compaction runs
+/// once at the end. Persist still happens in [`PERSIST_BATCH_SIZE`] batches
+/// with one journal transaction per batch, so crash safety is identical to
+/// the file ingest. Per-game classification semantics (dedup, skip, restore)
+/// match the per-chunk text ingest: the seen-hash window is cleared at each
+/// persist, after which duplicates are caught via the storage lookup.
+///
+/// Dropping the session without `finish`/`abort` (an error return or panic
+/// unwind) recreates the metadata indexes best-effort via [`Drop`], so a
+/// cancelled or failed transfer never leaves the database indexless.
+pub struct BulkImport<'a> {
+    db: &'a mut Database,
+    source_file: Option<PathBuf>,
+    attribution: Option<SourceAttribution>,
+    /// Tombstone snapshot for classification; restored ids are removed after
+    /// each persist (the per-chunk ingest re-derives the set every call).
+    deleted: HashSet<u32>,
+    /// Games parsed but not yet persisted; persisted whenever the window
+    /// reaches [`PERSIST_BATCH_SIZE`], spanning chunk boundaries.
+    pending: Vec<pgn::GameWithMoves>,
+    pending_restores: Vec<CbdbGameId>,
+    /// Identity hashes of games in the unpersisted window. Cleared on
+    /// persist; later duplicates are caught via the storage lookup, which
+    /// matches the per-chunk ingest's semantics.
+    seen: HashSet<u64>,
+    finished: bool,
+}
+
+impl Database {
+    /// Begins a bulk import session for streamed chunked ingest. See
+    /// [`BulkImport`] for the session contract. `source_file`/`source_file_hash`
+    /// carry the same attribution meaning as the text ingest's
+    /// `source_file` parameter (whole-source transfers register the file).
+    pub fn begin_bulk_import(
+        &mut self,
+        source_file: Option<&Path>,
+        source_file_hash: Option<u64>,
+    ) -> Result<BulkImport<'_>> {
+        self.ensure_writable()?;
+        let attribution = match source_file {
+            Some(path) => {
+                let hash = match source_file_hash {
+                    Some(hash) => hash,
+                    None => pgn::hash_file(path)?,
+                };
+                Some(SourceAttribution::prepare(&self.metadata_db, hash)?)
+            }
+            None => None,
+        };
+        let deleted = self.deleted_ids()?;
+        // One-time instead of once per chunk: batch inserts run without the
+        // six metadata indexes until `finish` recreates them.
+        self.metadata_db.drop_import_indexes()?;
+        Ok(BulkImport {
+            db: self,
+            source_file: source_file.map(Path::to_path_buf),
+            attribution,
+            deleted,
+            pending: Vec::new(),
+            pending_restores: Vec::new(),
+            seen: HashSet::new(),
+            finished: false,
+        })
+    }
+}
+
+impl BulkImport<'_> {
+    /// Ingests one chunk of PGN text with the same per-game semantics as
+    /// [`Database::ingest_pgn_text_with_progress`] (dedup, skip, restore),
+    /// accumulating new games into the session. Persist fires at the end of
+    /// a chunk that pushed the window past [`PERSIST_BATCH_SIZE`]; the
+    /// persist transactions check `cancel`. Errors abort the session via
+    /// [`Drop`].
+    pub fn ingest_text_chunk<F>(
+        &mut self,
+        text: &str,
+        report_file: PathBuf,
+        cancel: Option<&AtomicBool>,
+        mut on_progress: F,
+    ) -> Result<IngestReport>
+    where
+        F: FnMut(ImportProgress) -> Result<()>,
+    {
+        on_progress(ImportProgress {
+            file: report_file.clone(),
+            phase: ImportPhase::Opening,
+            completed: 0,
+            total: None,
+            games_added: 0,
+            games_restored: 0,
+            games_skipped: 0,
+            errors: 0,
+        })?;
+
+        let bytes = text.as_bytes();
+        let estimated_total = pgn::count_game_sections(bytes) as u64;
+        on_progress(ImportProgress {
+            file: report_file.clone(),
+            phase: ImportPhase::Parsing,
+            completed: 0,
+            total: Some(estimated_total),
+            games_added: 0,
+            games_restored: 0,
+            games_skipped: 0,
+            errors: 0,
+        })?;
+
+        let mut reader = Reader::new(bytes);
+        let mut visitor = pgn::MoveCollector::new();
+        let mut games_skipped = 0u32;
+        let mut games_restored = 0u32;
+        let mut errors: Vec<(usize, String)> = Vec::new();
+        let mut section = 0usize;
+        let pending_before = self.pending.len();
+
+        loop {
+            let outcome = reader.read_game(&mut visitor);
+            section += 1;
+            match outcome {
+                Ok(None) => break,
+                Ok(Some(Ok(game))) => {
+                    match self
+                        .db
+                        .ingest_classify(&mut self.seen, game.identity_hash, &self.deleted)?
+                    {
+                        IngestClass::New => self.pending.push(game),
+                        IngestClass::Skip => games_skipped += 1,
+                        IngestClass::Restore(ids) => {
+                            self.pending_restores.extend(ids);
+                            games_restored += 1;
+                        }
+                    }
+
+                    if section.is_multiple_of(PROGRESS_INTERVAL)
+                        || section == estimated_total as usize
+                    {
+                        on_progress(ImportProgress {
+                            file: report_file.clone(),
+                            phase: ImportPhase::Parsing,
+                            completed: section as u64,
+                            total: Some(estimated_total),
+                            games_added: self.pending.len() as u32,
+                            games_restored,
+                            games_skipped,
+                            errors: errors.len(),
+                        })?;
+                    }
+                }
+                Ok(Some(Err(_))) => {
+                    let err_msg = visitor
+                        .error
+                        .take()
+                        .unwrap_or_else(|| "unknown error".to_string());
+                    errors.push((section, err_msg));
+                    on_progress(ImportProgress {
+                        file: report_file.clone(),
+                        phase: ImportPhase::Parsing,
+                        completed: section as u64,
+                        total: Some(estimated_total),
+                        games_added: self.pending.len() as u32,
+                        games_restored,
+                        games_skipped,
+                        errors: errors.len(),
+                    })?;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+
+        if section > 0 && (section as u64) != estimated_total {
+            on_progress(ImportProgress {
+                file: report_file.clone(),
+                phase: ImportPhase::Parsing,
+                completed: section as u64,
+                total: Some(estimated_total),
+                games_added: self.pending.len() as u32,
+                games_restored,
+                games_skipped,
+                errors: errors.len(),
+            })?;
+        }
+
+        let chunk_added = (self.pending.len() - pending_before) as u32;
+        if self.pending.len() >= PERSIST_BATCH_SIZE {
+            self.persist_pending(cancel, &mut on_progress)?;
+        }
+
+        Ok(IngestReport {
+            file: report_file,
+            games_added: chunk_added,
+            games_restored,
+            games_skipped,
+            errors,
+        })
+    }
+
+    /// Persists the accumulated window (one journal transaction). Called
+    /// when the window is full and once more by `finish`.
+    fn persist_pending<F>(
+        &mut self,
+        cancel: Option<&AtomicBool>,
+        on_progress: &mut F,
+    ) -> Result<IngestReport>
+    where
+        F: FnMut(ImportProgress) -> Result<()>,
+    {
+        let games = std::mem::take(&mut self.pending);
+        let restores = std::mem::take(&mut self.pending_restores);
+        let report = self.db.persist_new_games_with_progress(
+            games,
+            &restores,
+            cancel,
+            PersistConfig {
+                attribution: &mut self.attribution,
+                options: &IngestOptions::default(),
+                bulk: true,
+            },
+            on_progress,
+        )?;
+        // Restored games left the tombstone set; mirrors the per-chunk
+        // ingest re-deriving `deleted_ids` after every chunk.
+        for id in &restores {
+            self.deleted.remove(&id.0);
+        }
+        // The window is persisted; later duplicates of these hashes are
+        // caught via the storage lookup (same as the per-chunk ingest).
+        self.seen.clear();
+        Ok(report)
+    }
+
+    /// Ends the session: persists the remaining window, recreates the
+    /// metadata indexes once, registers the source file (when attributing)
+    /// and compacts the board-search indexes. Committed batches are kept
+    /// when `cancel` fires mid-persist.
+    pub fn finish<F>(mut self, cancel: Option<&AtomicBool>, on_progress: F) -> Result<()>
+    where
+        F: FnMut(ImportProgress) -> Result<()>,
+    {
+        {
+            let mut on_progress = on_progress;
+            self.persist_pending(cancel, &mut on_progress)?;
+        }
+        // One recreate for the whole session (see struct docs).
+        self.db.metadata_db.recreate_import_indexes()?;
+        // Register the source file and make sure it is ledger-tracked even
+        // when nothing was persisted (every game already present).
+        if let (Some(attr), Some(path)) =
+            (self.attribution.as_ref(), self.source_file.as_deref())
+        {
+            self.db.metadata_db.source_ensure_tracked(attr.file_hash)?;
+            self.db.register_file(attr.file_hash, path)?;
+        }
+        // Index compaction is an optimization. A failed compaction marks the
+        // indexes dirty and they will be rebuilt lazily before a search.
+        let _ = self.db.finish_import(cancel);
+        self.finished = true;
+        Ok(())
+    }
+
+    /// Ends the session without persisting the pending window; the metadata
+    /// indexes are recreated so the database stays fully queryable for the
+    /// batches that were already committed.
+    pub fn abort(mut self) {
+        let _ = self.db.metadata_db.recreate_import_indexes();
+        self.finished = true;
+    }
+}
+
+impl Drop for BulkImport<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            // Best effort: an error return or panic unwind must not leave the
+            // metadata indexes missing for the batches already committed.
+            let _ = self.db.metadata_db.recreate_import_indexes();
+        }
     }
 }
 

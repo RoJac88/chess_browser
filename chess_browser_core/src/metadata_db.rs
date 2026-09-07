@@ -133,12 +133,6 @@ impl MetadataDb {
                 moves      INTEGER NOT NULL DEFAULT 0,
                 deleted    INTEGER NOT NULL DEFAULT 0
             );
-            CREATE INDEX IF NOT EXISTS idx_metadata_white ON metadata(white);
-            CREATE INDEX IF NOT EXISTS idx_metadata_black ON metadata(black);
-            CREATE INDEX IF NOT EXISTS idx_metadata_event ON metadata(event);
-            CREATE INDEX IF NOT EXISTS idx_metadata_white_elo ON metadata(white_elo);
-            CREATE INDEX IF NOT EXISTS idx_metadata_black_elo ON metadata(black_elo);
-            CREATE INDEX IF NOT EXISTS idx_metadata_date ON metadata(date_year, date_month, date_day);
             CREATE TABLE IF NOT EXISTS annotations (
                 game_id  INTEGER PRIMARY KEY,
                 tree     TEXT NOT NULL,
@@ -146,6 +140,17 @@ impl MetadataDb {
             );",
         )?;
         Self::migrate(&conn)?;
+        // After `migrate` so legacy databases have the `deleted` column the
+        // partial tombstone index needs.
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_metadata_white ON metadata(white);
+             CREATE INDEX IF NOT EXISTS idx_metadata_black ON metadata(black);
+             CREATE INDEX IF NOT EXISTS idx_metadata_event ON metadata(event);
+             CREATE INDEX IF NOT EXISTS idx_metadata_white_elo ON metadata(white_elo);
+             CREATE INDEX IF NOT EXISTS idx_metadata_black_elo ON metadata(black_elo);
+             CREATE INDEX IF NOT EXISTS idx_metadata_date ON metadata(date_year, date_month, date_day);
+             CREATE INDEX IF NOT EXISTS idx_metadata_deleted ON metadata(game_id) WHERE deleted = 1;",
+        )?;
         Ok(Self { conn })
     }
 
@@ -162,14 +167,30 @@ impl MetadataDb {
                 moves INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS annotations (
-                game_id INTEGER PRIMARY KEY, tree TEXT NOT NULL,
+                game_id INTEGER PRIMARY KEY,
+                tree TEXT NOT NULL,
                 FOREIGN KEY (game_id) REFERENCES metadata(game_id)
             );",
         )?;
         Self::migrate(&conn)?;
+        // Self-heal after `migrate` (legacy databases gain the `deleted`
+        // column first): recreate the query indexes when missing. `IF NOT
+        // EXISTS` is a cheap schema check on healthy databases, and after a
+        // crash mid-bulk-import (indexes dropped outside a transaction) this
+        // rebuilds them so the database opens fully indexed instead of
+        // scanning the metadata table for every query. Legacy databases
+        // missing indexes are repaired here too.
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_metadata_white ON metadata(white);
+             CREATE INDEX IF NOT EXISTS idx_metadata_black ON metadata(black);
+             CREATE INDEX IF NOT EXISTS idx_metadata_event ON metadata(event);
+             CREATE INDEX IF NOT EXISTS idx_metadata_white_elo ON metadata(white_elo);
+             CREATE INDEX IF NOT EXISTS idx_metadata_black_elo ON metadata(black_elo);
+             CREATE INDEX IF NOT EXISTS idx_metadata_date ON metadata(date_year, date_month, date_day);
+             CREATE INDEX IF NOT EXISTS idx_metadata_deleted ON metadata(game_id) WHERE deleted = 1;",
+        )?;
         Ok(Self { conn })
     }
-
     /// Adds columns introduced after the initial schema was deployed. Newer
     /// databases already have them; older ones are upgraded in place so the
     /// file format version never needs to change for metadata-only additions.
