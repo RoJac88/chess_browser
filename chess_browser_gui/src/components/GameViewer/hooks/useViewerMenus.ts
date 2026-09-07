@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import type { MoveEntry } from "../../../dto";
+import type { MoveEntry } from "../../../commands";
 
 export interface ViewerContextMenuState {
 	x: number;

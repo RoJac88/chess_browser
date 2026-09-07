@@ -1,4 +1,4 @@
-import type { SourcePresence } from "../../dto";
+import type { SourcePresence } from "../../commands";
 import { pluralize } from "../../utils";
 
 /** Badge verdict for one imported-file row, derived from ledger presence. */

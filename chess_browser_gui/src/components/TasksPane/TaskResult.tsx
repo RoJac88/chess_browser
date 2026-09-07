@@ -1,6 +1,5 @@
 import { For, type JSX, Show } from "solid-js";
-import type { Task } from "../../commands";
-import type { CompactionResult, VerifyReport } from "../../dto";
+import type { CompactionResult, Task, VerifyReport } from "../../commands";
 import { formatBytes } from "../../lib/format";
 import { ImportResult } from "../ImportResult";
 import { StatusMessage } from "../ui/StatusMessage";

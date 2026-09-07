@@ -11,6 +11,7 @@ import {
 	useAction,
 	useDispatch,
 } from "../../actions";
+import type { ClipboardPaneKind, DbKind } from "../../commands";
 import {
 	cbhLoadGame,
 	clipboardCopyGame,
@@ -23,7 +24,6 @@ import {
 	treeToAnnotations,
 	writeClipboardText,
 } from "../../commands";
-import type { ClipboardPaneKind, DbKind } from "../../dto";
 import {
 	bookHoverArrowShape,
 	composeOverlayShapes,
@@ -992,7 +992,10 @@ export function GameViewer(props: GameViewerProps) {
 							<EditInitialCommentDialog
 								initialComment={gameStore.gameData()!.initial_comment ?? ""}
 								initialTags={gameStore.gameData()!.initial_tags}
-								clockTag={gameStore.gameData()!.clock_tag}
+								// Backend clock tags are always "clk" or "clkc"; the
+								// generated type is plain string, so narrow back to
+								// the dialog's contract here.
+								clockTag={gameStore.gameData()!.clock_tag as "clk" | "clkc"}
 								onSave={editor.saveInitialComment}
 								onCancel={editor.cancelInitialCommentEditor}
 							/>

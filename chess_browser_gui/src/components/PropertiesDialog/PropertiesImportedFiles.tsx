@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import type { ImportedFileInfo } from "../../dto";
+import type { ImportedFileInfo } from "../../commands";
 import { sourceEntryType } from "../../lib/path";
 import { pluralize } from "../../utils";
 import { FileEntryIcon } from "../FileEntryIcon";

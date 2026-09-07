@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { type Accessor, createEffect, createSignal, onCleanup } from "solid-js";
-import type { Config, GameRecord } from "../dto";
+import type { Config, GameRecord } from "../commands";
 import {
 	loadColumnOrder,
 	loadColumnWidths,

@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import type { CommentTag } from "../dto";
+import type { CommentTag } from "../commands";
 import {
 	CLOCK_COMPONENTS,
 	clockParts,

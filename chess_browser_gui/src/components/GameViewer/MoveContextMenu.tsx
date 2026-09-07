@@ -1,6 +1,6 @@
 import { Show } from "solid-js";
 import type { useDispatch } from "../../actions";
-import type { MoveEntry } from "../../dto";
+import type { MoveEntry } from "../../commands";
 import { ArrowUpIcon, DeleteIcon, EditIcon, EraserIcon } from "../icons";
 import { ContextMenu } from "../ui/ContextMenu";
 import type { ViewerContextMenuState } from "./hooks/useViewerMenus";

@@ -1,5 +1,5 @@
 import { For } from "solid-js";
-import type { FileSizeEntry } from "../../dto";
+import type { FileSizeEntry } from "../../commands";
 import { formatBytes } from "../../utils";
 import { FileEntryIcon } from "../FileEntryIcon";
 

@@ -1,5 +1,5 @@
 import { createMemo, Show } from "solid-js";
-import type { CommentTag, GameTreeNode } from "../../dto";
+import type { CommentTag, GameTreeNode } from "../../commands";
 import { clockValue, formatClock, initialClockValue } from "../../lib/clockTag";
 import { isClockTag } from "../../lib/commentTags";
 import {

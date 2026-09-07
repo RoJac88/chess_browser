@@ -4,7 +4,7 @@
  * arrows) which never touches the comment tags.
  */
 import type { DrawShape } from "solid-chessboard";
-import type { CommentTag } from "../dto";
+import type { CommentTag } from "../commands";
 
 const TAG_CIRCLES = "%csl";
 const TAG_ARROWS = "%cal";

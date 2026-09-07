@@ -1,6 +1,6 @@
 import { Button } from "@kobalte/core/button";
 import { Show } from "solid-js";
-import type { FsEntry } from "../dto";
+import type { FsEntry } from "../commands";
 import { FILE_MOVE_MIME, GAME_TRANSFER_MIME } from "../gameTransfer";
 import { formatMtime } from "../lib/explorer";
 import { toolbarIconSize } from "../uiPreferences";

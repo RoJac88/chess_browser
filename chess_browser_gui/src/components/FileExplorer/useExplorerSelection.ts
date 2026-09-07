@@ -1,6 +1,6 @@
 import { type Accessor, createSignal } from "solid-js";
 import { useAction } from "../../actions";
-import type { FavoriteEntry, FsEntry } from "../../dto";
+import type { FavoriteEntry, FsEntry } from "../../commands";
 import { isGameEntry } from "./gameEntry";
 
 /** Explorer entry selection: single, multi (ctrl), range (shift) and

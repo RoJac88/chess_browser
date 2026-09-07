@@ -1,6 +1,6 @@
 import { createEffect, createMemo, For, Show } from "solid-js";
 import { useDispatch } from "../../actions";
-import type { GameTreeNode, MoveEntry } from "../../dto";
+import type { GameTreeNode, MoveEntry } from "../../commands";
 import {
 	nagQuality,
 	nagSymbolStr,

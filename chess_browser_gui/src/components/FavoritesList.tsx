@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 import { useDispatch } from "../actions";
-import type { FavoriteEntry } from "../dto";
+import type { FavoriteEntry } from "../commands";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { ErrorIcon, StarIcon } from "./icons";
 import { EmptyState } from "./ui/EmptyState";

@@ -1,5 +1,5 @@
+import type { BoardStyleConfig, Config, PieceSetConfig } from "./commands";
 import { extractError, resolveConfigAsset } from "./commands";
-import type { BoardStyleConfig, Config, PieceSetConfig } from "./dto";
 import { showError } from "./notify";
 
 const STYLE_ELEMENT_ID = "chess-browser-custom-board-styles";

@@ -1,6 +1,6 @@
 import { createRoot } from "solid-js";
 import { describe, expect, it } from "vitest";
-import type { GameViewData, PositionInfoDto } from "../dto";
+import type { GameViewData, PositionInfoDto } from "../commands";
 import { INITIAL_FEN } from "../lib/chess/fen";
 import { createGameStore } from "./gameStore";
 

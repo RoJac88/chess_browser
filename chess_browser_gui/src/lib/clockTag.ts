@@ -1,4 +1,4 @@
-import type { CommentTag, GameTreeNode } from "../dto";
+import type { CommentTag, GameTreeNode } from "../commands";
 
 export function clockValue(node: GameTreeNode): string | null {
 	return (

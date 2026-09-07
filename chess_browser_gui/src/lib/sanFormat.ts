@@ -1,4 +1,4 @@
-import type { NotationStyle } from "../dto";
+import type { NotationStyle } from "../commands";
 
 const FIGURINES: Record<string, string> = {
 	K: "\u265A",

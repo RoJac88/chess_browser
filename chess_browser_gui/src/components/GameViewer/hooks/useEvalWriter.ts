@@ -1,5 +1,5 @@
 import { createEffect } from "solid-js";
-import type { EngineInfo } from "../../../dto";
+import type { EngineInfo } from "../../../commands";
 import {
 	applyEvalPolicy,
 	formatEvalTag,

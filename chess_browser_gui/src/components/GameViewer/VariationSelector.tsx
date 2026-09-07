@@ -4,7 +4,7 @@ import {
 	useDispatch,
 	type VariationSelectionContext,
 } from "../../actions";
-import type { GameTreeNode } from "../../dto";
+import type { GameTreeNode } from "../../commands";
 import {
 	nagQuality,
 	nagSymbolStr,

@@ -1,4 +1,4 @@
-import type { ClipboardPaneKind, DbKind, GameFilter } from "../dto";
+import type { ClipboardPaneKind, DbKind, GameFilter } from "../commands";
 
 export type AppFormat = DbKind | "clipboard";
 

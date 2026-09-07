@@ -1,6 +1,5 @@
 import { For, Show } from "solid-js";
-import type { MaintenanceTaskKind } from "../../commands";
-import type { FileProperties } from "../../dto";
+import type { FileProperties, MaintenanceTaskKind } from "../../commands";
 import { formatBytes } from "../../utils";
 import { FileEntryIcon } from "../FileEntryIcon";
 import { Button } from "../ui/Button";

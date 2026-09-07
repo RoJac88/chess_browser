@@ -14,7 +14,7 @@ import type {
 	EngineLine,
 	GameTreeNode,
 	NotationStyle,
-} from "../../dto";
+} from "../../commands";
 import { useEngineAnalysis } from "../../lib/engine";
 import { parseEvalTag } from "../../lib/evaluation";
 import { formatSan } from "../../lib/sanFormat";

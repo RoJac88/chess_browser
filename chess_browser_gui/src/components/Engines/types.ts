@@ -1,4 +1,4 @@
-import type { EngineConfig, EngineSettings } from "../../dto";
+import type { EngineConfig, EngineSettings } from "../../commands";
 
 export type { EngineConfig, EngineSettings };
 

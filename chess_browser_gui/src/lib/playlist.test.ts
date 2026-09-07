@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { GameRecord } from "../dto";
+import type { GameRecord } from "../commands";
 
 const { fakeDb, queryImpl } = vi.hoisted(() => {
 	const fakeDb: GameRecord[] = [];

@@ -1,5 +1,5 @@
 import { useAction, useDispatch } from "../../actions";
-import type { CommentTag } from "../../dto";
+import type { CommentTag } from "../../commands";
 import { createCommentEditor } from "../../lib/useCommentEditor";
 import { Button } from "../ui/Button";
 import { Modal } from "../ui/Modal";

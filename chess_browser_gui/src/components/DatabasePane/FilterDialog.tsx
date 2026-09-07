@@ -1,6 +1,6 @@
 import { createEffect, createSignal, Show } from "solid-js";
-import type { GameFilter } from "../../dto";
-import { GAME_RESULTS } from "../../dto";
+import type { GameFilter } from "../../commands";
+import { GAME_RESULTS } from "../../commands";
 import { Button } from "../ui/Button";
 import { CheckboxRow } from "../ui/CheckboxRow";
 import { DialogFooter } from "../ui/DialogFooter";

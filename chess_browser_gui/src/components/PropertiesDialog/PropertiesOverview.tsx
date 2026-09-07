@@ -1,5 +1,5 @@
 import { Show } from "solid-js";
-import type { FileProperties } from "../../dto";
+import type { FileProperties } from "../../commands";
 import { formatBytes } from "../../utils";
 
 function formatDate(unixSecs: number): string {

@@ -1,5 +1,5 @@
 import type { DrawShape } from "solid-chessboard";
-import type { EngineInfo } from "../dto";
+import type { EngineInfo } from "../commands";
 
 /**
  * Host-driven overlay arrows for the board's `drawable.autoShapes` layer:

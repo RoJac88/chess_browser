@@ -1,5 +1,6 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "../actions";
+import type { DeepChecks, FileProperties, FileSizeEntry } from "../commands";
 import {
 	createMaintenanceTask,
 	extractError,
@@ -10,7 +11,6 @@ import {
 	setCompressionLevel,
 	type Task,
 } from "../commands";
-import type { DeepChecks, FileProperties, FileSizeEntry } from "../dto";
 import { useTauriEvent } from "../lib/composables";
 import { showError } from "../notify";
 import { isActiveStatus, openTasksTab, useTasks } from "../stores/tasksStore";

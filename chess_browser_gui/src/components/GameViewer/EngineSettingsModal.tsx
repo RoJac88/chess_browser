@@ -1,6 +1,6 @@
 import { createMemo, createSignal, Show } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
-import type { EngineConfig } from "../../dto";
+import type { EngineConfig } from "../../commands";
 import { WRITE_EVAL_POLICIES } from "../../lib/evaluation";
 import { showError } from "../../notify";
 import { useConfig } from "../../stores/configStore";

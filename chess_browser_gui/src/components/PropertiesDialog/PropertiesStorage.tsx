@@ -1,5 +1,5 @@
 import { Show } from "solid-js";
-import type { DeepChecks, FileProperties } from "../../dto";
+import type { DeepChecks, FileProperties } from "../../commands";
 import { FileEntryIcon } from "../FileEntryIcon";
 import { StorageBreakdown } from "../StorageBreakdown";
 import { Skeleton } from "../ui/Skeleton";

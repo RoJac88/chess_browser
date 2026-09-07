@@ -1,4 +1,5 @@
 import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
+import type { EngineConfig, EngineInfo } from "../commands";
 import {
 	engineContinue,
 	enginePause,
@@ -7,7 +8,6 @@ import {
 	engineStop,
 	extractError,
 } from "../commands";
-import type { EngineConfig, EngineInfo } from "../dto";
 
 export interface UseEngineAnalysisOptions {
 	label: () => string | null;

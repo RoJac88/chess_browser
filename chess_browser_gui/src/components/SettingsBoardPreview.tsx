@@ -1,5 +1,5 @@
 import { Board } from "solid-chessboard";
-import type { BoardBehaviorConfig } from "../dto";
+import type { BoardBehaviorConfig } from "../commands";
 
 const INITIAL_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 

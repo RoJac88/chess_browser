@@ -1,6 +1,5 @@
 import { Show } from "solid-js";
-import type { CommandError } from "../../commands";
-import type { PgnParseError } from "../../dto";
+import type { CommandError, PgnParseError } from "../../commands";
 import { Button } from "../ui/Button";
 import { StatusMessage } from "../ui/StatusMessage";
 

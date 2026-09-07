@@ -7,7 +7,13 @@ import {
 	Show,
 } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
-import type { CommandError } from "../../commands";
+import type {
+	ClipboardDb,
+	ClipboardPaneKind,
+	ClipboardSource,
+	CommandError,
+	GameRecord,
+} from "../../commands";
 import {
 	clipboardDeleteGames,
 	clipboardMoveGames,
@@ -16,12 +22,6 @@ import {
 	getAppClipboardPath,
 	readClipboardText,
 } from "../../commands";
-import type {
-	ClipboardDb,
-	ClipboardPaneKind,
-	ClipboardSource,
-	GameRecord,
-} from "../../dto";
 import {
 	applyColumnOrder,
 	useColumnDefaults,

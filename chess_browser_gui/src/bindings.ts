@@ -656,7 +656,7 @@ export type FilePropertiesDto = {
 	path: string,
 	entryType: string,
 	sizeBytes: number,
-	createdAt: number,
+	createdAt: number | null,
 	gameCount: number,
 	/**  CBDB format version of `games.dat`; `None` for plain PGN files. */
 	formatVersion: number | null,
@@ -719,8 +719,8 @@ export type FsEntry = {
 	name: string,
 	path: string,
 	entry_type: FsEntryType,
-	size_bytes: number,
-	modifiedMs: number,
+	size_bytes: number | null,
+	modifiedMs: number | null,
 };
 
 export type FsEntryType = "directory" | "pgn_file" | "database" | "chessbase" | "executable";
@@ -957,8 +957,8 @@ export type PinnedFolderEntry = {
 	name: string,
 	path: string,
 	entry_type: FsEntryType,
-	size_bytes: number,
-	modifiedMs: number,
+	size_bytes: number | null,
+	modifiedMs: number | null,
 	status: FavoriteStatus,
 	error: string | null,
 };
@@ -1037,7 +1037,7 @@ export type SelectionStatsDto = {
  */
 export type SourcePresenceDto = {
 	/**  Ledger count of games this file contributed; `null` when untracked. */
-	expected: number,
+	expected: number | null,
 	/**  Contributed games that are still live (not soft-deleted). */
 	live: number,
 	/**  Contributed games that are soft-deleted; reimport restores them. */
@@ -1079,10 +1079,10 @@ export type TaskDto = {
 	cancellable: boolean,
 	/**  Unix epoch milliseconds. */
 	createdAt: number,
-	startedAt: number,
-	endedAt: number,
+	startedAt: number | null,
+	endedAt: number | null,
 	/**  Deadline for the awaiting-confirmation auto-confirm countdown. */
-	autoConfirmDeadline: number,
+	autoConfirmDeadline: number | null,
 	payload: TaskPayloadDto | null,
 	progress: TaskProgressDto | null,
 	result: unknown | null,
@@ -1101,7 +1101,7 @@ export type TaskPayloadDto = { type: "importPgn"; files: string[] } | { type: "g
  */
 export type TaskProgressDto = {
 	current: number,
-	total: number,
+	total: number | null,
 	message: string,
 };
 
@@ -1135,8 +1135,8 @@ export type UciOptionDto = {
 	name: string,
 	type: string,
 	default: JsonScalar | null,
-	min: number,
-	max: number,
+	min: number | null,
+	max: number | null,
 	vars: string[] | null,
 };
 

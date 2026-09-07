@@ -1,6 +1,6 @@
 import { createSignal, onMount, Show } from "solid-js";
+import type { ExplorerSortBy, FsEntry, FsEntryType } from "../commands";
 import { extractError, getDefaultDirectory, listDirectory } from "../commands";
-import type { ExplorerSortBy, FsEntry, FsEntryType } from "../dto";
 import {
 	DEFAULT_EXPLORER_SORT,
 	sortEntries,

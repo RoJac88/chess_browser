@@ -1,4 +1,4 @@
-import type { FsEntry } from "../../dto";
+import type { FsEntry } from "../../commands";
 
 /** Entries the game-oriented actions (select-all, range-select, delete,
  * copy) treat as game sources. */

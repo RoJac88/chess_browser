@@ -1,8 +1,8 @@
 import { Slider } from "@kobalte/core/slider";
 import { createMemo, createSignal, Show } from "solid-js";
 import { applyBoardStyles } from "../boardStyles";
+import type { BoardBehaviorConfig, Config, StyleCatalog } from "../commands";
 import { extractError } from "../commands";
-import type { BoardBehaviorConfig, Config, StyleCatalog } from "../dto";
 import { showError } from "../notify";
 import { useConfig } from "../stores/configStore";
 import {

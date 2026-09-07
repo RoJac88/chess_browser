@@ -1,7 +1,7 @@
 import { createSignal, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
+import type { StyleCatalog } from "../../commands";
 import { extractError, getStyleCatalog } from "../../commands";
-import type { StyleCatalog } from "../../dto";
 import { useConfig } from "../../stores/configStore";
 import { BoardStylesSection } from "../BoardStylesSection";
 import { DialogHeader } from "../ui/DialogHeader";

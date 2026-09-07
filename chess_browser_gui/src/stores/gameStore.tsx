@@ -14,7 +14,7 @@ import type {
 	GameViewData,
 	MoveResultDto,
 	PositionInfoDto,
-} from "../dto";
+} from "../commands";
 import { INITIAL_FEN } from "../lib/chess/fen";
 import { isClockTag } from "../lib/commentTags";
 import {

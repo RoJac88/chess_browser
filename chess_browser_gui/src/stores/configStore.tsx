@@ -7,13 +7,13 @@ import {
 	useContext,
 } from "solid-js";
 import { ActionProvider } from "../actions";
-import { autodetectStockfish, getConfigStartup, saveConfig } from "../commands";
 import type {
 	Config,
 	ConfigDiagnostic,
 	ConfigLoadStatus,
 	ConfigPatch,
-} from "../dto";
+} from "../commands";
+import { autodetectStockfish, getConfigStartup, saveConfig } from "../commands";
 import { useTauriEvent } from "../lib/composables";
 import { showSuccess } from "../notify";
 

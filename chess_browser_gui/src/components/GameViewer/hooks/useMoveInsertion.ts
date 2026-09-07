@@ -4,8 +4,8 @@ import {
 	type UserMoveContext,
 	useAction,
 } from "../../../actions";
+import type { GameTreeNode, MoveResultDto } from "../../../commands";
 import { validateMove } from "../../../commands";
-import type { GameTreeNode, MoveResultDto } from "../../../dto";
 import { showError } from "../../../notify";
 import type { GameStoreValue } from "../../../stores/gameStore";
 import type { GameViewerConfigStoreValue } from "../../../stores/gameViewerConfigStore";

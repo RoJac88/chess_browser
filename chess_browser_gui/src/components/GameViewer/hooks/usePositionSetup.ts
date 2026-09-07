@@ -1,6 +1,6 @@
 import { createSignal } from "solid-js";
 import { useAction } from "../../../actions";
-import type { PositionInfoDto } from "../../../dto";
+import type { PositionInfoDto } from "../../../commands";
 import type { GameStoreValue } from "../../../stores/gameStore";
 
 /** "Set up position" flow: replaces the game's starting position and

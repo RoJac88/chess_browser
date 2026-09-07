@@ -1,6 +1,6 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import type { CloseRequestedEvent } from "@tauri-apps/api/window";
-import type { ClipboardPaneKind, DbKind, GameFilter } from "./dto";
+import type { ClipboardPaneKind, DbKind, GameFilter } from "./commands";
 import { basename, hashString } from "./lib/path";
 import { loadGameWindowSize } from "./utils";
 

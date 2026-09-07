@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { EngineInfo, EngineLine } from "../dto";
+import type { EngineInfo, EngineLine } from "../commands";
 import {
 	composeOverlayShapes,
 	ENGINE_ARROW_OPACITY,

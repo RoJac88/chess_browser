@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import type { CompressionStats, StorageEntry } from "../dto";
+import type { CompressionStats, StorageEntry } from "../commands";
 import { formatBytes } from "../utils";
 import "./StorageBreakdown.css";
 

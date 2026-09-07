@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import { useAction } from "../../../actions";
+import type { GameTagsView } from "../../../commands";
 import {
 	clipboardCreateGame,
 	clipboardSaveGame,
@@ -10,7 +11,6 @@ import {
 	saveGame,
 	treeToAnnotations,
 } from "../../../commands";
-import type { GameTagsView } from "../../../dto";
 import {
 	DATABASES_CHANGED_EVENT,
 	type DatabasesChangedPayload,

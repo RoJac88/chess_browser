@@ -3,6 +3,7 @@ import type { JSX } from "solid-js";
 import { createEffect, createSignal, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "./actions";
 import { applyBoardStyles } from "./boardStyles";
+import type { OpenDatabase } from "./commands";
 import { extractError, requestExit } from "./commands";
 import { ClipboardPane } from "./components/ClipboardPane/ClipboardPane";
 import { DatabaseHeader } from "./components/DatabasePane/DatabaseHeader";
@@ -21,7 +22,6 @@ import { ConfirmDialog } from "./components/ui/ConfirmDialog";
 import { GlobalConfirmDialog } from "./components/ui/GlobalConfirmDialog";
 import { KeybindingsDialog } from "./components/ui/KeybindingsDialog";
 import { SectionSwitcher } from "./components/ui/SectionSwitcher";
-import type { OpenDatabase } from "./dto";
 import {
 	DATABASES_CHANGED_EVENT,
 	type DatabasesChangedPayload,

@@ -18,7 +18,7 @@ import type {
 	LastMoveHighlight,
 	MoveInputMode,
 	NotationStyle,
-} from "../dto";
+} from "../commands";
 import { useTauriEvent } from "../lib/composables";
 import { useConfig } from "./configStore";
 

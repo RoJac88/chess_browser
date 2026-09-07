@@ -24,10 +24,10 @@ pub struct FsEntry {
     #[serde(rename = "entry_type")]
     pub entry_type: FsEntryType,
     #[serde(rename = "size_bytes")]
-    #[specta(type = specta_typescript::Number)]
+    #[specta(type = Option<specta_typescript::Number>)]
     pub size_bytes: Option<u64>,
     #[serde(rename = "modifiedMs")]
-    #[specta(type = specta_typescript::Number)]
+    #[specta(type = Option<specta_typescript::Number>)]
     pub modified_ms: Option<u64>,
 }
 
@@ -61,10 +61,10 @@ pub struct PinnedFolderEntry {
     #[serde(rename = "entry_type")]
     pub entry_type: FsEntryType,
     #[serde(rename = "size_bytes")]
-    #[specta(type = specta_typescript::Number)]
+    #[specta(type = Option<specta_typescript::Number>)]
     pub size_bytes: Option<u64>,
     #[serde(rename = "modifiedMs")]
-    #[specta(type = specta_typescript::Number)]
+    #[specta(type = Option<specta_typescript::Number>)]
     pub modified_ms: Option<u64>,
     pub status: FavoriteStatus,
     pub error: Option<String>,
@@ -613,7 +613,7 @@ pub struct ImportProgressDto {
     pub file: String,
     #[specta(type = specta_typescript::Number)]
     pub completed: u64,
-    #[specta(type = specta_typescript::Number)]
+    #[specta(type = Option<specta_typescript::Number>)]
     pub total: Option<u64>,
     #[specta(type = specta_typescript::Number)]
     pub completed_work: u64,
@@ -843,7 +843,7 @@ pub struct FilePropertiesDto {
     pub entry_type: String,
     #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
-    #[specta(type = specta_typescript::Number)]
+    #[specta(type = Option<specta_typescript::Number>)]
     pub created_at: Option<u64>,
     #[specta(type = specta_typescript::Number)]
     pub game_count: u64,
@@ -1023,7 +1023,7 @@ pub struct ImportedFileDto {
 #[serde(rename_all = "camelCase")]
 pub struct SourcePresenceDto {
     /// Ledger count of games this file contributed; `null` when untracked.
-    #[specta(type = specta_typescript::Number)]
+    #[specta(type = Option<specta_typescript::Number>)]
     pub expected: Option<u64>,
     /// Contributed games that are still live (not soft-deleted).
     #[specta(type = specta_typescript::Number)]
@@ -1069,9 +1069,9 @@ pub struct UciOptionDto {
     // `Value` union is unexportable (its `Number` variant is BigInt-style).
     #[specta(type = Option<chess_browser_core::JsonScalar>)]
     pub default: Option<serde_json::Value>,
-    #[specta(type = specta_typescript::Number)]
+    #[specta(type = Option<specta_typescript::Number>)]
     pub min: Option<i64>,
-    #[specta(type = specta_typescript::Number)]
+    #[specta(type = Option<specta_typescript::Number>)]
     pub max: Option<i64>,
     pub vars: Option<Vec<String>>,
 }
@@ -1170,7 +1170,7 @@ pub struct EngineInfoDto {
 pub struct TaskProgressDto {
     #[specta(type = specta_typescript::Number)]
     pub current: u64,
-    #[specta(type = specta_typescript::Number)]
+    #[specta(type = Option<specta_typescript::Number>)]
     pub total: Option<u64>,
     pub message: String,
 }
@@ -1239,12 +1239,12 @@ pub struct TaskDto {
     /// Unix epoch milliseconds.
     #[specta(type = specta_typescript::Number)]
     pub created_at: u64,
-    #[specta(type = specta_typescript::Number)]
+    #[specta(type = Option<specta_typescript::Number>)]
     pub started_at: Option<u64>,
-    #[specta(type = specta_typescript::Number)]
+    #[specta(type = Option<specta_typescript::Number>)]
     pub ended_at: Option<u64>,
     /// Deadline for the awaiting-confirmation auto-confirm countdown.
-    #[specta(type = specta_typescript::Number)]
+    #[specta(type = Option<specta_typescript::Number>)]
     pub auto_confirm_deadline: Option<u64>,
     pub payload: Option<TaskPayloadDto>,
     pub progress: Option<TaskProgressDto>,

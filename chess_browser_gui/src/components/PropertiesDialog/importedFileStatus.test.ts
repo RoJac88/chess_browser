@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { SourcePresence } from "../../dto";
+import type { SourcePresence } from "../../commands";
 import { presenceVerdict } from "./importedFileStatus";
 
 const presence = (overrides: Partial<SourcePresence>): SourcePresence => ({

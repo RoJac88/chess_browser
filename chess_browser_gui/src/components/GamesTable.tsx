@@ -1,5 +1,5 @@
 import { createMemo } from "solid-js";
-import type { GameRecord, GameResult } from "../dto";
+import type { GameRecord, GameResult } from "../commands";
 import type { GameTransferPayload } from "../gameTransfer";
 import { setGameTransfer } from "../gameTransfer";
 
@@ -73,7 +73,10 @@ export function GamesTable(props: GamesTableProps) {
 
 	const getCellClass = (game: GameRecord, col: DataTableColumn<GameRecord>) => {
 		if (col.key !== "result") return "";
-		return RESULT_CLASS[game.result] ?? "";
+		// Backend results are always one of the four GameResult literals; the
+		// generated type is plain string, so narrow for the lookup (with the
+		// pre-existing unknown-result fallback).
+		return RESULT_CLASS[game.result as GameResult] ?? "";
 	};
 
 	return (

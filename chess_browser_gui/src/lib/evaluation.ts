@@ -1,4 +1,4 @@
-import type { CommentTag, EngineLine } from "../dto";
+import type { CommentTag, EngineLine } from "../commands";
 
 const WRITE_EVAL_POLICY_VALUES: WriteEvalPolicy[] = [
 	"overwrite",

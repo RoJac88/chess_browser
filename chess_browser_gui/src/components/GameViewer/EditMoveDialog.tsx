@@ -1,6 +1,6 @@
 import { createSignal, For } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
-import type { CommentTag } from "../../dto";
+import type { CommentTag } from "../../commands";
 import {
 	categoryMembers,
 	hasNagSymbol,

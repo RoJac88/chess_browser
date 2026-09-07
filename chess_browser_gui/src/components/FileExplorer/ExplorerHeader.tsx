@@ -1,4 +1,4 @@
-import type { ExplorerSortConfig } from "../../dto";
+import type { ExplorerSortConfig } from "../../commands";
 import "./ExplorerHeader.css";
 
 interface ExplorerHeaderProps {

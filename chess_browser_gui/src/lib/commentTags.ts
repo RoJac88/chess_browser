@@ -1,4 +1,4 @@
-import type { CommentTag } from "../dto";
+import type { CommentTag } from "../commands";
 
 export const CLOCK_RE = /^(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/;
 export const READONLY_TAGS = new Set(["%eval", "%csl", "%cal"]);

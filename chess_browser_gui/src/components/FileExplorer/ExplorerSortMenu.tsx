@@ -1,5 +1,5 @@
 import { For } from "solid-js";
-import type { ExplorerSortBy, ExplorerSortConfig } from "../../dto";
+import type { ExplorerSortBy, ExplorerSortConfig } from "../../commands";
 import { ArrowDownIcon, ArrowUpIcon, RefreshIcon, SortIcon } from "../icons";
 
 const SORT_OPTIONS: [ExplorerSortBy, string][] = [

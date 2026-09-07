@@ -1,6 +1,6 @@
 import { createSignal } from "solid-js";
 import { useAction } from "../../../actions";
-import type { CommentTag, MoveEntry } from "../../../dto";
+import type { CommentTag, MoveEntry } from "../../../commands";
 import { formatSan } from "../../../lib/sanFormat";
 import type { GameStoreValue } from "../../../stores/gameStore";
 import type { GameViewerConfigStoreValue } from "../../../stores/gameViewerConfigStore";
@@ -41,7 +41,9 @@ export function useMoveEditor(
 			path: entry.path,
 			comment: node.comment ?? "",
 			tags: node.tags,
-			clockTag: data.clock_tag,
+			// Backend clock tags are always "clk" or "clkc"; the generated
+			// type is plain string, so narrow back to the target contract.
+			clockTag: data.clock_tag as "clk" | "clkc",
 			nags: node.nags,
 			moveLabel: formatMoveLabel(entry),
 			activePane,

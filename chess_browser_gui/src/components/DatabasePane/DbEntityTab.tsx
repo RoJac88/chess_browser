@@ -1,5 +1,5 @@
 import { Show } from "solid-js";
-import type { EntityEntry } from "../../dto";
+import type { EntityEntry } from "../../commands";
 import { LoadingState } from "../ui/LoadingState";
 import { EntityList } from "./EntityList";
 

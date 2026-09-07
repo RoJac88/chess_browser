@@ -1,5 +1,5 @@
+import type { DbKind, GameFilter, GameRecord } from "../commands";
 import { cbhQueryGames, pgnQueryGames, queryGames } from "../commands";
-import type { DbKind, GameFilter, GameRecord } from "../dto";
 import type { SortState } from "./composables";
 import { hashString } from "./path";
 

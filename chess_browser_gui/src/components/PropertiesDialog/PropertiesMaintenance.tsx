@@ -1,6 +1,5 @@
 import { Show } from "solid-js";
-import type { MaintenanceTaskKind } from "../../commands";
-import type { FileProperties } from "../../dto";
+import type { FileProperties, MaintenanceTaskKind } from "../../commands";
 import { openTasksTab } from "../../stores/tasksStore";
 import { FileEntryIcon } from "../FileEntryIcon";
 import { Button } from "../ui/Button";

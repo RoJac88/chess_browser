@@ -1,4 +1,4 @@
-import type { GameTagsView } from "../../../dto";
+import type { GameTagsView } from "../../../commands";
 import { setCurrentWindowTitle } from "../../../webview";
 
 /** Builds the window title "White - Black, Event (Year)" (falls back to

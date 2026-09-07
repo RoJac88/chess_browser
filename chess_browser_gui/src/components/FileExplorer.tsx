@@ -1,6 +1,14 @@
 import { Separator } from "@kobalte/core/separator";
 import { createEffect, createSignal, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "../actions";
+import type {
+	ExplorerSortBy,
+	ExplorerSortConfig,
+	FavoriteEntry,
+	FsEntry,
+	OpenDatabase,
+	PinnedFolderEntry,
+} from "../commands";
 import {
 	createDatabase,
 	createFolder,
@@ -16,14 +24,6 @@ import {
 	resolvePinnedFolders,
 	trashEntries,
 } from "../commands";
-import type {
-	ExplorerSortBy,
-	ExplorerSortConfig,
-	FavoriteEntry,
-	FsEntry,
-	OpenDatabase,
-	PinnedFolderEntry,
-} from "../dto";
 import { emitDatabasesChanged, OPEN_SETTINGS_EVENT } from "../fsEvents";
 import {
 	readFileMovePaths,

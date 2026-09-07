@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
-import type { EngineConfig } from "../../dto";
+import type { EngineConfig } from "../../commands";
 import { WRITE_EVAL_POLICIES } from "../../lib/evaluation";
 import { EngineIcon, NewGameIcon, StarIcon } from "../icons";
 import { Button } from "../ui/Button";

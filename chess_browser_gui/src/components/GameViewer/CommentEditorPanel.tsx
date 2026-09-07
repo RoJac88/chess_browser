@@ -14,13 +14,13 @@ import { NumberInput } from "../ui/NumberInput";
 interface CommentEditorPanelProps {
 	text: () => string;
 	setText: (v: string) => void;
-	tags: () => import("../../dto").CommentTag[];
+	tags: () => import("../../commands").CommentTag[];
 	updateTag: (index: number, value: string) => void;
 	addClock: () => void;
 	removeTag: (index: number) => void;
 	updateClock: (index: number, component: number, value: string) => void;
 	clockDraft: (index: number, value: string) => string[];
-	currentTags: () => import("../../dto").CommentTag[];
+	currentTags: () => import("../../commands").CommentTag[];
 	rawMode: () => boolean;
 	setRawMode: (v: boolean) => void;
 	autofocus?: boolean;

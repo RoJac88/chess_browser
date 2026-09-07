@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import type { Config } from "./dto";
+import type { Config } from "./commands";
 import { applyThemeConfig } from "./themes";
 
 export type IconSize = "small" | "medium" | "large";

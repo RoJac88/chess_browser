@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, Show } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
-import type { EntityEntry } from "../../dto";
+import type { EntityEntry } from "../../commands";
 import {
 	applyColumnOrder,
 	type SortState,

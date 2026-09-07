@@ -9,7 +9,15 @@ import {
 	untrack,
 } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
-import type { CommandError, IngestReport } from "../../commands";
+import type {
+	CommandError,
+	EntityEntry,
+	GameFilter,
+	GameRecord,
+	IngestReport,
+	OpenDatabase,
+	PgnParseError,
+} from "../../commands";
 import {
 	appendGamesToAppClipboard,
 	cancelIndexRebuild,
@@ -40,13 +48,6 @@ import {
 	selectionStats,
 	type Task,
 } from "../../commands";
-import type {
-	EntityEntry,
-	GameFilter,
-	GameRecord,
-	OpenDatabase,
-	PgnParseError,
-} from "../../dto";
 import {
 	DATABASES_CHANGED_EVENT,
 	type DatabasesChangedPayload,

@@ -1,4 +1,4 @@
-import type { Config, ThemeMode } from "./dto";
+import type { Config, ThemeMode } from "./commands";
 
 export type ThemeScheme = "light" | "dark";
 

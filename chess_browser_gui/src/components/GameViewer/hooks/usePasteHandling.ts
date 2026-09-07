@@ -1,5 +1,10 @@
 import { createSignal } from "solid-js";
 import { useAction } from "../../../actions";
+import type {
+	PasteConflict,
+	PasteMode,
+	PositionInfoDto,
+} from "../../../commands";
 import {
 	applyPasteGame,
 	extractError,
@@ -7,7 +12,6 @@ import {
 	readClipboardText,
 	treeToAnnotations,
 } from "../../../commands";
-import type { PasteConflict, PasteMode, PositionInfoDto } from "../../../dto";
 import { looksLikeFen } from "../../../lib/chess/fen";
 import { showError, showInfo, showSuccess } from "../../../notify";
 import type { GameStoreValue } from "../../../stores/gameStore";

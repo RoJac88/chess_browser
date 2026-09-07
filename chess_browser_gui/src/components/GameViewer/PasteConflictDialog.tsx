@@ -1,5 +1,5 @@
 import { useAction, useDispatch } from "../../actions";
-import type { NotationStyle } from "../../dto";
+import type { NotationStyle } from "../../commands";
 import { formatSan } from "../../lib/sanFormat";
 import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
 import { ChoiceDialog } from "../ui/ChoiceDialog";

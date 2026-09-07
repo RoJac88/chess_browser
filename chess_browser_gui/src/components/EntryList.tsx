@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import type { FsEntry, PinnedFolderEntry } from "../dto";
+import type { FsEntry, PinnedFolderEntry } from "../commands";
 import { EntryRow } from "./EntryRow";
 import { EmptyState } from "./ui/EmptyState";
 import "./EntryList.css";

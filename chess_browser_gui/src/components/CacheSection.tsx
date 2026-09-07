@@ -1,6 +1,6 @@
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
+import type { DbCacheInfo } from "../commands";
 import { clearDbCache, dbCacheInfo, extractError } from "../commands";
-import type { DbCacheInfo } from "../dto";
 import {
 	DB_CACHE_CLEARED_EVENT,
 	type DbCacheClearedPayload,

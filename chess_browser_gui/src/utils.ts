@@ -1,4 +1,4 @@
-import type { GameRecord } from "./dto";
+import type { GameRecord } from "./commands";
 import type { SortState } from "./lib/composables";
 
 export { capitalize, formatBytes, pluralize, unique } from "./lib/format";
