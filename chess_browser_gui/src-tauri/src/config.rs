@@ -7,8 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use tauri_specta::Event;
 use chess_browser_core::config::{self, ConfigPatch, StyleCatalog};
-use tauri::Emitter;
 
 use crate::dto::ConfigStartupResult;
 use crate::error::{io_error_code, CommandError};
@@ -115,7 +115,7 @@ pub fn save_config(patch: ConfigPatch, app: tauri::AppHandle) -> Result<(), Comm
     config::write_config_file(&config)?;
     // Listeners (every window) mutate only the changed keys; the saving
     // window already holds these values and skips the equal patch.
-    let _ = app.emit("config-changed", patch);
+    let _ = crate::events::ConfigChanged(patch).emit(&app);
     Ok(())
 }
 
@@ -126,13 +126,11 @@ pub fn save_keybindings(
     app: tauri::AppHandle,
 ) -> Result<(), CommandError> {
     config::write_keybindings_preserving_comments(&config::config_path(), keybindings.clone())?;
-    let _ = app.emit(
-        "config-changed",
-        ConfigPatch {
-            keybindings: Some(keybindings),
-            ..ConfigPatch::default()
-        },
-    );
+    let _ = crate::events::ConfigChanged(ConfigPatch {
+        keybindings: Some(keybindings),
+        ..ConfigPatch::default()
+    })
+    .emit(&app);
     Ok(())
 }
 

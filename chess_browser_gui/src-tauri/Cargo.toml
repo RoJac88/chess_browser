@@ -42,7 +42,7 @@ chess_browser_core = { path = "../../chess_browser_core" }
 # hand-rolled commandName mapping and dto.ts drift).
 specta = { version = "=2.0.0-rc.25", features = ["derive", "serde_json"] }
 specta-typescript = { version = "=0.0.12" }
-tauri-specta = { version = "=2.0.0-rc.25", features = ["typescript"] }
+tauri-specta = { version = "=2.0.0-rc.25", features = ["typescript", "derive"] }
 
 [lints]
 workspace = true

@@ -2,8 +2,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 
+use tauri_specta::Event;
 use chess_browser_core::CbdbGameId;
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 
 use crate::engine::EngineTasks;
 use crate::tasks::TaskManager;
@@ -20,6 +21,7 @@ mod dto;
 mod engine;
 mod entity_cache;
 mod error;
+mod events;
 mod filesystem;
 mod game_crud;
 mod game_viewer;
@@ -182,6 +184,20 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         engine::engine_continue,
         engine::engine_stop,
     ])
+    .events(tauri_specta::collect_events![
+        events::TaskUpdated,
+        events::GamesChanged,
+        events::ClipboardChanged,
+        events::ConfigChanged,
+        events::BoardStatesChanged,
+        events::AppCloseRequested,
+        events::DbCacheCleared,
+        events::IndexRebuildProgress,
+        events::IndexRebuildFinished,
+        events::DatabasesChanged,
+        events::OpenSettings,
+        events::DatabaseOpenFailed,
+    ])
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -191,6 +207,12 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(builder.invoke_handler())
+        // Required before any typed emit/listen: mounts the event-name
+        // registry the generated `events.*` helpers resolve against.
+        .setup(move |app| {
+            builder.mount_events(app);
+            Ok(())
+        })
         .on_window_event(|window, event| {
             match event {
                 tauri::WindowEvent::Destroyed => {
@@ -203,7 +225,7 @@ pub fn run() {
                             .unwrap()
                             .remove(label);
                         engine::kill_engine(&app.state::<AppState>().engine_tasks, label);
-                        let _ = app.emit("board-states-changed", ());
+                        let _ = events::BoardStatesChanged(()).emit(app);
                     }
                 }
                 // Block closing the main window while background tasks are
@@ -214,7 +236,7 @@ pub fn run() {
                         && state.tasks.has_active()
                     {
                         api.prevent_close();
-                        let _ = window.emit(tasks::APP_CLOSE_REQUESTED_EVENT, ());
+                        let _ = events::AppCloseRequested(()).emit(window);
                     }
                 }
                 _ => {}
@@ -262,6 +284,33 @@ mod tests {
                 "../src/bindings.ts",
             )
             .expect("failed to export TypeScript bindings");
+    }
+
+    /// Fails whenever the committed `bindings.ts` no longer matches the
+    /// command/event registry, so any `cargo test --workspace` run (CI or
+    /// local) rejects stale bindings instead of shipping drifted types.
+    /// Regenerate with `cargo test -p chess_browser_gui export_bindings`
+    /// and commit the file together with the Rust change that moved it.
+    #[test]
+    fn bindings_are_fresh() {
+        // The RC has no render-to-string API, so render to a temp file and
+        // diff it against the committed one.
+        let path = std::env::temp_dir().join(format!(
+            "chess_browser_bindings_fresh_{}.ts",
+            std::process::id()
+        ));
+        super::specta_builder()
+            .export(specta_typescript::Typescript::default(), &path)
+            .expect("failed to render TypeScript bindings");
+        let fresh = std::fs::read_to_string(&path).expect("temp export exists");
+        let _ = std::fs::remove_file(&path);
+        let on_disk = std::fs::read_to_string("../src/bindings.ts")
+            .expect("bindings.ts must exist (it is committed)");
+        assert!(
+            fresh == on_disk || fresh.trim_end() == on_disk.trim_end(),
+            "bindings.ts is stale — run `cargo test -p chess_browser_gui export_bindings` \
+             and commit the regenerated file with your Rust change"
+        );
     }
 
     #[test]

@@ -7,6 +7,7 @@ import {
 	Show,
 } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
+import { events } from "../../bindings";
 import type {
 	ClipboardDb,
 	ClipboardPaneKind,
@@ -130,9 +131,9 @@ export function ClipboardPane() {
 		}
 	}
 
-	useTauriEvent("clipboard-changed", () => void refresh());
+	useTauriEvent(events.clipboardChanged, () => void refresh());
 
-	useTauriEvent("games-changed", () => void refresh());
+	useTauriEvent(events.gamesChanged, () => void refresh());
 
 	onMount(() => {
 		void refresh();

@@ -42,6 +42,7 @@ import type {
 	PasteResolveDto as PasteResolveResult,
 	PgnErrorDto as PgnParseError,
 	PositionInfo as PositionInfoDto,
+	ReplyMoves,
 	SaveGameTagsDto,
 	SelectionStatsDto as SelectionStats,
 	StorageEntryDto as StorageEntry,
@@ -79,6 +80,8 @@ export type {
 	ConfigDiagnostic,
 	ConfigLoadStatus,
 	CopyGamesPgnDto as CopyGamesPgnResult,
+	DatabasesChangedDto as DatabasesChangedPayload,
+	DbCacheClearedDto as DbCacheClearedPayload,
 	DeepChecksDto as DeepChecks,
 	EngineHandshakeDto as EngineHandshake,
 	EngineLineDto as EngineLine,
@@ -99,6 +102,7 @@ export type {
 	IndexDto as IndexInfo,
 	IngestReportDto as IngestReport,
 	IntegrityProblemDto as IntegrityProblem,
+	MoveIntel,
 	MoveResult as MoveResultDto,
 	PasteOutcomeDto as PasteOutcome,
 	PasteResolveDto as PasteResolveResult,
@@ -106,6 +110,7 @@ export type {
 	PasteSourcesDto as PasteSources,
 	PgnErrorDto as PgnParseError,
 	PositionInfo as PositionInfoDto,
+	ReplyMoves,
 	SelectionStatsDto as SelectionStats,
 	SourcePresenceDto as SourcePresence,
 	StorageEntryDto as StorageEntry,
@@ -957,6 +962,12 @@ export function validateMove(fen: string, uci: string): Promise<MoveResultDto> {
  * static description needed to seed a game tree root. */
 export function positionInfo(fen: string): Promise<PositionInfoDto> {
 	return fromResult(gen.positionInfo(fen), { silent: true });
+}
+
+/** Per-root-move engine intel (check flag, post-move threat, opponent reply
+ * map) for the Heumas suggester's strategic ranking. */
+export function replyMoves(fen: string): Promise<ReplyMoves> {
+	return fromResult(gen.replyMoves(fen), { silent: true });
 }
 
 export function setBoardState(

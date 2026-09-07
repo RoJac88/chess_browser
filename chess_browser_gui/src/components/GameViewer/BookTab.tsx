@@ -1,4 +1,3 @@
-import { emit } from "@tauri-apps/api/event";
 import {
 	createEffect,
 	createMemo,
@@ -7,6 +6,7 @@ import {
 	onCleanup,
 	Show,
 } from "solid-js";
+import { events } from "../../bindings";
 import {
 	type BookIndexStatus,
 	type BookMoveStats,
@@ -16,7 +16,7 @@ import {
 	createMaintenanceTask,
 	extractError,
 } from "../../commands";
-import { displayNameFromPath, OPEN_SETTINGS_EVENT } from "../../fsEvents";
+import { displayNameFromPath } from "../../fsEvents";
 import {
 	cachedBookStats,
 	dropBookStatsForPath,
@@ -140,9 +140,9 @@ export function BookTab(props: BookTabProps) {
 		void refreshStatus();
 	});
 
-	useTauriEvent<{ path?: string }>("games-changed", (payload) => {
+	useTauriEvent(events.gamesChanged, (payload) => {
 		const path = referencePath();
-		if (path && payload?.path === path) {
+		if (path && payload.path === path) {
 			dropBookStatsForPath(path);
 			void refreshStatus();
 		}
@@ -150,9 +150,11 @@ export function BookTab(props: BookTabProps) {
 
 	// --- Actions -------------------------------------------------------------
 	const openSettings = () => {
-		void emit(OPEN_SETTINGS_EVENT, {}).catch((e) =>
-			showError("Could not open settings", extractError(e).message),
-		);
+		void events.cbOpenSettings
+			.emit()
+			.catch((e) =>
+				showError("Could not open settings", extractError(e).message),
+			);
 	};
 
 	const startBuildPositions = async () => {

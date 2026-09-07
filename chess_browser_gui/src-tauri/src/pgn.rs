@@ -1,5 +1,5 @@
+use tauri_specta::Event;
 use chess_browser_core::{ChessBrowserError, ListParams, PgnDatabase, PgnQueryable};
-use tauri::Emitter;
 
 use crate::dto::{pgn_to_dto, GamesPageDto, GamesQueryDto, PgnErrorDto};
 use crate::error::{cmd_error, task_panicked, CommandError};
@@ -151,10 +151,10 @@ pub async fn pgn_create_game(
         state
             .entity_cache
             .drop_paths(std::slice::from_ref(&emit_path));
-        let _ = app.emit(
-            "games-changed",
-            crate::dto::GamesChangedDto { path: emit_path },
-        );
+        let _ = crate::events::GamesChanged(crate::dto::GamesChangedDto {
+            path: emit_path,
+        })
+        .emit(&app);
     });
     result
 }

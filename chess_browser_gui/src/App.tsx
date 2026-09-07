@@ -2,6 +2,7 @@ import { List as ToastList, Region as ToastRegion } from "@kobalte/core/toast";
 import type { JSX } from "solid-js";
 import { createEffect, createSignal, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "./actions";
+import { events } from "./bindings";
 import { applyBoardStyles } from "./boardStyles";
 import type { OpenDatabase } from "./commands";
 import { extractError, requestExit } from "./commands";
@@ -22,12 +23,6 @@ import { ConfirmDialog } from "./components/ui/ConfirmDialog";
 import { GlobalConfirmDialog } from "./components/ui/GlobalConfirmDialog";
 import { KeybindingsDialog } from "./components/ui/KeybindingsDialog";
 import { SectionSwitcher } from "./components/ui/SectionSwitcher";
-import {
-	DATABASES_CHANGED_EVENT,
-	type DatabasesChangedPayload,
-	DB_CACHE_CLEARED_EVENT,
-	type DbCacheClearedPayload,
-} from "./fsEvents";
 import { useTauriEvent } from "./lib/composables";
 import {
 	getDatabaseWindowParams,
@@ -261,7 +256,7 @@ function AppContent() {
 		persistMainTab(tab as MainTab);
 	};
 
-	useTauriEvent("app-close-requested", () => {
+	useTauriEvent(events.appCloseRequested, () => {
 		setCloseGuard(true);
 	});
 
@@ -293,7 +288,7 @@ function AppContent() {
 	// React to databases being deleted, renamed, or moved from the file
 	// explorer (possibly in another window): close the right pane for deleted
 	// databases and follow renames so browsing keeps working.
-	useTauriEvent<DatabasesChangedPayload>(DATABASES_CHANGED_EVENT, (payload) => {
+	useTauriEvent(events.databasesChanged, (payload) => {
 		// Forget cached pane data for paths that vanished or moved before
 		// any window-specific handling, so a later open cannot hydrate from
 		// a snapshot of a database that no longer exists at that path.
@@ -317,7 +312,7 @@ function AppContent() {
 		}
 	});
 
-	useTauriEvent<DbCacheClearedPayload>(DB_CACHE_CLEARED_EVENT, (payload) => {
+	useTauriEvent(events.dbCacheCleared, (payload) => {
 		dropSnapshot(payload.path);
 	});
 

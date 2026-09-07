@@ -1,8 +1,8 @@
 use std::fs;
 use std::path::PathBuf;
 
+use tauri_specta::Event;
 use chess_browser_core::PgnDatabase;
-use tauri::Emitter;
 
 use crate::dto::pgn_to_dto;
 use crate::dto::{
@@ -20,12 +20,10 @@ pub struct PgnClipboardSlot {
 }
 
 pub fn emit_clipboard_changed(app: &tauri::AppHandle, pane: &str) {
-    let _ = app.emit(
-        "clipboard-changed",
-        ClipboardChangedDto {
-            pane: pane.to_string(),
-        },
-    );
+    let _ = crate::events::ClipboardChanged(ClipboardChangedDto {
+        pane: pane.to_string(),
+    })
+    .emit(app);
 }
 
 pub fn ensure_app_clipboard_path() -> Result<PathBuf, CommandError> {
@@ -387,12 +385,10 @@ pub async fn clipboard_save_game(
             path: ensure_app_clipboard_path()?,
         });
         emit_clipboard_changed(&app, PANE_APP);
-        let _ = app.emit(
-            "games-changed",
-            GamesChangedDto {
-                path: app_clipboard_path_str(),
-            },
-        );
+        let _ = crate::events::GamesChanged(GamesChangedDto {
+            path: app_clipboard_path_str(),
+        })
+        .emit(&app);
         return Ok(ClipboardWriteBackDto {
             write_back_failed: false,
         });
@@ -455,12 +451,10 @@ pub async fn clipboard_create_game(
             path: ensure_app_clipboard_path()?,
         });
         emit_clipboard_changed(&app, PANE_APP);
-        let _ = app.emit(
-            "games-changed",
-            GamesChangedDto {
-                path: app_clipboard_path_str(),
-            },
-        );
+        let _ = crate::events::GamesChanged(GamesChangedDto {
+            path: app_clipboard_path_str(),
+        })
+        .emit(&app);
         return Ok(result);
     }
 
@@ -524,12 +518,10 @@ pub async fn clipboard_delete_games(
             path: ensure_app_clipboard_path()?,
         });
         emit_clipboard_changed(&app, PANE_APP);
-        let _ = app.emit(
-            "games-changed",
-            GamesChangedDto {
-                path: app_clipboard_path_str(),
-            },
-        );
+        let _ = crate::events::GamesChanged(GamesChangedDto {
+            path: app_clipboard_path_str(),
+        })
+        .emit(&app);
         return Ok(count);
     }
 
@@ -595,12 +587,10 @@ pub async fn clipboard_move(
         append_to_app_clipboard(&state, &captured)?;
         let write_back_failed = system_write_back(&state, &new_text).await?;
         emit_clipboard_changed(&app, PANE_SYSTEM);
-        let _ = app.emit(
-            "games-changed",
-            GamesChangedDto {
-                path: app_clipboard_path_str(),
-            },
-        );
+        let _ = crate::events::GamesChanged(GamesChangedDto {
+            path: app_clipboard_path_str(),
+        })
+        .emit(&app);
         return Ok(ClipboardMoveDto {
             moved,
             write_back_failed,
@@ -645,12 +635,10 @@ pub async fn clipboard_move(
         });
     }
     emit_clipboard_changed(&app, PANE_APP);
-    let _ = app.emit(
-        "games-changed",
-        GamesChangedDto {
-            path: app_clipboard_path_str(),
-        },
-    );
+    let _ = crate::events::GamesChanged(GamesChangedDto {
+        path: app_clipboard_path_str(),
+    })
+    .emit(&app);
     Ok(ClipboardMoveDto {
         moved,
         write_back_failed,

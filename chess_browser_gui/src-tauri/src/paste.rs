@@ -4,11 +4,12 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
+use tauri_specta::Event;
 use chess_browser_core::{
 	CbdbGameId, ChessbaseDb, Database, ImportPhase, ImportProgress, IngestOptions, PgnDatabase,
 	is_chessbase_path,
 };
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 
 use crate::dto::{
     CopyGamesPgnDto, GamesChangedDto, IngestReportDto, PasteOutcomeDto, PasteResolveDto,
@@ -702,12 +703,10 @@ pub fn finalize_ingest(
     path: &str,
     dto: IngestReportDto,
 ) -> IngestReportDto {
-    let _ = app.emit(
-        "games-changed",
-        GamesChangedDto {
-            path: path.to_string(),
-        },
-    );
+    let _ = crate::events::GamesChanged(GamesChangedDto {
+        path: path.to_string(),
+    })
+    .emit(app);
     dto
 }
 
@@ -1149,12 +1148,10 @@ pub async fn append_games_to_app_clipboard(
 
     if count > 0 {
         crate::clipboard::emit_clipboard_changed(&app, crate::clipboard::PANE_APP);
-        let _ = app.emit(
-            "games-changed",
-            GamesChangedDto {
-                path: crate::clipboard::app_clipboard_path_str(),
-            },
-        );
+        let _ = crate::events::GamesChanged(GamesChangedDto {
+            path: crate::clipboard::app_clipboard_path_str(),
+        })
+        .emit(&app);
     }
     // Game counts cannot approach the u32 range; narrows the core usize for
     // the `number`-typed IPC contract (same `as u32` style as the transfer
@@ -1348,7 +1345,8 @@ pub fn run_game_transfer_job(
             crate::clipboard::append_to_app_clipboard(&state, &pgn)?;
             crate::clipboard::emit_clipboard_changed(&app, pane);
             let path = crate::clipboard::app_clipboard_path_str();
-            let _ = app.emit("games-changed", GamesChangedDto { path: path.clone() });
+            let _ = crate::events::GamesChanged(GamesChangedDto { path: path.clone() })
+                .emit(&app);
             return Ok(vec![IngestReportDto {
                 file: "Game transfer".into(),
                 games_added: all_texts.len() as u32,
@@ -1460,12 +1458,10 @@ pub fn run_game_transfer_job(
                 error: None,
             });
         }
-        let _ = app.emit(
-            "games-changed",
-            GamesChangedDto {
-                path: destination_path.clone(),
-            },
-        );
+        let _ = crate::events::GamesChanged(GamesChangedDto {
+            path: destination_path.clone(),
+        })
+        .emit(&app);
         return Ok(reports);
     }
 
@@ -1627,12 +1623,10 @@ pub fn run_game_transfer_job(
             error: None,
         });
     }
-    let _ = app.emit(
-        "games-changed",
-        GamesChangedDto {
-            path: destination_path.clone(),
-        },
-    );
+    let _ = crate::events::GamesChanged(GamesChangedDto {
+        path: destination_path.clone(),
+    })
+    .emit(&app);
     Ok(reports)
 }
 
@@ -1647,12 +1641,10 @@ pub async fn clear_app_clipboard(
         .map_err(|e| CommandError::new("io_error", format!("Failed to clear app clipboard: {e}")))?;
     *state.pgn_clipboard.lock().unwrap() = Some(crate::clipboard::PgnClipboardSlot { path });
     crate::clipboard::emit_clipboard_changed(&app, crate::clipboard::PANE_APP);
-    let _ = app.emit(
-        "games-changed",
-        GamesChangedDto {
-            path: crate::clipboard::app_clipboard_path_str(),
-        },
-    );
+    let _ = crate::events::GamesChanged(GamesChangedDto {
+        path: crate::clipboard::app_clipboard_path_str(),
+    })
+    .emit(&app);
     Ok(())
 }
 

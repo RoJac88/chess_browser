@@ -2,8 +2,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use tauri_specta::Event;
 use chess_browser_core::{CbdbGameId, CbhQueryable, Database, DbKind, EventEntry, MetadataQueryable, PgnQueryable, PlayerEntry, is_chessbase_path};
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 
 use crate::dto::{
     filter_to_metadata_query, to_dto, FilterDto, GameIdsPageDto, GameRecordDto, GameSelectorDto,
@@ -44,20 +45,17 @@ pub(crate) fn attach_rebuild_hooks(
     let emitter = app.clone();
     let event_path = path.to_string();
     db.set_rebuild_observer(Some(Box::new(move |progress| {
-        emitter
-            .emit(
-                "index-rebuild-progress",
-                serde_json::json!({
-                    "path": event_path,
-                    "gamesDone": progress.games_done,
-                    "gamesTotal": progress.games_total,
-                }),
-            )
-            .map_err(|e| {
-                chess_browser_core::ChessBrowserError::Other(format!(
-                    "could not emit rebuild progress: {e}"
-                ))
-            })?;
+        crate::events::IndexRebuildProgress(crate::events::IndexRebuildProgressDto {
+            path: event_path.clone(),
+            games_done: progress.games_done,
+            games_total: progress.games_total,
+        })
+        .emit(&emitter)
+        .map_err(|e| {
+            chess_browser_core::ChessBrowserError::Other(format!(
+                "could not emit rebuild progress: {e}"
+            ))
+        })?;
         Ok(())
     })));
 }
@@ -68,10 +66,10 @@ pub(crate) fn detach_rebuild_hooks(state: &AppState, app: &tauri::AppHandle, pat
     if let Ok(mut registry) = state.rebuild_cancels.lock() {
         registry.remove(path);
     }
-    let _ = app.emit(
-        "index-rebuild-finished",
-        serde_json::json!({ "path": path }),
-    );
+    let _ = crate::events::IndexRebuildFinished(crate::events::IndexRebuildFinishedDto {
+        path: path.to_string(),
+    })
+    .emit(app);
 }
 
 /// Builds the candidate-cache fingerprint for a filter: only board-filtered
@@ -713,12 +711,15 @@ pub fn clear_db_cache(
     state.entity_cache.drop_paths(std::slice::from_ref(&path));
     state.pgn_sessions.drop_paths(std::slice::from_ref(&path));
     state.chessbase_sessions.drop_paths(std::slice::from_ref(&path));
-    app.emit("db-cache-cleared", serde_json::json!({ "path": path }))
-        .map_err(|e| {
-            CommandError::new(
-                "task_failed",
-                format!("Could not broadcast cache clear: {e}"),
-            )
-        })?;
+    crate::events::DbCacheCleared(crate::events::DbCacheClearedDto {
+        path: path.clone(),
+    })
+    .emit(&app)
+    .map_err(|e| {
+        CommandError::new(
+            "task_failed",
+            format!("Could not broadcast cache clear: {e}"),
+        )
+    })?;
     Ok(())
 }

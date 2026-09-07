@@ -1,6 +1,6 @@
 use serde::Serialize;
-use tauri::Emitter;
 
+use tauri_specta::Event;
 use crate::AppState;
 
 #[derive(Serialize, serde::Deserialize, Clone, specta::Type)]
@@ -30,14 +30,14 @@ pub fn set_board_state(
         .lock()
         .unwrap()
         .insert(label, BoardStateEntry { title, fen });
-    let _ = app.emit("board-states-changed", ());
+    let _ = crate::events::BoardStatesChanged(()).emit(&app);
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn remove_board_state(label: String, state: tauri::State<'_, AppState>, app: tauri::AppHandle) {
     state.board_states.lock().unwrap().remove(&label);
-    let _ = app.emit("board-states-changed", ());
+    let _ = crate::events::BoardStatesChanged(()).emit(&app);
 }
 
 #[tauri::command]

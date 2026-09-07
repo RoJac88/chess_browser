@@ -1,6 +1,7 @@
 import { Separator } from "@kobalte/core/separator";
 import { createEffect, createSignal, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "../actions";
+import { events } from "../bindings";
 import type {
 	ExplorerSortBy,
 	ExplorerSortConfig,
@@ -24,7 +25,7 @@ import {
 	resolvePinnedFolders,
 	trashEntries,
 } from "../commands";
-import { emitDatabasesChanged, OPEN_SETTINGS_EVENT } from "../fsEvents";
+import { emitDatabasesChanged } from "../fsEvents";
 import {
 	readFileMovePaths,
 	readGameTransfer,
@@ -331,14 +332,13 @@ export function FileExplorer(props: FileExplorerProps) {
 	};
 
 	const handleDatabaseOpenFailed = (payload: {
-		path?: string;
-		code?: string;
-		message?: string;
+		path: string;
+		code: string;
+		message: string;
 	}) => {
-		if (!payload.path) return;
 		const path = payload.path;
-		const code = payload.code ?? "error";
-		const message = payload.message ?? "The database could not be opened.";
+		const code = payload.code;
+		const message = payload.message;
 		const status: FavoriteEntry["status"] =
 			code === "database_not_found"
 				? "missing"
@@ -362,10 +362,7 @@ export function FileExplorer(props: FileExplorerProps) {
 		);
 	};
 
-	useTauriEvent<{ path?: string; code?: string; message?: string }>(
-		"database-open-failed",
-		handleDatabaseOpenFailed,
-	);
+	useTauriEvent(events.databaseOpenFailed, handleDatabaseOpenFailed);
 
 	const navigateTo = async (path: string, recordHistory = true) => {
 		path = normalizeExplorerPath(path);
@@ -1007,7 +1004,7 @@ export function FileExplorer(props: FileExplorerProps) {
 	useAction({ id: "app.open-settings", run: () => setSettingsOpen(true) });
 	// Panes in other windows (e.g. the Book tab asking for a reference
 	// database) can request the settings modal cross-window.
-	useTauriEvent(OPEN_SETTINGS_EVENT, () => setSettingsOpen(true));
+	useTauriEvent(events.cbOpenSettings, () => setSettingsOpen(true));
 	useAction({
 		id: "explorer.open-clipboard",
 		run: () => props.onClipboardOpen?.(),

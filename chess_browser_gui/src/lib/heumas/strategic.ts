@@ -1,20 +1,13 @@
 import type { Square } from "solid-chessboard/core";
+
+// Single source of truth: the wire shapes generated from the Rust
+// `reply_moves` command signature (see replyCache.ts for the transport).
+export type { MoveIntel, ReplyMoves } from "../../commands";
+
+import type { ReplyMoves } from "../../commands";
 import { pstDelta } from "../chess/pst";
 import type { HeumasHeuristic, HeumasMove, HeumasRankContext } from "./types";
 import { isCapture, pieceValue } from "./util";
-
-/** Engine intel for one root move, produced by the `reply_moves` command. */
-export interface MoveIntel {
-	gives_check: boolean;
-	threat_after: number;
-	replies: Record<string, string[]>;
-}
-
-/** All root moves of one position plus its standing material threat. */
-export interface ReplyMoves {
-	threat: number;
-	moves: Record<string, MoveIntel>;
-}
 
 /**
  * Synchronous access to prefetched engine intel. Returns undefined for

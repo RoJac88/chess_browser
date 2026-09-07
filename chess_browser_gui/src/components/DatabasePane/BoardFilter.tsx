@@ -1,6 +1,7 @@
 import type { Color, Piece, Role, Square } from "solid-chessboard";
 import { createEffect, createMemo, createSignal, onMount } from "solid-js";
 import { useAction } from "../../actions";
+import { events } from "../../bindings";
 import { listBoardStates } from "../../commands";
 import { EMPTY_FEN } from "../../lib/chess/fen";
 import { useTauriEvent } from "../../lib/composables";
@@ -90,7 +91,7 @@ export function BoardFilter(props: BoardFilterProps) {
 		if (!same) setBoardWindows(states);
 	}
 
-	useTauriEvent("board-states-changed", () => void refreshBoardWindows());
+	useTauriEvent(events.boardStatesChanged, () => void refreshBoardWindows());
 
 	async function handleCopyBoard() {
 		const sw = selectedWindow();

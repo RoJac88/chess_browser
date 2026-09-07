@@ -1,17 +1,18 @@
-import { invoke } from "@tauri-apps/api/core";
+import { replyMoves } from "../../commands";
 import type { ReplyMoves } from "./strategic";
 
-type Invoker = (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+/** Test seam: the typed `replyMoves` command wrapper (see commands.ts). */
+type Invoker = (fen: string) => Promise<ReplyMoves>;
 
-let invoker: Invoker = (cmd, args) => invoke(cmd, args);
+let invoker: Invoker = (fen) => replyMoves(fen);
 
 const MAX_ENTRIES = 32;
 const cache = new Map<string, ReplyMoves>();
 const inflight = new Set<string>();
 
-/** Test seam: override the Tauri invoke used for `reply_moves` prefetches. */
+/** Test seam: override the `replyMoves` wrapper used for prefetches. */
 export function setReplyMovesInvoker(override: Invoker | undefined): void {
-	invoker = override ?? ((cmd, args) => invoke(cmd, args));
+	invoker = override ?? ((fen) => replyMoves(fen));
 }
 
 /**
@@ -21,10 +22,10 @@ export function setReplyMovesInvoker(override: Invoker | undefined): void {
 export function prefetchReplies(fen: string): void {
 	if (cache.has(fen) || inflight.has(fen)) return;
 	inflight.add(fen);
-	invoker("reply_moves", { fen })
+	invoker(fen)
 		.then((payload) => {
 			cache.delete(fen);
-			cache.set(fen, payload as ReplyMoves);
+			cache.set(fen, payload);
 			while (cache.size > MAX_ENTRIES) {
 				const oldest = cache.keys().next().value;
 				if (oldest === undefined) break;

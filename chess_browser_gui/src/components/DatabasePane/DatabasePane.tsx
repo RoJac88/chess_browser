@@ -1,4 +1,3 @@
-import { emit } from "@tauri-apps/api/event";
 import {
 	batch,
 	createEffect,
@@ -9,6 +8,7 @@ import {
 	untrack,
 } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
+import { events as backendEvents } from "../../bindings";
 import type {
 	CommandError,
 	EntityEntry,
@@ -46,14 +46,7 @@ import {
 	readClipboardText,
 	type SelectionStats,
 	selectionStats,
-	type Task,
 } from "../../commands";
-import {
-	DATABASES_CHANGED_EVENT,
-	type DatabasesChangedPayload,
-	DB_CACHE_CLEARED_EVENT,
-	type DbCacheClearedPayload,
-} from "../../fsEvents";
 import { type GameTransferPayload, readGameTransfer } from "../../gameTransfer";
 import {
 	applyColumnOrder,
@@ -226,36 +219,35 @@ export function DatabasePane(props: DatabasePaneProps) {
 	const [clearing, setClearing] = createSignal(false);
 	const [appClearTarget, setAppClearTarget] = createSignal(false);
 
-	useTauriEvent<{ path: string; gamesDone: number; gamesTotal: number }>(
-		"index-rebuild-progress",
-		(progress) => {
-			if (progress.path === props.database.path) {
-				setRebuildProgress({
-					done: progress.gamesDone,
-					total: progress.gamesTotal,
-				});
-			}
-		},
-	);
-	useTauriEvent<{ path: string }>("index-rebuild-finished", (progress) => {
+	useTauriEvent(backendEvents.indexRebuildProgress, (progress) => {
+		if (progress.path === props.database.path) {
+			setRebuildProgress({
+				done: progress.gamesDone,
+				total: progress.gamesTotal,
+			});
+		}
+	});
+	useTauriEvent(backendEvents.indexRebuildFinished, (progress) => {
 		if (progress.path === props.database.path) setRebuildProgress(null);
 	});
 
 	const reportOpenError = (error: unknown) => {
 		const commandError = extractError(error);
 		setLoadError(commandError);
-		void emit("database-open-failed", {
-			path: props.database.path,
-			code: commandError.code,
-			message: commandError.message,
-		}).catch(() => {});
+		void backendEvents.databaseOpenFailed
+			.emit({
+				path: props.database.path,
+				code: commandError.code,
+				message: commandError.message,
+			})
+			.catch(() => {});
 	};
 
 	// A database deleted, renamed, or moved elsewhere (e.g. through another
 	// window's explorer) breaks every further query against the old path.
 	// Standalone database windows surface this through the error banner; in
 	// the main window App owns the lifecycle and closes/follows instead.
-	useTauriEvent<DatabasesChangedPayload>(DATABASES_CHANGED_EVENT, (payload) => {
+	useTauriEvent(backendEvents.databasesChanged, (payload) => {
 		// Forget cached views for paths that vanished or moved, no matter
 		// which window owns the pane.
 		for (const deleted of payload.deletedPaths) dropSnapshot(deleted);
@@ -368,7 +360,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 			});
 	});
 
-	useTauriEvent<Task>("task-updated", (task) => {
+	useTauriEvent(backendEvents.taskUpdated, (task) => {
 		if (task.targetPath !== props.database.path) return;
 		if (task.kind !== "migrate") return;
 		if (isActiveStatus(task.status)) return;
@@ -405,7 +397,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 		}
 	};
 
-	useTauriEvent<{ path?: string }>("games-changed", (payload) => {
+	useTauriEvent(backendEvents.gamesChanged, (payload) => {
 		if (payload.path === props.database.path) {
 			clearSelection();
 			setDeleteTarget(null);
@@ -422,7 +414,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 	// The properties dialog (here or in another window) cleared this
 	// database's caches. Forget the snapshot immediately and rebuild the
 	// visible view from fresh queries so stale rows never linger on screen.
-	useTauriEvent<DbCacheClearedPayload>(DB_CACHE_CLEARED_EVENT, (payload) => {
+	useTauriEvent(backendEvents.dbCacheCleared, (payload) => {
 		if (payload.path !== props.database.path) return;
 		dropSnapshot(payload.path);
 		entitiesFresh = false;

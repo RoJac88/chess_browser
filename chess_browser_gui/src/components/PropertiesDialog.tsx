@@ -1,5 +1,6 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "../actions";
+import { events } from "../bindings";
 import type { DeepChecks, FileProperties, FileSizeEntry } from "../commands";
 import {
 	createMaintenanceTask,
@@ -128,7 +129,7 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 			void refresh();
 		}
 	};
-	useTauriEvent<Task>("task-updated", maybeRefresh);
+	useTauriEvent(events.taskUpdated, maybeRefresh);
 
 	const startTask = (kind: MaintenanceTaskKind) => {
 		createMaintenanceTask(kind, props.path)

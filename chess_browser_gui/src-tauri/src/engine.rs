@@ -3,9 +3,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use tauri_specta::Event;
 use chess_browser_core::config::{self, ConfigPatch, EngineConfig, EngineSettings};
 use chess_browser_core::uci::{AnalysisCommand, AnalysisLimits, AnalysisSink, UciEngine, UciInfo};
-use tauri::Emitter;
 use tokio::sync::mpsc;
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -448,13 +448,11 @@ pub async fn autodetect_stockfish(
     };
     fresh.engines = Some(vec![engine.clone()]);
     config::write_config_file(&fresh)?;
-    let _ = app.emit(
-        "config-changed",
-        ConfigPatch {
-            engines: Some(vec![engine.clone()]),
-            ..ConfigPatch::default()
-        },
-    );
+    let _ = crate::events::ConfigChanged(ConfigPatch {
+        engines: Some(vec![engine.clone()]),
+        ..ConfigPatch::default()
+    })
+    .emit(&app);
     Ok(Some(engine))
 }
 

@@ -16,11 +16,13 @@ function flush(): Promise<void> {
 describe("replyCache", () => {
 	it("caches prefetched positions and dedups concurrent requests", async () => {
 		let calls = 0;
-		const intel = { e2e4: { gives_check: false, see_loss: 0, replies: {} } };
-		setReplyMovesInvoker((cmd, args) => {
+		const intel = {
+			threat: 0,
+			moves: { e2e4: { gives_check: false, threat_after: 0, replies: {} } },
+		};
+		setReplyMovesInvoker((fen) => {
 			calls += 1;
-			expect(cmd).toBe("reply_moves");
-			expect(args.fen).toBe("FEN-A");
+			expect(fen).toBe("FEN-A");
 			return Promise.resolve(intel);
 		});
 		prefetchReplies("FEN-A");
@@ -38,12 +40,12 @@ describe("replyCache", () => {
 	});
 
 	it("evicts the oldest positions beyond the cache bound", async () => {
-		setReplyMovesInvoker(() => Promise.resolve({}));
+		setReplyMovesInvoker(() => Promise.resolve({ threat: 0, moves: {} }));
 		for (let i = 0; i < 33; i++) {
 			prefetchReplies(`FEN-${i}`);
 		}
 		await flush();
 		expect(lookupReplies("FEN-0")).toBeUndefined();
-		expect(lookupReplies("FEN-32")).toEqual({});
+		expect(lookupReplies("FEN-32")).toEqual({ threat: 0, moves: {} });
 	});
 });

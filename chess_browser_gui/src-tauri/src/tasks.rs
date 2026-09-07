@@ -16,7 +16,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri_specta::Event;
+use tauri::{AppHandle, Manager};
 
 use crate::dto::{
     CompactionResultDto, GameSelectorDto, GamesChangedDto, MigrationResultDto, TaskDto,
@@ -25,11 +26,6 @@ use crate::dto::{
 };
 use crate::error::CommandError;
 use crate::AppState;
-
-/// Broadcast whenever any task's snapshot changes (state or progress).
-pub const TASK_UPDATED_EVENT: &str = "task-updated";
-/// Broadcast on the main window when exit is blocked by running tasks.
-pub const APP_CLOSE_REQUESTED_EVENT: &str = "app-close-requested";
 
 /// Sentinel error workers return when they observe cancellation; finalized
 /// as [`TaskStatusDto::Cancelled`] rather than `Failed`.
@@ -154,7 +150,7 @@ fn snapshot(shared: &TaskShared) -> TaskDto {
 }
 
 fn emit_task(app: &AppHandle, shared: &TaskShared) {
-    let _ = app.emit(TASK_UPDATED_EVENT, snapshot(shared));
+    let _ = crate::events::TaskUpdated(snapshot(shared)).emit(app);
 }
 
 /// Reports progress through a task record from a `'static` context (e.g. a
@@ -296,12 +292,10 @@ impl TaskContext {
     }
 
     pub fn emit_changed(&self, path: &str) {
-        let _ = self.app.emit(
-            "games-changed",
-            GamesChangedDto {
-                path: path.to_string(),
-            },
-        );
+        let _ = crate::events::GamesChanged(GamesChangedDto {
+            path: path.to_string(),
+        })
+        .emit(&self.app);
     }
 
     pub fn bump_generation(&self) {
@@ -992,7 +986,7 @@ pub async fn create_import_task(
         TaskStatusDto::AwaitingConfirmation,
     );
     let dto = snapshot(&shared);
-    let _ = app.emit(TASK_UPDATED_EVENT, &dto);
+    let _ = crate::events::TaskUpdated(dto.clone()).emit(&app);
     Ok(dto)
 }
 
@@ -1048,7 +1042,7 @@ pub async fn create_game_transfer_task(
         TaskStatusDto::AwaitingConfirmation,
     );
     let dto = snapshot(&shared);
-    let _ = app.emit(TASK_UPDATED_EVENT, &dto);
+    let _ = crate::events::TaskUpdated(dto.clone()).emit(&app);
     Ok(dto)
 }
 
@@ -1077,7 +1071,7 @@ fn register_and_start(
     // Publish the queued snapshot before pumping so concurrent windows see
     // the task even when its lane is busy and it cannot start yet.
     let dto = snapshot(&shared);
-    let _ = app.emit(TASK_UPDATED_EVENT, &dto);
+    let _ = crate::events::TaskUpdated(dto.clone()).emit(app);
     manager.pump(app);
     snapshot(&shared)
 }
@@ -1149,7 +1143,7 @@ pub async fn start_task(
 ) -> Result<TaskDto, CommandError> {
     let shared = state.tasks.begin_start(u64::from(id))?;
     let dto = snapshot(&shared);
-    let _ = app.emit(TASK_UPDATED_EVENT, &dto);
+    let _ = crate::events::TaskUpdated(dto.clone()).emit(&app);
     state.tasks.pump(&app);
     Ok(dto)
 }
@@ -1163,7 +1157,7 @@ pub async fn cancel_task(
 ) -> Result<TaskDto, CommandError> {
     let shared = state.tasks.cancel(u64::from(id))?;
     let dto = snapshot(&shared);
-    let _ = app.emit(TASK_UPDATED_EVENT, &dto);
+    let _ = crate::events::TaskUpdated(dto.clone()).emit(&app);
     Ok(dto)
 }
 
@@ -1175,7 +1169,7 @@ pub async fn remove_task(
     state: tauri::State<'_, AppState>,
 ) -> Result<TaskDto, CommandError> {
     let dto = state.tasks.remove(u64::from(id))?;
-    let _ = app.emit(TASK_UPDATED_EVENT, &dto);
+    let _ = crate::events::TaskUpdated(dto.clone()).emit(&app);
     Ok(dto)
 }
 

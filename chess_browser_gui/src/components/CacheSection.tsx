@@ -1,10 +1,7 @@
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
+import { events } from "../bindings";
 import type { DbCacheInfo } from "../commands";
 import { clearDbCache, dbCacheInfo, extractError } from "../commands";
-import {
-	DB_CACHE_CLEARED_EVENT,
-	type DbCacheClearedPayload,
-} from "../fsEvents";
 import { useTauriEvent } from "../lib/composables";
 import { showError, showSuccess } from "../notify";
 import { dropSnapshot, peekCacheStats } from "../stores/dbPaneCache";
@@ -65,7 +62,7 @@ export function CacheSection(props: CacheSectionProps) {
 		onCleanup(() => clearInterval(timer));
 	});
 
-	useTauriEvent<DbCacheClearedPayload>(DB_CACHE_CLEARED_EVENT, (payload) => {
+	useTauriEvent(events.dbCacheCleared, (payload) => {
 		if (payload.path === props.path) bumpAndRefresh();
 	});
 

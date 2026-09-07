@@ -788,7 +788,7 @@ pub fn assemble_annotations(
     }
 }
 
-#[derive(Clone, Serialize, specta::Type)]
+#[derive(Clone, Serialize, Deserialize, specta::Type)]
 pub struct GamesChangedDto {
     pub path: String,
 }
@@ -829,7 +829,7 @@ pub struct ClipboardMoveDto {
     pub write_back_failed: bool,
 }
 
-#[derive(Clone, Serialize, specta::Type)]
+#[derive(Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ClipboardChangedDto {
     pub pane: String,
@@ -1165,7 +1165,7 @@ pub struct EngineInfoDto {
 
 /// Snapshot of a task's progress. `total` is `None` when the operation
 /// cannot know its total work upfront (indeterminate progress).
-#[derive(Serialize, Clone, specta::Type)]
+#[derive(Serialize, Deserialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskProgressDto {
     #[specta(type = specta_typescript::Number)]
@@ -1175,7 +1175,7 @@ pub struct TaskProgressDto {
     pub message: String,
 }
 
-#[derive(Serialize, Clone, specta::Type)]
+#[derive(Serialize, Deserialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskTransferSourceDto {
     pub name: String,
@@ -1184,7 +1184,7 @@ pub struct TaskTransferSourceDto {
 
 /// Structured content shown while a task awaits confirmation, so the Tasks
 /// pane can render the same summary the old dialogs did.
-#[derive(Serialize, Clone, specta::Type)]
+#[derive(Serialize, Deserialize, Clone, specta::Type)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum TaskPayloadDto {
     ImportPgn {
@@ -1198,7 +1198,7 @@ pub enum TaskPayloadDto {
     },
 }
 
-#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug, specta::Type)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, specta::Type)]
 #[serde(rename_all = "kebab-case")]
 pub enum TaskStatusDto {
     AwaitingConfirmation,
@@ -1222,7 +1222,7 @@ impl TaskStatusDto {
 /// One entry of the background task list. `result` carries the kind-specific
 /// success payload (`IngestReportDto[]`, `CompactionResultDto`,
 /// `VerifyReportDto`, ...), mirroring what the old modal dialogs displayed.
-#[derive(Serialize, Clone, specta::Type)]
+#[derive(Serialize, Deserialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskDto {
     #[specta(type = specta_typescript::Number)]

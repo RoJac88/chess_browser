@@ -8,6 +8,7 @@ import {
 	type Setter,
 	useContext,
 } from "solid-js";
+import { events } from "../bindings";
 import type {
 	BoardBehaviorConfig,
 	Config,
@@ -287,7 +288,11 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 		for (const patch of pendingPatches.splice(0)) applyLivePatch(patch);
 	});
 
-	useTauriEvent<ConfigPatch>("config-changed", (patch) => {
+	useTauriEvent(events.configChanged, (rawPatch) => {
+		// The generated wire shape is the deserialize phase (explicit nulls
+		// clear tri-state fields); the store's Partial<Config> view has
+		// always carried the same runtime semantics via spread.
+		const patch = rawPatch as ConfigPatch;
 		if (!initialLoadDone) {
 			pendingPatches.push(patch);
 			return;

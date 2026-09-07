@@ -1,8 +1,7 @@
 use std::path::Path;
 
+use tauri_specta::Event;
 use chess_browser_core::{CbdbGameId, Database};
-use tauri::Emitter;
-
 use crate::dto::GamesChangedDto;
 use crate::error::{cmd_error, CommandError, task_panicked};
 
@@ -36,7 +35,7 @@ pub async fn create_game(
     .map_err(task_panicked)?
     .inspect(|_game_id| {
         state.bump_generation();
-        let _ = app.emit("games-changed", GamesChangedDto { path });
+        let _ = crate::events::GamesChanged(GamesChangedDto { path }).emit(&app);
     });
     result
 }
@@ -58,7 +57,7 @@ pub async fn delete_game(
     .map_err(task_panicked)?
     .map(|()| {
         state.bump_generation();
-        let _ = app.emit("games-changed", GamesChangedDto { path });
+        let _ = crate::events::GamesChanged(GamesChangedDto { path }).emit(&app);
     });
     result
 }

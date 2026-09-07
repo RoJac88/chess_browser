@@ -1,4 +1,3 @@
-import { listen } from "@tauri-apps/api/event";
 import type { ParentComponent } from "solid-js";
 import {
 	type Accessor,
@@ -9,6 +8,7 @@ import {
 	onCleanup,
 	useContext,
 } from "solid-js";
+import { events } from "../bindings";
 import {
 	cancelTask as cancelTaskCommand,
 	clearFinishedTasks,
@@ -187,11 +187,13 @@ function createTasksStore(): TasksStoreValue {
 			hydrated = true;
 		});
 
-	listen<Task>("task-updated", (event) => {
-		mergeTask(event.payload);
-	}).catch(() => {
-		// event stream unavailable; the store still works via commands
-	});
+	events.taskUpdated
+		.listen((event) => {
+			mergeTask(event.payload);
+		})
+		.catch(() => {
+			// event stream unavailable; the store still works via commands
+		});
 
 	const activeCount = () =>
 		tasks().filter((t) => isActiveStatus(t.status)).length;

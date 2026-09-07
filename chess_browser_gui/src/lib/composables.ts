@@ -1,4 +1,3 @@
-import { listen } from "@tauri-apps/api/event";
 import { type Accessor, createEffect, createSignal, onCleanup } from "solid-js";
 import type { Config, GameRecord } from "../commands";
 import {
@@ -12,15 +11,23 @@ import {
 	saveDefaultSortDirection,
 } from "../utils";
 
-export function useTauriEvent<T = unknown>(
-	event: string,
+/** Structural shape of a generated tauri-specta event handle (bindings.ts). */
+interface TauriSpectaEvent<T> {
+	listen: (cb: (event: { payload: T }) => void) => Promise<() => void>;
+}
+
+/** Subscribes to a typed backend event for the lifetime of the scope. */
+export function useTauriEvent<T>(
+	event: TauriSpectaEvent<T>,
 	handler: (payload: T) => void,
 ): void {
 	createEffect(() => {
 		let unlisten: (() => void) | undefined;
-		listen<T>(event, (e) => handler(e.payload)).then((fn) => {
-			unlisten = fn;
-		});
+		event
+			.listen((e) => handler(e.payload))
+			.then((fn) => {
+				unlisten = fn;
+			});
 		onCleanup(() => unlisten?.());
 	});
 }

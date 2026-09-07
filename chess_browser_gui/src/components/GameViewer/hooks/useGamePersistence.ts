@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import { useAction } from "../../../actions";
+import { events } from "../../../bindings";
 import type { GameTagsView } from "../../../commands";
 import {
 	clipboardCreateGame,
@@ -11,10 +12,6 @@ import {
 	saveGame,
 	treeToAnnotations,
 } from "../../../commands";
-import {
-	DATABASES_CHANGED_EVENT,
-	type DatabasesChangedPayload,
-} from "../../../fsEvents";
 import { useTauriEvent } from "../../../lib/composables";
 import { showError, showSuccess } from "../../../notify";
 import type { GameStoreValue } from "../../../stores/gameStore";
@@ -46,7 +43,7 @@ export function useGamePersistence(
 	const [sourceGone, setSourceGone] = createSignal<"deleted" | "moved" | null>(
 		null,
 	);
-	useTauriEvent<DatabasesChangedPayload>(DATABASES_CHANGED_EVENT, (payload) => {
+	useTauriEvent(events.databasesChanged, (payload) => {
 		if (props.format === "clipboard") return;
 		if (payload.deletedPaths.includes(props.dbPath)) {
 			setSourceGone("deleted");
