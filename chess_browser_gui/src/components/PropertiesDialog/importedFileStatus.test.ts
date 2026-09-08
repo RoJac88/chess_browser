@@ -7,6 +7,7 @@ const presence = (overrides: Partial<SourcePresence>): SourcePresence => ({
 	live: 10,
 	restorable: 0,
 	missing: 0,
+	partial: false,
 	...overrides,
 });
 
@@ -58,5 +59,24 @@ describe("presenceVerdict", () => {
 		expect(
 			presenceVerdict(presence({ expected: 10, live: 9, missing: 1 })).label,
 		).toBe("Incomplete");
+	});
+
+	it("partial when the last import was cancelled, overriding the counts", () => {
+		// An aborted import commits `expected == live` with nothing missing —
+		// the counts alone would read as Complete.
+		const partial = { partial: true };
+		expect(presenceVerdict(presence(partial))).toEqual({
+			kind: "warning",
+			label: "Partial",
+			tooltip: expect.stringContaining("cancelled before completion"),
+		});
+		expect(presenceVerdict(presence({ ...partial, live: 0 })).label).toBe(
+			"Partial",
+		);
+		expect(
+			presenceVerdict(
+				presence({ ...partial, live: 6, restorable: 3, missing: 1 }),
+			).label,
+		).toBe("Partial");
 	});
 });

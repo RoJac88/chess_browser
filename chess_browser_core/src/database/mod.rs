@@ -166,12 +166,19 @@ pub struct SourcePresence {
     /// Contributed games with no rows left (purged) or whose identity was
     /// edited away; reimporting the source adds the original back.
     pub missing: u64,
+    /// True when the last import that registered this file was cancelled
+    /// before completion. The ledger's `expected` only counts games that
+    /// were actually committed, so a partial import cannot be detected by
+    /// comparing counts alone: everything it did commit is live and reads
+    /// as `missing == 0`. Reimporting the source finishes it.
+    pub partial: bool,
 }
 
 impl SourcePresence {
-    /// True when every game the file contributed is still live.
+    /// True when every game the file contributed is still live and its
+    /// last import was not cancelled partway through.
     pub fn is_complete(&self) -> bool {
-        self.restorable == 0 && self.missing == 0
+        !self.partial && self.restorable == 0 && self.missing == 0
     }
 }
 
@@ -470,11 +477,11 @@ impl Database {
     /// live here (not soft-deleted, not purged, not edited away). True means
     /// a re-import would transfer nothing but work — callers skip it.
     ///
-    /// The attribution ledger alone cannot drive this decision: a cancelled
-    /// partial import leaves `expected` short while everything it did
-    /// persist is live, which `SourcePresence::is_complete` would wrongly
-    /// report as complete. The identity set derived from the source itself
-    /// is the source of truth.
+    /// The attribution ledger alone cannot drive this decision: before the
+    /// `sources.partial` flag existed, a cancelled partial import left
+    /// `expected` short while everything it did persist was live, which
+    /// `SourcePresence::is_complete` would wrongly report as complete. The
+    /// identity set derived from the source itself is the source of truth.
     pub fn registered_source_is_complete(
         &mut self,
         source_hash: u64,
@@ -552,8 +559,9 @@ mod rebuild;
 mod search;
 pub mod selection;
 pub use book::{BookIndexState, BookIndexStatus, BookMoveStats, BookPositionStats};
-pub use ingest::BulkImport;
+pub use ingest::{BulkImport, ScopeRegistration};
 pub use selection::{GameSelector, SelectionFilter, SelectionStats};
+pub use status::SourceLedgerEntry;
 mod status;
 
 #[cfg(test)]

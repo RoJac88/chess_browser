@@ -186,9 +186,13 @@ change dedup semantics.
   registered source — pasted or manually created games, games imported by a
   build without attribution, and games whose identity was later edited away
   (see below).
-* `sources(file_hash, expected)` — the per-file attribution ledger (schema
-  v2). `expected` counts the games file hash `file_hash` contributed. The
-  `ingested_files` text registry (below) remains the home of the source
+* `sources(file_hash, expected, partial)` — the per-file attribution ledger
+  (schema v2; `partial` added in schema v4). `expected` counts the games
+  file hash `file_hash` contributed. `partial` records that the *last*
+  import which registered the file was cancelled before completion: the
+  ledger only grows by games that were actually committed, so without the
+  flag an aborted import would be indistinguishable from a complete one.
+  The `ingested_files` text registry (below) remains the home of the source
   path and its import-time size/mtime; `sources` is the home of the game
   accounting.
 * `annotations(game_id, tree)` — optional annotation trees as JSON.
@@ -202,7 +206,7 @@ change dedup semantics.
   the built-in default (zstd level 3) applies until a tool or the GUI
   stores one.
 
-Schema evolution uses `PRAGMA user_version` (currently `3`) and idempotent
+Schema evolution uses `PRAGMA user_version` (currently `4`) and idempotent
 `ALTER TABLE` migrations applied on every open. Metadata schema changes do not
 require a binary format change; they are tracked as their own component.
 ### Import-source presence (attribution ledger)
@@ -220,7 +224,12 @@ Compared against the `sources.expected` ledger this yields, per file:
 **live** (contributed and still present), **restorable** (contributed but
 soft-deleted; a reimport restores them) and **missing** =
 `expected − live − restorable` (contributed but purged, or edited into a
-different identity; a reimport adds the original back). A file is
+different identity; a reimport adds the original back). A file whose last
+import was cancelled before completion additionally reports **partial**
+(schema v4): the ledger only counts games that were actually committed, so
+everything an aborted import did commit is live and reads as `missing == 0`
+— the flag is the only signal that the source may still owe games. A reimport
+finishing the source clears the flag. A file is
 **untracked** when it has no ledger row — registered by an older build, or
 never imported with attribution — and its presence cannot be reported until
 it is reimported.
@@ -271,10 +280,50 @@ direct PGN import performs decides a fast path
 the transfer is skipped entirely ("already ingested"). Missing games —
 soft-deleted, purged, or edited into a new identity — do not qualify: the
 transfer runs so it can restore/re-add them and refill the ledger slots.
-The ledger alone cannot drive this decision, because a cancelled partial
-import leaves `expected` short while everything it did persist is live;
-the identity set derived from the source itself is the source of truth.
-Partial (selector/row-subset) transfers neither register nor skip.
+The ledger alone cannot drive this decision reliably — a cancelled partial
+import leaves `expected` short while everything it did persist is live (the
+`partial` flag now marks that state, but only for imports aborted on builds
+that record it) — so the identity set derived from the source itself is the
+source of truth. Partial (selector/row-subset) transfers neither register nor
+skip.
+
+### Provenance propagation through cbdb transfers
+
+A whole-cbdb transfer does not simply flatten provenance to the forwarding
+database: the destination partitions the transfer by the per-game
+`source_hash` recorded in the forwarding database and runs one attribution
+scope per group (`BulkImport::begin_source_scope`/`end_source_scope`), so
+each game is attributed — and each original source registered — exactly as
+if it had been imported into the destination directly:
+
+* games attributed to a registered source of the forwarding database are
+  grouped under that source's registry key; the group registers the source
+  with the *path recorded in the forwarding database's registry* and
+  propagates its `partial` flag;
+* a source whose ledger row is empty (`expected == 0`) contributed nothing
+  to the forwarding database and is not propagated;
+* games with no attribution (pasted or created in the forwarding database)
+  or an unknown one (attribution whose registry entry was lost) form the
+  forwarding database's own group under its identity-set digest — it
+  registers only if that group contributed games or the digest is already
+  tracked, so a forwarding database that merely passes other sources'
+  games through is not listed;
+* when one game arrives via two sources, the first group processed wins
+  attribution; known-origin groups run before the forwarding database's
+  own (deterministic hash order);
+* sources whose registry path was lost attribute their games but are not
+  listed (nothing to display);
+* a cancel during the transfer registers the currently open group as
+  partial, exactly like a cancelled direct import.
+
+Provenance chains propagate transitively: a database w that was itself
+imported into the forwarding database lists w in the destination, with the
+path and partial state recorded there. Two caveats: a propagated cbdb
+source is keyed by the identity-set digest as it was when the forwarding
+database imported it — if that source has since changed, importing it
+directly into the destination registers a second entry under the new
+digest — and games imported before attribution existed (old builds) surface
+as the forwarding database's own games.
 
 ## Position Indexes
 

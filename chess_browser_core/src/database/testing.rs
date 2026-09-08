@@ -2651,6 +2651,7 @@ mod tests {
         assert_eq!(presence.live, 2);
         assert_eq!(presence.restorable, 0);
         assert_eq!(presence.missing, 0);
+        assert!(!presence.partial);
         assert!(presence.is_complete());
 
         db.close().unwrap();
@@ -3440,6 +3441,57 @@ mod tests {
             .unwrap();
         assert_eq!(report2.games_added, 0);
         assert_eq!(db.game_count().unwrap(), 2);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn test_cancelled_file_import_registers_partial_source() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+
+        // The cancel fires before any game is parsed: the file is still
+        // registered (its committed games — none here — must stay
+        // attributable), but flagged partial so the properties tab does not
+        // report the aborted import as complete.
+        let pgn_path = db_path.join("two.pgn");
+        two_game_pgn(&pgn_path);
+        let cancel = AtomicBool::new(true);
+        let deleted = HashSet::new();
+        let report = db
+            .ingest_pgn_with_progress_cancel(
+                &pgn_path,
+                Some(&cancel),
+                &deleted,
+                &IngestOptions::default(),
+                |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(report.games_added, 0);
+
+        let presence = first_source_presence(&db_path);
+        assert_eq!(presence.expected, Some(0));
+        assert!(presence.partial);
+        assert!(!presence.is_complete());
+
+        // Importing the same file without the cancel finishes it: the
+        // partial flag clears and the presence reads complete.
+        let report = db
+            .ingest_pgn_with_progress_cancel(
+                &pgn_path,
+                None,
+                &deleted,
+                &IngestOptions::default(),
+                |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(report.games_added, 2);
+        let presence = first_source_presence(&db_path);
+        assert_eq!(presence.expected, Some(2));
+        assert_eq!(presence.live, 2);
+        assert!(!presence.partial);
+        assert!(presence.is_complete());
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
@@ -4357,7 +4409,318 @@ mod bulk_import_tests {
         let presence = imported.presence.expect("source is tracked");
         assert_eq!(presence.expected, Some(30));
         assert_eq!(presence.live, 30);
+        assert!(!presence.partial);
         assert!(presence.is_complete());
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    /// Ledger presence of the first registered source in the status
+    /// snapshot (lock-free; works while a writer handle is open).
+    fn first_bulk_presence(db_path: &Path) -> crate::SourcePresence {
+        let report = crate::maintenance_report(db_path).unwrap();
+        report.status.imported_files[0]
+            .presence
+            .expect("source should be tracked")
+    }
+
+    #[test]
+    fn bulk_session_finish_with_cancelled_flag_registers_partial_source() {
+        let db_path = temp_db();
+        let mut db = Database::create(db_path.clone()).unwrap();
+        let source_pgn = db_path.join("source.pgn");
+        std::fs::write(&source_pgn, chunk_texts(3, 0).join("\n\n")).unwrap();
+        let file_hash = crate::pgn::hash_file(&source_pgn).unwrap();
+
+        // `finish` with a cancel flag that fired during the persist: the
+        // games it was handed never committed, so the source must not read
+        // as complete even though the ledger reports nothing missing.
+        let cancel = AtomicBool::new(true);
+        let mut session = db
+            .begin_bulk_import(Some(&source_pgn), Some(file_hash))
+            .unwrap();
+        session
+            .ingest_text_chunk(
+                &chunk_texts(3, 0).join("\n\n"),
+                PathBuf::from("source"),
+                Some(&cancel),
+                |_| Ok(()),
+            )
+            .unwrap();
+        session.finish(Some(&cancel), |_| Ok(())).unwrap();
+
+        assert_eq!(db.imported_files().len(), 1);
+        let presence = first_bulk_presence(&db_path);
+        assert!(presence.partial);
+        assert!(!presence.is_complete());
+
+        // Re-transferring without the cancel finishes the source: the
+        // partial flag clears and the presence reads complete again.
+        let mut session = db
+            .begin_bulk_import(Some(&source_pgn), Some(file_hash))
+            .unwrap();
+        session
+            .ingest_text_chunk(
+                &chunk_texts(3, 0).join("\n\n"),
+                PathBuf::from("source"),
+                None,
+                |_| Ok(()),
+            )
+            .unwrap();
+        session.finish(None, |_| Ok(())).unwrap();
+        let presence = first_bulk_presence(&db_path);
+        assert_eq!(presence.expected, Some(3));
+        assert_eq!(presence.live, 3);
+        assert!(!presence.partial);
+        assert!(presence.is_complete());
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn bulk_session_abort_registers_partial_source_with_committed_batches() {
+        let db_path = temp_db();
+        let mut db = Database::create(db_path.clone()).unwrap();
+        let source_pgn = db_path.join("source.pgn");
+        std::fs::write(&source_pgn, chunk_texts(10_500, 0).join("\n\n")).unwrap();
+        let file_hash = crate::pgn::hash_file(&source_pgn).unwrap();
+
+        // 10,500 games: one mid-session persist commits 10,240, the rest
+        // stay pending when the transfer is cancelled and the session
+        // aborts (the paste job's cancel path). The committed games stay
+        // attributed, so the source is registered as partial instead of
+        // silently vanishing from the properties tab.
+        {
+            let mut session = db
+                .begin_bulk_import(Some(&source_pgn), Some(file_hash))
+                .unwrap();
+            for chunk in chunk_texts(10_500, 0).chunks(512) {
+                session
+                    .ingest_text_chunk(
+                        &chunk.join("\n\n"),
+                        PathBuf::from("source"),
+                        None,
+                        |_| Ok(()),
+                    )
+                    .unwrap();
+            }
+            session.abort();
+        }
+        assert_eq!(db.game_count().unwrap(), 10_240);
+        assert_eq!(db.imported_files().len(), 1);
+        let presence = first_bulk_presence(&db_path);
+        assert_eq!(presence.expected, Some(10_240));
+        assert_eq!(presence.live, 10_240);
+        assert!(presence.partial);
+        assert!(!presence.is_complete());
+
+        // Dropping a session without abort/finish still registers nothing
+        // (the historical discard behavior for non-cancel unwinds).
+        let other_path = db_path.join("other.pgn");
+        std::fs::write(&other_path, chunk_texts(3, 20_000).join("\n\n")).unwrap();
+        let other_hash = crate::pgn::hash_file(&other_path).unwrap();
+        {
+            let mut session = db
+                .begin_bulk_import(Some(&other_path), Some(other_hash))
+                .unwrap();
+            session
+                .ingest_text_chunk(
+                    &chunk_texts(3, 20_000).join("\n\n"),
+                    PathBuf::from("other"),
+                    None,
+                    |_| Ok(()),
+                )
+                .unwrap();
+            // Drop without finish/abort.
+        }
+        assert!(!db.imported_files().contains_key(&other_hash));
+        assert_eq!(db.game_count().unwrap(), 10_240);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    /// Ledger presence of one registered source in the status snapshot,
+    /// looked up by registry key.
+    fn presence_of(db_path: &Path, file_hash: u64) -> Option<crate::SourcePresence> {
+        let report = crate::maintenance_report(db_path).unwrap();
+        report
+            .status
+            .imported_files
+            .into_iter()
+            .find(|file| file.file_hash == file_hash)
+            .and_then(|file| file.presence)
+    }
+
+    #[test]
+    fn source_scopes_attribute_and_register_per_group() {
+        let db_path = temp_db();
+        let mut db = Database::create(db_path.clone()).unwrap();
+
+        let a_path = db_path.join("a.pgn");
+        let b_path = db_path.join("b.pgn");
+        std::fs::write(&a_path, chunk_texts(3, 0).join("\n\n")).unwrap();
+        std::fs::write(&b_path, chunk_texts(2, 100).join("\n\n")).unwrap();
+        let hash_a = crate::pgn::hash_file(&a_path).unwrap();
+        let hash_b = crate::pgn::hash_file(&b_path).unwrap();
+
+        // Three scopes in one session: two contributing provenance groups
+        // and a forwarding-database group whose games are all duplicates of
+        // scope A's.
+        let mut session = db.begin_bulk_import(None, None).unwrap();
+        session.begin_source_scope(&a_path, hash_a).unwrap();
+        session
+            .ingest_text_chunk(
+                &chunk_texts(3, 0).join("\n\n"),
+                PathBuf::from("a"),
+                None,
+                |_| Ok(()),
+            )
+            .unwrap();
+        session
+            .end_source_scope(None, crate::ScopeRegistration::Always, false)
+            .unwrap();
+
+        session.begin_source_scope(&b_path, hash_b).unwrap();
+        session
+            .ingest_text_chunk(
+                &chunk_texts(2, 100).join("\n\n"),
+                PathBuf::from("b"),
+                None,
+                |_| Ok(()),
+            )
+            .unwrap();
+        session
+            .end_source_scope(None, crate::ScopeRegistration::Always, false)
+            .unwrap();
+
+        session.begin_source_scope(&db_path.join("x.cbdb"), 0xDEAD).unwrap();
+        session
+            .ingest_text_chunk(
+                &chunk_texts(3, 0).join("\n\n"),
+                PathBuf::from("x"),
+                None,
+                |_| Ok(()),
+            )
+            .unwrap();
+        session
+            .end_source_scope(None, crate::ScopeRegistration::IfContributed, false)
+            .unwrap();
+        session.finish(None, |_| Ok(())).unwrap();
+
+        // Each scope's games committed under its own attribution (the
+        // per-scope remainder persist), and registration followed the
+        // scope policy: Always registered both groups, IfContributed left
+        // the gameless forwarding hash out.
+        assert_eq!(db.game_count().unwrap(), 5);
+        assert_eq!(db.imported_files().len(), 2);
+        let presence = presence_of(&db_path, hash_a).expect("a registered");
+        assert_eq!(presence.expected, Some(3));
+        assert!(!presence.partial);
+        assert!(presence.is_complete());
+        let presence = presence_of(&db_path, hash_b).expect("b registered");
+        assert_eq!(presence.expected, Some(2));
+        assert!(!db.imported_files().contains_key(&0xDEAD));
+
+        // AttributeOnly groups attribute without registering: the ledger
+        // row stays invisible without a registry entry.
+        let mut session = db.begin_bulk_import(None, None).unwrap();
+        session.begin_source_scope(&db_path.join("x.cbdb"), 0xBEEF).unwrap();
+        session
+            .ingest_text_chunk(
+                &chunk_texts(1, 200).join("\n\n"),
+                PathBuf::from("x"),
+                None,
+                |_| Ok(()),
+            )
+            .unwrap();
+        session
+            .end_source_scope(None, crate::ScopeRegistration::AttributeOnly, false)
+            .unwrap();
+        session.finish(None, |_| Ok(())).unwrap();
+        assert_eq!(db.game_count().unwrap(), 6);
+        assert!(!db.imported_files().contains_key(&0xBEEF));
+        let ledger = db.source_ledger().unwrap();
+        let beef = ledger.iter().find(|e| e.file_hash == 0xBEEF).unwrap();
+        assert_eq!(beef.expected, 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn source_scopes_finalize_partial_from_source_and_cancel() {
+        let db_path = temp_db();
+        let mut db = Database::create(db_path.clone()).unwrap();
+        let a_path = db_path.join("a.pgn");
+        std::fs::write(&a_path, chunk_texts(2, 0).join("\n\n")).unwrap();
+        let hash_a = crate::pgn::hash_file(&a_path).unwrap();
+
+        // A propagated partial flag marks the source partial without any
+        // cancel in this session.
+        let mut session = db.begin_bulk_import(None, None).unwrap();
+        session.begin_source_scope(&a_path, hash_a).unwrap();
+        session
+            .ingest_text_chunk(
+                &chunk_texts(2, 0).join("\n\n"),
+                PathBuf::from("a"),
+                None,
+                |_| Ok(()),
+            )
+            .unwrap();
+        session
+            .end_source_scope(None, crate::ScopeRegistration::Always, true)
+            .unwrap();
+        session.finish(None, |_| Ok(())).unwrap();
+        let presence = presence_of(&db_path, hash_a).unwrap();
+        assert!(presence.partial);
+        assert!(!presence.is_complete());
+
+        // Re-running the scope with a healed source flag clears partial
+        // even though nothing new commits (every game a duplicate) — the
+        // Always policy refreshes registration.
+        let mut session = db.begin_bulk_import(None, None).unwrap();
+        session.begin_source_scope(&a_path, hash_a).unwrap();
+        session
+            .ingest_text_chunk(
+                &chunk_texts(2, 0).join("\n\n"),
+                PathBuf::from("a"),
+                None,
+                |_| Ok(()),
+            )
+            .unwrap();
+        session
+            .end_source_scope(None, crate::ScopeRegistration::Always, false)
+            .unwrap();
+        session.finish(None, |_| Ok(())).unwrap();
+        let presence = presence_of(&db_path, hash_a).unwrap();
+        assert_eq!(presence.expected, Some(2));
+        assert!(!presence.partial);
+        assert!(presence.is_complete());
+
+        // A cancel firing at scope end marks the source partial.
+        let cancel = AtomicBool::new(true);
+        let b_path = db_path.join("b.pgn");
+        std::fs::write(&b_path, chunk_texts(2, 300).join("\n\n")).unwrap();
+        let hash_b = crate::pgn::hash_file(&b_path).unwrap();
+        let mut session = db.begin_bulk_import(None, None).unwrap();
+        session.begin_source_scope(&b_path, hash_b).unwrap();
+        session
+            .ingest_text_chunk(
+                &chunk_texts(2, 300).join("\n\n"),
+                PathBuf::from("b"),
+                Some(&cancel),
+                |_| Ok(()),
+            )
+            .unwrap();
+        session
+            .end_source_scope(Some(&cancel), crate::ScopeRegistration::Always, false)
+            .unwrap();
+        session.finish(Some(&cancel), |_| Ok(())).unwrap();
+        let presence = presence_of(&db_path, hash_b).unwrap();
+        assert!(presence.partial);
+
+        db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
     }
 

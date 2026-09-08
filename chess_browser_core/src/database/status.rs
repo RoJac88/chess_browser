@@ -3,6 +3,20 @@
 
 use super::*;
 
+/// One row of the source-attribution ledger (see
+/// [`Database::source_ledger`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceLedgerEntry {
+    /// Registry key of the source (xxh3-64 of the file bytes for PGN/CBH
+    /// sources, the seeded identity-set digest for cbdb sources).
+    pub file_hash: u64,
+    /// Games the source contributed (committed games only).
+    pub expected: u64,
+    /// True when the last import that registered the source was cancelled
+    /// before completion.
+    pub partial: bool,
+}
+
 impl Database {
     pub fn game_count(&self) -> Result<u32> {
         self.storage.game_count()
@@ -10,6 +24,23 @@ impl Database {
 
     pub fn imported_files(&self) -> &HashMap<u64, Option<PathBuf>> {
         &self.ingested_files
+    }
+
+    /// The source-attribution ledger: tracked game counts and partial
+    /// flags per registered source hash. Read-only; works on reader
+    /// handles. Transfer jobs read a forwarding database's ledger to
+    /// propagate provenance (paths come from [`Self::imported_files`]).
+    pub fn source_ledger(&self) -> Result<Vec<SourceLedgerEntry>> {
+        Ok(self
+            .metadata_db
+            .source_ownership_counts()?
+            .into_iter()
+            .map(|(file_hash, _live, _restorable, expected, partial)| SourceLedgerEntry {
+                file_hash,
+                expected: expected.unwrap_or(0),
+                partial,
+            })
+            .collect())
     }
 
     /// Health report for a database directory, assembled from the filesystem
@@ -157,26 +188,32 @@ impl Database {
         // Attribution ledger counts by file hash. Counts for hashes without
         // a registry entry (registry line lost or hand-edited) have no row
         // to attach to and are ignored.
-        let counts: HashMap<u64, (u64, u64, Option<u64>)> = source_counts
+        let counts: HashMap<u64, (u64, u64, Option<u64>, bool)> = source_counts
             .iter()
-            .map(|&(hash, live, restorable, expected)| (hash, (live, restorable, expected)))
+            .map(|&(hash, live, restorable, expected, partial)| {
+                (hash, (live, restorable, expected, partial))
+            })
             .collect();
         let registry = Self::load_file_registry(db_path)?;
         let files: Vec<ImportedFileInfo> = registry
             .files
             .into_iter()
             .map(|(file_hash, path)| {
-                let presence = counts.get(&file_hash).map(|&(live, restorable, expected)| {
-                    let missing = expected
-                        .map(|expected| expected.saturating_sub(live + restorable))
-                        .unwrap_or(0);
-                    SourcePresence {
-                        expected,
-                        live,
-                        restorable,
-                        missing,
-                    }
-                });
+                let presence =
+                    counts
+                        .get(&file_hash)
+                        .map(|&(live, restorable, expected, partial)| {
+                            let missing = expected
+                                .map(|expected| expected.saturating_sub(live + restorable))
+                                .unwrap_or(0);
+                            SourcePresence {
+                                expected,
+                                live,
+                                restorable,
+                                missing,
+                                partial,
+                            }
+                        });
                 ImportedFileInfo {
                     file_hash,
                     path: path.unwrap_or_default(),

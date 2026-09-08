@@ -773,6 +773,7 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
                         live: p.live,
                         restorable: p.restorable,
                         missing: p.missing,
+                        partial: p.partial,
                     }),
                 })
                 .collect();

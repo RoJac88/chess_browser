@@ -243,6 +243,14 @@ impl Database {
         self.metadata_db.list_all()
     }
 
+    /// Per-game provenance for `ids`, order-aligned with the input: the
+    /// registered source hash each game is attributed to (`None` when the
+    /// game has no registered source — pasted, created manually, or
+    /// imported by an older build). Read-only; works on reader handles.
+    pub fn game_source_hashes(&self, ids: &[u32]) -> Result<Vec<Option<u64>>> {
+        self.metadata_db.source_hashes_for_ids(ids)
+    }
+
     pub fn list_games_page(
         &self,
         metadata: &MetadataQuery,

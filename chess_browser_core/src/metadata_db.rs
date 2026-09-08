@@ -13,9 +13,10 @@ use crate::types::*;
 /// tags; v2 adds import-source attribution (the per-game `source_hash`
 /// column and the `sources` ledger table); v3 adds the `db_settings`
 /// key-value table for per-database defaults (currently the import
-/// compression level). Independent of the binary format's component
-/// versions.
-pub(crate) const METADATA_SCHEMA_VERSION: i64 = 3;
+/// compression level); v4 adds the `sources.partial` flag marking sources
+/// whose last import was cancelled before completion. Independent of the
+/// binary format's component versions.
+pub(crate) const METADATA_SCHEMA_VERSION: i64 = 4;
 
 /// `db_settings` key holding the per-database zstd level used by imports
 /// that do not carry an explicit per-import override.
@@ -107,8 +108,8 @@ fn build_where_clause(query: &MetadataQuery) -> (String, Vec<Box<dyn rusqlite::t
 }
 
 /// One row of the source-attribution ledger snapshot:
-/// `(file_hash, live_games, restorable_games, expected_count)`.
-pub(crate) type SourceCountsRow = (u64, u64, u64, Option<u64>);
+/// `(file_hash, live_games, restorable_games, expected_count, partial)`.
+pub(crate) type SourceCountsRow = (u64, u64, u64, Option<u64>, bool);
 
 impl MetadataDb {
     pub fn open(db_path: &Path) -> Result<Self> {
@@ -237,9 +238,27 @@ impl MetadataDb {
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS sources (
                 file_hash INTEGER PRIMARY KEY,
-                expected  INTEGER NOT NULL
+                expected  INTEGER NOT NULL,
+                partial   INTEGER NOT NULL DEFAULT 0
             );",
         )?;
+
+        // v4: the `partial` flag on the sources ledger. Set when the last
+        // import that registered the file was cancelled before completion:
+        // the ledger's `expected` only counts committed games, so a
+        // half-aborted import would otherwise be indistinguishable from a
+        // fully imported one (see `SourcePresence::is_complete`).
+        let has_sources_partial: bool = conn
+            .prepare("PRAGMA table_info(sources)")?
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .iter()
+            .any(|name| name == "partial");
+        if !has_sources_partial {
+            conn.execute_batch(
+                "ALTER TABLE sources ADD COLUMN partial INTEGER NOT NULL DEFAULT 0",
+            )?;
+        }
 
         // v3: per-database defaults as a generic key-value table, so future
         // defaults do not need another schema bump.
@@ -720,6 +739,42 @@ impl MetadataDb {
         ))
     }
 
+    /// Per-game provenance for `ids`, order-aligned with the input: the
+    /// registered source hash each game is attributed to (`None` when the
+    /// game has no registered source — pasted, created manually, or
+    /// imported by an older build). Read-only.
+    pub(crate) fn source_hashes_for_ids(&self, ids: &[u32]) -> Result<Vec<Option<u64>>> {
+        let mut by_id: HashMap<u32, Option<u64>> = HashMap::with_capacity(ids.len());
+        for chunk in ids.chunks(CANDIDATE_BATCH_SIZE) {
+            let placeholders = (0..chunk.len())
+                .map(|_| "?")
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "SELECT game_id, source_hash FROM metadata WHERE game_id IN ({placeholders})"
+            );
+            let mut params: Vec<Box<dyn rusqlite::types::ToSql>> =
+                Vec::with_capacity(chunk.len());
+            params.extend(chunk.iter().map(|id| Box::new(*id) as _));
+            let refs: Vec<&dyn rusqlite::types::ToSql> =
+                params.iter().map(|p| p.as_ref()).collect();
+            let mut stmt = self.conn.prepare(&sql)?;
+            let rows = stmt.query_map(refs.as_slice(), |row| {
+                Ok((row.get::<_, i64>(0)? as u32, row.get::<_, Option<i64>>(1)?))
+            })?;
+            for row in rows {
+                let (id, hash) = row?;
+                // Hashes above i64::MAX store as negative i64 values; the
+                // cast recovers the original u64 registry key.
+                by_id.insert(id, hash.map(|h| h as u64));
+            }
+        }
+        Ok(ids
+            .iter()
+            .map(|id| by_id.get(id).copied().flatten())
+            .collect())
+    }
+
     /// Attributes persisted games to a source file. Must run inside the
     /// import's SQLite transaction so attribution commits atomically with
     /// the game rows.
@@ -773,11 +828,17 @@ impl MetadataDb {
         Ok(())
     }
 
-    /// Marks a file as tracked without crediting any games (idempotent).
-    pub(crate) fn source_ensure_tracked(&self, file_hash: u64) -> Result<()> {
+    /// Marks a file as tracked without crediting any games, recording
+    /// whether the import that registered it finished cleanly. The
+    /// completion state is written here — at scope end / session finish —
+    /// and nowhere else: the per-batch `sources_track` grows `expected`
+    /// only by committed games, so a cancelled import would otherwise leave
+    /// `expected == live` and read as complete. Idempotent.
+    pub(crate) fn sources_finalize(&self, file_hash: u64, partial: bool) -> Result<()> {
         self.conn.execute(
-            "INSERT OR IGNORE INTO sources (file_hash, expected) VALUES (?1, 0)",
-            params![file_hash as i64],
+            "INSERT INTO sources (file_hash, expected, partial) VALUES (?1, 0, ?2)
+             ON CONFLICT(file_hash) DO UPDATE SET partial = ?2",
+            params![file_hash as i64, partial],
         )?;
         Ok(())
     }
@@ -795,16 +856,17 @@ impl MetadataDb {
     }
 
     /// Live/restorable/expected counts per source file hash, for status
-    /// snapshots: `(file_hash, live, restorable, expected)`. Includes
-    /// tracked files whose attributed games are all gone (live/restorable
-    /// 0) and skips untracked hashes.
+    /// snapshots: `(file_hash, live, restorable, expected, partial)`.
+    /// Includes tracked files whose attributed games are all gone
+    /// (live/restorable 0) and skips untracked hashes.
     pub(crate) fn source_ownership_counts(&self) -> Result<Vec<SourceCountsRow>> {
         let mut out = Vec::new();
         let mut stmt = self.conn.prepare(
             "SELECT m.source_hash,
                     COALESCE(SUM(m.deleted = 0), 0),
                     COALESCE(SUM(m.deleted = 1), 0),
-                    s.expected
+                    s.expected,
+                    s.partial
              FROM metadata m LEFT JOIN sources s ON s.file_hash = m.source_hash
              WHERE m.source_hash IS NOT NULL
              GROUP BY m.source_hash",
@@ -815,32 +877,38 @@ impl MetadataDb {
                 row.get::<_, i64>(1)?,
                 row.get::<_, i64>(2)?,
                 row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)? != 0,
             ))
         })?;
         for row in rows {
-            let (hash, live, restorable, expected) = row?;
+            let (hash, live, restorable, expected, partial) = row?;
             out.push((
                 hash,
                 live.max(0) as u64,
                 restorable.max(0) as u64,
                 Some(expected.max(0) as u64),
+                partial,
             ));
         }
         drop(stmt);
         // Tracked files with no attributed rows left (everything purged or
         // edited away) still owe their ledger, so they must be reported.
         let mut stmt = self.conn.prepare(
-            "SELECT file_hash, expected FROM sources
+            "SELECT file_hash, expected, partial FROM sources
              WHERE file_hash NOT IN (
                  SELECT source_hash FROM metadata WHERE source_hash IS NOT NULL
              )",
         )?;
         let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)?))
+            Ok((
+                row.get::<_, i64>(0)? as u64,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)? != 0,
+            ))
         })?;
         for row in rows {
-            let (hash, expected) = row?;
-            out.push((hash, 0, 0, Some(expected.max(0) as u64)));
+            let (hash, expected, partial) = row?;
+            out.push((hash, 0, 0, Some(expected.max(0) as u64), partial));
         }
         Ok(out)
     }

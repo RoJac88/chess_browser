@@ -1230,6 +1230,460 @@ const TRANSFER_INGEST_CHUNK: usize = 512;
 /// skip count is still carried by `games_skipped`.
 const MAX_TRANSFER_SKIP_ERRORS: usize = 100;
 
+/// Ids of one transfer scope: either the whole source's resolved id list
+/// (whole-file sources and subset transfers) or a provenance group
+/// partitioned out of it (whole-database cbdb sources).
+enum ScopeIds {
+    All,
+    Group(Vec<u32>),
+}
+
+/// One attribution scope of a source's transfer. Whole-database cbdb
+/// sources run one provenance scope per original source (plus their own
+/// games, if any); whole-file sources run a single scope registered as
+/// themselves; subset transfers run without any attribution scope.
+enum TransferScope {
+    /// Run the ids through the session without attribution or
+    /// registration: games land with no source, exactly like the
+    /// historical subset-transfer behavior.
+    Unattributed { ids: ScopeIds },
+    /// Attribute the ids to `file_hash` and register `path` per
+    /// `register` when the scope ends. `partial_in_source` propagates the
+    /// forwarding database's own ledger flag, so a source that was only
+    /// partially imported there reads partial here too.
+    Provenance {
+        file_hash: u64,
+        path: PathBuf,
+        partial_in_source: bool,
+        register: chess_browser_core::ScopeRegistration,
+        ids: ScopeIds,
+    },
+}
+
+impl TransferScope {
+    /// `(file_hash, partial_in_source, register)` when the scope carries
+    /// attribution (`None` for unattributed runs).
+    fn attribution(
+        &self,
+    ) -> Option<(u64, bool, chess_browser_core::ScopeRegistration)> {
+        match self {
+            TransferScope::Unattributed { .. } => None,
+            TransferScope::Provenance {
+                file_hash,
+                partial_in_source,
+                register,
+                ..
+            } => Some((*file_hash, *partial_in_source, *register)),
+        }
+    }
+
+    fn ids(&self) -> &ScopeIds {
+        match self {
+            TransferScope::Unattributed { ids }
+            | TransferScope::Provenance { ids, .. } => ids,
+        }
+    }
+
+    fn path(&self) -> &Path {
+        match self {
+            TransferScope::Unattributed { .. } => Path::new(""),
+            TransferScope::Provenance { path, .. } => path,
+        }
+    }
+}
+
+fn scope_id_slice<'a>(ids: &'a ScopeIds, all: &'a [u32]) -> &'a [u32] {
+    match ids {
+        ScopeIds::All => all,
+        ScopeIds::Group(ids) => ids,
+    }
+}
+
+/// Registry key for whole-source transfers and the re-transfer fast path:
+/// the file byte hash for PGN/CBH sources, the identity-set digest for
+/// cbdb sources; `None` when the source is not a whole-source candidate.
+/// Populated by the resolve phase's cheap hash pass.
+fn whole_source_file_hash(
+    source: &TransferSourceDto,
+    file_hash_cache: &FileHashCache,
+    pgn_cache: &PgnSourceCache,
+) -> Option<u64> {
+    (source.all_games
+        && (source.source_kind == "pgn"
+            || source.source_kind == "chessbase"
+            || source.source_kind == "chess_browser"))
+    .then(|| {
+        file_hash_cache
+            .get(source.source_path.as_str())
+            .copied()
+            .or_else(|| pgn_cache.get(source.source_path.as_str()).map(|db| db.file_hash()))
+    })
+    .flatten()
+}
+
+/// Running per-source ingest totals, aggregated across chunks and
+/// attribution scopes.
+#[derive(Default)]
+struct TransferTotals {
+    games_added: u32,
+    games_restored: u32,
+    ingest_skipped: u32,
+    extract_skipped_total: usize,
+    texts_done: usize,
+    errors: Vec<(usize, String)>,
+}
+
+/// Partitions a whole-database cbdb transfer into provenance scopes: the
+/// source's games are grouped by the registered source they were imported
+/// from, so the destination lists those original sources (with the paths
+/// recorded in the forwarding database's registry) instead of — or
+/// alongside — the forwarding database itself. Games with no attribution
+/// (pasted in the forwarding database) or an unknown one (attribution
+/// whose ledger row is empty or whose registry entry was lost) form the
+/// forwarding database's own group, placed last so duplicate games
+/// attribute to their known origin.
+fn plan_cbdb_groups(
+    source_db: &Database,
+    source_path: &Path,
+    own_digest: u64,
+    ids: &[u32],
+) -> Result<Vec<TransferScope>, CommandError> {
+    let hashes = source_db.game_source_hashes(ids).map_err(cmd_error)?;
+    let ledger: HashMap<u64, (u64, bool)> = source_db
+        .source_ledger()
+        .map_err(cmd_error)?
+        .into_iter()
+        .map(|entry| (entry.file_hash, (entry.expected, entry.partial)))
+        .collect();
+    let registry = source_db.imported_files();
+
+    let mut grouped: HashMap<u64, Vec<u32>> = HashMap::new();
+    let mut own: Vec<u32> = Vec::new();
+    for (&id, hash) in ids.iter().zip(&hashes) {
+        match hash {
+            // Only sources that own games in the forwarding database are
+            // propagated; empty husks (expected == 0) contributed nothing
+            // and are not forwarded.
+            Some(h) if ledger.get(h).is_some_and(|&(expected, _)| expected > 0) => {
+                grouped.entry(*h).or_default().push(id);
+            }
+            _ => own.push(id),
+        }
+    }
+
+    let mut scopes: Vec<TransferScope> = grouped
+        .into_iter()
+        .map(|(file_hash, ids)| {
+            // A hash without a registry path has nothing to display; its
+            // games still attribute to the original source.
+            let (path, register) = match registry.get(&file_hash) {
+                Some(Some(path)) => (
+                    path.clone(),
+                    chess_browser_core::ScopeRegistration::Always,
+                ),
+                _ => (
+                    source_path.to_path_buf(),
+                    chess_browser_core::ScopeRegistration::AttributeOnly,
+                ),
+            };
+            TransferScope::Provenance {
+                file_hash,
+                path,
+                partial_in_source: ledger[&file_hash].1,
+                register,
+                ids: ScopeIds::Group(ids),
+            }
+        })
+        .collect();
+    scopes.sort_by_key(|scope| match scope {
+        TransferScope::Provenance { file_hash, .. } => *file_hash,
+        TransferScope::Unattributed { .. } => u64::MAX,
+    });
+    if !own.is_empty() {
+        scopes.push(TransferScope::Provenance {
+            file_hash: own_digest,
+            path: source_path.to_path_buf(),
+            partial_in_source: false,
+            register: chess_browser_core::ScopeRegistration::IfContributed,
+            ids: ScopeIds::Group(own),
+        });
+    }
+    Ok(scopes)
+}
+
+/// Builds the attribution scopes for one source: one provenance scope per
+/// original source for whole-database cbdb transfers (see
+/// `plan_cbdb_groups`), a single whole-file scope for PGN/CBH transfers
+/// (registered as the file itself, as before), and one unattributed scope
+/// for subset transfers.
+fn build_transfer_scopes(
+    source: &TransferSourceDto,
+    source_file_hash: Option<u64>,
+    file_hash_cache: &FileHashCache,
+    cbdb_cache: &mut CbdbSourceCache,
+    ids: &[u32],
+) -> Result<Vec<TransferScope>, CommandError> {
+    if source.source_kind == "chess_browser" && source.all_games {
+        let planned = match (
+            file_hash_cache.get(&source.source_path).copied(),
+            cbdb_cache.get_mut(&source.source_path),
+        ) {
+            (Some(own_digest), Some(reader)) => {
+                plan_cbdb_groups(reader, Path::new(&source.source_path), own_digest, ids)?
+            }
+            // Digest or reader unavailable (source unreadable at resolve
+            // time): transfer without provenance, like pre-propagation.
+            _ => Vec::new(),
+        };
+        if !planned.is_empty() {
+            return Ok(planned);
+        }
+        return Ok(vec![TransferScope::Unattributed { ids: ScopeIds::All }]);
+    }
+    if source.all_games
+        && (source.source_kind == "pgn" || source.source_kind == "chessbase")
+    {
+        // Phase-1 resolve precomputes the file hash for whole-file sources;
+        // a miss (pre-resolved id lists skip chessbase hashing) hashes the
+        // file here rather than losing registration.
+        let hash = match source_file_hash {
+            Some(hash) => hash,
+            None => {
+                let mut file = File::open(&source.source_path).map_err(|e| {
+                    CommandError::new(
+                        "io_error",
+                        format!("Could not open {}: {e}", source.source_path),
+                    )
+                })?;
+                chess_browser_core::hash_and_count_reader(BufReader::new(&mut file))
+                    .map_err(cmd_error)?
+                    .0
+            }
+        };
+        return Ok(vec![TransferScope::Provenance {
+            file_hash: hash,
+            path: Path::new(&source.source_path).to_path_buf(),
+            partial_in_source: false,
+            register: chess_browser_core::ScopeRegistration::Always,
+            ids: ScopeIds::All,
+        }]);
+    }
+    Ok(vec![TransferScope::Unattributed { ids: ScopeIds::All }])
+}
+
+/// Ingests one scope's ids into the session — the shared chunk loop for
+/// every attribution scope of a source (provenance groups, whole-file
+/// sources, and unattributed subset transfers). Cancel errors propagate to
+/// the caller, which aborts the session so the open scope registers as
+/// partial before the unwind.
+#[allow(clippy::too_many_arguments)]
+fn ingest_transfer_chunks(
+    session: &mut chess_browser_core::BulkImport<'_>,
+    source: &TransferSourceDto,
+    ids: &[u32],
+    mut report: impl FnMut(u64, Option<u64>, String),
+    operation_total: u64,
+    work_offset: u64,
+    source_game_total: u64,
+    cancel: &std::sync::atomic::AtomicBool,
+    totals: &mut TransferTotals,
+    pgn_cache: &PgnSourceCache,
+    cbdb_cache: &mut CbdbSourceCache,
+    cbh_cache: &mut CbhSourceCache,
+) -> Result<(), CommandError> {
+    use crate::tasks::TASK_CANCELLED;
+
+    for chunk in ids.chunks(TRANSFER_INGEST_CHUNK) {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CommandError::new("cancelled", TASK_CANCELLED));
+        }
+
+        // Whole-database ChessBase conversions decode straight into the
+        // ingest representation (no PGN text round-trip); every other
+        // source — and every ChessBase transfer into a clipboard or PGN
+        // destination — goes through PGN text.
+        let direct_cbh = source.source_kind == "chessbase";
+        let done_base;
+        let chunk_report = if direct_cbh {
+            let cbh = cached_cbh(cbh_cache, &source.source_path)?;
+            totals.texts_done += chunk.len();
+            let ingest = |event: chess_browser_core::ImportProgress| {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(chess_browser_core::ChessBrowserError::Other(
+                        TASK_CANCELLED.to_string(),
+                    ));
+                }
+                let phase = event.phase.as_str();
+                // Chunk progress maps onto the source's work slice: two
+                // work units per game (decode + ingest) plus the opening
+                // unit.
+                let work =
+                    work_offset + phase_work(event.phase, event.completed, source_game_total);
+                report(
+                    work,
+                    Some(operation_total),
+                    format!(
+                        "{} · {} · {} added ({}/{})",
+                        source.source_name,
+                        phase,
+                        event.games_added,
+                        totals.texts_done,
+                        source_game_total
+                    ),
+                );
+                Ok(())
+            };
+            let mut report_out =
+                match session.ingest_chessbase_ids(cbh, chunk, Some(cancel), ingest) {
+                    Ok(report) => report,
+                    Err(e) => return Err(cmd_error(e)),
+                };
+            done_base = 0;
+            // Decode-skip entries already carry global CBH record ids.
+            let remaining = MAX_TRANSFER_SKIP_ERRORS.saturating_sub(totals.errors.len());
+            totals.errors.extend(
+                std::mem::take(&mut report_out.errors)
+                    .into_iter()
+                    .take(remaining),
+            );
+            report_out
+        } else {
+            let extracted = extract_transfer_texts_cached(
+                &source.source_kind,
+                &source.source_path,
+                source.source_pane.as_deref(),
+                chunk,
+                pgn_cache,
+                cbdb_cache,
+                cbh_cache,
+            )?;
+            totals.extract_skipped_total += extracted.skipped_total;
+            let remaining = MAX_TRANSFER_SKIP_ERRORS.saturating_sub(totals.errors.len());
+            totals
+                .errors
+                .extend(extracted.skipped.into_iter().take(remaining));
+            if extracted.texts.is_empty() {
+                continue;
+            }
+
+            let source_pgn = extracted.texts.join("\n\n");
+            done_base = totals.texts_done;
+            totals.texts_done += extracted.texts.len();
+
+            let ingest = |event: chess_browser_core::ImportProgress| {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(chess_browser_core::ChessBrowserError::Other(
+                        TASK_CANCELLED.to_string(),
+                    ));
+                }
+                let phase = event.phase.as_str();
+                // Chunk progress maps onto the source's work slice: two
+                // work units per game (extract + ingest) plus the opening
+                // unit.
+                let work =
+                    work_offset + phase_work(event.phase, event.completed, source_game_total);
+                report(
+                    work,
+                    Some(operation_total),
+                    format!(
+                        "{} · {} · {} added ({}/{})",
+                        source.source_name,
+                        phase,
+                        event.games_added,
+                        totals.texts_done,
+                        source_game_total
+                    ),
+                );
+                Ok(())
+            };
+            match session.ingest_text_chunk(
+                &source_pgn,
+                PathBuf::from(&source.source_name),
+                Some(cancel),
+                ingest,
+            ) {
+                Ok(report) => report,
+                Err(e) => return Err(cmd_error(e)),
+            }
+        };
+        totals.games_added += chunk_report.games_added;
+        totals.games_restored += chunk_report.games_restored;
+        totals.ingest_skipped += chunk_report.games_skipped;
+        // Text-chunk ingest error indices are relative to the chunk text;
+        // shift them onto the running total for stable global numbering
+        // (the direct CBH path's skip entries were already merged above
+        // with their global record ids).
+        if !direct_cbh {
+            let remaining = MAX_TRANSFER_SKIP_ERRORS.saturating_sub(totals.errors.len());
+            totals.errors.extend(
+                chunk_report
+                    .errors
+                    .into_iter()
+                    .take(remaining)
+                    .map(|(i, msg)| (i + done_base, msg)),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Runs one source's attribution scopes through `session`: provenance
+/// scopes begin/end around their chunk loops so each group's games commit
+/// and register under their own source. Cancel and error exits propagate;
+/// the caller aborts the session (which registers the open scope as
+/// partial) when the error was a cancel.
+#[allow(clippy::too_many_arguments)]
+fn run_transfer_scopes(
+    session: &mut chess_browser_core::BulkImport<'_>,
+    source: &TransferSourceDto,
+    scopes: &[TransferScope],
+    all_ids: &[u32],
+    cancel: &std::sync::atomic::AtomicBool,
+    mut report: impl FnMut(u64, Option<u64>, String),
+    operation_total: u64,
+    work_offset: u64,
+    source_game_total: u64,
+    totals: &mut TransferTotals,
+    pgn_cache: &PgnSourceCache,
+    cbdb_cache: &mut CbdbSourceCache,
+    cbh_cache: &mut CbhSourceCache,
+) -> Result<(), CommandError> {
+    for scope in scopes {
+        if let Some((file_hash, _, _)) = scope.attribution() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CommandError::new(
+                    "cancelled",
+                    crate::tasks::TASK_CANCELLED,
+                ));
+            }
+            session
+                .begin_source_scope(scope.path(), file_hash)
+                .map_err(cmd_error)?;
+        }
+        let scope_ids = scope_id_slice(scope.ids(), all_ids);
+        ingest_transfer_chunks(
+            session,
+            source,
+            scope_ids,
+            &mut report,
+            operation_total,
+            work_offset,
+            source_game_total,
+            cancel,
+            totals,
+            pgn_cache,
+            cbdb_cache,
+            cbh_cache,
+        )?;
+        if let Some((_, partial_in_source, register)) = scope.attribution() {
+            session
+                .end_source_scope(Some(cancel), register, partial_in_source)
+                .map_err(cmd_error)?;
+        }
+    }
+    Ok(())
+}
+
 /// Synchronous worker for the game-transfer background task. Mirrors the
 /// former `import_game_transfer` command: resolve per-source ids, extract
 /// PGN text source-by-source (with cancellation between every unit) and
@@ -1509,30 +1963,12 @@ pub fn run_game_transfer_job(
             format!("{} · opening", source.source_name),
         );
 
-        // When the whole source file was transferred, attribute the imported
-        // games to the file's ledger and register it as an import source.
-        // P2: use precomputed file hash from phase-1 cheap hash_and_count to
-        // avoid a second File::open + streaming xxh3 (500 MB read) in
-        // `ingest_pgn_text` (general, not CIFS-specific). The hash is
-        // computed once here and reused for every chunk. For cbdb sources
-        // the key is the identity-set digest precomputed in the resolve
-        // phase; the guard below keeps the text ingest from ever falling
-        // back to hashing that path, which is a directory.
-        let source_file = (source.all_games
-            && (source.source_kind == "pgn"
-                || source.source_kind == "chessbase"
-                || source.source_kind == "chess_browser"))
-            .then(|| Path::new(&source.source_path));
-        let source_file_hash = source_file.and_then(|_| {
-            file_hash_cache
-                .get(source.source_path.as_str())
-                .copied()
-                .or_else(|| pgn_cache.get(source.source_path.as_str()).map(|db| db.file_hash()))
-        });
-        let source_file = match source_file_hash {
-            Some(_) => source_file,
-            None => source_file.filter(|_| source.source_kind != "chess_browser"),
-        };
+        // Registry key for the whole-source re-transfer fast path: the file
+        // byte hash for PGN/CBH sources, the identity-set digest for cbdb
+        // sources (precomputed in the resolve phase; the guard keeps the
+        // text ingest from ever hashing that path, which is a directory).
+        // Whole-file attribution scopes reuse the same hash.
+        let source_file_hash = whole_source_file_hash(source, &file_hash_cache, &pgn_cache);
 
         // Whole-source re-transfer fast path (see
         // `transfer_already_ingested`): registered source, nothing missing →
@@ -1550,141 +1986,51 @@ pub fn run_game_transfer_job(
             continue;
         }
 
-        let mut games_added = 0u32;
-        let mut games_restored = 0u32;
-        let mut ingest_skipped = 0u32;
-        let mut errors: Vec<(usize, String)> = Vec::new();
-        let mut extract_skipped_total = 0usize;
-        let mut texts_done = 0usize;
-
-        // One bulk session per source: metadata indexes are dropped once and
-        // recreated at `finish`, the tombstone set and attribution ledger are
-        // prepared once, and the board-search indexes compact once at the end
-        // (see `BulkImport`). The per-chunk text ingest used to rebuild the
-        // metadata indexes over the whole growing table on every chunk, which
-        // dominated multi-million-game conversions.
-        let mut session =
-            db.begin_bulk_import(source_file, source_file_hash)
-                .map_err(cmd_error)?;
-        for chunk in source_id_lists[index].chunks(TRANSFER_INGEST_CHUNK) {
-            ensure_active()?;
-
-            // Whole-database ChessBase conversions decode straight into the
-            // ingest representation (no PGN text round-trip); every other
-            // source — and every ChessBase transfer into a clipboard or PGN
-            // destination — goes through PGN text.
-            let direct_cbh = source.source_kind == "chessbase";
-            let done_base;
-            let chunk_report = if direct_cbh {
-                let cbh = cached_cbh(&mut cbh_cache, &source.source_path)?;
-                texts_done += chunk.len();
-                let ingest = |event: chess_browser_core::ImportProgress| {
-                    if cancelled() {
-                        return Err(chess_browser_core::ChessBrowserError::Other(
-                            TASK_CANCELLED.to_string(),
-                        ));
-                    }
-                    let phase = event.phase.as_str();
-                    // Chunk progress maps onto the source's work slice: two
-                    // work units per game (decode + ingest) plus the opening
-                    // unit.
-                    let work = source_work_offsets[index]
-                        + phase_work(event.phase, event.completed, source_games[index]);
-                    ctx.report(
-                        work,
-                        Some(operation_total),
-                        format!(
-                            "{} · {} · {} added ({texts_done}/{})",
-                            source.source_name,
-                            phase,
-                            event.games_added,
-                            source_games[index]
-                        ),
-                    );
-                    Ok(())
-                };
-                let mut report = session
-                    .ingest_chessbase_ids(cbh, chunk, Some(&cancel), ingest)
-                    .map_err(cmd_error)?;
-                done_base = 0;
-                // Decode-skip entries already carry global CBH record ids.
-                let remaining = MAX_TRANSFER_SKIP_ERRORS.saturating_sub(errors.len());
-                errors.extend(std::mem::take(&mut report.errors).into_iter().take(remaining));
-                report
-            } else {
-                let extracted = extract_transfer_texts_cached(
-                    &source.source_kind,
-                    &source.source_path,
-                    source.source_pane.as_deref(),
-                    chunk,
-                    &pgn_cache,
-                    &mut cbdb_cache,
-                    &mut cbh_cache,
-                )?;
-                extract_skipped_total += extracted.skipped_total;
-                let remaining = MAX_TRANSFER_SKIP_ERRORS.saturating_sub(errors.len());
-                errors.extend(extracted.skipped.into_iter().take(remaining));
-                if extracted.texts.is_empty() {
-                    continue;
-                }
-
-                let source_pgn = extracted.texts.join("\n\n");
-                done_base = texts_done;
-                texts_done += extracted.texts.len();
-
-                let ingest = |event: chess_browser_core::ImportProgress| {
-                    if cancelled() {
-                        return Err(chess_browser_core::ChessBrowserError::Other(
-                            TASK_CANCELLED.to_string(),
-                        ));
-                    }
-                    let phase = event.phase.as_str();
-                    // Chunk progress maps onto the source's work slice: two
-                    // work units per game (extract + ingest) plus the opening
-                    // unit.
-                    let work = source_work_offsets[index]
-                        + phase_work(event.phase, event.completed, source_games[index]);
-                    ctx.report(
-                        work,
-                        Some(operation_total),
-                        format!(
-                            "{} · {} · {} added ({texts_done}/{})",
-                            source.source_name,
-                            phase,
-                            event.games_added,
-                            source_games[index]
-                        ),
-                    );
-                    Ok(())
-                };
-                session
-                    .ingest_text_chunk(
-                        &source_pgn,
-                        PathBuf::from(&source.source_name),
-                        Some(&cancel),
-                        ingest,
-                    )
-                    .map_err(cmd_error)?
-            };
-            games_added += chunk_report.games_added;
-            games_restored += chunk_report.games_restored;
-            ingest_skipped += chunk_report.games_skipped;
-            // Text-chunk ingest error indices are relative to the chunk
-            // text; shift them onto the running total for stable global
-            // numbering (the direct CBH path's skip entries were already
-            // merged above with their global record ids).
-            if !direct_cbh {
-                let remaining = MAX_TRANSFER_SKIP_ERRORS.saturating_sub(errors.len());
-                errors.extend(
-                    chunk_report
-                        .errors
-                        .into_iter()
-                        .take(remaining)
-                        .map(|(i, msg)| (i + done_base, msg)),
-                );
+        // Attribution scopes: whole-database cbdb transfers group the
+        // source's games by the registered source they came from, so the
+        // destination lists provenance (a, b, c) rather than only the
+        // forwarding database; whole-file sources run one scope registered
+        // as themselves; subset transfers run without attribution. One
+        // bulk session per source: metadata indexes are dropped once and
+        // recreated at `finish`, the tombstone set is prepared once, and
+        // the board-search indexes compact once at the end (see
+        // `BulkImport`).
+        let scopes = build_transfer_scopes(
+            source,
+            source_file_hash,
+            &file_hash_cache,
+            &mut cbdb_cache,
+            &source_id_lists[index],
+        )?;
+        let mut session = db.begin_bulk_import(None, None).map_err(cmd_error)?;
+        let mut totals = TransferTotals::default();
+        if let Err(e) = run_transfer_scopes(
+            &mut session,
+            source,
+            &scopes,
+            &source_id_lists[index],
+            &cancel,
+            |work, total, message| ctx.report(work, total, message),
+            operation_total,
+            source_work_offsets[index],
+            source_games[index],
+            &mut totals,
+            &pgn_cache,
+            &mut cbdb_cache,
+            &mut cbh_cache,
+        ) {
+            // Cancel exits register the open scope as partial before
+            // unwinding: the session's committed batches stay attributed
+            // to their source, and dropping the scope unregistered would
+            // leave those games invisible in the destination's properties
+            // tab. Non-cancel errors keep the historical discard behavior
+            // (nothing registered).
+            if cancelled() {
+                session.abort();
             }
+            return Err(e);
         }
-        let texts_done_final = texts_done;
+        let texts_done_final = totals.texts_done;
         session
             .finish(Some(&cancel), |event| {
                 if cancelled() {
@@ -1712,10 +2058,10 @@ pub fn run_game_transfer_job(
         // in `games_skipped` alongside ingest-level skips (duplicates).
         reports.push(IngestReportDto {
             file: PathBuf::from(&source.source_name).to_string_lossy().to_string(),
-            games_added,
-            games_restored,
-            games_skipped: ingest_skipped + extract_skipped_total as u32,
-            errors,
+            games_added: totals.games_added,
+            games_restored: totals.games_restored,
+            games_skipped: totals.ingest_skipped + totals.extract_skipped_total as u32,
+            errors: totals.errors,
             error: None,
         });
     }
@@ -1750,11 +2096,14 @@ mod tests {
     use super::chessbase_games_pgn_texts_outcome;
     use super::phase_work;
     use super::resolve_transfer_ids;
+    use super::scope_id_slice;
     use super::transfer_already_ingested;
     use crate::dto::{GameSelectorDto, TransferSourceDto};
     use chess_browser_core::{ImportPhase, PgnDatabase};
+    use std::collections::HashMap;
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::AtomicBool;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     const SAMPLE_GAME: &str = "[Event \"Transfer Test\"]\n[Site \"?\"]\n[Date \"2024.01.01\"]\n[Round \"1\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"*\"]\n\n1. e4 e5 *\n";
@@ -1978,6 +2327,302 @@ mod tests {
         assert_eq!(presence.expected, Some(2));
         assert_eq!(presence.live, 2);
         assert!(presence.is_complete());
+    }
+
+    #[test]
+    fn cbdb_cancelled_transfer_without_committed_games_leaves_no_trace() {
+        let root = temp_root("cbdb-cancelled");
+        let src_path = make_cbdb(&root, "source.cbdb", TWO_GAME_PGN);
+        let dst_path = root.join("dest.cbdb");
+        let digest = chess_browser_core::source_digest_from_path(&src_path).unwrap();
+
+        // The cancel path for a source whose games never reached a persist
+        // batch (under PERSIST_BATCH_SIZE): the session aborts with an
+        // empty ledger, so nothing was transferred, nothing is attributed
+        // and no partial source is registered.
+        let mut dst = chess_browser_core::Database::open_or_create(dst_path.clone()).unwrap();
+        let mut session = dst
+            .begin_bulk_import(Some(&src_path), Some(digest))
+            .unwrap();
+        session
+            .ingest_text_chunk(TWO_GAME_PGN, PathBuf::from("source"), None, |_| Ok(()))
+            .unwrap();
+        session.abort();
+        assert!(dst.imported_files().is_empty());
+        assert_eq!(dst.game_count().unwrap(), 0);
+        dst.close().unwrap();
+        let status = chess_browser_core::maintenance_report(&dst_path).unwrap();
+        assert!(status.status.imported_files.is_empty());
+    }
+
+    /// Distinct game bodies so provenance fixtures never collide on game
+    /// identity (dedup would otherwise collapse them on transfer).
+    fn single_game(event: &str, moves: &str) -> String {
+        format!("[Event \"{event}\"]\n[White \"W{event}\"]\n[Black \"B{event}\"]\n[Result \"1-0\"]\n\n{moves} 1-0\n")
+    }
+
+    fn bulk_game(i: usize) -> String {
+        format!("[Event \"Bulk\"]\n[White \"P{i}\"]\n[Black \"Q{i}\"]\n[Result \"1-0\"]\n\n1. e4 e5 1-0\n")
+    }
+
+    /// The provenance-scoped ingest `run_game_transfer_job` performs into a
+    /// cbdb destination: resolve (caches the reader and the source digest),
+    /// build the attribution scopes, run them through one bulk session.
+    fn transfer_into_provenance(
+        dest: &mut chess_browser_core::Database,
+        source: &TransferSourceDto,
+    ) {
+        let mut pgn_cache: super::PgnSourceCache = HashMap::new();
+        let mut cbdb_cache: super::CbdbSourceCache = HashMap::new();
+        let mut cbh_cache: super::CbhSourceCache = HashMap::new();
+        let mut file_hash_cache: super::FileHashCache = HashMap::new();
+        let ids = super::resolve_transfer_ids_cached(
+            source,
+            &mut pgn_cache,
+            &mut cbdb_cache,
+            &mut file_hash_cache,
+        )
+        .expect("resolve ids");
+        let source_file_hash =
+            super::whole_source_file_hash(source, &file_hash_cache, &pgn_cache);
+        let scopes = super::build_transfer_scopes(
+            source,
+            source_file_hash,
+            &file_hash_cache,
+            &mut cbdb_cache,
+            &ids,
+        )
+        .expect("build scopes");
+        let mut session = dest.begin_bulk_import(None, None).expect("begin session");
+        let mut totals = super::TransferTotals::default();
+        let cancel = AtomicBool::new(false);
+        if let Err(e) = super::run_transfer_scopes(
+            &mut session,
+            source,
+            &scopes,
+            &ids,
+            &cancel,
+            |_, _, _| {},
+            0,
+            0,
+            ids.len() as u64,
+            &mut totals,
+            &pgn_cache,
+            &mut cbdb_cache,
+            &mut cbh_cache,
+        ) {
+            session.abort();
+            panic!("transfer failed: {e}");
+        }
+        session.finish(None, |_| Ok(())).expect("finish session");
+    }
+
+    #[test]
+    fn plan_cbdb_groups_partitions_by_source_and_appends_own_group() {
+        let root = temp_root("cbdb-plan");
+        let pgn_a = single_game("A", "1. e4 e5");
+        let pgn_b = single_game("B", "1. d4 d5");
+        let pgn_c = single_game("C", "1. c4 e5");
+        let a_path = write_pgn(&root, "a.pgn", &pgn_a);
+        let b_path = write_pgn(&root, "b.pgn", &pgn_b);
+        let c_path = write_pgn(&root, "c.pgn", &pgn_c);
+
+        // x imports a, b and c, plus one pasted game of its own.
+        let x_path = root.join("x.cbdb");
+        {
+            let mut x = chess_browser_core::Database::open_or_create(x_path.clone()).unwrap();
+            x.ingest_pgn(&a_path).unwrap();
+            x.ingest_pgn(&b_path).unwrap();
+            x.ingest_pgn(&c_path).unwrap();
+            x.ingest_pgn_text_with_progress(
+                &single_game("X", "1. g3 g6"),
+                PathBuf::from("x"),
+                None,
+                |_| Ok(()),
+            )
+            .unwrap();
+            x.close().unwrap();
+        }
+
+        let reader = chess_browser_core::Database::open_reader(x_path.clone()).unwrap();
+        let own_digest = chess_browser_core::source_digest_from_path(&x_path).unwrap();
+        let scopes =
+            super::plan_cbdb_groups(&reader, &x_path, own_digest, &[0, 1, 2, 3]).unwrap();
+
+        // Three provenance groups (one per imported file) plus the own
+        // group last, carrying the forwarding database's digest and path.
+        assert_eq!(scopes.len(), 4);
+        let (own_hash, own_path, own_register, own_ids) = match scopes.last().unwrap() {
+            super::TransferScope::Provenance {
+                file_hash,
+                path,
+                register,
+                ids,
+                ..
+            } => (*file_hash, path.clone(), *register, ids),
+            super::TransferScope::Unattributed { .. } => panic!("expected provenance scope"),
+        };
+        assert_eq!(own_hash, own_digest);
+        assert_eq!(own_path, x_path);
+        assert_eq!(
+            own_register,
+            chess_browser_core::ScopeRegistration::IfContributed
+        );
+        assert_eq!(scope_id_slice(own_ids, &[0, 1, 2, 3]), &[3]);
+
+        // The provenance groups carry the paths recorded in x's registry,
+        // one game each, registered unconditionally.
+        let mut paths: Vec<PathBuf> = scopes[..3]
+            .iter()
+            .map(|scope| match scope {
+                super::TransferScope::Provenance { path, .. } => path.clone(),
+                super::TransferScope::Unattributed { .. } => panic!("expected provenance scope"),
+            })
+            .collect();
+        paths.sort();
+        let mut expected_paths = vec![a_path, b_path, c_path];
+        expected_paths.sort();
+        assert_eq!(paths, expected_paths);
+        for scope in &scopes[..3] {
+            match scope {
+                super::TransferScope::Provenance {
+                    register, ids, ..
+                } => {
+                    assert_eq!(*register, chess_browser_core::ScopeRegistration::Always);
+                    assert_eq!(scope_id_slice(ids, &[0, 1, 2, 3]).len(), 1);
+                }
+                super::TransferScope::Unattributed { .. } => panic!("expected provenance scope"),
+            }
+        }
+    }
+
+    #[test]
+    fn cbdb_transfer_propagates_provenance() {
+        let root = temp_root("cbdb-provenance");
+
+        // x.cbdb imports a, b and c; y.cbdb imports d plus two pasted
+        // games. Transferring x + y into z must list a, b, c, d and y —
+        // not x, which only forwarded games from a, b and c.
+        let a_path = write_pgn(&root, "a.pgn", &single_game("A", "1. e4 e5"));
+        let b_path = write_pgn(&root, "b.pgn", &single_game("B", "1. d4 d5"));
+        let c_path = write_pgn(&root, "c.pgn", &single_game("C", "1. c4 e5"));
+        let d_path = write_pgn(&root, "d.pgn", &single_game("D", "1. Nf3 Nf6"));
+        let pgn_own = format!(
+            "{}\n\n{}",
+            single_game("Y1", "1. g3 g6"),
+            single_game("Y2", "1. b3 b6")
+        );
+
+        let x_path = root.join("x.cbdb");
+        {
+            let mut x = chess_browser_core::Database::open_or_create(x_path.clone()).unwrap();
+            x.ingest_pgn(&a_path).unwrap();
+            x.ingest_pgn(&b_path).unwrap();
+            x.ingest_pgn(&c_path).unwrap();
+            x.close().unwrap();
+        }
+        let y_path = root.join("y.cbdb");
+        {
+            let mut y = chess_browser_core::Database::open_or_create(y_path.clone()).unwrap();
+            y.ingest_pgn(&d_path).unwrap();
+            y.ingest_pgn_text_with_progress(&pgn_own, PathBuf::from("pasted"), None, |_| Ok(()))
+                .unwrap();
+            y.close().unwrap();
+        }
+
+        let z_path = root.join("z.cbdb");
+        let mut z = chess_browser_core::Database::open_or_create(z_path.clone()).unwrap();
+        transfer_into_provenance(&mut z, &cbdb_source(&x_path, true));
+        transfer_into_provenance(&mut z, &cbdb_source(&y_path, true));
+
+        assert_eq!(z.game_count().unwrap(), 6);
+        z.close().unwrap();
+        let status = chess_browser_core::maintenance_report(&z_path).unwrap();
+        let files = &status.status.imported_files;
+        let name_of = |p: &Path| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default()
+        };
+        let listed: Vec<String> = files.iter().map(|f| name_of(&f.path)).collect();
+        assert_eq!(listed.len(), 5, "{listed:?}");
+        for expected in ["a.pgn", "b.pgn", "c.pgn", "d.pgn", "y.cbdb"] {
+            assert!(listed.contains(&expected.to_string()), "{listed:?}");
+        }
+        assert!(!listed.iter().any(|name| name.contains("x.cbdb")));
+
+        // Presence: each propagated source complete with its own games; y
+        // owns exactly its two pasted games (d's game belongs to d).
+        for (name, expected) in [
+            ("a.pgn", 1u64),
+            ("b.pgn", 1),
+            ("c.pgn", 1),
+            ("d.pgn", 1),
+            ("y.cbdb", 2),
+        ] {
+            let entry = files
+                .iter()
+                .find(|f| name_of(&f.path) == name)
+                .unwrap_or_else(|| panic!("{name} listed"));
+            let presence = entry.presence.as_ref().unwrap();
+            assert_eq!(presence.expected, Some(expected), "{name}");
+            assert!(!presence.partial, "{name}");
+            assert!(presence.is_complete(), "{name}");
+        }
+    }
+
+    #[test]
+    fn cbdb_transfer_propagates_partial_provenance() {
+        let root = temp_root("cbdb-partial-prop");
+
+        // a.pgn's import into x was cancelled after one committed persist
+        // batch: x's ledger flags a partial with 10,240 committed games.
+        let a_path = write_pgn(
+            &root,
+            "a.pgn",
+            &(0..10_500).map(bulk_game).collect::<Vec<_>>().join("\n\n"),
+        );
+        let x_path = root.join("x.cbdb");
+        {
+            let mut x = chess_browser_core::Database::open_or_create(x_path.clone()).unwrap();
+            let mut session = x.begin_bulk_import(Some(&a_path), None).unwrap();
+            let texts: Vec<String> = (0..10_500).map(bulk_game).collect();
+            for chunk in texts.chunks(512) {
+                session
+                    .ingest_text_chunk(&chunk.join("\n\n"), PathBuf::from("a"), None, |_| Ok(()))
+                    .unwrap();
+            }
+            let cancel = AtomicBool::new(true);
+            let tail: Vec<String> = (10_500..11_012).map(bulk_game).collect();
+            session
+                .ingest_text_chunk(
+                    &tail.join("\n\n"),
+                    PathBuf::from("a"),
+                    Some(&cancel),
+                    |_| Ok(()),
+                )
+                .unwrap();
+            session.abort();
+            x.close().unwrap();
+        }
+
+        // Transferring x into z propagates a with its partial flag: the
+        // chain never completed a's import, so z must not call it complete.
+        let z_path = root.join("z.cbdb");
+        let mut z = chess_browser_core::Database::open_or_create(z_path.clone()).unwrap();
+        transfer_into_provenance(&mut z, &cbdb_source(&x_path, true));
+        let status = chess_browser_core::maintenance_report(&z_path).unwrap();
+        assert_eq!(status.status.imported_files.len(), 1);
+        let presence = status.status.imported_files[0]
+            .presence
+            .as_ref()
+            .expect("a tracked");
+        assert_eq!(presence.expected, Some(10_240));
+        assert_eq!(presence.live, 10_240);
+        assert!(presence.partial);
+        assert!(!presence.is_complete());
+        assert_eq!(z.game_count().unwrap(), 10_240);
+        z.close().unwrap();
     }
 
     #[test]

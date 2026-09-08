@@ -1181,6 +1181,11 @@ export type SourcePresenceDto = {
 	 *  different identity; reimport adds the original back.
 	 */
 	missing: number,
+	/**
+	 *  True when the last import that registered this file was cancelled
+	 *  before completion; reimport finishes it.
+	 */
+	partial: boolean,
 };
 
 export type StorageEntryDto = {

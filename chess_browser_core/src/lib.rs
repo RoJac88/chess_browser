@@ -42,7 +42,8 @@ pub use board::{BoardState, MoveIntel, MoveResult, PositionInfo, ReplyMoves};
 pub use database::{
     BookIndexState, BookIndexStatus, BookMoveStats, BookPositionStats, BulkImport,
     CompactionReport, Database, DatabaseStatus, DbIndex, ImportedFileInfo, IndexCompactionReport,
-    IndexInfo, IndexStatus, RebuildObserver, RebuildProgress, SourcePresence, is_database_dir,
+    IndexInfo, IndexStatus, RebuildObserver, RebuildProgress, ScopeRegistration,
+    SourceLedgerEntry, SourcePresence, is_database_dir,
 };
 pub use error::{ChessBrowserError, Result};
 pub use filesystem::{

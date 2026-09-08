@@ -19,6 +19,20 @@ fn describe_imported_file(file: &chess_browser_core::ImportedFileInfo) -> String
         .unwrap_or_else(|| file.path.display().to_string());
     let not_tracked = || format!("{name} — presence not tracked (reimport to track)");
     match &file.presence {
+        Some(presence) if presence.partial => {
+            let mut detail = format!(
+                "{name} — partial import ({}/{} committed, cancelled) — reimport to finish",
+                presence.live,
+                presence.expected.unwrap_or(0)
+            );
+            if presence.restorable > 0 {
+                detail.push_str(&format!(", {} deleted", presence.restorable));
+            }
+            if presence.missing > 0 {
+                detail.push_str(&format!(", {} missing", presence.missing));
+            }
+            detail
+        }
         Some(presence) => match presence.expected {
             Some(expected) if presence.is_complete() => {
                 format!("{name} — complete ({expected} games)")

@@ -1035,6 +1035,9 @@ pub struct SourcePresenceDto {
     /// different identity; reimport adds the original back.
     #[specta(type = specta_typescript::Number)]
     pub missing: u64,
+    /// True when the last import that registered this file was cancelled
+    /// before completion; reimport finishes it.
+    pub partial: bool,
 }
 
 /// The deferred O(database size) checks (exact compression stats, structural

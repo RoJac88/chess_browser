@@ -588,9 +588,10 @@ impl Database {
         };
 
         // Register the source file and make sure it is ledger-tracked even
-        // when nothing was persisted (every game already present).
+        // when nothing was persisted (every game already present). The
+        // persist above ran without a cancel flag, so the scope is complete.
         if let (Some(attr), Some(path)) = (attribution.as_ref(), source_file) {
-            self.metadata_db.source_ensure_tracked(attr.file_hash)?;
+            self.metadata_db.sources_finalize(attr.file_hash, false)?;
             self.register_file(attr.file_hash, path)?;
         }
 
@@ -655,6 +656,25 @@ pub(crate) enum Accumulated {
 /// Dropping the session without `finish`/`abort` (an error return or panic
 /// unwind) recreates the metadata indexes best-effort via [`Drop`], so a
 /// cancelled or failed transfer never leaves the database indexless.
+/// Registration policy for [`BulkImport::end_source_scope`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeRegistration {
+    /// Register the source even when the scope committed nothing (every
+    /// game was a duplicate or the group is being refreshed): keeps
+    /// propagated provenance listed and refreshes its path/partial state.
+    Always,
+    /// Register only when the scope contributed games (committed new or
+    /// restored) or the hash is already tracked — used for the forwarding
+    /// database's own games, which must not be listed when it only
+    /// forwarded other sources' games.
+    IfContributed,
+    /// Attribute games to the hash but never register it: used for
+    /// provenance groups whose source path was lost from the forwarding
+    /// database's registry (nothing to display; the ledger row stays
+    /// invisible without a registry entry).
+    AttributeOnly,
+}
+
 pub struct BulkImport<'a> {
     db: &'a mut Database,
     source_file: Option<PathBuf>,
@@ -742,8 +762,10 @@ impl BulkImport<'_> {
 
     /// Ends a file scope: persists the file's leftover window (so its games
     /// commit under this file's attribution), then ledger-tracks and
-    /// registers the file even when every game was skipped. Returns the
-    /// remainder persist's report.
+    /// registers the file even when every game was skipped. A cancelled
+    /// scope is finalized with the ledger's `partial` flag set (see
+    /// [`MetadataDb::sources_finalize`]). Returns the remainder persist's
+    /// report.
     fn end_file_scope<F>(
         &mut self,
         cancel: Option<&AtomicBool>,
@@ -753,10 +775,16 @@ impl BulkImport<'_> {
         F: FnMut(ImportProgress) -> Result<()>,
     {
         let remainder = self.persist_pending(cancel, on_progress)?;
+        // Checked after the remainder persist: a cancel that tripped during
+        // the parse or the persist means games of this file may never have
+        // been read or committed.
+        let partial = cancel.is_some_and(|f| f.load(Ordering::Relaxed));
         if let (Some(attr), Some(path)) =
             (self.attribution.as_ref(), self.source_file.as_deref())
         {
-            self.db.metadata_db.source_ensure_tracked(attr.file_hash)?;
+            self.db
+                .metadata_db
+                .sources_finalize(attr.file_hash, partial)?;
             self.db.register_file(attr.file_hash, path)?;
         }
         self.attribution = None;
@@ -776,13 +804,95 @@ impl BulkImport<'_> {
         self.source_file = None;
     }
 
+    /// Opens a provenance scope for a transfer group: subsequent chunk
+    /// ingests attribute their games to `file_hash`, and
+    /// [`Self::end_source_scope`] registers `path` under that hash. One
+    /// session can run scopes back to back — the metadata import indexes
+    /// are dropped once at session start and recreated once at `finish`.
+    pub fn begin_source_scope(&mut self, path: &Path, file_hash: u64) -> Result<()> {
+        self.begin_file_scope(path, file_hash)
+    }
+
+    /// Ends the current provenance scope: persists the window remainder
+    /// under the scope's attribution, then ledger-finalizes and (per
+    /// `register`) registers the source. The ledger's `partial` flag is
+    /// set when the forwarding database's own ledger flags the source
+    /// (`source_partial`, propagated provenance) or when `cancel` fires
+    /// during this persist. The returned report covers only the remainder
+    /// persist; the caller aggregates chunk reports on its own.
+    pub fn end_source_scope(
+        &mut self,
+        cancel: Option<&AtomicBool>,
+        register: ScopeRegistration,
+        source_partial: bool,
+    ) -> Result<IngestReport> {
+        let remainder = self.persist_pending(cancel, &mut |_: ImportProgress| Ok(()))?;
+        // Checked after the remainder persist: a cancel that tripped here
+        // means games of this group may never have been committed.
+        let partial = source_partial || cancel.is_some_and(|f| f.load(Ordering::Relaxed));
+        if let (Some(attr), Some(path)) =
+            (self.attribution.as_ref(), self.source_file.as_deref())
+        {
+            let register_it = match register {
+                ScopeRegistration::Always => true,
+                ScopeRegistration::IfContributed => {
+                    let (expected, live, restorable) = self
+                        .db
+                        .metadata_db
+                        .source_slot_state(attr.file_hash)?;
+                    expected.unwrap_or(0) > 0
+                        || live > 0
+                        || restorable > 0
+                        || self.db.ingested_files.contains_key(&attr.file_hash)
+                }
+                ScopeRegistration::AttributeOnly => false,
+            };
+            if register_it {
+                self.db
+                    .metadata_db
+                    .sources_finalize(attr.file_hash, partial)?;
+                self.db.register_file(attr.file_hash, path)?;
+            }
+        }
+        self.attribution = None;
+        self.source_file = None;
+        Ok(remainder)
+    }
+
+    /// Finalizes a cancelled file scope: drops the unpersisted window and
+    /// tracks (with the ledger's `partial` flag) and registers the file so
+    /// its committed games stay attributed *and* visible in the properties
+    /// tab — the ledger alone cannot distinguish them from a complete
+    /// import. Files that own no games at all are left unregistered, so a
+    /// cancelled session that never committed anything leaves no trace.
+    fn finalize_cancelled_scope(&mut self) {
+        if let (Some(attr), Some(path)) =
+            (self.attribution.as_ref(), self.source_file.as_deref())
+        {
+            let owns_games = self
+                .db
+                .metadata_db
+                .source_slot_state(attr.file_hash)
+                .map(|(expected, live, restorable)| {
+                    expected.unwrap_or(0) > 0 || live > 0 || restorable > 0
+                })
+                .unwrap_or(false);
+            if owns_games {
+                let _ = self.db.metadata_db.sources_finalize(attr.file_hash, true);
+                let _ = self.db.register_file(attr.file_hash, path);
+            }
+        }
+        self.discard_file_scope();
+    }
+
     /// Imports one PGN file into the session. The single hash+scan pass
     /// collects the file hash, attribution hash and exact section-start
     /// offsets; the already-ingested fast path may skip the file entirely;
     /// the parse then runs either sequentially (single-section files, so a
     /// giant game never has to be buffered whole) or in parallel rounds over
-    /// section byte ranges. The file is tracked and registered under the
-    /// run-wide ledger even when cancelled; a failed file leaves no
+    /// section byte ranges. A cancel that surfaces as a progress-callback
+    /// error finalizes the file as a partial source (its committed games
+    /// stay attributed and registered); a genuine failure leaves no
     /// attribution and no unpersisted window behind.
     pub fn ingest_pgn_file<F>(
         &mut self,
@@ -796,7 +906,11 @@ impl BulkImport<'_> {
         match self.ingest_pgn_file_inner(path, cancel, on_progress) {
             Ok(report) => Ok(report),
             Err(e) => {
-                self.discard_file_scope();
+                if cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
+                    self.finalize_cancelled_scope();
+                } else {
+                    self.discard_file_scope();
+                }
                 Err(e)
             }
         }
@@ -1027,7 +1141,8 @@ impl BulkImport<'_> {
         }
 
         // A cancelled parse still tracks and registers the file so its
-        // committed games stay attributed (historical behavior).
+        // committed games stay attributed — flagged partial, since games
+        // after the cancel point were never read (historical behavior).
         let remainder = self.end_file_scope(cancel, on_progress)?;
         totals.added += remainder.games_added;
         totals.restored += remainder.games_restored;
@@ -1368,8 +1483,26 @@ impl BulkImport<'_> {
     /// Ends the session: persists the remaining window, recreates the
     /// metadata indexes once, registers the source file (when a file scope
     /// is still open) and compacts the board-search indexes. Committed
-    /// batches are kept when `cancel` fires mid-persist.
+    /// batches are kept when `cancel` fires mid-persist; a cancelled finish
+    /// registers the source with the ledger's `partial` flag set so the
+    /// properties tab does not report it as complete.
     pub fn finish<F>(mut self, cancel: Option<&AtomicBool>, on_progress: F) -> Result<()>
+    where
+        F: FnMut(ImportProgress) -> Result<()>,
+    {
+        let result = self.finish_inner(cancel, on_progress);
+        if result.is_err() && cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
+            // The error was (or may have been) the cancel surfacing through
+            // the progress callback: the session still owns its committed
+            // batches, so register the source as partial instead of letting
+            // the scope drop unregistered. Index recreation is left to
+            // `Drop` (`finished` stays false).
+            self.finalize_cancelled_scope();
+        }
+        result
+    }
+
+    fn finish_inner<F>(&mut self, cancel: Option<&AtomicBool>, on_progress: F) -> Result<()>
     where
         F: FnMut(ImportProgress) -> Result<()>,
     {
@@ -1382,11 +1515,16 @@ impl BulkImport<'_> {
         // Register the source file and make sure it is ledger-tracked even
         // when nothing was persisted (every game already present). File
         // scopes register in `end_file` instead; this only fires for
-        // sessions whose attribution was set at `begin_*_import` time.
+        // sessions whose attribution was set at `begin_*_import` time. A
+        // cancel that fired during the persist marks the source partial:
+        // the persist commits fewer games than it was handed.
+        let partial = cancel.is_some_and(|f| f.load(Ordering::Relaxed));
         if let (Some(attr), Some(path)) =
             (self.attribution.as_ref(), self.source_file.as_deref())
         {
-            self.db.metadata_db.source_ensure_tracked(attr.file_hash)?;
+            self.db
+                .metadata_db
+                .sources_finalize(attr.file_hash, partial)?;
             self.db.register_file(attr.file_hash, path)?;
         }
         // Index compaction is an optimization. A failed compaction marks the
@@ -1396,10 +1534,13 @@ impl BulkImport<'_> {
         Ok(())
     }
 
-    /// Ends the session without persisting the pending window; the metadata
-    /// indexes are recreated so the database stays fully queryable for the
-    /// batches that were already committed.
+    /// Ends the session without persisting the pending window; a still-open
+    /// file scope is registered as a partial source (see
+    /// [`Self::finalize_cancelled_scope`]). The metadata indexes are
+    /// recreated so the database stays fully queryable for the batches that
+    /// were already committed.
     pub fn abort(mut self) {
+        self.finalize_cancelled_scope();
         let _ = self.db.metadata_db.recreate_import_indexes();
         self.finished = true;
     }

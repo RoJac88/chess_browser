@@ -5,6 +5,7 @@ import { pluralize } from "../../utils";
 export type PresenceVerdict =
 	| { kind: "success"; label: "Complete"; tooltip: string }
 	| { kind: "warning"; label: "Incomplete"; tooltip: string }
+	| { kind: "warning"; label: "Partial"; tooltip: string }
 	| { kind: "danger"; label: "Missing"; tooltip: string }
 	| { kind: "neutral"; label: "not tracked"; tooltip: string };
 
@@ -12,6 +13,11 @@ export type PresenceVerdict =
  * Badge verdict for the ledger presence of one imported file. "Not live"
  * counts as missing — soft-deleted (restorable) games are missing until a
  * reimport restores them. `expected === 0` is vacuously complete.
+ *
+ * A `partial` source (its last import was cancelled before completion)
+ * always shows the "Partial" verdict, checked before every count-derived
+ * state: the ledger only counts games that were actually committed, so its
+ * counts say nothing about the games the import never reached.
  */
 export function presenceVerdict(
 	presence: SourcePresence | null,
@@ -22,6 +28,14 @@ export function presenceVerdict(
 			label: "not tracked",
 			tooltip:
 				"Presence not tracked — reimport this file to start tracking its games",
+		};
+	}
+	if (presence.partial) {
+		return {
+			kind: "warning",
+			label: "Partial",
+			tooltip:
+				"Import was cancelled before completion — some games from this source may be missing. Reimport to finish.",
 		};
 	}
 	const expected = presence.expected;
