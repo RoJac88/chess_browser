@@ -195,6 +195,16 @@ function createTasksStore(): TasksStoreValue {
 			// event stream unavailable; the store still works via commands
 		});
 
+	events.taskRemoved
+		.listen((event) => {
+			const id = event.payload;
+			setTasks((list) => list.filter((t) => t.id !== id));
+			previousStatuses.delete(id);
+		})
+		.catch(() => {
+			// event stream unavailable; the store still works via commands
+		});
+
 	const activeCount = () =>
 		tasks().filter((t) => isActiveStatus(t.status)).length;
 
@@ -261,6 +271,8 @@ function createTasksStore(): TasksStoreValue {
 		async remove(id: number) {
 			try {
 				await removeTaskCommand(id);
+				setTasks((list) => list.filter((t) => t.id !== id));
+				previousStatuses.delete(id);
 			} catch (e) {
 				showError("Could not remove task", extractError(e).message);
 			}

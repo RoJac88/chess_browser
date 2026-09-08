@@ -190,6 +190,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     ])
     .events(tauri_specta::collect_events![
         events::TaskUpdated,
+        events::TaskRemoved,
         events::GamesChanged,
         events::ClipboardChanged,
         events::ConfigChanged,

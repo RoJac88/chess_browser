@@ -215,6 +215,7 @@ export const events = {
 	gamesChanged: makeEvent<GamesChanged>("games-changed"),
 	indexRebuildFinished: makeEvent<IndexRebuildFinished>("index-rebuild-finished"),
 	indexRebuildProgress: makeEvent<IndexRebuildProgress>("index-rebuild-progress"),
+	taskRemoved: makeEvent<TaskRemoved>("task-removed"),
 	taskUpdated: makeEvent<TaskUpdated>("task-updated"),
 };
 
@@ -1243,6 +1244,12 @@ export type TaskProgressDto = {
 	total: number | null,
 	message: string,
 };
+
+/**
+ *  A finished task was removed from the registry (single remove or clear
+ *  * finished). Payload is the removed task's id. 
+ */
+export type TaskRemoved = number;
 
 export type TaskStatusDto = "awaiting-confirmation" | "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled";
 

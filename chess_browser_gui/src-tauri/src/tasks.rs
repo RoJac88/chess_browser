@@ -449,7 +449,7 @@ impl TaskManager {
         Ok(snapshot(&shared))
     }
 
-    fn clear_finished(&self) -> usize {
+    fn clear_finished(&self) -> Vec<u64> {
         let mut st = self.lock();
         let finished: Vec<u64> = st
             .tasks
@@ -461,7 +461,7 @@ impl TaskManager {
             st.tasks.remove(id);
             st.jobs.remove(id);
         }
-        finished.len()
+        finished
     }
 
     fn list(&self) -> Vec<TaskDto> {
@@ -1110,15 +1110,23 @@ pub async fn remove_task(
     id: u32,
     state: tauri::State<'_, AppState>,
 ) -> Result<TaskDto, CommandError> {
-    let dto = state.tasks.remove(u64::from(id))?;
-    let _ = crate::events::TaskUpdated(dto.clone()).emit(&app);
+    let id = u64::from(id);
+    let dto = state.tasks.remove(id)?;
+    let _ = crate::events::TaskRemoved(id).emit(&app);
     Ok(dto)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn clear_finished_tasks(state: tauri::State<'_, AppState>) -> Result<u32, CommandError> {
-    Ok(state.tasks.clear_finished() as u32)
+pub async fn clear_finished_tasks(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<u32, CommandError> {
+    let removed = state.tasks.clear_finished();
+    for id in &removed {
+        let _ = crate::events::TaskRemoved(*id).emit(&app);
+    }
+    Ok(removed.len() as u32)
 }
 
 /// Called by the frontend after the user confirms quitting despite active
@@ -1351,7 +1359,8 @@ mod tests {
             None,
             TaskStatusDto::Running,
         );
-        assert_eq!(mgr.clear_finished(), 2);
+        let removed: Vec<u64> = mgr.clear_finished();
+        assert_eq!(removed.len(), 2);
         let ids: Vec<u64> = mgr.list().iter().map(|t| t.id).collect();
         assert_eq!(ids, vec![running.id]);
         let _ = (done, failed);

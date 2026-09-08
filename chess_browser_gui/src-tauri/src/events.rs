@@ -19,6 +19,12 @@ use crate::dto::{ClipboardChangedDto, GamesChangedDto, TaskDto};
 #[derive(Clone, Serialize, Deserialize, Type, Event)]
 pub struct TaskUpdated(pub TaskDto);
 
+/** A finished task was removed from the registry (single remove or clear
+ * finished). Payload is the removed task's id. */
+#[derive(Clone, Serialize, Deserialize, Type, Event)]
+#[specta(type = specta_typescript::Number)]
+pub struct TaskRemoved(pub u64);
+
 /** Games of one database changed (insert/delete/restore/copy/paste); every
  * window with that path open reloads its queries. */
 #[derive(Clone, Serialize, Deserialize, Type, Event)]
