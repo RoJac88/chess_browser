@@ -220,6 +220,25 @@ pub async fn list_directory(path: String) -> Result<Vec<FsEntry>, CommandError> 
 
 #[tauri::command]
 #[specta::specta]
+pub async fn entry_info(path: String) -> Result<FsEntry, CommandError> {
+    // Same reasoning as `list_directory`: the path may live on a slow or
+    // dead network mount, so never probe it on the main thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = Path::new(&path);
+        if !path.exists() {
+            return Err(CommandError::new(
+                "not_found",
+                format!("Path does not exist: {}", display_path(path)),
+            ));
+        }
+        Ok(fs_entry_for(path))
+    })
+    .await
+    .map_err(task_panicked)?
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn get_default_directory() -> Result<String, CommandError> {
     std::env::home_dir()
         .map(|p| display_path(&p))

@@ -44,5 +44,13 @@ specta = { version = "=2.0.0-rc.25", features = ["derive", "serde_json"] }
 specta-typescript = { version = "=0.0.12" }
 tauri-specta = { version = "=2.0.0-rc.25", features = ["typescript", "derive"] }
 
+# External drag-and-drop path bridge (`ext_drop.rs`): WebView2 only surfaces
+# dropped files as web `File` objects, so the dropped paths are recovered via
+# `postMessageWithAdditionalObjects` + `ICoreWebView2File`. Versions must
+# stay aligned with the webview2-com that wry/tauri pull in.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.38"
+windows = "0.61"
+
 [lints]
 workspace = true

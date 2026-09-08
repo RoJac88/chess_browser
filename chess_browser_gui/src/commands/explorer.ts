@@ -12,6 +12,11 @@ export function listDirectory(path: string): Promise<FsEntry[]> {
 	return fromResult(gen.listDirectory(path), { silent: true });
 }
 
+/** Classifies a single filesystem path (existence + entry type). */
+export function entryInfo(path: string): Promise<FsEntry> {
+	return fromResult(gen.entryInfo(path), { silent: true });
+}
+
 export function getDefaultDirectory(): Promise<string> {
 	return fromResult(gen.getDefaultDirectory());
 }

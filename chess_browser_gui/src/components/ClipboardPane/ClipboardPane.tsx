@@ -32,6 +32,11 @@ import {
 	useSelectionState,
 	useTauriEvent,
 } from "../../lib/composables";
+import {
+	isExternalFileDrop,
+	runExternalDropTask,
+	snapshotExternalDrop,
+} from "../../lib/externalDrop";
 import { runGameTransferTask } from "../../lib/gameTransferTasks";
 import { showError, showSuccess } from "../../notify";
 import { useConfig } from "../../stores/configStore";
@@ -206,27 +211,46 @@ export function ClipboardPane() {
 
 	const handleGameDrop = async (e: DragEvent) => {
 		const source = readGameTransfer(e);
-		if (
-			!source ||
-			source.sources.some(
-				(s) => s.sourceKind === "clipboard" && s.sourcePane === activePane(),
+		if (source) {
+			if (
+				source.sources.some(
+					(s) => s.sourceKind === "clipboard" && s.sourcePane === activePane(),
+				)
 			)
-		)
+				return;
+			e.preventDefault();
+			await runGameTransferTask({
+				sources: source.sources,
+				destinationKind: "clipboard",
+				destinationPath: "",
+				destinationPane: activePane(),
+				destinationName: CLIPBOARD_PANE_LABELS[activePane()],
+				begin: () => {
+					if (transferPending()) return false;
+					setTransferPending(true);
+					return true;
+				},
+				end: () => setTransferPending(false),
+			});
 			return;
-		e.preventDefault();
-		await runGameTransferTask({
-			sources: source.sources,
-			destinationKind: "clipboard",
-			destinationPath: "",
-			destinationPane: activePane(),
-			destinationName: CLIPBOARD_PANE_LABELS[activePane()],
-			begin: () => {
-				if (transferPending()) return false;
-				setTransferPending(true);
-				return true;
-			},
-			end: () => setTransferPending(false),
-		});
+		}
+		if (isExternalFileDrop(e)) {
+			e.preventDefault();
+			await runExternalDropTask(snapshotExternalDrop(e), {
+				destination: {
+					kind: "clipboard",
+					path: "",
+					pane: activePane(),
+					name: CLIPBOARD_PANE_LABELS[activePane()],
+				},
+				begin: () => {
+					if (transferPending()) return false;
+					setTransferPending(true);
+					return true;
+				},
+				end: () => setTransferPending(false),
+			});
+		}
 	};
 
 	const handleMove = async () => {

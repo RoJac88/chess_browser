@@ -17,6 +17,7 @@ export function openGameWindow(
 			width: size?.width ?? 1000,
 			height: size?.height ?? 700,
 			center: true,
+			dragDropEnabled: false,
 		});
 	});
 }
@@ -54,6 +55,7 @@ export function openOrFocusWindow(options: OpenOrFocusOptions): void {
 				width: options.width ?? 900,
 				height: options.height ?? 600,
 				center: true,
+				dragDropEnabled: false,
 			});
 			win.once("tauri://error", (event) => {
 				console.error(`[${options.context}] failed`, event);

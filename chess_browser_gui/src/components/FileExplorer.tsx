@@ -38,6 +38,12 @@ import {
 	sortEntries,
 	validExplorerSort,
 } from "../lib/explorer";
+import {
+	isExternalFileDrop,
+	resolveDropPathsOrNotify,
+	runExternalDropTask,
+	snapshotExternalDrop,
+} from "../lib/externalDrop";
 import { runGameTransferTask } from "../lib/gameTransferTasks";
 import { showError, showSuccess } from "../notify";
 import { useConfig } from "../stores/configStore";
@@ -536,9 +542,17 @@ export function FileExplorer(props: FileExplorerProps) {
 		setDragOverPath(null);
 		if (entry.entry_type === "directory") {
 			const movePaths = readFileMovePaths(e);
-			if (!movePaths) return;
-			e.preventDefault();
-			await performMove(movePaths, entry.path);
+			if (movePaths) {
+				e.preventDefault();
+				await performMove(movePaths, entry.path);
+				return;
+			}
+			if (isExternalFileDrop(e)) {
+				e.preventDefault();
+				const paths = await resolveDropPathsOrNotify(snapshotExternalDrop(e));
+				if (!paths || paths.length === 0) return;
+				await performMove(paths, entry.path);
+			}
 			return;
 		}
 		const destinationKind =
@@ -548,27 +562,47 @@ export function FileExplorer(props: FileExplorerProps) {
 					? "pgn"
 					: null;
 		const gameSource = readGameTransfer(e);
-		if (!gameSource || !destinationKind) return;
-		e.preventDefault();
-		// A drop onto the dragged entry itself would re-import a file into
-		// itself; ignore such sources and bail when nothing else remains.
-		const sources = gameSource.sources.filter(
-			(source) => source.sourcePath !== entry.path,
-		);
-		if (sources.length === 0) return;
-		await runGameTransferTask({
-			sources,
-			destinationKind,
-			destinationPath: entry.path,
-			destinationPane: null,
-			destinationName: entry.name,
-			begin: () => {
-				if (transferPending()) return false;
-				setTransferPending(true);
-				return true;
-			},
-			end: () => setTransferPending(false),
-		});
+		if (gameSource && destinationKind) {
+			e.preventDefault();
+			// A drop onto the dragged entry itself would re-import a file into
+			// itself; ignore such sources and bail when nothing else remains.
+			const sources = gameSource.sources.filter(
+				(source) => source.sourcePath !== entry.path,
+			);
+			if (sources.length === 0) return;
+			await runGameTransferTask({
+				sources,
+				destinationKind,
+				destinationPath: entry.path,
+				destinationPane: null,
+				destinationName: entry.name,
+				begin: () => {
+					if (transferPending()) return false;
+					setTransferPending(true);
+					return true;
+				},
+				end: () => setTransferPending(false),
+			});
+			return;
+		}
+		if (destinationKind && isExternalFileDrop(e)) {
+			e.preventDefault();
+			await runExternalDropTask(snapshotExternalDrop(e), {
+				destination: {
+					kind: destinationKind,
+					path: entry.path,
+					pane: null,
+					name: entry.name,
+				},
+				selfPath: entry.path,
+				begin: () => {
+					if (transferPending()) return false;
+					setTransferPending(true);
+					return true;
+				},
+				end: () => setTransferPending(false),
+			});
+		}
 	};
 
 	const handlePurgeConfirm = () => {

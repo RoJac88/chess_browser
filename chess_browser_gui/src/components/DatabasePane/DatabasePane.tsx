@@ -58,6 +58,11 @@ import {
 	useSelectionState,
 	useTauriEvent,
 } from "../../lib/composables";
+import {
+	isExternalFileDrop,
+	runExternalDropTask,
+	snapshotExternalDrop,
+} from "../../lib/externalDrop";
 import { runGameTransferTask } from "../../lib/gameTransferTasks";
 import {
 	buildPlaylist,
@@ -1327,29 +1332,49 @@ export function DatabasePane(props: DatabasePaneProps) {
 	const handleGameDrop = async (e: DragEvent) => {
 		if (isChessbase()) return;
 		const source = readGameTransfer(e);
-		if (
-			!source ||
-			source.sources.some(
-				(s) =>
-					s.sourcePath === props.database.path &&
-					s.sourceKind === (isPgn() ? "pgn" : "chess_browser"),
+		if (source) {
+			if (
+				source.sources.some(
+					(s) =>
+						s.sourcePath === props.database.path &&
+						s.sourceKind === (isPgn() ? "pgn" : "chess_browser"),
+				)
 			)
-		)
+				return;
+			e.preventDefault();
+			await runGameTransferTask({
+				sources: source.sources,
+				destinationKind: isPgn() ? "pgn" : "chess_browser",
+				destinationPath: props.database.path,
+				destinationPane: null,
+				destinationName: props.database.name,
+				begin: () => {
+					if (transferPending()) return false;
+					setTransferPending(true);
+					return true;
+				},
+				end: () => setTransferPending(false),
+			});
 			return;
-		e.preventDefault();
-		await runGameTransferTask({
-			sources: source.sources,
-			destinationKind: isPgn() ? "pgn" : "chess_browser",
-			destinationPath: props.database.path,
-			destinationPane: null,
-			destinationName: props.database.name,
-			begin: () => {
-				if (transferPending()) return false;
-				setTransferPending(true);
-				return true;
-			},
-			end: () => setTransferPending(false),
-		});
+		}
+		if (isExternalFileDrop(e)) {
+			e.preventDefault();
+			await runExternalDropTask(snapshotExternalDrop(e), {
+				destination: {
+					kind: isPgn() ? "pgn" : "chess_browser",
+					path: props.database.path,
+					pane: null,
+					name: props.database.name,
+				},
+				selfPath: props.database.path,
+				begin: () => {
+					if (transferPending()) return false;
+					setTransferPending(true);
+					return true;
+				},
+				end: () => setTransferPending(false),
+			});
+		}
 	};
 
 	const handleEmptyContextMenu = (e: MouseEvent) => {

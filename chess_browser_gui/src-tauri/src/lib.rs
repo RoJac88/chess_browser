@@ -22,6 +22,7 @@ mod engine;
 mod entity_cache;
 mod error;
 mod events;
+mod ext_drop;
 mod filesystem;
 mod game_crud;
 mod game_viewer;
@@ -94,6 +95,7 @@ impl AppState {
 fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::new().commands(tauri_specta::collect_commands![
         filesystem::list_directory,
+        filesystem::entry_info,
         filesystem::get_default_directory,
         filesystem::open_database,
         filesystem::create_database,
@@ -208,6 +210,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(ext_drop::init())
         .invoke_handler(builder.invoke_handler())
         // Required before any typed emit/listen: mounts the event-name
         // registry the generated `events.*` helpers resolve against.

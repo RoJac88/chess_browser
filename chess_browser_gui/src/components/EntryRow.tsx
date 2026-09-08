@@ -58,12 +58,19 @@ export function EntryRow(props: EntryRowProps) {
 
 	const acceptsDrop = (e: DragEvent) => {
 		if (props.entry.entry_type === "database") return true;
+		// OS file drags carry no app MIME types — accept them for the same
+		// targets that take game imports or file moves.
+		const externalFiles = (e.dataTransfer?.files.length ?? 0) > 0;
 		if (props.entry.entry_type === "pgn_file") {
-			return e.dataTransfer?.types.includes(GAME_TRANSFER_MIME) ?? false;
+			return (
+				externalFiles ||
+				(e.dataTransfer?.types.includes(GAME_TRANSFER_MIME) ?? false)
+			);
 		}
 		return (
 			props.entry.entry_type === "directory" &&
-			(e.dataTransfer?.types.includes(FILE_MOVE_MIME) ?? false)
+			(externalFiles ||
+				(e.dataTransfer?.types.includes(FILE_MOVE_MIME) ?? false))
 		);
 	};
 

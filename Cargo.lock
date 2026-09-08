@@ -635,7 +635,9 @@ dependencies = [
  "toml_edit 0.22.27",
  "trash",
  "vampirc-uci",
+ "webview2-com",
  "which",
+ "windows 0.61.3",
 ]
 
 [[package]]

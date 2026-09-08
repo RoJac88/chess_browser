@@ -6,6 +6,7 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	listDirectory: (path: string) => typedError<FsEntry[], CommandError>(__TAURI_INVOKE("list_directory", { path })),
+	entryInfo: (path: string) => typedError<FsEntry, CommandError>(__TAURI_INVOKE("entry_info", { path })),
 	getDefaultDirectory: () => typedError<string, CommandError>(__TAURI_INVOKE("get_default_directory")),
 	openDatabase: (path: string) => typedError<null, CommandError>(__TAURI_INVOKE("open_database", { path })),
 	createDatabase: (parentPath: string, name: string) => typedError<FsEntry, CommandError>(__TAURI_INVOKE("create_database", { parentPath, name })),
