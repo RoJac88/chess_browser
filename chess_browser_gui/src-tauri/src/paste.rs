@@ -543,6 +543,14 @@ fn extract_transfer_texts_cached(
             }
         }
         "chess_browser" => {
+            // Pre-resolved (inspect) id lists return from resolve before any
+            // source is opened; open the reader once and cache it here, or
+            // chunked extraction would re-open the database per chunk.
+            if !cbdb_cache.contains_key(source_path) {
+                if let Ok(db) = Database::open_reader(Path::new(source_path).to_path_buf()) {
+                    cbdb_cache.insert(source_path.to_string(), db);
+                }
+            }
             if let Some(db) = cbdb_cache.get_mut(source_path) {
                 let game_ids = ids.iter().copied().map(CbdbGameId).collect::<Vec<_>>();
                 return Ok(ExtractedTransferTexts::complete(
@@ -1424,15 +1432,38 @@ fn build_transfer_scopes(
     ids: &[u32],
 ) -> Result<Vec<TransferScope>, CommandError> {
     if source.source_kind == "chess_browser" && source.all_games {
-        let planned = match (
-            file_hash_cache.get(&source.source_path).copied(),
-            cbdb_cache.get_mut(&source.source_path),
-        ) {
+        // Registry key: the identity-set digest. Resolve precomputes it, but
+        // the pre-resolved (inspect) path only fills the cache best-effort; a
+        // miss is recomputed here rather than losing provenance.
+        let own_digest = match file_hash_cache.get(&source.source_path).copied() {
+            Some(digest) => Some(digest),
+            None => {
+                chess_browser_core::source_digest_from_path(Path::new(&source.source_path)).ok()
+            }
+        };
+        // The reader: pre-resolved id lists return from resolve before any
+        // source is opened, so scope planning must open it here. Missing this
+        // used to degrade every GUI drop (ids always pre-resolved by the
+        // inspect phase) to the unattributed fallback, leaving the
+        // destination without any registered import source.
+        let reader = match cbdb_cache.get_mut(&source.source_path) {
+            Some(reader) => Some(reader),
+            None => match Database::open_reader(Path::new(&source.source_path).to_path_buf()) {
+                Ok(db) => {
+                    cbdb_cache.insert(source.source_path.clone(), db);
+                    cbdb_cache.get_mut(&source.source_path)
+                }
+                // Unopenable source: transfer without provenance, like
+                // pre-propagation; per-chunk extraction surfaces the error.
+                Err(_) => None,
+            },
+        };
+        let planned = match (own_digest, reader) {
             (Some(own_digest), Some(reader)) => {
                 plan_cbdb_groups(reader, Path::new(&source.source_path), own_digest, ids)?
             }
-            // Digest or reader unavailable (source unreadable at resolve
-            // time): transfer without provenance, like pre-propagation.
+            // Digest uncomputable: transfer without provenance, like
+            // pre-propagation.
             _ => Vec::new(),
         };
         if !planned.is_empty() {
@@ -2613,6 +2644,45 @@ mod tests {
     }
 
     #[test]
+    fn cbdb_transfer_propagates_provenance_with_pre_resolved_ids() {
+        // The GUI drop flow resolves ids in the inspect phase and submits the
+        // task with them pre-filled; resolve then returns before opening the
+        // source, so scope planning must open it itself. Regression: the
+        // reader-cache miss used to silently degrade the transfer to the
+        // unattributed fallback — games arrived but the destination
+        // registered no import source at all.
+        let root = temp_root("cbdb-provenance-inspect");
+        let a_path = write_pgn(&root, "a.pgn", &single_game("A", "1. e4 e5"));
+        let x_path = root.join("x.cbdb");
+        {
+            let mut x = chess_browser_core::Database::open_or_create(x_path.clone()).unwrap();
+            x.ingest_pgn(&a_path).unwrap();
+            x.close().unwrap();
+        }
+
+        let mut dto = cbdb_source(&x_path, true);
+        dto.source_ids = vec![0];
+        let z_path = root.join("z.cbdb");
+        let mut z = chess_browser_core::Database::open_or_create(z_path.clone()).unwrap();
+        transfer_into_provenance(&mut z, &dto);
+        assert_eq!(z.game_count().unwrap(), 1);
+        z.close().unwrap();
+
+        let status = chess_browser_core::maintenance_report(&z_path).unwrap();
+        let files = &status.status.imported_files;
+        let listed: Vec<String> = files
+            .iter()
+            .map(|f| f.path.to_string_lossy().to_string())
+            .collect();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert!(listed[0].ends_with("a.pgn"), "{listed:?}");
+        let presence = files[0].presence.as_ref().unwrap();
+        assert_eq!(presence.expected, Some(1));
+        assert!(!presence.partial);
+        assert!(presence.is_complete());
+    }
+
+    #[test]
     fn cbdb_transfer_propagates_partial_provenance() {
         let root = temp_root("cbdb-partial-prop");
 
@@ -2968,9 +3038,12 @@ mod tests {
         assert_eq!(hash_cache.get(dto.source_path.as_str()), Some(&digest));
 
         // Pre-resolved ids (inspect flow): the early-return branch must
-        // populate the digest cache as well.
+        // populate the digest cache as well. The reader cache is fresh, as
+        // in the real flow — inspect runs in its own command, so the task
+        // job starts without any opened source.
         let mut dto_inspect = cbdb_source(&src_path, true);
         dto_inspect.source_ids = vec![0, 1];
+        let mut cbdb_cache = super::CbdbSourceCache::new();
         let mut hash_cache = super::FileHashCache::new();
         super::resolve_transfer_ids_cached(
             &dto_inspect,
@@ -2980,6 +3053,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(hash_cache.get(dto.source_path.as_str()), Some(&digest));
+        // Resolve deliberately does not open the source (phase 2 owns that);
+        // scope planning opens it on demand (see
+        // cbdb_transfer_propagates_provenance_with_pre_resolved_ids).
+        assert!(!cbdb_cache.contains_key(dto.source_path.as_str()));
 
         // Partial (selector/row) transfers never need a digest: none is
         // computed for them.
