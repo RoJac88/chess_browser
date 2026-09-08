@@ -1506,6 +1506,10 @@ fn ingest_transfer_chunks(
         let done_base;
         let chunk_report = if direct_cbh {
             let cbh = cached_cbh(cbh_cache, &source.source_path)?;
+            // Games already completed in earlier chunks of this source, so
+            // progress stays monotonic across chunk boundaries: core ingest
+            // reports per-chunk `event.completed`, not cumulative.
+            let done_before = totals.texts_done;
             totals.texts_done += chunk.len();
             let ingest = |event: chess_browser_core::ImportProgress| {
                 if cancel.load(Ordering::Relaxed) {
@@ -1517,8 +1521,8 @@ fn ingest_transfer_chunks(
                 // Chunk progress maps onto the source's work slice: two
                 // work units per game (decode + ingest) plus the opening
                 // unit.
-                let work =
-                    work_offset + phase_work(event.phase, event.completed, source_game_total);
+                let work = work_offset
+                    + phase_work(event.phase, done_before as u64 + event.completed, source_game_total);
                 report(
                     work,
                     Some(operation_total),
@@ -1579,9 +1583,11 @@ fn ingest_transfer_chunks(
                 let phase = event.phase.as_str();
                 // Chunk progress maps onto the source's work slice: two
                 // work units per game (extract + ingest) plus the opening
-                // unit.
-                let work =
-                    work_offset + phase_work(event.phase, event.completed, source_game_total);
+                // unit. `done_base` is the count of games already completed
+                // in earlier chunks, so the bar stays monotonic across chunk
+                // boundaries (core ingest reports per-chunk `event.completed`).
+                let work = work_offset
+                    + phase_work(event.phase, done_base as u64 + event.completed, source_game_total);
                 report(
                     work,
                     Some(operation_total),
@@ -2177,6 +2183,41 @@ mod tests {
     fn phase_work_clamps_parser_count_mismatches() {
         assert_eq!(phase_work(ImportPhase::Parsing, 99, 2), 2);
         assert_eq!(phase_work(ImportPhase::Persisting, 99, 2), 5);
+    }
+
+    /// Regression: a multi-chunk source reports per-chunk `event.completed`
+    /// (restarting near 0 on every chunk), so the transfer must add the games
+    /// already done in earlier chunks (`done_before`) to the within-chunk
+    /// count. Without that, the reported work drops back to the source
+    /// offset whenever a new chunk begins its Parsing phase.
+    #[test]
+    fn chunked_transfer_progress_stays_monotonic_across_chunks() {
+        // 6 chunks of a 3000-game source.
+        let file_games = 3000u64;
+        let chunk_size = 512u64;
+        let chunks = 6;
+        let mut work_sampled: Vec<u64> = Vec::new();
+        let mut done_before = 0u64;
+        for _ in 0..chunks {
+            // First within-chunk event of Parsing (completed resets to 0).
+            work_sampled.push(phase_work(ImportPhase::Parsing, done_before, file_games));
+            // Last within-chunk event of Parsing.
+            work_sampled.push(phase_work(
+                ImportPhase::Parsing,
+                done_before + chunk_size,
+                file_games,
+            ));
+            done_before += chunk_size;
+        }
+        // The bar must never slide backwards across chunk boundaries.
+        assert!(
+            work_sampled.windows(2).all(|w| w[0] <= w[1]),
+            "chunked Parsing progress regressed: {work_sampled:?}"
+        );
+        // And each chunk's very first Parsing event reflects the already-done
+        // games rather than resetting the source to its start offset.
+        assert_eq!(phase_work(ImportPhase::Parsing, 0, file_games), 0);
+        assert!(work_sampled[2] > 0);
     }
 
     /// Minimal classic-CBH fixture: 4 records (game, guiding text, deleted
