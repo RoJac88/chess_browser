@@ -1,5 +1,6 @@
 .properties-dialog {
-	width: min(760px, calc(100vw - 2 * var(--spacing-lg)));
+	width: min(820px, calc(100vw - 2 * var(--spacing-lg)));
+	max-width: min(820px, calc(100vw - 2 * var(--spacing-lg)));
 }
 
 .properties-dialog__body {
@@ -24,6 +25,19 @@
 	background: var(--color-selection-bg);
 	color: var(--color-selection-fg);
 	font-size: var(--font-size-lg);
+}
+
+/* Entry-type icon colors, matching the file explorer (see ListRow.css). */
+.properties-dialog__file-icon[data-entry-type="database"] {
+	color: var(--color-database);
+}
+
+.properties-dialog__file-icon[data-entry-type="directory"] {
+	color: var(--color-directory);
+}
+
+.properties-dialog__file-icon[data-entry-type="pgn_file"] {
+	color: var(--color-pgn);
 }
 
 .properties-dialog__header .dialog__title {
@@ -88,6 +102,15 @@
 	padding: var(--spacing-md);
 	border-bottom: 1px solid var(--color-separator);
 	color: var(--color-accent);
+}
+
+/* Section-header icons share the explorer's per-type colors. */
+.properties-dialog__collection-header[data-entry-type="database"] {
+	color: var(--color-database);
+}
+
+.properties-dialog__collection-header[data-entry-type="pgn_file"] {
+	color: var(--color-pgn);
 }
 
 .properties-dialog__collection-header h3 {
@@ -166,6 +189,25 @@
 
 .properties-dialog__table-name > span:last-child {
 	min-width: 0;
+}
+
+/* Per-row icons share the explorer's per-type colors. */
+.properties-dialog__table-icon {
+	display: inline-flex;
+	align-items: center;
+	flex-shrink: 0;
+}
+
+.properties-dialog__table-icon[data-entry-type="database"] {
+	color: var(--color-database);
+}
+
+.properties-dialog__table-icon[data-entry-type="directory"] {
+	color: var(--color-directory);
+}
+
+.properties-dialog__table-icon[data-entry-type="pgn_file"] {
+	color: var(--color-pgn);
 }
 
 .properties-dialog__table-size {

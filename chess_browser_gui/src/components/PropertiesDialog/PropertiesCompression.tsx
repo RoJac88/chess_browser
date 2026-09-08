@@ -14,7 +14,10 @@ export function PropertiesCompression(props: {
 }) {
 	return (
 		<section class="properties-dialog__collection properties-dialog__collection--full">
-			<div class="properties-dialog__collection-header">
+			<div
+				class="properties-dialog__collection-header"
+				data-entry-type="database"
+			>
 				<div>
 					<h3>Import defaults</h3>
 					<p>Applied to games imported into this database after this change</p>

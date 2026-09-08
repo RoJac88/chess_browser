@@ -57,7 +57,10 @@ export function PropertiesIndexes(props: {
 
 	return (
 		<section class="properties-dialog__collection">
-			<div class="properties-dialog__collection-header">
+			<div
+				class="properties-dialog__collection-header"
+				data-entry-type="database"
+			>
 				<div>
 					<h3>Indexes</h3>
 					<p>On-disk structures used for search</p>

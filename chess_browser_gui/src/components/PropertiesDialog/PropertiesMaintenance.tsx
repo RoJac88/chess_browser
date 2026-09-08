@@ -16,7 +16,10 @@ export function PropertiesMaintenance(props: {
 }) {
 	return (
 		<section class="properties-dialog__collection properties-dialog__collection--full">
-			<div class="properties-dialog__collection-header">
+			<div
+				class="properties-dialog__collection-header"
+				data-entry-type="database"
+			>
 				<div>
 					<h3>Maintenance</h3>
 					<p>Integrity checks and optimization — each runs in the background</p>

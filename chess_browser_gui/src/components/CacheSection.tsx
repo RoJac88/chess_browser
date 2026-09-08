@@ -99,7 +99,10 @@ export function CacheSection(props: CacheSectionProps) {
 
 	return (
 		<section class="properties-dialog__collection properties-dialog__collection--full">
-			<div class="properties-dialog__collection-header">
+			<div
+				class="properties-dialog__collection-header"
+				data-entry-type={props.isDatabase ? "database" : "pgn_file"}
+			>
 				<div>
 					<h3>Cache</h3>
 					<p>

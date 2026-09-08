@@ -235,7 +235,10 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 						}
 					>
 						{(p) => (
-							<div class="properties-dialog__file-icon">
+							<div
+								class="properties-dialog__file-icon"
+								data-entry-type={p().entryType}
+							>
 								<FileEntryIcon type={p().entryType} />
 							</div>
 						)}

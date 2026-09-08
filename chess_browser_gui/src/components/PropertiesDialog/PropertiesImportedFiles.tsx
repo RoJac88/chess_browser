@@ -11,7 +11,10 @@ export function PropertiesImportedFiles(props: {
 }) {
 	return (
 		<section class="properties-dialog__collection">
-			<div class="properties-dialog__collection-header">
+			<div
+				class="properties-dialog__collection-header"
+				data-entry-type="pgn_file"
+			>
 				<div>
 					<h3>Imported files</h3>
 					<p>Sources used to build this database</p>
@@ -29,7 +32,12 @@ export function PropertiesImportedFiles(props: {
 						return (
 							<div class="properties-dialog__table-row">
 								<span class="properties-dialog__table-name" title={f.path}>
-									<FileEntryIcon type={sourceEntryType(f.path)} />
+									<span
+										class="properties-dialog__table-icon"
+										data-entry-type={sourceEntryType(f.path)}
+									>
+										<FileEntryIcon type={sourceEntryType(f.path)} />
+									</span>
 									<span>{f.name}</span>
 								</span>
 								<span
