@@ -1,4 +1,4 @@
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct AnnotatedGame {
     pub initial_comment: Option<String>,
     #[serde(default)]
@@ -6,7 +6,7 @@ pub struct AnnotatedGame {
     pub moves: Vec<AnnotatedMove>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct AnnotatedMove {
     pub san: String,
     pub uci: String,

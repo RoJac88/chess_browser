@@ -60,6 +60,12 @@ impl CbhEntry {
         ((self.raw[15] as u32) << 16) | ((self.raw[16] as u32) << 8) | (self.raw[17] as u32)
     }
 
+    /// Annotator id, bytes 18-20 big-endian (index into the .cbc name file;
+    /// 0 = unset).
+    pub fn annotator_id(&self) -> u32 {
+        ((self.raw[18] as u32) << 16) | ((self.raw[19] as u32) << 8) | (self.raw[20] as u32)
+    }
+
     /// Round (0 = unset). Per Yarin: byte 29 = round, byte 30 = subround.
     pub fn round(&self) -> Option<u8> {
         let v = self.raw[29];

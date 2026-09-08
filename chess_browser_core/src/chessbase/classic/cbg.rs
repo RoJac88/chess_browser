@@ -14,10 +14,13 @@
 //! This is an independent Rust implementation from the documented format —
 //! no code from GPL readers (Scid / Scidb).
 //!
-//! Known limitation: inline annotation/symbol blocks of annotated games
-//! (rare in Mega-class databases) are not understood yet — their marker
-//! bytes decode to the push semantic and swallow the remainder of the
-//! mainline. Unannotated games (99.9%+ of Mega 2010) decode exactly.
+//! Game comments and NAGs are NOT part of the CBG stream: annotated games'
+//! blobs contain only moves and variation push/pop markers (verified against
+//! libcbh's annotated `Annotation/TestBase` fixture, whose four blobs are
+//! plain move streams). Annotations live in the .cba sidecar keyed by ply —
+//! decoded by [`super::cba`]. A small set of Mega 2010 games (≈282) still
+//! fails to decode for an unverified separate reason and is skipped as
+//! corrupt.
 //!
 //! Chess960 games (blob flags `0x0a`, always with a setup blob) decode with
 //! the same translation table and 28-byte setup layout as standard games —
@@ -36,6 +39,12 @@ pub const CBG_HEADER_SIZE: usize = 26;
 pub struct DecodedGame {
     pub initial_fen: Option<String>,
     pub moves: Vec<String>, // UCI
+    /// Global ply of each mainline move, parallel to `moves`. The counter
+    /// advances for EVERY decoded ply — variation and null-move plies
+    /// consume numbers too — matching the .cba file's "position in game"
+    /// key. Emitted mainline plies are strictly increasing but may have
+    /// gaps where variations were decoded.
+    pub mainline_plies: Vec<u32>,
     /// Blob flags `0x0a`: the start position is a Chess960 shuffle.
     /// Downstream (PGN export) uses this for the `Variant "Chess960"` tag;
     /// move replay stays purely FEN-driven.
@@ -97,6 +106,7 @@ impl CbgFile {
             return Ok(DecodedGame {
                 initial_fen: None,
                 moves: Vec::new(),
+                mainline_plies: Vec::new(),
                 is_chess960: false,
             });
         }
@@ -125,11 +135,12 @@ impl CbgFile {
         };
 
         let mut decoder = Decoder::new_with_mode(board, is_chess960);
-        let moves = decoder.run(&self.data[cursor..end])?;
+        let (moves, mainline_plies) = decoder.run(&self.data[cursor..end])?;
 
         Ok(DecodedGame {
             initial_fen,
             moves,
+            mainline_plies,
             is_chess960,
         })
     }
@@ -729,10 +740,11 @@ fn parse_960_setup(blob: &[u8]) -> Result<(BoardState, String)> {
 #[cfg(test)]
 pub(super) fn decode_blob_for_tests(data: &[u8]) -> Result<DecodedGame> {
     let mut decoder = Decoder::new_with_mode(BoardState::new(None)?, false);
-    let moves = decoder.run(data)?;
+    let (moves, mainline_plies) = decoder.run(data)?;
     Ok(DecodedGame {
         initial_fen: None,
         moves,
+        mainline_plies,
         is_chess960: false,
     })
 }
@@ -753,10 +765,11 @@ pub(super) fn decode_960_blob_for_tests(data: &[u8]) -> Result<DecodedGame> {
     let (board, fen) = parse_960_setup(&data[cursor..cursor + setup_len])?;
     cursor += setup_len;
     let mut decoder = Decoder::new_with_mode(board, is_chess960);
-    let moves = decoder.run(&data[cursor..end])?;
+    let (moves, mainline_plies) = decoder.run(&data[cursor..end])?;
     Ok(DecodedGame {
         initial_fen: Some(fen),
         moves,
+        mainline_plies,
         is_chess960,
     })
 }
@@ -997,14 +1010,19 @@ impl Decoder {
         }
     }
 
-    /// Runs the byte stream, returning the mainline UCI moves. Variation
-    /// moves count toward the global move counter (per the spec) but are not
-    /// emitted; their effect on the board and slots is undone on pop.
-    fn run(&mut self, data: &[u8]) -> Result<Vec<String>> {
+    /// Runs the byte stream, returning the mainline UCI moves plus the
+    /// global ply of each emitted move. Variation moves count toward the
+    /// global move counter (per the spec) but are not emitted; their effect
+    /// on the board and slots is undone on pop. The ply counter advances for
+    /// every decoded move semantic — variation and null-move plies included —
+    /// mirroring libcbh's move numbering, which is what .cba files key on.
+    fn run(&mut self, data: &[u8]) -> Result<(Vec<String>, Vec<u32>)> {
         let sem = sem_table();
         let mut stack: Vec<(BoardState, SideSlots, SideSlots)> = Vec::new();
         let mut count: u8 = 0;
+        let mut ply: u32 = 0;
         let mut moves: Vec<String> = Vec::new();
+        let mut mainline_plies: Vec<u32> = Vec::new();
         let mut pos = 0usize;
 
         while pos < data.len() {
@@ -1030,6 +1048,7 @@ impl Decoder {
                         return Err(self.corrupt("illegal null move"));
                     }
                     count = count.wrapping_add(1);
+                    ply += 1;
                 }
                 Sem::Multi => {
                     if pos + 2 > data.len() {
@@ -1068,8 +1087,10 @@ impl Decoder {
                     };
                     if !uci.is_empty() {
                         moves.push(uci);
+                        mainline_plies.push(ply);
                     }
                     count = count.wrapping_add(1);
+                    ply += 1;
                 }
                 Sem::King(..) | Sem::Oo | Sem::Ooo | Sem::Piece(..) | Sem::Pawn(..) => {                    enum Target {
                         /// From-square plus mod-8 delta components.
@@ -1142,8 +1163,10 @@ impl Decoder {
                     };
                     if !uci.is_empty() {
                         moves.push(uci);
+                        mainline_plies.push(ply);
                     }
                     count = count.wrapping_add(1);
+                    ply += 1;
                 }
             }
             if moves.len() > 2048 {
@@ -1151,6 +1174,6 @@ impl Decoder {
             }
         }
 
-        Ok(moves)
+        Ok((moves, mainline_plies))
     }
 }

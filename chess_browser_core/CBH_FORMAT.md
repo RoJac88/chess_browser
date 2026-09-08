@@ -16,16 +16,46 @@ real databases (Mega Database 2010, 4,463,293 games).
 | Move decoding — Chess960 games | Full support (flags `0x0a`): dedicated lookup table with the count subtracted *after* the lookup (`LOOKUP960[raw] − count`), 36-byte setup blob (4-bit piece codes + 8 trailing bytes), king-captures-rook castling UCI. Verified ply-for-ply against the published PGNs of all eight Aronian–Svidler games, Wch Chess960 Mainz 2006 (Mega records 3651220–3651227). |
 | Setup positions | 28-byte standard setup blob (5-bit codes) and 36-byte Chess960 blob; exported as FEN + `SetUp` tags. |
 | PGN export | Tags + replayed movetext via `ChessbaseDb::game_pgn_text`. Chess960 games additionally carry `Variant "Chess960"`; the FEN is always KQkq-style (shakmaty parses it with `CastlingMode::detect`, so displaced-rook castling works everywhere in the app). |
+| Annotations (`.cba`) | Per-move comments (text before/after, Windows-1252, language-tagged), symbol NAGs (side-dependent bytes mapped to standard PGN NAGs), highlighted squares and arrows (as `%csl`/`%cal` comment tags). Entries are keyed by global ply (variations consume ply numbers); entries off the mainline are dropped. Annotator name (`.cbc` index) exports as an `Annotator` tag. |
 | Player/tournament indexes | `cbp`/`cbt` names, places, dates; used for listings, filters, and pagination over record ids. |
 
 Variations are decoded (they advance the move cipher, per the format) but are
-not emitted — mainline-only output, like the listing pipeline.
+not emitted — mainline-only output, like the listing pipeline. Annotations
+that point at variation plies are therefore dropped, not misplaced.
 
 ## Files used
 
-`cbh` (headers), `cbg` (moves), `cbp` (players), `cbt` (tournaments).
-Not read: `cba` (annotations), `cbc`/`cbs` (annotators/sources), multimedia,
-opening keys, search boosters.
+`cbh` (headers), `cbg` (moves), `cbp` (players), `cbt` (tournaments),
+`cba` (annotations), `cbc` (annotator names). All are optional except
+`cbh`/`cbg`; a missing `.cba` simply means no game carries annotations.
+Not read: `cbs` (source index), multimedia, opening keys, search boosters.
+
+## The `.cba` annotation file
+
+Each game record carries a `cba_offset` (CBH record bytes 5..9) into the
+`.cba` file. Blobs are contiguous (`start + length` = next blob) and laid
+out as:
+
+* 10-byte per-game prefix (skipped — appears to echo a record index),
+* big-endian u32 total length measured from the blob start,
+* repeated `[3-byte big-endian ply][entry]` pairs. The ply is the 0-based
+  position in the game counting every decoded ply (variations and null
+  moves consume numbers — same counter as the CBG cipher's move count).
+  `0xFF FF FF` marks game-level (non-move) entries.
+* each entry: `[1-byte type][2-byte big-endian length = content + 6][content]`.
+
+Entry types: `0x02` text after move, `0x82` text before move (both
+2-byte big-endian language id + Windows-1252 prose; the lang-0 variant wins
+when several languages share a ply), `0x03` symbol (up to three bytes →
+standard PGN NAGs, some side-dependent: e.g. `0x16` → `$22`/`$23`,
+`0x84` → `$132`/`$133`), `0x04` highlighted squares (color + 1-based
+column-major square pairs), `0x05` arrows (color + from + to triples), and
+≈12 further types (sound, picture, training, medal, …) skipped by length.
+
+Verified byte-for-byte against libcbh's MIT-licensed `Annotation/TestBase`
+fixture (committed under `tests/fixtures/cbh_annotation/`); the side-NAG
+mapping follows libcbh's decoder, which intentionally deviates from
+ChessBase's own PGN export (ChessBase emits raw byte values such as `$138`).
 
 ## Why some games are still skipped
 
@@ -38,7 +68,7 @@ of which 8 were the Chess960 games that now decode — leaving ≈294 skipped
 
 | Skip reason | Mechanism | Share |
 | --- | --- | --- |
-| Inline annotation/symbol blocks | The CBG grammar for annotated games is not implemented. Annotation markers decode to the push semantic, the decoder swallows the remainder of the mainline, and the resulting stream eventually produces an illegal move (caught by shakmaty during replay) or an unresolvable slot. These are real, valid games — the limitation is ours. | ≈282 |
+| Undiagnosed CBG decode failures | These are real, valid games; the limitation is ours. An earlier hypothesis blamed inline annotation blocks in the CBG stream, but libcbh's annotated fixture (and every fixture blob inspected since) shows annotated games' blobs contain only moves and push/pop markers — comments/NAGs live exclusively in the `.cba` sidecar, which is now decoded. The ≈282 failures are caused by something else in those specific blobs and need re-diagnosis against the failing records. | ≈282 |
 | Setup position rejected | The decoded setup FEN fails shakmaty validation (`PositionError`), e.g. impossible placements in a handful of records. No FEN repair heuristic is attempted. | ≈7 |
 | Marked undecodable | CBG start-byte flag bit 0x05 — ChessBase itself marks these records as not decodable by the regular scheme. | ≈5 |
 
@@ -62,6 +92,10 @@ skipped by the transfer pipeline; nothing poisons the destination database.
 | `sparse_db_uses_record_indices_not_ordinals` | Guiding/deleted records must not shift game ids (regression for the whole-DB transfer bug). |
 | `synthetic_chess960_blob_decodes`, `synthetic_chess960_db_exports_pgn_with_variant_tag` | 960 setup bitstream, 960 cipher, and `Variant`-tagged PGN export without any mounted database. |
 | `synthetic_variation_counts_globally` | Standard-cipher push/pop count semantics. |
+| `testbase_symbol_and_prefix_nags`, `testbase_evaluation_nags_are_side_dependent`, `testbase_text_comments` | The committed libcbh `Annotation/TestBase` fixture: symbol/evaluation/prefix NAG mappings (incl. side-dependent variants), text before/after placement, against the C++ decoder's expectations. |
+| `testbase_annotations_round_trip_through_pgn` | Direct ingest and PGN-text round-trip produce identical annotations and identity hashes for all four fixture games, plus the `Annotator` tag. |
+| `testbase_game_view_carries_annotations` | Game views built from CBH records carry `.cba` comments. |
+| `cba_entries_off_the_mainline_are_dropped`, `cba_text_before_attaches_to_previous_move_and_tags_decode` | Ply-keyed overlay: variation/game-level entries dropped, text-before → previous move, `%csl`/`%cal` tag encoding. |
 
 ### Real-database tests (currently removed, available off-tree)
 
@@ -101,11 +135,17 @@ in-tree, generated from a ChessBase export — is available.
 
 ## Known gaps (future work)
 
-* Annotation/symbol block grammar (`cbg`) — would recover the ≈282 skipped
-  games and mainline annotations.
-* Annotations file (`cba`) is never opened; comments/NAGs in CBH databases
-  are not imported.
+* Undiagnosed ≈282 skipped Mega games — re-diagnose now that the
+  inline-annotation hypothesis is withdrawn (see skip table above).
+* `.cbs` source index (`SourceTitle`/`Source`/`SourceDate` tags); source id
+  sits in CBH record bytes 21..23.
+* Multi-language annotation variants are collapsed (lang-0 wins); per-language
+  retention would need API surface.
+* Annotations inside variations are dropped (mainline-only variation model).
 * 2CBH (ChessBase 17+) read support.
 * Castling rights are exported KQkq-style even when a 960 database stored
   file-specific (X-FEN) letters; equivalent for our purposes since
   `CastlingMode::detect` reconstructs the real rook squares from the FEN.
+* Newer (≈CB15/16-era) CBH records move the per-game date field 4 bytes
+  later (record bytes 28..30 instead of 24..26, Mega-2010-verified position);
+  dates in such databases currently fall back to the tournament date.

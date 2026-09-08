@@ -10,7 +10,9 @@
 //!   the same `GameSource` trait.
 //! * Per-format code lives in submodules (`classic`, `future::twocbh`).
 //!
-//! v1 only decodes moves + metadata (no annotations, multimedia, or keys).
+//! v1 decodes moves, metadata, and `.cba` annotations (comments, NAGs,
+//! squares/arrows) plus the annotator name. Multimedia and keys remain
+//! unsupported; see `CBH_FORMAT.md` for the full matrix.
 
 use std::path::{Path, PathBuf};
 
