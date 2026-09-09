@@ -157,7 +157,7 @@ export function createGameViewerConfigStore(): GameViewerConfigStoreValue {
 	const [autoplayIntervalMs, setAutoplayIntervalMs] = createSignal(3000);
 	const [notationStyle, setNotationStyle] =
 		createSignal<NotationStyle>("standard");
-	const [moveInput, setMoveInput] = createSignal<MoveInputMode>("cg");
+	const [moveInput, setMoveInput] = createSignal<MoveInputMode>("heumas");
 	const [isPlaying, setIsPlaying] = createSignal(false);
 
 	const selectedEngine = createMemo(() => {
