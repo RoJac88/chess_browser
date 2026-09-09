@@ -245,6 +245,9 @@ pub struct BookIndexStatusDto {
     pub exact_segments: u64,
     #[specta(type = specta_typescript::Number)]
     pub game_count: u64,
+    /// False until the v5 book start columns are backfilled: the tab must
+    /// show the hard-block backfill loader instead of querying `START_FEN`.
+    pub book_start_ready: bool,
 }
 
 impl From<BookIndexStatus> for BookIndexStatusDto {
@@ -262,6 +265,7 @@ impl From<BookIndexStatus> for BookIndexStatusDto {
             },
             exact_segments: status.exact_segments as u64,
             game_count: status.game_count,
+            book_start_ready: status.book_start_ready,
         }
     }
 }

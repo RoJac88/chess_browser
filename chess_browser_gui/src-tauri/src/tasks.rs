@@ -205,6 +205,11 @@ pub enum MaintenanceKind {
     BuildPositions,
     /// Forced rebuild of only the mask index.
     BuildMask,
+    /// Backfills the v5 book start columns (`is_standard_start`,
+    /// `first_move_uci`) from `games.dat` and marks the database ready for
+    /// the `START_FEN` fast path. Legacy databases only; new databases are
+    /// born backfilled.
+    BuildBookCache,
     Purge,
 }
 
@@ -230,6 +235,9 @@ impl MaintenanceKind {
                 ("build-positions", "Build position index", true)
             }
             MaintenanceKind::BuildMask => ("build-mask", "Build mask index", true),
+            MaintenanceKind::BuildBookCache => {
+                ("build-book-cache", "Build book cache", true)
+            }
             MaintenanceKind::Purge => ("purge", "Purge deleted games", true),
         }
     }
@@ -773,6 +781,11 @@ fn run_maintenance(kind: MaintenanceKind, path: &str, ctx: &TaskContext) -> Resu
             let rebuilt = run_build_single_task(path, ctx, chess_browser_core::DbIndex::Mask)?;
             serde_json::to_value(rebuilt).map_err(|e| format!("Serialization failed: {e}"))
         }
+        MaintenanceKind::BuildBookCache => {
+            ensure_active()?;
+            let count = run_build_book_cache_task(path, ctx)?;
+            serde_json::to_value(count).map_err(|e| format!("Serialization failed: {e}"))
+        }
         MaintenanceKind::Purge => {
             ensure_active()?;
             ctx.report_indeterminate("Purging deleted games…");
@@ -909,6 +922,31 @@ fn run_build_indexes_task(path: &str, ctx: &TaskContext) -> Result<Vec<String>, 
     ctx.bump_generation();
     ctx.emit_changed(path);
     Ok(rebuilt)
+}
+
+/// Backfills the v5 book start columns (`build-book-cache` maintenance
+/// task): sequential scan of `games.dat` in id order with batched SQLite
+/// writes. Cancellation aborts cleanly without marking ready, so a retry
+/// resumes the full pass. Progress mirrors the reindex tasks.
+fn run_build_book_cache_task(path: &str, ctx: &TaskContext) -> Result<u64, String> {
+    let cancel = ctx.cancel_flag();
+    let db = crate::maintenance::open_writer(path).map_err(|e| e.to_string())?;
+    let app = ctx.app_handle();
+    let shared = ctx.shared();
+    let done = db
+        .backfill_book_start(Some(cancel.as_ref()), |games_done, games_total| {
+            report_from_static(
+                &app,
+                &shared,
+                games_done,
+                Some(games_total),
+                format!("Building book cache · {games_done} / {games_total} games"),
+            );
+        })
+        .map_err(|e| e.to_string())?;
+    ctx.bump_generation();
+    ctx.emit_changed(path);
+    Ok(done)
 }
 
 // ---------------------------------------------------------------------------
@@ -1056,6 +1094,7 @@ pub async fn create_maintenance_task(
         "build-indexes" => MaintenanceKind::BuildIndexes,
         "build-positions" => MaintenanceKind::BuildPositions,
         "build-mask" => MaintenanceKind::BuildMask,
+        "build-book-cache" => MaintenanceKind::BuildBookCache,
         "purge" => MaintenanceKind::Purge,
         other => {
             return Err(CommandError::new(

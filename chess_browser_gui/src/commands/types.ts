@@ -100,6 +100,7 @@ export type MaintenanceTaskKind =
 	| "build-indexes"
 	| "build-positions"
 	| "build-mask"
+	| "build-book-cache"
 	| "purge";
 
 // --- Frontend-owned types (kept) -------------------------------------------

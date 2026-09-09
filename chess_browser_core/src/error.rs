@@ -89,6 +89,11 @@ pub enum ChessBrowserError {
 
     #[error("{0}")]
     Other(String),
+
+    /// Cooperative cancellation of a long-running query (e.g. book scan
+    /// superseded by a newer position). Handled silently by callers.
+    #[error("Operation cancelled")]
+    Cancelled,
 }
 
 pub type Result<T> = std::result::Result<T, ChessBrowserError>;

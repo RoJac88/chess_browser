@@ -80,6 +80,11 @@ export function summarizeTaskResult(task: Task): string | undefined {
 				? "There were no deleted games."
 				: `Removed ${formatCount(count)} deleted games.`;
 		}
+		case "build-book-cache": {
+			const count = Number(result);
+			if (Number.isNaN(count)) return undefined;
+			return `Book cache ready (${formatCount(count)} games).`;
+		}
 		default:
 			return undefined;
 	}

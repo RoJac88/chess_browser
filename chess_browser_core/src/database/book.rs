@@ -31,9 +31,14 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 
 use super::*;
+
+/// Standard initial position FEN (mirrors the metadata classifier).
+pub const BOOK_START_FEN: &str =
+    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 /// Minimum number of matched postings before the replay fans out across
 /// worker threads; below this the single-threaded path avoids pool setup.
@@ -43,7 +48,15 @@ const BOOK_SCAN_PARALLEL_MIN_POSTINGS: usize = 25_000;
 const BOOK_SCAN_MAX_WORKERS: usize = 8;
 /// Postings per dispatched batch: big enough that per-batch metadata
 /// queries amortize, small enough that round-robin dispatch stays balanced.
+/// Also the cooperative-cancellation granularity for book scans.
 const BOOK_SCAN_BATCH_SIZE: usize = 2_000;
+
+fn check_cancelled(cancel: Option<&AtomicBool>) -> Result<()> {
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return Err(crate::ChessBrowserError::Cancelled);
+    }
+    Ok(())
+}
 
 /// Aggregate statistics for one continuation move of a position.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -121,6 +134,10 @@ pub struct BookIndexStatus {
     pub exact_segments: usize,
     /// Total game records in the database (including soft-deleted ones).
     pub game_count: u64,
+    /// True when the `START_FEN` fast path is usable (v5 columns backfilled).
+    /// When false the tab must show the hard-block backfill loader instead
+    /// of querying.
+    pub book_start_ready: bool,
 }
 
 /// FIDE performance-rating conversion table: rating difference `dp` for a
@@ -218,6 +235,7 @@ impl Database {
             state,
             exact_segments,
             game_count: self.storage.game_count()? as u64,
+            book_start_ready: self.metadata_db.book_start_ready().unwrap_or(false),
         })
     }
 
@@ -230,11 +248,38 @@ impl Database {
     ///
     /// `max_moves` bounds the returned per-move rows (totals are unaffected).
     pub fn book_position_stats(&self, fen: &str, max_moves: usize) -> Result<BookPositionStats> {
+        self.book_position_stats_with_cancel(fen, max_moves, None)
+    }
+
+    /// Cancel-aware variant: `cancel` is polled at batch boundaries (every
+    /// [`BOOK_SCAN_BATCH_SIZE`] postings and every metadata chunk) and aborts
+    /// with [`crate::ChessBrowserError::Cancelled`]. The Tauri layer swaps
+    /// the flag per database path so a newer position supersedes an older
+    /// scan during fast scrolling.
+    pub fn book_position_stats_with_cancel(
+        &self,
+        fen: &str,
+        max_moves: usize,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<BookPositionStats> {
         let query = BoardState::new(Some(fen))?;
         let hash = query.hash();
         let white_to_move = query.turn_color() == Color::White;
 
-        let postings = self.collect_book_postings(hash)?;
+        // Fast path: the initial position never touches the position index
+        // or `games.dat`. One indexed `GROUP BY` over the v5 row columns.
+        if fen == BOOK_START_FEN && self.metadata_db.book_start_ready().unwrap_or(false) {
+            check_cancelled(cancel)?;
+            let aggregates = self.book_start_aggregates(cancel)?;
+            return Ok(build_book_stats(
+                aggregates,
+                &query,
+                white_to_move,
+                max_moves,
+            ));
+        }
+
+        let postings = self.collect_book_postings_with_cancel(hash, cancel)?;
         if postings.is_empty() {
             return Ok(build_book_stats(
                 HashMap::new(),
@@ -247,17 +292,102 @@ impl Database {
         let workers = BOOK_SCAN_MAX_WORKERS
             .min(std::thread::available_parallelism().map_or(1, |n| n.get()));
         let aggregates = if workers > 1 && postings.len() >= BOOK_SCAN_PARALLEL_MIN_POSTINGS {
-            self.scan_book_postings_parallel(&postings, hash, white_to_move, workers)?
+            self.scan_book_postings_parallel(&postings, hash, white_to_move, workers, cancel)?
         } else {
-            replay_book_postings(&self.storage, &self.metadata_db, &postings, hash, white_to_move)?
+            replay_book_postings(
+                &self.storage,
+                &self.metadata_db,
+                &postings,
+                hash,
+                white_to_move,
+                cancel,
+            )?
         };
 
         Ok(build_book_stats(aggregates, &query, white_to_move, max_moves))
     }
 
+    /// Folds the indexed `book_start_rows` into per-move tallies. White is
+    /// always to move in the initial position, so the mover's Elo is White's.
+    fn book_start_aggregates(
+        &self,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<HashMap<String, MoveAggregate>> {
+        let rows = self.metadata_db.book_start_rows()?;
+        let mut aggregates: HashMap<String, MoveAggregate> = HashMap::new();
+        for (index, (uci, result, white_elo)) in rows.into_iter().enumerate() {
+            if index % BOOK_SCAN_BATCH_SIZE == 0 {
+                check_cancelled(cancel)?;
+            }
+            let aggregate = aggregates.entry(uci).or_default();
+            aggregate.games += 1;
+            match result {
+                Some(GameResult::WhiteWins) => aggregate.white_wins += 1,
+                Some(GameResult::BlackWins) => aggregate.black_wins += 1,
+                Some(GameResult::Draw) => aggregate.draws += 1,
+                Some(GameResult::Unknown) | None => aggregate.unknown += 1,
+            }
+            if let Some(elo) = white_elo {
+                aggregate.rating_sum += elo as u64;
+                aggregate.rated_games += 1;
+            }
+        }
+        Ok(aggregates)
+    }
+
+    /// Backfills the v5 book start columns from `games.dat` in id order,
+    /// reporting progress and honoring `cancel`. Marks the database ready on
+    /// success. Used by the `build-book-cache` maintenance task.
+    pub fn backfill_book_start(
+        &self,
+        cancel: Option<&AtomicBool>,
+        mut on_progress: impl FnMut(u64, u64),
+    ) -> Result<u64> {
+        let count = self.storage.game_count()?;
+        let mut done = 0u64;
+        let mut batch: Vec<(u32, bool, Option<String>)> = Vec::with_capacity(1_000);
+        for game in self.storage.iter_all_games()? {
+            if done.is_multiple_of(BOOK_SCAN_BATCH_SIZE as u64) {
+                check_cancelled(cancel)?;
+            }
+            let game = game?;
+            let first = game.moves.first().cloned();
+            let (is_standard, _) = crate::metadata_db::book_start_for_game(
+                &game.initial_fen,
+                first.as_deref(),
+            );
+            let stored = if is_standard { first } else { None };
+            batch.push((game.id.0, is_standard, stored));
+            done += 1;
+            if batch.len() >= 1_000 {
+                let entries: Vec<(u32, bool, Option<&str>)> = batch
+                    .iter()
+                    .map(|(id, std, first)| (*id, *std, first.as_deref()))
+                    .collect();
+                self.metadata_db.update_book_start_batch(&entries)?;
+                batch.clear();
+                on_progress(done, count as u64);
+            }
+        }
+        if !batch.is_empty() {
+            let entries: Vec<(u32, bool, Option<&str>)> = batch
+                .iter()
+                .map(|(id, std, first)| (*id, *std, first.as_deref()))
+                .collect();
+            self.metadata_db.update_book_start_batch(&entries)?;
+        }
+        on_progress(done, count as u64);
+        self.metadata_db.mark_book_start_backfilled()?;
+        Ok(done)
+    }
+
     /// Streams the exact-index game ids for `hash` with tombstone filtering
     /// and dedup. Index-only work: memory is one byte per game id.
-    fn collect_book_postings(&self, hash: u64) -> Result<Vec<u32>> {
+    fn collect_book_postings_with_cancel(
+        &self,
+        hash: u64,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<u32>> {
         let mut counted = vec![false; self.storage.game_count()? as usize];
         let mut ids = Vec::new();
         let tombstones = self.tombstone_filter()?;
@@ -265,7 +395,10 @@ impl Database {
             self.position_index.query_streaming(hash)?,
             tombstones,
         );
-        for posting in stream {
+        for (index, posting) in stream.enumerate() {
+            if index % BOOK_SCAN_BATCH_SIZE == 0 {
+                check_cancelled(cancel)?;
+            }
             let posting = posting?;
             let slot = posting.game_id.0 as usize;
             if slot >= counted.len() || counted[slot] {
@@ -288,7 +421,10 @@ impl Database {
         hash: u64,
         white_to_move: bool,
         workers: usize,
+        cancel: Option<&AtomicBool>,
     ) -> Result<HashMap<String, MoveAggregate>> {
+        // A superseded scan aborts before spawning workers.
+        check_cancelled(cancel)?;
         let batches: Vec<Vec<u32>> = ids.chunks(BOOK_SCAN_BATCH_SIZE).map(<[u32]>::to_vec).collect();
         let total_batches = batches.len();
 
@@ -322,6 +458,12 @@ impl Database {
         let mut received = 0usize;
         let mut failure: Option<crate::ChessBrowserError> = None;
         while received < total_batches {
+            // Cooperative cancellation while merging: workers finish their
+            // current batch but the merged result is discarded.
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                failure = Some(crate::ChessBrowserError::Cancelled);
+                break;
+            }
             match result_rx.recv() {
                 Ok(Ok(partial)) => {
                     for (uci, aggregate) in partial {
@@ -372,7 +514,7 @@ fn book_scan_worker(
         }
     };
     for batch in rx {
-        match replay_book_postings(&storage, &metadata, &batch, hash, white_to_move) {
+        match replay_book_postings(&storage, &metadata, &batch, hash, white_to_move, None) {
             Ok(partial) => {
                 if tx.send(Ok(partial)).is_err() {
                     return;
@@ -400,13 +542,21 @@ fn replay_book_postings(
     ids: &[u32],
     hash: u64,
     white_to_move: bool,
+    cancel: Option<&AtomicBool>,
 ) -> Result<HashMap<String, MoveAggregate>> {
     let mut sorted: Vec<u32> = ids.to_vec();
     sorted.sort_unstable();
+    // Metadata fetch in ≤900-id chunks would hide cancellation for huge
+    // posting lists; poll once up front (per-chunk polling happens below
+    // via the per-game batch check).
+    check_cancelled(cancel)?;
     let meta = metadata.book_rows(&sorted)?;
 
     let mut aggregates: HashMap<String, MoveAggregate> = HashMap::new();
-    for &game_id in ids {
+    for (index, &game_id) in ids.iter().enumerate() {
+        if index % BOOK_SCAN_BATCH_SIZE == 0 {
+            check_cancelled(cancel)?;
+        }
         let Some(game) = storage.read_game(CbdbGameId(game_id))? else {
             continue;
         };
@@ -891,11 +1041,14 @@ mod tests {
         )
         .unwrap();
 
-        // Lenient scan: tombstoned e4 posting is dropped, c4 is not yet
-        // visible, d4 is untouched.
+        // Fast path: `START_FEN` aggregates the v5 metadata columns, which
+        // the edit updated synchronously — unlike the position index, the
+        // metadata query is never stale. Both continuations are visible
+        // immediately (c4 from the edit, d4 untouched).
         let stats = db.book_position_stats(START_FEN, 10).unwrap();
-        assert_eq!(stats.total_games, 1);
-        assert_eq!(stats.moves[0].san, "d4");
+        assert_eq!(stats.total_games, 2);
+        assert!(stats.moves.iter().any(|m| m.san == "c4"));
+        assert!(stats.moves.iter().any(|m| m.san == "d4"));
 
         // A regular search runs the incremental sync; the delta segment
         // then shows up in the lenient scan too, with no rebuild marker.
@@ -951,7 +1104,7 @@ mod tests {
 
         let query = BoardState::new(Some(START_FEN)).unwrap();
         let hash = query.hash();
-        let postings = db.collect_book_postings(hash).unwrap();
+        let postings = db.collect_book_postings_with_cancel(hash, None).unwrap();
         // No duplicate ids (dedup by first occurrence); the soft-deleted
         // game is still indexed and only filtered out during replay.
         let mut ids: Vec<u32> = postings.clone();
@@ -961,9 +1114,9 @@ mod tests {
         assert_eq!(postings.len(), 4);
 
         let sequential =
-            replay_book_postings(&db.storage, &db.metadata_db, &postings, hash, true).unwrap();
+            replay_book_postings(&db.storage, &db.metadata_db, &postings, hash, true, None).unwrap();
         let parallel = db
-            .scan_book_postings_parallel(&postings, hash, true, 4)
+            .scan_book_postings_parallel(&postings, hash, true, 4, None)
             .unwrap();
         assert_eq!(sequential, parallel);
 
@@ -1004,6 +1157,109 @@ mod tests {
         assert_eq!(stats.total_games, 3);
         assert_eq!(stats.moves[0].games, 1);
         assert_eq!(stats.moves[1].games, 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn book_start_fast_path_matches_slow_scan() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        ingest(
+            &mut db,
+            &db_path,
+            "a.pgn",
+            &game_pgn("A", Some(2000), Some(1800), "1-0", "1. e4 e5 1-0"),
+        );
+        ingest(
+            &mut db,
+            &db_path,
+            "b.pgn",
+            &game_pgn("B", Some(1900), Some(2100), "0-1", "1. e4 c5 0-1"),
+        );
+        ingest(
+            &mut db,
+            &db_path,
+            "c.pgn",
+            &game_pgn("C", None, None, "1/2-1/2", "1. d4 d5 1/2-1/2"),
+        );
+        // Soft-deleted games must not leak into the fast path.
+        db.delete_game(CbdbGameId(2)).unwrap();
+
+        assert!(db.book_index_status().unwrap().book_start_ready);
+        let fast = db.book_position_stats(START_FEN, 50).unwrap();
+        assert_eq!(fast.total_games, 2);
+        assert_eq!(move_by(&fast, "e4").games, 2);
+        assert_eq!(move_by(&fast, "e4").avg_rating, Some(1950));
+        assert_eq!(fast.white_wins, 1);
+        assert_eq!(fast.black_wins, 1);
+
+        // Force the slow path by clearing the backfill marker and confirm
+        // the replay scan agrees exactly (fresh index: no staleness).
+        db.metadata_db.clear_book_start_backfilled().unwrap();
+        // New databases are born backfilled, so removing the marker is the
+        // only way to exercise the legacy path here.
+        assert!(!db.book_index_status().unwrap().book_start_ready);
+        let slow = db.book_position_stats(START_FEN, 50).unwrap();
+        assert_eq!(slow.total_games, fast.total_games);
+        assert_eq!(slow.white_wins, fast.white_wins);
+        assert_eq!(slow.draws, fast.draws);
+        assert_eq!(slow.black_wins, fast.black_wins);
+        assert_eq!(slow.unknown, fast.unknown);
+        assert_eq!(slow.avg_rating, fast.avg_rating);
+        for m in &fast.moves {
+            assert_eq!(move_by(&slow, &m.san).games, m.games);
+        }
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn book_start_backfill_repairs_legacy_rows() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        ingest(
+            &mut db,
+            &db_path,
+            "a.pgn",
+            &game_pgn("A", Some(2000), Some(1800), "1-0", "1. e4 e5 1-0"),
+        );
+        // Simulate a pre-v5 row: wipe the columns and the marker.
+        db.metadata_db
+            .update_book_start_batch(&[(0, false, None)])
+            .unwrap();
+        db.metadata_db.clear_book_start_backfilled().unwrap();
+        assert!(!db.book_index_status().unwrap().book_start_ready);
+
+        let done = db.backfill_book_start(None, |_, _| {}).unwrap();
+        assert_eq!(done, 1);
+        assert!(db.book_index_status().unwrap().book_start_ready);
+        let stats = db.book_position_stats(START_FEN, 10).unwrap();
+        assert_eq!(stats.total_games, 1);
+        assert_eq!(move_by(&stats, "e4").games, 1);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn book_scan_cancel_aborts_with_cancelled() {
+        use std::sync::atomic::AtomicBool;
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        ingest(
+            &mut db,
+            &db_path,
+            "a.pgn",
+            &game_pgn("A", None, None, "1-0", "1. e4 e5 1-0"),
+        );
+        let cancel = AtomicBool::new(true);
+        let err = db
+            .book_position_stats_with_cancel(AFTER_E4_FEN, 10, Some(&cancel))
+            .unwrap_err();
+        assert!(matches!(err, crate::ChessBrowserError::Cancelled));
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);

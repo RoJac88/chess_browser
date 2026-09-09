@@ -281,6 +281,11 @@ export type BookIndexStatusDto = {
 	pending: number,
 	exactSegments: number,
 	gameCount: number,
+	/**
+	 *  False until the v5 book start columns are backfilled: the tab must
+	 *  show the hard-block backfill loader instead of querying `START_FEN`.
+	 */
+	bookStartReady: boolean,
 };
 
 export type BookMoveStatsDto = {

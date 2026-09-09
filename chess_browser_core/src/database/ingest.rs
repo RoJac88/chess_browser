@@ -204,7 +204,7 @@ impl Database {
         let mut games_added = 0u32;
         let mut exact_postings: Vec<ExactPosting> = Vec::new();
         let mut mask_postings: Vec<MaskPosting> = Vec::new();
-        let mut metadata_entries: Vec<(u32, &GameTags, u16)> = Vec::new();
+        let mut metadata_entries: Vec<(u32, &GameTags, u16, bool, Option<&str>)> = Vec::new();
         let mut annotation_entries: Vec<(u32, &AnnotatedGame)> = Vec::new();
         // Non-standard PGN tags per game, preserved losslessly for export.
         let mut custom_tag_entries: Vec<(u32, Vec<(String, String)>)> = Vec::new();
@@ -255,7 +255,19 @@ impl Database {
                     let game_id = CbdbGameId(start_id.0 + i as u32);
                     let game_hash = game.identity_hash;
                     appender.write_game(game_id, &game.initial_fen, &game.moves, game_hash)?;
-                    metadata_entries.push((game_id.0, &game.tags, game.moves.len() as u16));
+                    let first_uci = game.moves.first().map(|m| m.uci.as_str());
+                    let (is_standard, _) =
+                        crate::metadata_db::book_start_for_game(&game.initial_fen, first_uci);
+                    // Store the first move only for standard starts; other
+                    // positions fall back to the replay scan.
+                    let stored_first = if is_standard { first_uci } else { None };
+                    metadata_entries.push((
+                        game_id.0,
+                        &game.tags,
+                        game.moves.len() as u16,
+                        is_standard,
+                        stored_first,
+                    ));
                     let customs = crate::types::split_custom_tags(&game.raw_tags);
                     if !customs.is_empty() {
                         custom_tag_entries.push((game_id.0, customs));
@@ -293,7 +305,7 @@ impl Database {
                 if !config.bulk {
                     self.metadata_db.drop_import_indexes()?;
                 }
-                self.metadata_db.batch_append(&metadata_entries)?;
+                self.metadata_db.batch_append_with_book_start(&metadata_entries)?;
                 if !config.bulk {
                     self.metadata_db.recreate_import_indexes()?;
                 }

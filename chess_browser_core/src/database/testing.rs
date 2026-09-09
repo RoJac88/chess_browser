@@ -4276,6 +4276,7 @@ mod bulk_import_tests {
         for expected in [
             "idx_metadata_black",
             "idx_metadata_black_elo",
+            "idx_metadata_book_start",
             "idx_metadata_date",
             "idx_metadata_deleted",
             "idx_metadata_event",
@@ -4350,7 +4351,7 @@ mod bulk_import_tests {
         }
         // Committed batches survive the abort; the pending window does not.
         assert_eq!(db.game_count().unwrap(), 10_240);
-        assert_eq!(metadata_index_names(&db_path).len(), 7);
+        assert_eq!(metadata_index_names(&db_path).len(), 8);
 
         // Reopen and query: the database is fully usable.
         db.close().unwrap();
@@ -4375,7 +4376,7 @@ mod bulk_import_tests {
             .unwrap();
         session.abort();
         assert_eq!(db.game_count().unwrap(), 10_240);
-        assert_eq!(metadata_index_names(&db_path).len(), 7);
+        assert_eq!(metadata_index_names(&db_path).len(), 8);
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
@@ -4857,7 +4858,7 @@ mod import_session_tests {
                 .map(|row| row.unwrap())
                 .collect()
         };
-        assert_eq!(names.len(), 7, "{names:?}");
+        assert_eq!(names.len(), 8, "{names:?}");
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);

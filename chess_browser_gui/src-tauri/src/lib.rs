@@ -55,6 +55,11 @@ pub struct AppState {
     /// rebuilds triggered by queries; explicit operations use task-scoped
     /// flags in [`TaskManager`]).
     pub rebuild_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// Active opening-book query cancel flags keyed by database path. Each
+    /// new `book_moves` call swaps in a fresh flag and cancels the previous
+    /// one, so fast scrolling supersedes stale scans without a separate
+    /// cancel command. `Arc` so workers can reap entries after `.await`.
+    pub book_cancels: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     /// Bumped by every mutating command; used for candidate-cache invalidation.
     pub generation: AtomicU64,
     pub candidate_cache: Mutex<Option<CandidateCacheEntry>>,
@@ -254,6 +259,7 @@ pub fn run() {
             engine_tasks: Arc::new(Mutex::new(HashMap::new())),
             page_permits: Arc::new(tokio::sync::Semaphore::new(8)),
             rebuild_cancels: Mutex::new(HashMap::new()),
+            book_cancels: Arc::new(Mutex::new(HashMap::new())),
             generation: AtomicU64::new(0),
             candidate_cache: Mutex::new(None),
             entity_cache: entity_cache::EntityCache::new(),
@@ -342,12 +348,14 @@ mod tests {
             pending: 3,
             exact_segments: 12,
             game_count: 250_000,
+            book_start_ready: true,
         };
         let json = serde_json::to_value(status).unwrap();
         assert_eq!(json["state"], "stale");
         assert_eq!(json["pending"], 3);
         assert_eq!(json["exactSegments"], 12);
         assert_eq!(json["gameCount"], 250_000);
+        assert_eq!(json["bookStartReady"], true);
 
         let stats = BookPositionStatsDto {
             total_games: 4,

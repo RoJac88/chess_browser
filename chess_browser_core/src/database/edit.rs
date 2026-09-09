@@ -232,8 +232,17 @@ impl Database {
                 )?;
 
                 let tx = self.metadata_db.begin_transaction()?;
-                self.metadata_db
-                    .update_tags(id.0, tags, new_mainline.len() as u16)?;
+                let first_uci = new_mainline.first().map(|s| s.as_str());
+                let (is_standard, _) =
+                    crate::metadata_db::book_start_for_game(effective_fen, first_uci);
+                let stored_first = if is_standard { first_uci } else { None };
+                self.metadata_db.update_tags_with_book_start(
+                    id.0,
+                    tags,
+                    new_mainline.len() as u16,
+                    is_standard,
+                    stored_first,
+                )?;
                 if annotations.is_empty() {
                     self.metadata_db.delete_annotations(id.0)?;
                 } else {
@@ -345,8 +354,17 @@ impl Database {
                 Journal::record(&self.path, txn, "ingest", "binaries", None)?;
 
                 let tx = self.metadata_db.begin_transaction()?;
-                self.metadata_db
-                    .append(game_id.0, tags, mainline.len() as u16)?;
+                let first_uci = mainline.first().map(|s| s.as_str());
+                let (is_standard, _) =
+                    crate::metadata_db::book_start_for_game(initial_fen, first_uci);
+                let stored_first = if is_standard { first_uci } else { None };
+                self.metadata_db.batch_append_with_book_start(&[(
+                    game_id.0,
+                    tags,
+                    mainline.len() as u16,
+                    is_standard,
+                    stored_first,
+                )])?;
                 if !annotations.is_empty() {
                     self.metadata_db
                         .write_annotations(game_id.0, &annotations)?;

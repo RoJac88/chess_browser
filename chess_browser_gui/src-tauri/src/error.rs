@@ -57,6 +57,10 @@ pub fn task_panicked<E: std::fmt::Display>(e: E) -> CommandError {
 pub fn cmd_error(e: chess_browser_core::ChessBrowserError) -> CommandError {
     use chess_browser_core::ChessBrowserError;
     match e {
+        ChessBrowserError::Cancelled => CommandError::new(
+            "cancelled",
+            "Query superseded by a newer request",
+        ),
         ChessBrowserError::IncompatibleVersion { found, supported } => CommandError::new(
             "incompatible_version",
             format!(

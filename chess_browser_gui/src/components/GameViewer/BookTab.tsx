@@ -167,9 +167,20 @@ export function BookTab(props: BookTabProps) {
 		}
 	};
 
+	const startBuildBookCache = async () => {
+		const path = referencePath();
+		if (!path) return;
+		try {
+			await createMaintenanceTask("build-book-cache", path);
+		} catch (e) {
+			showError("Could not build book cache", extractError(e).message);
+		}
+	};
+
 	// Rebuild detection: any active reindex/build task on the
 	// reference database puts the tab in a loading state, whatever window
-	// started it (the task store is hydrated globally).
+	// started it (the task store is hydrated globally). `build-book-cache`
+	// hard-blocks the tab: no book query is issued while it runs.
 	const rebuildTask = () =>
 		tasks
 			.tasks()
@@ -179,20 +190,39 @@ export function BookTab(props: BookTabProps) {
 					(task.kind === "reindex" ||
 						task.kind === "build-indexes" ||
 						task.kind === "build-positions" ||
-						task.kind === "build-mask") &&
+						task.kind === "build-mask" ||
+						task.kind === "build-book-cache") &&
 					isActiveStatus(task.status),
 			);
 
-	// --- Per-position statistics (latest-wins, cached) ----------------------
+	// --- Per-position statistics (latest-wins, cached, debounced) ---------
 	const [stats, setStats] = createSignal<BookPositionStats | null>(null);
 	const [loading, setLoading] = createSignal(false);
 	const [fetchError, setFetchError] = createSignal<string | null>(null);
+
+	/** Trailing debounce for uncached positions: fast scrolling through the
+	 * first moves coalesces into one backend call per pause. Cache hits
+	 * bypass the timer and resolve synchronously. */
+	const BOOK_FETCH_DEBOUNCE_MS = 120;
+	// Latest-wins generation: only the newest request may commit. Effect
+	// re-runs bump it, so superseded responses (including backend calls the
+	// auto-cancel did not catch in time) are dropped.
+	let bookRequestSeq = 0;
 
 	createEffect(() => {
 		const path = referencePath();
 		const fen = gameStore.currentFen();
 		const indexStatus = status();
 		if (!path || !fen || !indexStatus || indexStatus.state === "missing") {
+			setStats(null);
+			setLoading(false);
+			setFetchError(null);
+			return;
+		}
+		// Hard block: until the v5 book columns are backfilled (or a
+		// backfill task is running, covered by `rebuildTask`), no query is
+		// issued at all — the view shows the loader/notice instead.
+		if (!indexStatus.bookStartReady || rebuildTask()) {
 			setStats(null);
 			setLoading(false);
 			return;
@@ -206,28 +236,32 @@ export function BookTab(props: BookTabProps) {
 			return;
 		}
 
-		let cancelled = false;
+		const seq = ++bookRequestSeq;
 		setLoading(true);
 		setFetchError(null);
-		bookMoves(path, fen)
-			.then((result) => {
-				if (!cancelled) {
+		const timer = setTimeout(() => {
+			bookMoves(path, fen)
+				.then((result) => {
+					if (seq !== bookRequestSeq) return;
 					storeBookStats(path, fen, result);
 					setStats(result);
-				}
-			})
-			.catch((e) => {
-				if (!cancelled) {
+				})
+				.catch((e) => {
+					if (seq !== bookRequestSeq) return;
+					const err = extractError(e);
+					// Superseded scans abort backend-side with `cancelled`
+					// (auto-cancel-previous-for-path); never surface those.
+					if (err.code === "cancelled") return;
 					setStats(null);
-					setFetchError(extractError(e).message);
-				}
-			})
-			.finally(() => {
-				if (!cancelled) setLoading(false);
-			});
+					setFetchError(err.message);
+				})
+				.finally(() => {
+					if (seq !== bookRequestSeq) return;
+					setLoading(false);
+				});
+		}, BOOK_FETCH_DEBOUNCE_MS);
 		onCleanup(() => {
-			// Latest-wins: navigating away invalidates the in-flight response.
-			cancelled = true;
+			clearTimeout(timer);
 		});
 	});
 
@@ -322,6 +356,18 @@ export function BookTab(props: BookTabProps) {
 				} as NoticeView,
 				actionLabel: "Build index",
 				onAction: () => void startBuildPositions(),
+			};
+		}
+		if (status() && !status()!.bookStartReady) {
+			return {
+				notice: {
+					kind: "warning",
+					title: "Book cache not built",
+					message:
+						"This reference database predates the instant opening explorer. Build the book cache once to make the starting position load instantly.",
+				} as NoticeView,
+				actionLabel: "Build book cache",
+				onAction: () => void startBuildBookCache(),
 			};
 		}
 		return null;

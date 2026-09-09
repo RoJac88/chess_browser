@@ -14,9 +14,32 @@ use crate::types::*;
 /// column and the `sources` ledger table); v3 adds the `db_settings`
 /// key-value table for per-database defaults (currently the import
 /// compression level); v4 adds the `sources.partial` flag marking sources
-/// whose last import was cancelled before completion. Independent of the
+/// whose last import was cancelled before completion; v5 adds the
+/// opening-book start-position columns (`is_standard_start`,
+/// `first_move_uci`) plus a partial index so `START_FEN` book queries are a
+/// single indexed `GROUP BY`. Independent of the
 /// binary format's component versions.
-pub(crate) const METADATA_SCHEMA_VERSION: i64 = 4;
+pub(crate) const METADATA_SCHEMA_VERSION: i64 = 5;
+
+/// Standard initial position FEN shared by the book start-position fast
+/// path. Kept here (rather than importing the ChessBase decoder) so both
+/// ingest and backfill classify rows identically.
+pub(crate) const STANDARD_START_FEN: &str =
+    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+/// Derives the book start-position columns from a stored game: standard
+/// start plus a first mainline move. Non-standard starts and empty mainlines
+/// yield `(false, None)` and fall back to the replay scan.
+pub(crate) fn book_start_for_game(initial_fen: &str, first_move_uci: Option<&str>) -> (bool, Option<String>) {
+    if initial_fen == STANDARD_START_FEN {
+        match first_move_uci {
+            Some(uci) if !uci.is_empty() => (true, Some(uci.to_string())),
+            _ => (false, None),
+        }
+    } else {
+        (false, None)
+    }
+}
 
 /// `db_settings` key holding the per-database zstd level used by imports
 /// that do not carry an explicit per-import override.
@@ -30,8 +53,13 @@ pub(crate) struct MetadataDb {
     conn: Connection,
 }
 
+/// One row of the `START_FEN` fast-path aggregation: `(first-move UCI,
+/// result, mover's Elo)`. Deleted games and rows without a first move never
+/// leave SQLite.
+pub(crate) type BookStartRow = (String, Option<GameResult>, Option<u16>);
+
 /// Soft-delete flag, result and Elo of one game, exactly as opening-book
-/// aggregation needs them (see [`MetadataDb::book_row`]).
+/// aggregation needs them (see [`MetadataDb::book_rows`]).
 pub(crate) struct BookGameMeta {
     pub deleted: bool,
     pub result: Option<GameResult>,
@@ -150,7 +178,8 @@ impl MetadataDb {
              CREATE INDEX IF NOT EXISTS idx_metadata_white_elo ON metadata(white_elo);
              CREATE INDEX IF NOT EXISTS idx_metadata_black_elo ON metadata(black_elo);
              CREATE INDEX IF NOT EXISTS idx_metadata_date ON metadata(date_year, date_month, date_day);
-             CREATE INDEX IF NOT EXISTS idx_metadata_deleted ON metadata(game_id) WHERE deleted = 1;",
+             CREATE INDEX IF NOT EXISTS idx_metadata_deleted ON metadata(game_id) WHERE deleted = 1;
+             CREATE INDEX IF NOT EXISTS idx_metadata_book_start ON metadata(is_standard_start, first_move_uci) WHERE deleted = 0;",
         )?;
         Ok(Self { conn })
     }
@@ -188,7 +217,8 @@ impl MetadataDb {
              CREATE INDEX IF NOT EXISTS idx_metadata_white_elo ON metadata(white_elo);
              CREATE INDEX IF NOT EXISTS idx_metadata_black_elo ON metadata(black_elo);
              CREATE INDEX IF NOT EXISTS idx_metadata_date ON metadata(date_year, date_month, date_day);
-             CREATE INDEX IF NOT EXISTS idx_metadata_deleted ON metadata(game_id) WHERE deleted = 1;",
+             CREATE INDEX IF NOT EXISTS idx_metadata_deleted ON metadata(game_id) WHERE deleted = 1;
+             CREATE INDEX IF NOT EXISTS idx_metadata_book_start ON metadata(is_standard_start, first_move_uci) WHERE deleted = 0;",
         )?;
         Ok(Self { conn })
     }
@@ -268,6 +298,39 @@ impl MetadataDb {
                 value TEXT NOT NULL
             );",
         )?;
+
+        // v5: opening-book start-position columns. Written atomically with
+        // the game row on ingest/edit, so no separate cache invalidation is
+        // needed; older rows backfill to (0, NULL) and are repaired by the
+        // `build-book-cache` maintenance task.
+        let columns: Vec<String> = conn
+            .prepare("PRAGMA table_info(metadata)")?
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if !columns.iter().any(|name| name == "is_standard_start") {
+            conn.execute_batch(
+                "ALTER TABLE metadata ADD COLUMN is_standard_start INTEGER NOT NULL DEFAULT 0",
+            )?;
+        }
+        if !columns.iter().any(|name| name == "first_move_uci") {
+            conn.execute_batch("ALTER TABLE metadata ADD COLUMN first_move_uci TEXT;")?;
+        }
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_metadata_book_start ON metadata(is_standard_start, first_move_uci) WHERE deleted = 0;",
+        )?;
+
+        // Databases created after v5 start life backfilled (empty is
+        // trivially ready; every later insert carries the columns). Legacy
+        // databases keep marker absent until the backfill task completes.
+        let total: i64 = conn
+            .query_row("SELECT COUNT(*) FROM metadata", [], |row| row.get(0))
+            .unwrap_or(0);
+        if total == 0 {
+            conn.execute(
+                "INSERT OR IGNORE INTO db_settings (key, value) VALUES ('book.start_backfilled', '1')",
+                [],
+            )?;
+        }
 
         conn.execute_batch(&format!("PRAGMA user_version = {METADATA_SCHEMA_VERSION};"))?;
         Ok(())
@@ -383,6 +446,10 @@ impl MetadataDb {
         Ok(())
     }
 
+    // Legacy wrappers kept for test helpers (`pgn_filter`, `pgn_db`,
+    // `metadata_db` tests); production ingest/edit paths use the
+    // `*_with_book_start` variants that carry the v5 book columns.
+    #[allow(dead_code)]
     pub fn append(&self, game_id: u32, tags: &GameTags, moves: u16) -> Result<()> {
         let (date_year, date_month, date_day) = match &tags.date {
             Some(gd) => (
@@ -415,6 +482,9 @@ impl MetadataDb {
         Ok(())
     }
 
+    // See `append`: test-helper wrapper; production uses
+    // `batch_append_with_book_start`.
+    #[allow(dead_code)]
     pub fn batch_append(&self, entries: &[(u32, &GameTags, u16)]) -> Result<()> {
         const BATCH_SIZE: usize = 50;
         const COLS: usize = 13;
@@ -519,6 +589,215 @@ impl MetadataDb {
         Ok(())
     }
 
+    /// Batch insert carrying the book start-position columns. Production
+    /// ingest uses this; the legacy [`Self::batch_append`] delegates with
+    /// non-standard defaults for PGN/other callers that do not track them.
+    pub fn batch_append_with_book_start(
+        &self,
+        entries: &[(u32, &GameTags, u16, bool, Option<&str>)],
+    ) -> Result<()> {
+        const BATCH_SIZE: usize = 50;
+        const COLS: usize = 15;
+        let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+        let mut sql = String::with_capacity(1024);
+        let mut batch_count = 0usize;
+
+        for &(game_id, tags, moves, is_standard_start, first_move_uci) in entries {
+            let (date_year, date_month, date_day) = match &tags.date {
+                Some(gd) => (
+                    gd.year.map(|v| v as i64),
+                    gd.month.map(|v| v as i64),
+                    gd.day.map(|v| v as i64),
+                ),
+                None => (None, None, None),
+            };
+            if batch_count == 0 {
+                sql.push_str(
+                    "INSERT INTO metadata (game_id, white, black, white_elo, black_elo, event, site, date_year, date_month, date_day, round, result, moves, is_standard_start, first_move_uci) VALUES ",
+                );
+            } else {
+                sql.push(',');
+            }
+            let base = batch_count * COLS;
+            sql.push('(');
+            for col in 0..COLS {
+                if col > 0 {
+                    sql.push(',');
+                }
+                sql.push('?');
+                sql.push_str(&(base + col + 1).to_string());
+            }
+            sql.push(')');
+            params.push(Box::new(game_id));
+            params.push(Box::new(tags.white.clone()));
+            params.push(Box::new(tags.black.clone()));
+            params.push(Box::new(tags.white_elo));
+            params.push(Box::new(tags.black_elo));
+            params.push(Box::new(tags.event.clone()));
+            params.push(Box::new(tags.site.clone()));
+            params.push(Box::new(date_year));
+            params.push(Box::new(date_month));
+            params.push(Box::new(date_day));
+            params.push(Box::new(tags.round.clone()));
+            params.push(Box::new(encode_result(&tags.result)));
+            params.push(Box::new(moves));
+            params.push(Box::new(is_standard_start as i64));
+            params.push(Box::new(first_move_uci.map(|s| s.to_string())));
+            batch_count += 1;
+
+            if batch_count == BATCH_SIZE {
+                let owned_refs: Vec<&dyn rusqlite::types::ToSql> =
+                    params.iter().map(|p| p.as_ref()).collect();
+                self.conn
+                    .execute(&sql, rusqlite::params_from_iter(owned_refs))?;
+                sql.clear();
+                params.clear();
+                batch_count = 0;
+            }
+        }
+
+        if batch_count > 0 {
+            let owned_refs: Vec<&dyn rusqlite::types::ToSql> =
+                params.iter().map(|p| p.as_ref()).collect();
+            self.conn
+                .execute(&sql, rusqlite::params_from_iter(owned_refs))?;
+        }
+
+        Ok(())
+    }
+
+    /// Replaces an existing game's metadata row including the book
+    /// start-position columns (edit path). The legacy [`Self::update_tags`]
+    /// keeps tags-only semantics for callers that do not track them.
+    pub fn update_tags_with_book_start(
+        &self,
+        game_id: u32,
+        tags: &GameTags,
+        moves: u16,
+        is_standard_start: bool,
+        first_move_uci: Option<&str>,
+    ) -> Result<()> {
+        let (date_year, date_month, date_day) = match &tags.date {
+            Some(gd) => (
+                gd.year.map(|v| v as i64),
+                gd.month.map(|v| v as i64),
+                gd.day.map(|v| v as i64),
+            ),
+            None => (None, None, None),
+        };
+
+        let mut stmt = self.conn.prepare_cached(
+            "UPDATE metadata
+             SET white = ?1, black = ?2, white_elo = ?3, black_elo = ?4,
+                 event = ?5, site = ?6, date_year = ?7, date_month = ?8,
+                 date_day = ?9, round = ?10, result = ?11, moves = ?12,
+                 is_standard_start = ?13, first_move_uci = ?14
+             WHERE game_id = ?15",
+        )?;
+        stmt.execute(params![
+            tags.white,
+            tags.black,
+            tags.white_elo,
+            tags.black_elo,
+            tags.event,
+            tags.site,
+            date_year,
+            date_month,
+            date_day,
+            tags.round,
+            encode_result(&tags.result),
+            moves,
+            is_standard_start as i64,
+            first_move_uci,
+            game_id,
+        ])?;
+        Ok(())
+    }
+
+    /// Single indexed aggregation backing the `START_FEN` fast path: one row
+    /// per `(first_move, result, mover elo)`. Deleted games and rows without
+    /// a first move never leave SQLite.
+    pub(crate) fn book_start_rows(&self) -> Result<Vec<BookStartRow>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT first_move_uci, result, white_elo FROM metadata
+             WHERE deleted = 0 AND is_standard_start = 1 AND first_move_uci IS NOT NULL",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let uci: String = row.get(0)?;
+            let result_int: Option<i64> = row.get(1)?;
+            let result = result_int.map(|v| match v {
+                1 => GameResult::WhiteWins,
+                2 => GameResult::BlackWins,
+                3 => GameResult::Draw,
+                _ => GameResult::Unknown,
+            });
+            let elo = row.get::<_, Option<i64>>(2)?.map(|v| v as u16);
+            out.push((uci, result, elo));
+        }
+        Ok(out)
+    }
+
+    /// True when every metadata row carries backfilled book start columns.
+    /// Fresh/fully-backfilled DBs serve `START_FEN` from the index; legacy
+    /// DBs report false until the `build-book-cache` task completes.
+    pub(crate) fn book_start_ready(&self) -> Result<bool> {
+        // Rows predating v5 have the v5 columns but were inserted before the
+        // backfill marker existed; the marker is set once per database after
+        // a full backfill (or on databases created after v5, where every
+        // insert already carries the columns).
+        let marker: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM db_settings WHERE key = 'book.start_backfilled'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if marker.as_deref() == Some("1") {
+            return Ok(true);
+        }
+        let total: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM metadata", [], |row| row.get(0))?;
+        if total == 0 {
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn mark_book_start_backfilled(&self) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO db_settings (key, value) VALUES ('book.start_backfilled', '1')",
+            [],
+        )?;
+        Ok(())
+    }
+
+    /// Test/support helper: drops the backfill marker so the legacy replay
+    /// path can be exercised on demand. Kept for `database::book` tests;
+    /// production never clears the marker.
+    #[allow(dead_code)]
+    pub(crate) fn clear_book_start_backfilled(&self) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM db_settings WHERE key = 'book.start_backfilled'",
+            [],
+        )?;
+        Ok(())
+    }
+
+    /// Repairs one batch of rows from stored game data during backfill.
+    pub(crate) fn update_book_start_batch(&self, entries: &[(u32, bool, Option<&str>)]) -> Result<()> {
+        let mut stmt = self.conn.prepare_cached(
+            "UPDATE metadata SET is_standard_start = ?1, first_move_uci = ?2 WHERE game_id = ?3",
+        )?;
+        for &(game_id, is_standard, first_move) in entries {
+            stmt.execute(params![is_standard as i64, first_move, game_id])?;
+        }
+        Ok(())
+    }
+
     pub fn get_by_id(&self, game_id: u32) -> Result<Option<GameTags>> {
         let mut stmt = self.conn.prepare(
             "SELECT white, black, white_elo, black_elo, event, site,
@@ -615,7 +894,8 @@ impl MetadataDb {
              DROP INDEX IF EXISTS idx_metadata_event;
              DROP INDEX IF EXISTS idx_metadata_white_elo;
              DROP INDEX IF EXISTS idx_metadata_black_elo;
-             DROP INDEX IF EXISTS idx_metadata_date;",
+             DROP INDEX IF EXISTS idx_metadata_date;
+             DROP INDEX IF EXISTS idx_metadata_book_start;",
         )?;
         Ok(())
     }
@@ -628,7 +908,8 @@ impl MetadataDb {
              CREATE INDEX IF NOT EXISTS idx_metadata_event ON metadata(event);
              CREATE INDEX IF NOT EXISTS idx_metadata_white_elo ON metadata(white_elo);
              CREATE INDEX IF NOT EXISTS idx_metadata_black_elo ON metadata(black_elo);
-             CREATE INDEX IF NOT EXISTS idx_metadata_date ON metadata(date_year, date_month, date_day);",
+             CREATE INDEX IF NOT EXISTS idx_metadata_date ON metadata(date_year, date_month, date_day);
+             CREATE INDEX IF NOT EXISTS idx_metadata_book_start ON metadata(is_standard_start, first_move_uci) WHERE deleted = 0;",
         )?;
         Ok(())
     }
