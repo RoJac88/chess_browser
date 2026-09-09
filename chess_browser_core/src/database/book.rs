@@ -338,14 +338,21 @@ impl Database {
     /// Backfills the v5 book start columns from `games.dat` in id order,
     /// reporting progress and honoring `cancel`. Marks the database ready on
     /// success. Used by the `build-book-cache` maintenance task.
+    ///
+    /// Each batch commits in one explicit SQLite transaction: without it
+    /// every row would fsync in autocommit mode (~10² rows/s on typical
+    /// disks, i.e. hours for million-game databases). Per-batch commits
+    /// keep cancellation cheap — a cancelled run keeps committed batches
+    /// but never sets the ready marker, so a retry repairs the rest.
     pub fn backfill_book_start(
         &self,
         cancel: Option<&AtomicBool>,
         mut on_progress: impl FnMut(u64, u64),
     ) -> Result<u64> {
+        const BACKFILL_BATCH: usize = 10_000;
         let count = self.storage.game_count()?;
         let mut done = 0u64;
-        let mut batch: Vec<(u32, bool, Option<String>)> = Vec::with_capacity(1_000);
+        let mut batch: Vec<(u32, bool, Option<String>)> = Vec::with_capacity(BACKFILL_BATCH);
         for game in self.storage.iter_all_games()? {
             if done.is_multiple_of(BOOK_SCAN_BATCH_SIZE as u64) {
                 check_cancelled(cancel)?;
@@ -359,26 +366,29 @@ impl Database {
             let stored = if is_standard { first } else { None };
             batch.push((game.id.0, is_standard, stored));
             done += 1;
-            if batch.len() >= 1_000 {
-                let entries: Vec<(u32, bool, Option<&str>)> = batch
-                    .iter()
-                    .map(|(id, std, first)| (*id, *std, first.as_deref()))
-                    .collect();
-                self.metadata_db.update_book_start_batch(&entries)?;
+            if batch.len() >= BACKFILL_BATCH {
+                self.flush_backfill_batch(&batch)?;
                 batch.clear();
                 on_progress(done, count as u64);
             }
         }
         if !batch.is_empty() {
-            let entries: Vec<(u32, bool, Option<&str>)> = batch
-                .iter()
-                .map(|(id, std, first)| (*id, *std, first.as_deref()))
-                .collect();
-            self.metadata_db.update_book_start_batch(&entries)?;
+            self.flush_backfill_batch(&batch)?;
         }
         on_progress(done, count as u64);
         self.metadata_db.mark_book_start_backfilled()?;
         Ok(done)
+    }
+
+    /// Writes one backfill batch inside a single SQLite transaction.
+    fn flush_backfill_batch(&self, batch: &[(u32, bool, Option<String>)]) -> Result<()> {
+        let tx = self.metadata_db.begin_transaction()?;
+        let entries: Vec<(u32, bool, Option<&str>)> = batch
+            .iter()
+            .map(|(id, std, first)| (*id, *std, first.as_deref()))
+            .collect();
+        self.metadata_db.update_book_start_batch(&entries)?;
+        tx.commit()
     }
 
     /// Streams the exact-index game ids for `hash` with tombstone filtering
@@ -1260,6 +1270,49 @@ mod tests {
             .book_position_stats_with_cancel(AFTER_E4_FEN, 10, Some(&cancel))
             .unwrap_err();
         assert!(matches!(err, crate::ChessBrowserError::Cancelled));
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn book_backfill_cancel_keeps_batches_without_marking_ready() {
+        use std::sync::atomic::AtomicBool;
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        ingest(
+            &mut db,
+            &db_path,
+            "a.pgn",
+            &game_pgn("A", None, None, "1-0", "1. e4 e5 1-0"),
+        );
+        ingest(
+            &mut db,
+            &db_path,
+            "b.pgn",
+            &game_pgn("B", None, None, "0-1", "1. d4 d5 0-1"),
+        );
+        // Simulate pre-v5 rows: wipe the columns and the marker.
+        db.metadata_db
+            .update_book_start_batch(&[(0, false, None), (1, false, None)])
+            .unwrap();
+        db.metadata_db.clear_book_start_backfilled().unwrap();
+
+        // Cancel before the first batch boundary aborts without writing the
+        // ready marker; committed batches (none here) would survive.
+        let cancel = AtomicBool::new(true);
+        let err = db
+            .backfill_book_start(Some(&cancel), |_, _| {})
+            .unwrap_err();
+        assert!(matches!(err, crate::ChessBrowserError::Cancelled));
+        assert!(!db.book_index_status().unwrap().book_start_ready);
+
+        // A retry without cancel completes and marks ready.
+        let done = db.backfill_book_start(None, |_, _| {}).unwrap();
+        assert_eq!(done, 2);
+        assert!(db.book_index_status().unwrap().book_start_ready);
+        let stats = db.book_position_stats(START_FEN, 10).unwrap();
+        assert_eq!(stats.total_games, 2);
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
