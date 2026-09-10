@@ -13,6 +13,7 @@ import {
 import { Button } from "../ui/Button";
 import { DialogFooter } from "../ui/DialogFooter";
 import { DialogHeader } from "../ui/DialogHeader";
+import { EmptyState } from "../ui/EmptyState";
 import { FormField } from "../ui/FormField";
 import { IconButton } from "../ui/IconButton";
 import { LabeledTextField } from "../ui/LabeledTextField";
@@ -349,9 +350,7 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
 						</Show>
 						<Show
 							when={customTags().length > 0}
-							fallback={
-								<p class="save-game__custom-empty">No additional tags.</p>
-							}
+							fallback={<EmptyState message="No additional tags." />}
 						>
 							<div class="save-game__custom-list">
 								<For each={customTags()}>

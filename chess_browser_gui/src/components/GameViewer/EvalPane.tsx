@@ -1,4 +1,3 @@
-import { Switch } from "@kobalte/core/switch";
 import {
 	createEffect,
 	createMemo,
@@ -22,6 +21,7 @@ import { useGameStore } from "../../stores/gameStore";
 import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
 import { GearIcon, PauseIcon, PlayIcon } from "../icons";
 import { IconButton } from "../ui/IconButton";
+import { UiSwitch } from "../ui/Switch";
 import "./EvalPane.css";
 
 interface EvalPaneProps {
@@ -173,19 +173,14 @@ export function EvalPane(props: EvalPaneProps) {
 		<div class="eval-pane">
 			<div class="eval-pane__controls">
 				<div class="eval-pane__left">
-					<Switch
-						class="eval-pane__switch"
+					<UiSwitch
 						checked={engine.enabled()}
 						disabled={!configStore.selectedEngine() || stopped()}
+						ariaLabel="Toggle engine analysis"
 						onChange={(next) =>
 							props.dispatch("engine.toggle", { enabled: next })
 						}
-					>
-						<Switch.Input class="eval-pane__switch-input" />
-						<Switch.Control class="eval-pane__switch-control">
-							<Switch.Thumb class="eval-pane__switch-thumb" />
-						</Switch.Control>
-					</Switch>
+					/>
 
 					<span
 						class="eval-pane__eval"

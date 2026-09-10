@@ -1,0 +1,15 @@
+.divider {
+	border: none;
+	margin: 0;
+	background: var(--color-separator);
+}
+
+.divider[data-orientation="horizontal"] {
+	height: 1px;
+	width: 100%;
+}
+
+.divider[data-orientation="vertical"] {
+	width: 1px;
+	align-self: stretch;
+}

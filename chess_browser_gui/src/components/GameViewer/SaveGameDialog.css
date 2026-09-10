@@ -51,12 +51,6 @@
 	opacity: 0.7;
 }
 
-.save-game__custom-empty {
-	margin: 0;
-	font-size: var(--font-size-sm);
-	color: var(--color-text-secondary);
-}
-
 .save-game__custom-list {
 	display: flex;
 	flex-direction: column;

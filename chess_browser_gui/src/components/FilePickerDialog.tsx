@@ -16,6 +16,8 @@ import { Button } from "./ui/Button";
 import { ContextMenu } from "./ui/ContextMenu";
 import { DialogFooter } from "./ui/DialogFooter";
 import { DialogHeader } from "./ui/DialogHeader";
+import { EmptyState } from "./ui/EmptyState";
+import { LoadingState } from "./ui/LoadingState";
 import { Modal } from "./ui/Modal";
 import { StatusMessage } from "./ui/StatusMessage";
 import "./DatabasePickerDialog.css";
@@ -337,19 +339,10 @@ export function FilePickerDialog(rawProps: FilePickerDialogProps) {
 					}}
 				/>
 				<div class="database-picker__list-wrap">
-					<Show
-						when={!loading()}
-						fallback={
-							<div class="database-picker__loading">
-								<span class="spinner spinner--mini" /> Loading…
-							</div>
-						}
-					>
+					<Show when={!loading()} fallback={<LoadingState label="Loading…" />}>
 						<Show
 							when={entries().length > 0}
-							fallback={
-								<div class="database-picker__empty">{props.emptyMessage}</div>
-							}
+							fallback={<EmptyState message={props.emptyMessage} />}
 						>
 							<EntryList
 								entries={entries()}

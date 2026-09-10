@@ -1,0 +1,14 @@
+/* Shared Kobalte tooltip content. Previously each caller hand-rolled the
+   same surface/border/padding rules under its own class name. */
+
+.ui-tooltip {
+	max-width: 260px;
+	padding: var(--spacing-xs) var(--spacing-sm);
+	border-radius: var(--border-radius);
+	background: var(--color-bg-surface);
+	color: var(--color-text-primary);
+	font-size: var(--font-size-sm);
+	border: 1px solid var(--color-border);
+	box-shadow: var(--shadow-md);
+	z-index: var(--z-dropdown);
+}

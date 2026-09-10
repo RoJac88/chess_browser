@@ -6,11 +6,15 @@ export function Badge(props: {
 	variant: BadgeVariant;
 	children: JSX.Element;
 	class?: string;
+	title?: string;
 }): JSX.Element {
 	const base = props.class ?? "";
 	const extra = base ? ` ${base}--${props.variant}` : "";
 	return (
-		<span class={`badge badge--${props.variant} ${base}${extra}`}>
+		<span
+			class={`badge badge--${props.variant} ${base}${extra}`}
+			title={props.title}
+		>
 			{props.children}
 		</span>
 	);

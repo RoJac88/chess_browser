@@ -1,4 +1,3 @@
-import { Separator } from "@kobalte/core/separator";
 import { createEffect, createSignal, onMount, Show } from "solid-js";
 import { useAction, useDispatch } from "../actions";
 import { events } from "../bindings";
@@ -81,6 +80,7 @@ import {
 	StarIcon,
 } from "./icons";
 import { ContextMenu } from "./ui/ContextMenu";
+import { Divider } from "./ui/Divider";
 import { IconButton } from "./ui/IconButton";
 import { StatusMessage } from "./ui/StatusMessage";
 import { Toolbar } from "./ui/Toolbar";
@@ -1237,7 +1237,7 @@ export function FileExplorer(props: FileExplorerProps) {
 					</ContextMenu>
 				)}
 			</Show>
-			<Separator class="file-explorer__separator" />
+			<Divider />
 			<FavoritesList
 				favorites={favorites()}
 				selectedPath={selectedFavoritePath()}
@@ -1257,7 +1257,7 @@ export function FileExplorer(props: FileExplorerProps) {
 					favoritesRef = element;
 				}}
 			/>
-			<Separator class="file-explorer__separator" />
+			<Divider />
 			<AddressBar
 				path={currentPath()}
 				error={error()}
@@ -1269,7 +1269,7 @@ export function FileExplorer(props: FileExplorerProps) {
 				upDisabled={isRoot()}
 				onRefresh={() => dispatch("explorer.refresh")}
 			/>
-			<Separator class="file-explorer__separator" />
+			<Divider />
 			<Show when={error()}>
 				<StatusMessage variant="danger" class="file-explorer__error">
 					{error()}

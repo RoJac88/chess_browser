@@ -3,6 +3,7 @@ import type { ImportedFileInfo } from "../../commands";
 import { sourceEntryType } from "../../lib/path";
 import { pluralize } from "../../utils";
 import { FileEntryIcon } from "../FileEntryIcon";
+import { Badge } from "../ui/Badge";
 import { StatusIcon } from "../ui/StatusIcon";
 import { presenceVerdict } from "./importedFileStatus";
 
@@ -47,18 +48,19 @@ export function PropertiesImportedFiles(props: {
 									<Show
 										when={tracked()}
 										fallback={
-											<span class="properties-dialog__badge properties-dialog__badge--neutral">
+											<Badge variant="neutral" class="properties-dialog__badge">
 												not tracked
-											</span>
+											</Badge>
 										}
 									>
 										{(v) => (
-											<span
-												class={`properties-dialog__badge properties-dialog__badge--${v().kind}`}
+											<Badge
+												variant={v().kind}
+												class="properties-dialog__badge"
 											>
 												<StatusIcon kind={v().kind} />
 												{v().label}
-											</span>
+											</Badge>
 										)}
 									</Show>
 								</span>

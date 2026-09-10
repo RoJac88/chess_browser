@@ -19,6 +19,10 @@ interface NagToggleGroupProps {
 }
 
 export function NagToggleGroup(props: NagToggleGroupProps) {
+	// Deliberately not IconTooltipButton: the triggers here are a text badge
+	// and ToggleButtons with per-option pressed/conflict styling, which the
+	// icon-button wrapper cannot express. Tooltip *content* still follows the
+	// shared surface/border/padding rules (see ui/Tooltip.css).
 	return (
 		<div
 			class="nag-group"

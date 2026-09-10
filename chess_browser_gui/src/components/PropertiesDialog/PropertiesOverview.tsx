@@ -1,6 +1,7 @@
 import { Show } from "solid-js";
 import type { FileProperties } from "../../commands";
 import { formatBytes } from "../../utils";
+import { Badge } from "../ui/Badge";
 
 function formatDate(unixSecs: number): string {
 	return new Date(unixSecs * 1000).toLocaleString();
@@ -35,12 +36,13 @@ export function PropertiesOverview(props: { p: FileProperties }) {
 						when={props.p.entryType === "database" && props.p.deletedGames > 0}
 					>
 						{" "}
-						<span
-							class="properties-dialog__badge properties-dialog__badge--warning"
+						<Badge
+							variant="warning"
+							class="properties-dialog__badge"
 							title="Soft-deleted games; purge removes them permanently"
 						>
 							{props.p.deletedGames.toLocaleString()} deleted
-						</span>
+						</Badge>
 					</Show>
 				</span>
 			</div>
@@ -52,25 +54,26 @@ export function PropertiesOverview(props: { p: FileProperties }) {
 						<Show
 							when={props.p.entryType === "database"}
 							fallback={
-								<span
-									class="properties-dialog__badge properties-dialog__badge--warning"
+								<Badge
+									variant="warning"
+									class="properties-dialog__badge"
 									title="ChessBase databases cannot be modified"
 								>
 									read only
-								</span>
+								</Badge>
 							}
 						>
 							<Show
 								when={props.p.formatCurrent}
 								fallback={
-									<span class="properties-dialog__badge properties-dialog__badge--warning">
+									<Badge variant="warning" class="properties-dialog__badge">
 										Migration available below
-									</span>
+									</Badge>
 								}
 							>
-								<span class="properties-dialog__badge properties-dialog__badge--success">
+								<Badge variant="success" class="properties-dialog__badge">
 									Current
-								</span>
+								</Badge>
 							</Show>
 						</Show>
 					</span>

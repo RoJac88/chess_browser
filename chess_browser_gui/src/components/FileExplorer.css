@@ -9,13 +9,6 @@
 	container-name: file-explorer;
 }
 
-.file-explorer__separator {
-	height: 1px;
-	border: none;
-	margin: 0;
-	background: var(--color-separator);
-}
-
 .file-explorer__error {
 	border-bottom: none;
 	border-radius: 0;

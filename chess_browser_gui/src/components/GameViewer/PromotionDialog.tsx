@@ -1,5 +1,7 @@
 import { For } from "solid-js";
 import { useDispatch } from "../../actions";
+import { Button } from "../ui/Button";
+import { DialogFooter } from "../ui/DialogFooter";
 import { Modal } from "../ui/Modal";
 import "./PromotionDialog.css";
 
@@ -48,15 +50,14 @@ export function PromotionDialog(props: PromotionDialogProps) {
 					</For>
 				</div>
 			</div>
-			<div class="dialog__footer">
-				<button
-					type="button"
-					class="button button--cancel"
+			<DialogFooter>
+				<Button
+					variant="cancel"
 					onClick={() => dispatch("move.cancel-promotion")}
 				>
 					Cancel
-				</button>
-			</div>
+				</Button>
+			</DialogFooter>
 		</Modal>
 	);
 }

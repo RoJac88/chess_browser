@@ -1,0 +1,68 @@
+/* Shared switch primitive. Visuals taken from the engine-analysis toggle,
+   previously the only switch in the app. */
+
+.ui-switch {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-xs);
+	cursor: pointer;
+	-webkit-user-select: none;
+	user-select: none;
+}
+
+.ui-switch__input {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	opacity: 0;
+	pointer-events: none;
+	margin: 0;
+}
+
+.ui-switch__control {
+	width: 36px;
+	height: 20px;
+	border-radius: 999px;
+	background: var(--color-bg-primary);
+	border: 1px solid var(--color-border);
+	position: relative;
+	flex-shrink: 0;
+	transition:
+		background 0.15s,
+		border-color 0.15s;
+}
+
+.ui-switch__control[data-checked] {
+	background: var(--color-accent);
+	border-color: var(--color-accent);
+}
+
+.ui-switch__control[data-disabled] {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+
+.ui-switch__thumb {
+	display: block;
+	width: 14px;
+	height: 14px;
+	border-radius: 999px;
+	background: var(--color-text-secondary);
+	position: absolute;
+	top: 50%;
+	left: 2px;
+	transform: translateY(-50%);
+	transition:
+		transform 0.15s,
+		background 0.15s;
+}
+
+.ui-switch__control[data-checked] .ui-switch__thumb {
+	transform: translate(16px, -50%);
+	background: var(--color-text-on-accent);
+}
+
+.ui-switch__label {
+	font-size: var(--font-size-sm);
+	color: var(--color-text-primary);
+}

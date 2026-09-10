@@ -7,6 +7,7 @@ import { RefreshIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { CheckboxRow } from "../ui/CheckboxRow";
 import { DialogFooter } from "../ui/DialogFooter";
+import { DialogHeader } from "../ui/DialogHeader";
 import { FormField } from "../ui/FormField";
 import { IconButton } from "../ui/IconButton";
 import { LabeledTextField } from "../ui/LabeledTextField";
@@ -258,14 +259,11 @@ export function EngineDialog(props: EngineDialogProps) {
 			class="engine-dialog"
 			ariaLabel={props.mode === "edit" ? "Configure engine" : "Add engine"}
 		>
+			<DialogHeader
+				title={props.mode === "edit" ? "Configure engine" : "Add engine"}
+				subtitle="Point to a UCI-compatible executable to configure it."
+			/>
 			<div class="dialog__body">
-				<h2 class="dialog__title">
-					{props.mode === "edit" ? "Configure engine" : "Add engine"}
-				</h2>
-				<p class="dialog__text">
-					Point to a UCI-compatible executable to configure it.
-				</p>
-
 				<div class="engine-dialog__fields">
 					<LabeledTextField
 						label="Display name"

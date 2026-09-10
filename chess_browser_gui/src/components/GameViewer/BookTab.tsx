@@ -30,6 +30,7 @@ import { isActiveStatus, useTasks } from "../../stores/tasksStore";
 import { openDatabaseWindow } from "../../webview";
 import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
+import { LoadingState } from "../ui/LoadingState";
 import { ResultMeter } from "../ui/ResultMeter";
 import "./BookTab.css";
 
@@ -530,12 +531,7 @@ export function BookTab(props: BookTabProps) {
 				)}
 			</Show>
 			<Show when={loadingView()} keyed>
-				{(message) => (
-					<div class="book-tab__loading">
-						<span class="spinner" />
-						<span>{message}</span>
-					</div>
-				)}
+				{(message) => <LoadingState label={message} />}
 			</Show>
 			<Show when={errorView()} keyed>
 				{(message) => <EmptyState variant="padded" message={message} />}

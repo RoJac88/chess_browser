@@ -2,6 +2,7 @@ import { For, Show } from "solid-js";
 import type { FileProperties, MaintenanceTaskKind } from "../../commands";
 import { formatBytes } from "../../utils";
 import { FileEntryIcon } from "../FileEntryIcon";
+import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 
 export function PropertiesIndexes(props: {
@@ -29,20 +30,20 @@ export function PropertiesIndexes(props: {
 	) => {
 		if (index.dirty)
 			return (
-				<span class="properties-dialog__badge properties-dialog__badge--warning">
+				<Badge variant="warning" class="properties-dialog__badge">
 					Needs rebuild
-				</span>
+				</Badge>
 			);
 		if (p.pendingEdits > 0)
 			return (
-				<span class="properties-dialog__badge properties-dialog__badge--warning">
+				<Badge variant="warning" class="properties-dialog__badge">
 					Updates pending
-				</span>
+				</Badge>
 			);
 		return (
-			<span class="properties-dialog__badge properties-dialog__badge--success">
+			<Badge variant="success" class="properties-dialog__badge">
 				Up to date
-			</span>
+			</Badge>
 		);
 	};
 
