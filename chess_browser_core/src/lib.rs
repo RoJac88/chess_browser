@@ -14,6 +14,7 @@ pub mod paste;
 pub mod pgn_db;
 pub mod paths;
 pub mod see;
+pub mod tracker;
 pub mod types;
 pub mod uci;
 pub mod verify;
@@ -113,11 +114,19 @@ pub use pgn_db::{
 };
 pub use types::{
     BoardFilter, CbdbGameId, CbhGameId, CbhListedGame, CbdbListedGame, Color, DeferIndexes,
-    EventEntry, FilterSpec, GameDate, GameId, GameInfo, GameResult, GameTags, ImportPhase,
-    ImportProgress, IngestOptions, IngestReport, JsonScalar, ListParams, ListedGame,
+    EventEntry, ExternalGame, FilterSpec, GameDate, GameId, GameInfo, GameResult, GameTags,
+    ImportPhase, ImportProgress, IngestOptions, IngestReport, JsonScalar, ListParams, ListedGame,
     MaskConstraint, MetadataQuery, PieceType, PlayerEntry, PlayerFilter, PositionMatch, RangeFilter, Square,
     parse_square, piece_square_key, square_name,
 };
+pub use tracker::{
+    Association, FetchResult, FilterSupport, GameFilters, GameProvider, HttpTransport, PerfType,
+    Provider, ProviderCapabilities, ResourceType, RunOutcome, Tracker, TrackerId, TrackerRunReport,
+    TrackerSpec, TrackerStore, TrackerWithAssociations, provider_for, purge_tracker_from_databases,
+    run_due_for_database, run_tracker,
+};
+#[cfg(feature = "providers")]
+pub use tracker::UreqTransport;
 pub use any_db::AnyDatabase;
 pub use db_traits::{
     CbhQueryable, DbKind, GameSource, ImportTarget, Maintainable, MetadataQueryable, MutableGameStore,

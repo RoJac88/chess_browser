@@ -546,6 +546,13 @@ impl Database {
         Ok(())
     }
 
+    /// Drops every "tracked by" attribution row for a deleted tracker. Best
+    /// effort and per-database: tracker definitions live in the global
+    /// `trackers.db`, which cannot cascade into this file.
+    pub fn forget_tracker_tracking(&self, tracker_id: i64) -> Result<u32> {
+        self.metadata_db.forget_tracker(tracker_id)
+    }
+
     pub fn close(self) -> Result<()> {
         Ok(())
     }

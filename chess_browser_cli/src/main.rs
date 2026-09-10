@@ -53,6 +53,50 @@ fn main() -> ExitCode {
         Command::SetCompressionLevel { db_path, level } => {
             commands::indexes::run_set_compression_level(&db_path, level)
         }
+        Command::Tracker { command } => match command {
+            crate::cli::TrackerCommand::Create {
+                name,
+                provider,
+                player,
+                filters,
+                stale_after,
+            } => commands::trackers::run_create(
+                &name,
+                provider,
+                &player,
+                &filters,
+                &stale_after,
+            ),
+            crate::cli::TrackerCommand::List { db } => {
+                commands::trackers::run_list(db.as_deref())
+            }
+            crate::cli::TrackerCommand::Show { id } => commands::trackers::run_show(id),
+            crate::cli::TrackerCommand::Update {
+                id,
+                name,
+                player,
+                filters,
+                stale_after,
+            } => commands::trackers::run_update(
+                id,
+                name.as_deref(),
+                player.as_deref(),
+                &filters,
+                stale_after.as_deref(),
+            ),
+            crate::cli::TrackerCommand::Delete { id } => {
+                commands::trackers::run_delete(id)
+            }
+            crate::cli::TrackerCommand::Associate { id, db } => {
+                commands::trackers::run_associate(id, &db)
+            }
+            crate::cli::TrackerCommand::Disassociate { id, db } => {
+                commands::trackers::run_disassociate(id, &db)
+            }
+            crate::cli::TrackerCommand::Run { id, db, force } => {
+                commands::trackers::run_run(id, db.as_deref(), force)
+            }
+        },
     };
 
     if let Err(e) = result {

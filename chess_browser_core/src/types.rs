@@ -171,6 +171,17 @@ pub struct IngestReport {
     pub errors: Vec<(usize, String)>,
 }
 
+/// One game fetched from an external provider (a tracker source), ready to
+/// be imported into a CBDB. `external_id` is the provider-scoped stable id
+/// (e.g. a Lichess game id), stored for incremental fetch/cursor support and
+/// live-update identity; `pgn` is the full PGN for exactly one game and is
+/// parsed with the same machinery as a normal import.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalGame {
+    pub external_id: String,
+    pub pgn: String,
+}
+
 /// Which indexes to skip building during an import. When deferred the
 /// corresponding `positions.dirty`/`mask.dirty` marker is left behind so a
 /// manual `reindex` is required before the index is searchable. This never

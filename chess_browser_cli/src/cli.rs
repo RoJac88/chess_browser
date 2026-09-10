@@ -163,4 +163,147 @@ pub enum Command {
         #[arg(value_parser = clap::value_parser!(i32).range(1..=22))]
         level: Option<i32>,
     },
+    /// Manage external-API trackers and their database associations
+    Tracker {
+        #[command(subcommand)]
+        command: TrackerCommand,
+    },
+}
+
+// ─── Tracker CLI ────────────────────────────────────────────────────────────
+
+/// Provider names accepted on the command line.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ProviderArg {
+    #[default]
+    Lichess,
+}
+
+/// Lichess perf types accepted by `--perf`.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PerfArg {
+    UltraBullet,
+    Bullet,
+    Blitz,
+    Rapid,
+    Classical,
+    Correspondence,
+}
+
+/// Color filter accepted by `--color`.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorArg {
+    White,
+    Black,
+}
+
+/// Game filters shared by `create` and `update`. On `update`, only the fields
+/// actually provided are replaced.
+#[derive(clap::Args, Clone, Debug, Default)]
+pub struct FilterArgs {
+    /// Only these perf types (comma-separated or repeated); omit for all
+    #[arg(long, value_enum, value_delimiter = ',')]
+    pub perf: Vec<PerfArg>,
+    /// Only rated games
+    #[arg(long, conflicts_with = "casual")]
+    pub rated: bool,
+    /// Only casual games
+    #[arg(long, conflicts_with = "rated")]
+    pub casual: bool,
+    /// Only games played as this color
+    #[arg(long, value_enum)]
+    pub color: Option<ColorArg>,
+    /// Only games against this opponent
+    #[arg(long)]
+    pub opponent: Option<String>,
+    /// Only games on/after this date (YYYY-MM-DD)
+    #[arg(long)]
+    pub since: Option<String>,
+    /// Only games on/before this date (YYYY-MM-DD)
+    #[arg(long)]
+    pub until: Option<String>,
+    /// Maximum number of games fetched per run
+    #[arg(long)]
+    pub max: Option<u32>,
+}
+
+#[derive(Subcommand)]
+pub enum TrackerCommand {
+    /// Create a tracker (unassociated)
+    Create {
+        /// Unique tracker name
+        #[arg(long)]
+        name: String,
+        /// External provider
+        #[arg(long, value_enum, default_value_t = ProviderArg::Lichess)]
+        provider: ProviderArg,
+        /// Player username to follow
+        #[arg(long)]
+        player: String,
+        #[command(flatten)]
+        filters: FilterArgs,
+        /// How long the tracker stays fresh, e.g. 30m, 6h, 7d (default 24h)
+        #[arg(long, default_value = "24h")]
+        stale_after: String,
+    },
+    /// List trackers and their database associations
+    List {
+        /// Only show trackers associated with this database
+        #[arg(long)]
+        db: Option<PathBuf>,
+    },
+    /// Show one tracker
+    Show {
+        /// Tracker id
+        id: i64,
+    },
+    /// Update a tracker's name, player/filters or staleness
+    Update {
+        /// Tracker id
+        id: i64,
+        /// New name
+        #[arg(long)]
+        name: Option<String>,
+        /// New player username
+        #[arg(long)]
+        player: Option<String>,
+        #[command(flatten)]
+        filters: FilterArgs,
+        /// New freshness window, e.g. 30m, 6h, 7d
+        #[arg(long)]
+        stale_after: Option<String>,
+    },
+    /// Delete a tracker and remove its tracked-by attribution
+    Delete {
+        /// Tracker id
+        id: i64,
+    },
+    /// Associate a tracker with a CBDB database
+    Associate {
+        /// Tracker id
+        id: i64,
+        /// Path to the CBDB database directory
+        #[arg(long)]
+        db: PathBuf,
+    },
+    /// Remove a tracker/database association
+    Disassociate {
+        /// Tracker id
+        id: i64,
+        /// Path to the CBDB database directory
+        #[arg(long)]
+        db: PathBuf,
+    },
+    /// Run a tracker against its associated database(s)
+    Run {
+        /// Tracker id
+        id: i64,
+        /// Limit the run to this database (required when the tracker has
+        /// more than one association)
+        #[arg(long)]
+        db: Option<PathBuf>,
+        /// Run even when the association is fresh
+        #[arg(long)]
+        force: bool,
+    },
 }

@@ -1,0 +1,458 @@
+//! `chess_browser_cli tracker ...`: manage external-API trackers (Lichess
+//! player games today), associate them with CBDB databases and run them.
+
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use chess_browser_core::{
+    ChessBrowserError, Color, Database, GameFilters, PerfType, Provider, Result, TrackerId,
+    TrackerSpec, TrackerStore, UreqTransport, is_database_dir, provider_for,
+    purge_tracker_from_databases, run_tracker,
+};
+
+use crate::cli::{ColorArg, FilterArgs, PerfArg, ProviderArg};
+
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn provider_arg(arg: ProviderArg) -> Provider {
+    match arg {
+        ProviderArg::Lichess => Provider::Lichess,
+    }
+}
+
+fn perf_arg(arg: PerfArg) -> PerfType {
+    match arg {
+        PerfArg::UltraBullet => PerfType::UltraBullet,
+        PerfArg::Bullet => PerfType::Bullet,
+        PerfArg::Blitz => PerfType::Blitz,
+        PerfArg::Rapid => PerfType::Rapid,
+        PerfArg::Classical => PerfType::Classical,
+        PerfArg::Correspondence => PerfType::Correspondence,
+    }
+}
+
+fn color_arg(arg: ColorArg) -> Color {
+    match arg {
+        ColorArg::White => Color::White,
+        ColorArg::Black => Color::Black,
+    }
+}
+
+/// Overlays the fields actually provided on the command line onto `filters`.
+/// An empty/absent field leaves the existing value untouched, so the same
+/// routine serves `create` (starting from defaults) and `update`.
+fn overlay_filters(mut filters: GameFilters, args: &FilterArgs) -> Result<GameFilters> {
+    if !args.perf.is_empty() {
+        filters.perf_types = args.perf.iter().copied().map(perf_arg).collect();
+    }
+    if args.rated || args.casual {
+        filters.rated = Some(args.rated);
+    }
+    if let Some(color) = args.color {
+        filters.color = Some(color_arg(color));
+    }
+    if let Some(opponent) = args.opponent.as_deref() {
+        filters.opponent = Some(opponent.to_string());
+    }
+    if let Some(since) = args.since.as_deref() {
+        filters.since = Some(parse_date_ms(since, false)?);
+    }
+    if let Some(until) = args.until.as_deref() {
+        filters.until = Some(parse_date_ms(until, true)?);
+    }
+    if let Some(max) = args.max {
+        filters.max = Some(max);
+    }
+    Ok(filters)
+}
+
+/// Parses `YYYY-MM-DD` to epoch milliseconds (start of day, or end of day
+/// for an inclusive upper bound) using the civil-date algorithm, avoiding a
+/// date-time dependency for one conversion.
+fn parse_date_ms(value: &str, end_of_day: bool) -> Result<i64> {
+    let error = || {
+        ChessBrowserError::Tracker(format!(
+            "invalid date '{value}' (expected YYYY-MM-DD)"
+        ))
+    };
+    let mut parts = value.split('-');
+    let (Some(year), Some(month), Some(day), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(error());
+    };
+    let year: i64 = year.parse().map_err(|_| error())?;
+    let month: i64 = month.parse().map_err(|_| error())?;
+    let day: i64 = day.parse().map_err(|_| error())?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return Err(error());
+    }
+    let mut secs = days_from_civil(year, month, day) * 86_400;
+    if end_of_day {
+        secs += 86_399;
+    }
+    Ok(secs * 1000)
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's
+/// `days_from_civil`).
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month_prime = (month + 9) % 12;
+    let day_of_year = (153 * month_prime + 2) / 5 + day - 1;
+    let day_of_era =
+        year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+/// Parses a freshness window like `30s`, `15m`, `6h`, `7d`; a bare integer is
+/// seconds.
+fn parse_duration_secs(value: &str) -> Result<i64> {
+    let value = value.trim();
+    let split = value
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(value.len());
+    let (digits, unit) = value.split_at(split);
+    let amount: i64 = digits
+        .parse()
+        .map_err(|_| ChessBrowserError::Tracker(format!("invalid duration '{value}'")))?;
+    let multiplier = match unit.trim() {
+        "" | "s" => 1,
+        "m" => 60,
+        "h" => 3_600,
+        "d" => 86_400,
+        other => {
+            return Err(ChessBrowserError::Tracker(format!(
+                "invalid duration unit '{other}' (use s, m, h or d)"
+            )));
+        }
+    };
+    let secs = amount.saturating_mul(multiplier);
+    if secs <= 0 {
+        return Err(ChessBrowserError::Tracker(format!(
+            "duration '{value}' must be positive"
+        )));
+    }
+    Ok(secs)
+}
+
+fn open_store() -> Result<TrackerStore> {
+    TrackerStore::open_default()
+}
+
+fn require_tracker(store: &TrackerStore, id: i64) -> Result<chess_browser_core::Tracker> {
+    store
+        .get_tracker(TrackerId(id))?
+        .ok_or_else(|| ChessBrowserError::Tracker(format!("tracker {id} not found")))
+}
+
+pub(crate) fn run_create(
+    name: &str,
+    provider: ProviderArg,
+    player: &str,
+    filters: &FilterArgs,
+    stale_after: &str,
+) -> Result<()> {
+    let store = open_store()?;
+    if player.trim().is_empty() {
+        return Err(ChessBrowserError::Tracker(
+            "player username must not be empty".into(),
+        ));
+    }
+    let filters = overlay_filters(GameFilters::default(), filters)?;
+    let spec = TrackerSpec::player_games(player, filters);
+    let stale = parse_duration_secs(stale_after)?;
+    let tracker = store.create_tracker(name, provider_arg(provider), &spec, stale, now_secs())?;
+    println!(
+        "Created tracker {} '{}' ({} / {}, fresh for {}s)",
+        tracker.id, tracker.name, tracker.provider, player, tracker.stale_after_secs
+    );
+    Ok(())
+}
+
+pub(crate) fn run_list(db: Option<&Path>) -> Result<()> {
+    let store = open_store()?;
+    let trackers = store.list_trackers_with_associations()?;
+    let filter = db.map(canonical);
+    let mut shown = 0usize;
+    for entry in &trackers {
+        let associations: Vec<_> = entry
+            .associations
+            .iter()
+            .filter(|a| {
+                filter
+                    .as_ref()
+                    .is_none_or(|want| a.database_path == *want)
+            })
+            .collect();
+        if filter.is_some() && associations.is_empty() {
+            continue;
+        }
+        shown += 1;
+        println!(
+            "Tracker {} '{}' ({} / {}) fresh {}s",
+            entry.tracker.id,
+            entry.tracker.name,
+            entry.tracker.provider,
+            entry.tracker.resource_type().as_str(),
+            entry.tracker.stale_after_secs
+        );
+        print_spec(&entry.tracker.spec);
+        if associations.is_empty() {
+            println!("  (no database associations)");
+        } else {
+            for association in associations {
+                println!(
+                    "  -> {} | last run: {} | last success: {} | imported: {}{}",
+                    association.database_path.display(),
+                    association
+                        .last_run_at
+                        .map(|t| t.to_string())
+                        .unwrap_or_else(|| "never".into()),
+                    association
+                        .last_success_at
+                        .map(|t| t.to_string())
+                        .unwrap_or_else(|| "never".into()),
+                    association.games_imported_total,
+                    association
+                        .last_error
+                        .as_deref()
+                        .map(|e| format!(" | last error: {e}"))
+                        .unwrap_or_default(),
+                );
+            }
+        }
+    }
+    if shown == 0 {
+        println!("No trackers.");
+    }
+    Ok(())
+}
+
+pub(crate) fn run_show(id: i64) -> Result<()> {
+    let store = open_store()?;
+    let tracker = require_tracker(&store, id)?;
+    println!(
+        "Tracker {} '{}' ({} / {}) fresh {}s",
+        tracker.id,
+        tracker.name,
+        tracker.provider,
+        tracker.resource_type().as_str(),
+        tracker.stale_after_secs
+    );
+    print_spec(&tracker.spec);
+    for association in store.associations_for_tracker(TrackerId(id))? {
+        println!(
+            "  -> {} | cursor: {} | last run: {} | imported: {}",
+            association.database_path.display(),
+            association.cursor_json.as_deref().unwrap_or("none"),
+            association
+                .last_run_at
+                .map(|t| t.to_string())
+                .unwrap_or_else(|| "never".into()),
+            association.games_imported_total,
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn run_update(
+    id: i64,
+    name: Option<&str>,
+    player: Option<&str>,
+    filters: &FilterArgs,
+    stale_after: Option<&str>,
+) -> Result<()> {
+    let store = open_store()?;
+    let existing = require_tracker(&store, id)?;
+    let new_name = name.unwrap_or(&existing.name);
+    let stale = match stale_after {
+        Some(value) => parse_duration_secs(value)?,
+        None => existing.stale_after_secs,
+    };
+    let new_spec = match existing.spec {
+        TrackerSpec::PlayerGames {
+            username,
+            filters: current,
+        } => {
+            let username = player.unwrap_or(&username).to_string();
+            let filters = overlay_filters(current, filters)?;
+            TrackerSpec::player_games(username, filters)
+        }
+    };
+    let tracker = store.update_tracker(TrackerId(id), new_name, &new_spec, stale, now_secs())?;
+    println!("Updated tracker {}", tracker.id);
+    print_spec(&tracker.spec);
+    Ok(())
+}
+
+pub(crate) fn run_delete(id: i64) -> Result<()> {
+    let store = open_store()?;
+    require_tracker(&store, id)?;
+    purge_tracker_from_databases(&store, TrackerId(id))?;
+    if store.delete_tracker(TrackerId(id))? {
+        println!("Deleted tracker {id}");
+    }
+    Ok(())
+}
+
+pub(crate) fn run_associate(id: i64, db: &Path) -> Result<()> {
+    let store = open_store()?;
+    require_tracker(&store, id)?;
+    ensure_cbdb(db)?;
+    store.associate(TrackerId(id), db)?;
+    println!(
+        "Associated tracker {id} with {}",
+        canonical(db).display()
+    );
+    Ok(())
+}
+
+pub(crate) fn run_disassociate(id: i64, db: &Path) -> Result<()> {
+    let store = open_store()?;
+    require_tracker(&store, id)?;
+    if store.disassociate(TrackerId(id), db)? {
+        println!(
+            "Disassociated tracker {id} from {}",
+            canonical(db).display()
+        );
+    } else {
+        println!("Tracker {id} was not associated with {}", db.display());
+    }
+    Ok(())
+}
+
+pub(crate) fn run_run(id: i64, db: Option<&Path>, force: bool) -> Result<()> {
+    let store = open_store()?;
+    let tracker = require_tracker(&store, id)?;
+    let associations = store.associations_for_tracker(TrackerId(id))?;
+
+    let targets: Vec<PathBuf> = match db {
+        Some(path) => {
+            let path = canonical(path);
+            if !associations
+                .iter()
+                .any(|association| association.database_path == path)
+            {
+                return Err(ChessBrowserError::Tracker(format!(
+                    "tracker {id} is not associated with {}",
+                    path.display()
+                )));
+            }
+            vec![path]
+        }
+        None => match associations.as_slice() {
+            [] => {
+                return Err(ChessBrowserError::Tracker(format!(
+                    "tracker {id} has no database associations; use `tracker associate`"
+                )));
+            }
+            [only] => vec![only.database_path.clone()],
+            _ => {
+                return Err(ChessBrowserError::Tracker(format!(
+                    "tracker {id} has multiple associations; pass --db to choose one"
+                )));
+            }
+        },
+    };
+
+    let provider = provider_for(tracker.provider);
+    let transport = UreqTransport::new();
+    let now = now_secs();
+    for database_path in targets {
+        let mut database = Database::open_writer(database_path.clone())?;
+        let report = run_tracker(
+            &store,
+            TrackerId(id),
+            &mut database,
+            force,
+            provider,
+            &transport,
+            now,
+        )?;
+        match report.outcome {
+            chess_browser_core::RunOutcome::Fresh => {
+                println!(
+                    "Tracker {} is fresh for {}; skipping (use --force to run)",
+                    report.tracker_id,
+                    database_path.display()
+                );
+            }
+            chess_browser_core::RunOutcome::Ran {
+                fetched,
+                added,
+                restored,
+                skipped,
+            } => {
+                println!(
+                    "Tracker {} -> {}: fetched {fetched}, added {added}, restored {restored}, skipped {skipped}",
+                    report.tracker_id,
+                    database_path.display()
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn print_spec(spec: &TrackerSpec) {
+    match spec {
+        TrackerSpec::PlayerGames { username, filters } => {
+            println!("  player: {username}");
+            let mut parts = Vec::new();
+            if !filters.perf_types.is_empty() {
+                parts.push(format!(
+                    "perf={}",
+                    filters
+                        .perf_types
+                        .iter()
+                        .map(|p| p.as_str())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ));
+            }
+            if let Some(rated) = filters.rated {
+                parts.push(format!("rated={rated}"));
+            }
+            if let Some(color) = filters.color {
+                parts.push(format!("color={color:?}"));
+            }
+            if let Some(opponent) = &filters.opponent {
+                parts.push(format!("opponent={opponent}"));
+            }
+            if let Some(since) = filters.since {
+                parts.push(format!("since={since}"));
+            }
+            if let Some(until) = filters.until {
+                parts.push(format!("until={until}"));
+            }
+            if let Some(max) = filters.max {
+                parts.push(format!("max={max}"));
+            }
+            if !parts.is_empty() {
+                println!("  filters: {}", parts.join(" "));
+            }
+        }
+    }
+}
+
+fn ensure_cbdb(db: &Path) -> Result<()> {
+    if !is_database_dir(db) {
+        return Err(ChessBrowserError::Tracker(format!(
+            "{} is not a CBDB database directory (only CBDB databases support tracker association)",
+            db.display()
+        )));
+    }
+    Ok(())
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}

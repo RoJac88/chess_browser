@@ -3,6 +3,12 @@ name = "chess_browser_core"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+# Enables the built-in tracker provider HTTP transport (Lichess). Off by
+# default so consumers that never track (e.g. the Tauri build today) do not
+# pull a TLS stack.
+providers = ["dep:ureq"]
+
 [dependencies]
 fs2 = "0.4"
 pgn-reader.workspace = true
@@ -26,6 +32,7 @@ specta-typescript = { version = "=0.0.12" }
 xxhash-rust.workspace = true
 zstd.workspace = true
 memmap2.workspace = true
+ureq = { workspace = true, optional = true }
 
 [dev-dependencies]
 criterion = { version = "0.5", features = ["html_reports"] }

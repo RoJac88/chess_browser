@@ -1,0 +1,32 @@
+//! External-integration trackers: configure a query against an external chess
+//! provider (Lichess today), associate it with one or more CBDB databases,
+//! and incrementally import new games reusing the normal dedup machinery.
+//!
+//! Layout:
+//! - [`model`] — persisted tracker/association types and resource specs.
+//! - [`store`] — the global `trackers.db` CRUD.
+//! - [`provider`] — provider adapter trait + capability descriptors.
+//! - [`lichess`] — the Lichess adapter.
+//! - [`engine`] — run a tracker against one database (staleness, cursor).
+
+pub mod engine;
+pub mod lichess;
+pub mod model;
+pub mod provider;
+pub mod store;
+
+#[cfg(feature = "providers")]
+mod http;
+
+pub use engine::{purge_tracker_from_databases, run_due_for_database, run_tracker};
+pub use model::{
+    Association, GameFilters, PerfType, Provider, ResourceType, RunOutcome, Tracker, TrackerId,
+    TrackerRunReport, TrackerSpec, TrackerWithAssociations,
+};
+pub use provider::{
+    FetchResult, FilterSupport, GameProvider, HttpTransport, ProviderCapabilities, provider_for,
+};
+pub use store::TrackerStore;
+
+#[cfg(feature = "providers")]
+pub use http::UreqTransport;

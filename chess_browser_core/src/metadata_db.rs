@@ -17,9 +17,12 @@ use crate::types::*;
 /// whose last import was cancelled before completion; v5 adds the
 /// opening-book start-position columns (`is_standard_start`,
 /// `first_move_uci`) plus a partial index so `START_FEN` book queries are a
-/// single indexed `GROUP BY`. Independent of the
+/// single indexed `GROUP BY`; v6 adds tracker support: `external_ids`
+/// (stable `(provider, external_id) -> game_id` identity for incremental
+/// fetch/cursor/dedup) and `game_trackers` (many-to-many "tracked by"
+/// attribution, independent of the file-source ledger). Independent of the
 /// binary format's component versions.
-pub(crate) const METADATA_SCHEMA_VERSION: i64 = 5;
+pub(crate) const METADATA_SCHEMA_VERSION: i64 = 6;
 
 /// Standard initial position FEN shared by the book start-position fast
 /// path. Kept here (rather than importing the ChessBase decoder) so both
@@ -317,6 +320,37 @@ impl MetadataDb {
         }
         conn.execute_batch(
             "CREATE INDEX IF NOT EXISTS idx_metadata_book_start ON metadata(is_standard_start, first_move_uci) WHERE deleted = 0;",
+        )?;
+
+        // v6: tracker support.
+        // `external_ids` is external *identity*: which external game (Lichess
+        // game id, later chess.com ids) a stored row corresponds to. Drives
+        // incremental fetching and live-update handling; content dedup
+        // (`metadata`/`games.idx` identity hashes) remains the correctness
+        // backstop.
+        // `game_trackers` is "tracked by" attribution, deliberately separate
+        // from `source_hash` (file provenance): a game may be tracked by
+        // several trackers and may have been imported from a file first.
+        // `tracker_id` references the global trackers store (advisory; can
+        // dangle after a tracker is deleted).
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS external_ids (
+                provider     TEXT NOT NULL,
+                external_id  TEXT NOT NULL,
+                game_id      INTEGER NOT NULL,
+                content_hash INTEGER NOT NULL,
+                imported_at  INTEGER NOT NULL,
+                PRIMARY KEY (provider, external_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_external_ids_game ON external_ids(game_id);
+            CREATE TABLE IF NOT EXISTS game_trackers (
+                game_id       INTEGER NOT NULL,
+                tracker_id    INTEGER NOT NULL,
+                first_seen_at INTEGER NOT NULL,
+                last_seen_at  INTEGER NOT NULL,
+                PRIMARY KEY (game_id, tracker_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_game_trackers_tracker ON game_trackers(tracker_id);",
         )?;
 
         // Databases created after v5 start life backfilled (empty is
@@ -1134,6 +1168,134 @@ impl MetadataDb {
             params![game_id],
         )?;
         Ok(())
+    }
+
+    // ─── v6: tracker external identity + "tracked by" attribution ──────────
+
+    /// Looks up an external identity, returning `(game_id, content_hash)`.
+    pub(crate) fn external_game(
+        &self,
+        provider: &str,
+        external_id: &str,
+    ) -> Result<Option<(u32, u64)>> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT game_id, content_hash FROM external_ids
+                 WHERE provider = ?1 AND external_id = ?2",
+                params![provider, external_id],
+                |row| Ok((row.get::<_, i64>(0)? as u32, row.get::<_, i64>(1)? as u64)),
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    /// Records a `(provider, external_id) -> game_id` mapping unless one
+    /// already exists (an existing owner is never stolen).
+    pub(crate) fn attach_external_id(
+        &self,
+        provider: &str,
+        external_id: &str,
+        game_id: u32,
+        content_hash: u64,
+        imported_at: i64,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO external_ids
+                 (provider, external_id, game_id, content_hash, imported_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                provider,
+                external_id,
+                game_id,
+                content_hash as i64,
+                imported_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Batch form of [`Self::attach_external_id`], used inside the ingest
+    /// transaction; entries are `(external_id, game_id, content_hash)`.
+    pub(crate) fn attach_external_ids(
+        &self,
+        provider: &str,
+        entries: &[(String, u32, u64)],
+        imported_at: i64,
+    ) -> Result<()> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "INSERT OR IGNORE INTO external_ids
+                 (provider, external_id, game_id, content_hash, imported_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?;
+        for (external_id, game_id, content_hash) in entries {
+            stmt.execute(params![
+                provider,
+                external_id,
+                game_id,
+                *content_hash as i64,
+                imported_at
+            ])?;
+        }
+        Ok(())
+    }
+
+    /// Refreshes the content hash stored against an external identity. Used
+    /// when a known external game's content changed (future live/broadcast
+    /// support); v1 player games are terminal so this is rarely hit.
+    pub(crate) fn update_external_hash(
+        &self,
+        provider: &str,
+        external_id: &str,
+        content_hash: u64,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE external_ids SET content_hash = ?3
+             WHERE provider = ?1 AND external_id = ?2",
+            params![provider, external_id, content_hash as i64],
+        )?;
+        Ok(())
+    }
+
+    /// Records (or refreshes) "this game is tracked by this tracker".
+    pub(crate) fn mark_tracked(&self, game_id: u32, tracker_id: i64, now: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO game_trackers (game_id, tracker_id, first_seen_at, last_seen_at)
+             VALUES (?1, ?2, ?3, ?3)
+             ON CONFLICT(game_id, tracker_id) DO UPDATE SET last_seen_at = ?3",
+            params![game_id, tracker_id, now],
+        )?;
+        Ok(())
+    }
+
+    /// Batch form of [`Self::mark_tracked`] for freshly inserted games.
+    pub(crate) fn mark_tracked_batch(&self, entries: &[(u32, i64)], now: i64) -> Result<()> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "INSERT INTO game_trackers (game_id, tracker_id, first_seen_at, last_seen_at)
+             VALUES (?1, ?2, ?3, ?3)
+             ON CONFLICT(game_id, tracker_id) DO UPDATE SET last_seen_at = ?3",
+        )?;
+        for (game_id, tracker_id) in entries {
+            stmt.execute(params![game_id, tracker_id, now])?;
+        }
+        Ok(())
+    }
+
+    /// Drops every "tracked by" row for a deleted tracker. Best effort and
+    /// per-database: `tracker_id` lives in the global store, which cannot
+    /// cascade here.
+    pub(crate) fn forget_tracker(&self, tracker_id: i64) -> Result<u32> {
+        let removed = self.conn.execute(
+            "DELETE FROM game_trackers WHERE tracker_id = ?1",
+            params![tracker_id],
+        )?;
+        Ok(removed as u32)
     }
 
     /// Live/restorable/expected counts per source file hash, for status

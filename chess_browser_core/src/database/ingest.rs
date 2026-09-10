@@ -51,6 +51,28 @@ struct PersistConfig<'a> {
     /// Per-call drop/recreate over a growing multi-million-row table is
     /// quadratic overall.
     bulk: bool,
+    /// Tracker external-identity attribution for newly persisted games.
+    external: Option<ExternalPersist<'a>>,
+}
+
+/// External-identity information for one external ingest batch, applied to
+/// the games the batch actually commits. `external_ids` is index-aligned with
+/// the `new_games` vector passed to
+/// [`Database::persist_new_games_with_progress`]; entries past a mid-persist
+/// cancellation are simply never written.
+struct ExternalPersist<'a> {
+    provider: &'a str,
+    tracker_id: i64,
+    external_ids: &'a [String],
+}
+
+/// Current wall-clock time as Unix seconds; tracker attribution and external
+/// identity rows use it. Sat before the epoch only if the clock is wrong.
+fn unix_now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 /// Running totals of one file ingest (games + parse errors + the monotone
@@ -209,6 +231,11 @@ impl Database {
         // Non-standard PGN tags per game, preserved losslessly for export.
         let mut custom_tag_entries: Vec<(u32, Vec<(String, String)>)> = Vec::new();
         let mut hash_pairs: Vec<(u64, CbdbGameId)> = Vec::new();
+        // Tracker attribution: external id + content hash per committed game,
+        // and (game, tracker) "tracked by" pairs. Populated only when the
+        // caller passed an `external` config (see `ExternalPersist`).
+        let mut external_entries: Vec<(String, u32, u64)> = Vec::new();
+        let mut tracked_entries: Vec<(u32, i64)> = Vec::new();
 
         on_progress(ImportProgress {
             file: PathBuf::new(),
@@ -288,6 +315,18 @@ impl Database {
 
                     hash_pairs.push((game_hash, game_id));
 
+                    if let Some(external) = config.external.as_ref() {
+                        // Only games actually written reach this point (the
+                        // cancellation check is at the loop head), so the
+                        // index stays aligned with the committed rows.
+                        external_entries.push((
+                            external.external_ids[i].clone(),
+                            game_id.0,
+                            game_hash,
+                        ));
+                        tracked_entries.push((game_id.0, external.tracker_id));
+                    }
+
                     if (i + 1) % PROGRESS_INTERVAL == 0 || i + 1 == game_count {
                         on_progress(ImportProgress {
                             file: PathBuf::new(),
@@ -314,6 +353,19 @@ impl Database {
                 }
                 for (game_id, customs) in &custom_tag_entries {
                     self.metadata_db.write_custom_tags(*game_id, customs)?;
+                }
+
+                // Tracker external identity + "tracked by" rows commit in the
+                // same transaction as the game rows they describe.
+                if let Some(external) = config.external.as_ref() {
+                    let now = unix_now_secs();
+                    self.metadata_db.attach_external_ids(
+                        external.provider,
+                        &external_entries,
+                        now,
+                    )?;
+                    self.metadata_db
+                        .mark_tracked_batch(&tracked_entries, now)?;
                 }
 
                 // Credit the source file's ledger in the same transaction:
@@ -594,6 +646,7 @@ impl Database {
                     attribution: &mut attribution,
                     options,
                     bulk: false,
+                    external: None,
                 },
                 &mut on_progress,
             )?
@@ -627,6 +680,230 @@ impl Database {
             errors: report.errors.len(),
         })?;
         Ok(report)
+    }
+
+    /// Imports games fetched from an external provider (a tracker source).
+    ///
+    /// Each [`ExternalGame`] is parsed with the normal PGN machinery and
+    /// classified with the normal content-identity dedup: new games are
+    /// persisted, soft-deleted ones restored, content duplicates skipped. On
+    /// top of that the provider's stable `external_id` is recorded (for
+    /// incremental fetch/cursor support and future live updates) and every
+    /// touched game is marked as tracked by `tracker_id` (`game_trackers`).
+    ///
+    /// The source-file ledger/registry is not used: trackers are not files
+    /// and are incremental rather than "import once".
+    pub fn ingest_external_games_with_progress<F>(
+        &mut self,
+        provider: &str,
+        tracker_id: i64,
+        games: &[ExternalGame],
+        options: &IngestOptions,
+        mut on_progress: F,
+    ) -> Result<IngestReport>
+    where
+        F: FnMut(ImportProgress) -> Result<()>,
+    {
+        self.ensure_writable()?;
+        let total = games.len() as u64;
+        on_progress(ImportProgress {
+            file: PathBuf::new(),
+            phase: ImportPhase::Opening,
+            completed: 0,
+            total: None,
+            games_added: 0,
+            games_restored: 0,
+            games_skipped: 0,
+            errors: 0,
+        })?;
+        on_progress(ImportProgress {
+            file: PathBuf::new(),
+            phase: ImportPhase::Parsing,
+            completed: 0,
+            total: Some(total),
+            games_added: 0,
+            games_restored: 0,
+            games_skipped: 0,
+            errors: 0,
+        })?;
+
+        let deleted = self.metadata_db.deleted_ids()?;
+        let now = unix_now_secs();
+        let mut new_games: Vec<pgn::GameWithMoves> = Vec::new();
+        let mut new_external_ids: Vec<String> = Vec::new();
+        let mut to_restore: Vec<CbdbGameId> = Vec::new();
+        let mut seen_in_source: HashSet<u64> = HashSet::new();
+        let mut games_skipped = 0u32;
+        let mut games_restored = 0u32;
+        let mut errors: Vec<(usize, String)> = Vec::new();
+
+        for (index, ext) in games.iter().enumerate() {
+            let (mut parsed, parse_errors) = pgn::collect_games_bytes(ext.pgn.as_bytes())?;
+            match parsed.pop() {
+                Some(game) => {
+                    if !parse_errors.is_empty() {
+                        errors.extend(
+                            parse_errors
+                                .into_iter()
+                                .map(|(_, message)| (index + 1, message)),
+                        );
+                    }
+                    let game_hash = game.identity_hash;
+
+                    if let Some((game_id, stored_hash)) = self
+                        .metadata_db
+                        .external_game(provider, &ext.external_id)?
+                    {
+                        // Already have this exact external game. Refresh the
+                        // content hash when the provider's copy changed so a
+                        // later run recognizes "same content"; v1 player
+                        // games are terminal, so the stored game is left as
+                        // is (live/broadcast updates land here later).
+                        if stored_hash != game_hash {
+                            self.metadata_db.update_external_hash(
+                                provider,
+                                &ext.external_id,
+                                game_hash,
+                            )?;
+                        }
+                        self.metadata_db
+                            .mark_tracked(game_id, tracker_id, now)?;
+                        games_skipped += 1;
+                    } else {
+                        match self.ingest_classify(
+                            &mut seen_in_source,
+                            game_hash,
+                            &deleted,
+                        )? {
+                            IngestClass::New => {
+                                new_games.push(game);
+                                new_external_ids.push(ext.external_id.clone());
+                            }
+                            IngestClass::Skip => {
+                                // Content already present from another
+                                // source: backfill the external id onto the
+                                // live row and mark it tracked-by, without
+                                // touching its original provenance.
+                                if let Some(game_id) =
+                                    self.live_game_id(game_hash, &deleted)?
+                                {
+                                    self.metadata_db.attach_external_id(
+                                        provider,
+                                        &ext.external_id,
+                                        game_id.0,
+                                        game_hash,
+                                        now,
+                                    )?;
+                                    self.metadata_db.mark_tracked(
+                                        game_id.0,
+                                        tracker_id,
+                                        now,
+                                    )?;
+                                }
+                                games_skipped += 1;
+                            }
+                            IngestClass::Restore(ids) => {
+                                for id in &ids {
+                                    self.metadata_db.attach_external_id(
+                                        provider,
+                                        &ext.external_id,
+                                        id.0,
+                                        game_hash,
+                                        now,
+                                    )?;
+                                    self.metadata_db.mark_tracked(
+                                        id.0,
+                                        tracker_id,
+                                        now,
+                                    )?;
+                                }
+                                to_restore.extend(ids);
+                                games_restored += 1;
+                            }
+                        }
+                    }
+                }
+                None => {
+                    let message = parse_errors
+                        .into_iter()
+                        .next()
+                        .map(|(_, message)| message)
+                        .unwrap_or_else(|| "no game could be parsed".to_string());
+                    errors.push((index + 1, message));
+                }
+            }
+
+            if (index + 1) % PROGRESS_INTERVAL == 0 || index + 1 == games.len() {
+                on_progress(ImportProgress {
+                    file: PathBuf::new(),
+                    phase: ImportPhase::Parsing,
+                    completed: (index + 1) as u64,
+                    total: Some(total),
+                    games_added: new_games.len() as u32,
+                    games_restored,
+                    games_skipped,
+                    errors: errors.len(),
+                })?;
+            }
+        }
+
+        let report = if new_games.is_empty() && to_restore.is_empty() {
+            IngestReport {
+                file: PathBuf::new(),
+                games_added: 0,
+                games_restored,
+                games_skipped,
+                errors,
+            }
+        } else {
+            let external = (!new_games.is_empty()).then(|| ExternalPersist {
+                provider,
+                tracker_id,
+                external_ids: &new_external_ids,
+            });
+            let mut attribution = None;
+            let mut persisted = self.persist_new_games_with_progress(
+                new_games,
+                &to_restore,
+                None,
+                PersistConfig {
+                    attribution: &mut attribution,
+                    options,
+                    bulk: false,
+                    external,
+                },
+                &mut on_progress,
+            )?;
+            persisted.games_skipped = games_skipped;
+            persisted.games_restored = games_restored;
+            persisted.errors = errors;
+            persisted
+        };
+
+        on_progress(ImportProgress {
+            file: PathBuf::new(),
+            phase: ImportPhase::Completed,
+            completed: 1,
+            total: Some(1),
+            games_added: report.games_added,
+            games_restored: report.games_restored,
+            games_skipped: report.games_skipped,
+            errors: report.errors.len(),
+        })?;
+        Ok(report)
+    }
+
+    /// A live (non-soft-deleted) game id carrying `hash`, if any. Used by
+    /// the external ingest to backfill provenance onto an existing row.
+    fn live_game_id(
+        &mut self,
+        hash: u64,
+        deleted: &HashSet<u32>,
+    ) -> Result<Option<CbdbGameId>> {
+        let map = self.ensure_hash_to_ids()?;
+        Ok(map
+            .get(&hash)
+            .and_then(|ids| ids.iter().copied().find(|id| !deleted.contains(&id.0))))
     }
 }
 
@@ -1478,6 +1755,7 @@ impl BulkImport<'_> {
                 attribution: &mut self.attribution,
                 options: &self.options,
                 bulk: true,
+                external: None,
             },
             on_progress,
         )?;
@@ -1565,6 +1843,108 @@ impl Drop for BulkImport<'_> {
             // metadata indexes missing for the batches already committed.
             let _ = self.db.metadata_db.recreate_import_indexes();
         }
+    }
+}
+
+#[cfg(test)]
+mod external_ingest_tests {
+    use super::*;
+    use crate::testutil::temp_db;
+    use crate::types::ExternalGame;
+
+    fn game(white: &str, black: &str) -> String {
+        format!(
+            "[Event \"Tracked\"]\n[White \"{white}\"]\n[Black \"{black}\"]\n\
+             [Date \"2026.01.01\"]\n[Result \"1-0\"]\n\n1. e4 e5 1-0\n"
+        )
+    }
+
+    fn external(id: &str, white: &str, black: &str) -> ExternalGame {
+        ExternalGame {
+            external_id: id.to_string(),
+            pgn: game(white, black),
+        }
+    }
+
+    #[test]
+    fn external_identity_dedups_and_backfills_content() {
+        let path = temp_db();
+        let mut db = Database::create(path).unwrap();
+        let options = IngestOptions::default();
+
+        let first = vec![external("abc", "A", "B")];
+        let report = db
+            .ingest_external_games_with_progress(
+                "lichess",
+                7,
+                &first,
+                &options,
+                |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(report.games_added, 1);
+        assert_eq!(db.game_count().unwrap(), 1);
+        assert!(
+            db.metadata_db
+                .external_game("lichess", "abc")
+                .unwrap()
+                .is_some()
+        );
+
+        // Same external id: skipped, no new row.
+        let report = db
+            .ingest_external_games_with_progress(
+                "lichess",
+                7,
+                &first,
+                &options,
+                |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(report.games_added, 0);
+        assert_eq!(report.games_skipped, 1);
+        assert_eq!(db.game_count().unwrap(), 1);
+
+        // Different external id, identical content: content-hash dedup keeps
+        // one row and backfills the new external identity onto it.
+        let duplicate = vec![external("def", "A", "B")];
+        let report = db
+            .ingest_external_games_with_progress(
+                "lichess",
+                7,
+                &duplicate,
+                &options,
+                |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(report.games_added, 0);
+        assert_eq!(report.games_skipped, 1);
+        assert_eq!(db.game_count().unwrap(), 1);
+        let (game_id, _) = db
+            .metadata_db
+            .external_game("lichess", "def")
+            .unwrap()
+            .expect("backfilled external id");
+        assert_eq!(game_id, 0);
+    }
+
+    #[test]
+    fn distinct_content_is_added() {
+        let path = temp_db();
+        let mut db = Database::create(path).unwrap();
+        let options = IngestOptions::default();
+        let games = vec![external("g1", "A", "B"), external("g2", "C", "D")];
+        let report = db
+            .ingest_external_games_with_progress(
+                "lichess",
+                3,
+                &games,
+                &options,
+                |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(report.games_added, 2);
+        assert_eq!(db.game_count().unwrap(), 2);
     }
 }
 

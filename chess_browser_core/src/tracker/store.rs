@@ -1,0 +1,500 @@
+//! Global tracker store (`trackers.db`).
+//!
+//! Trackers and their database associations live here, independent of any
+//! database file. The store is a small SQLite database in the app data
+//! directory; see [`TrackerStore::open_default`].
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::Result;
+use crate::ChessBrowserError;
+
+use super::model::{
+    Association, Provider, Tracker, TrackerId, TrackerSpec, TrackerWithAssociations,
+};
+
+/// Schema version stored in `PRAGMA user_version`.
+const TRACKER_SCHEMA_VERSION: i64 = 1;
+
+pub struct TrackerStore {
+    conn: Connection,
+}
+
+impl TrackerStore {
+    /// Opens (creating if needed) the tracker store at `path`.
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let conn = Connection::open(path)?;
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;")?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS trackers (
+                id                INTEGER PRIMARY KEY AUTOINCREMENT,
+                name              TEXT NOT NULL UNIQUE,
+                provider          TEXT NOT NULL,
+                resource_type     TEXT NOT NULL,
+                spec_json         TEXT NOT NULL,
+                stale_after_secs  INTEGER NOT NULL,
+                created_at        INTEGER NOT NULL,
+                updated_at        INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS tracker_associations (
+                tracker_id          INTEGER NOT NULL,
+                database_path       TEXT NOT NULL,
+                cursor_json         TEXT,
+                last_run_at         INTEGER,
+                last_success_at     INTEGER,
+                last_error          TEXT,
+                games_imported_total INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (tracker_id, database_path),
+                FOREIGN KEY (tracker_id) REFERENCES trackers(id) ON DELETE CASCADE
+            );",
+        )?;
+        conn.execute_batch(&format!("PRAGMA user_version = {TRACKER_SCHEMA_VERSION};"))?;
+        Ok(Self { conn })
+    }
+
+    /// Opens the store in the app data directory (`<data>/trackers.db`).
+    pub fn open_default() -> Result<Self> {
+        Self::open(&crate::paths::data_dir().join("trackers.db"))
+    }
+
+    pub fn create_tracker(
+        &self,
+        name: &str,
+        provider: Provider,
+        spec: &TrackerSpec,
+        stale_after_secs: i64,
+        now: i64,
+    ) -> Result<Tracker> {
+        if stale_after_secs <= 0 {
+            return Err(ChessBrowserError::Tracker(
+                "stale-after must be a positive duration".into(),
+            ));
+        }
+        let spec_json = serde_json::to_string(spec)?;
+        self.conn
+            .execute(
+                "INSERT INTO trackers
+                     (name, provider, resource_type, spec_json, stale_after_secs, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+                params![
+                    name,
+                    provider.as_str(),
+                    spec.resource_type().as_str(),
+                    spec_json,
+                    stale_after_secs,
+                    now
+                ],
+            )
+            .map_err(|error| map_unique_name(error, name))?;
+        let id = self.conn.last_insert_rowid();
+        Ok(Tracker {
+            id: TrackerId(id),
+            name: name.to_string(),
+            provider,
+            spec: spec.clone(),
+            stale_after_secs,
+            created_at: now,
+            updated_at: now,
+        })
+    }
+
+    pub fn get_tracker(&self, id: TrackerId) -> Result<Option<Tracker>> {
+        self.conn
+            .query_row(
+                "SELECT id, name, provider, spec_json, stale_after_secs, created_at, updated_at
+                 FROM trackers WHERE id = ?1",
+                params![id.0],
+                row_to_tracker,
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub fn get_tracker_by_name(&self, name: &str) -> Result<Option<Tracker>> {
+        self.conn
+            .query_row(
+                "SELECT id, name, provider, spec_json, stale_after_secs, created_at, updated_at
+                 FROM trackers WHERE name = ?1",
+                params![name],
+                row_to_tracker,
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub fn list_trackers(&self) -> Result<Vec<Tracker>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, provider, spec_json, stale_after_secs, created_at, updated_at
+             FROM trackers ORDER BY name",
+        )?;
+        let rows = stmt.query_map([], row_to_tracker)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Updates a tracker's name, spec and staleness. Changing the spec resets
+    /// every association's cursor: the previous fetch frontier may not be
+    /// valid for the new target/filters.
+    pub fn update_tracker(
+        &self,
+        id: TrackerId,
+        name: &str,
+        spec: &TrackerSpec,
+        stale_after_secs: i64,
+        now: i64,
+    ) -> Result<Tracker> {
+        let existing = self
+            .get_tracker(id)?
+            .ok_or_else(|| ChessBrowserError::Tracker(format!("tracker {id} not found")))?;
+        if stale_after_secs <= 0 {
+            return Err(ChessBrowserError::Tracker(
+                "stale-after must be a positive duration".into(),
+            ));
+        }
+        let spec_changed = existing.spec != *spec;
+        let spec_json = serde_json::to_string(spec)?;
+        self.conn
+            .execute(
+                "UPDATE trackers
+                 SET name = ?2, spec_json = ?3, resource_type = ?4,
+                     stale_after_secs = ?5, updated_at = ?6
+                 WHERE id = ?1",
+                params![
+                    id.0,
+                    name,
+                    spec_json,
+                    spec.resource_type().as_str(),
+                    stale_after_secs,
+                    now
+                ],
+            )
+            .map_err(|error| map_unique_name(error, name))?;
+        if spec_changed {
+            self.conn.execute(
+                "UPDATE tracker_associations SET cursor_json = NULL WHERE tracker_id = ?1",
+                params![id.0],
+            )?;
+        }
+        Ok(Tracker {
+            id,
+            name: name.to_string(),
+            provider: existing.provider,
+            spec: spec.clone(),
+            stale_after_secs,
+            created_at: existing.created_at,
+            updated_at: now,
+        })
+    }
+
+    /// Deletes a tracker and (via cascade) its associations.
+    pub fn delete_tracker(&self, id: TrackerId) -> Result<bool> {
+        let removed = self
+            .conn
+            .execute("DELETE FROM trackers WHERE id = ?1", params![id.0])?;
+        Ok(removed > 0)
+    }
+
+    /// Associates a tracker with a database (idempotent).
+    pub fn associate(&self, id: TrackerId, database_path: &Path) -> Result<()> {
+        let path = canonical_database_path(database_path);
+        self.conn.execute(
+            "INSERT OR IGNORE INTO tracker_associations (tracker_id, database_path)
+             VALUES (?1, ?2)",
+            params![id.0, path.to_string_lossy()],
+        )?;
+        Ok(())
+    }
+
+    /// Removes an association. Returns false when there was none.
+    pub fn disassociate(&self, id: TrackerId, database_path: &Path) -> Result<bool> {
+        let path = canonical_database_path(database_path);
+        let removed = self.conn.execute(
+            "DELETE FROM tracker_associations WHERE tracker_id = ?1 AND database_path = ?2",
+            params![id.0, path.to_string_lossy()],
+        )?;
+        Ok(removed > 0)
+    }
+
+    pub fn get_association(
+        &self,
+        id: TrackerId,
+        database_path: &Path,
+    ) -> Result<Option<Association>> {
+        let path = canonical_database_path(database_path);
+        self.conn
+            .query_row(
+                "SELECT tracker_id, database_path, cursor_json, last_run_at,
+                        last_success_at, last_error, games_imported_total
+                 FROM tracker_associations
+                 WHERE tracker_id = ?1 AND database_path = ?2",
+                params![id.0, path.to_string_lossy()],
+                row_to_association,
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub fn associations_for_tracker(&self, id: TrackerId) -> Result<Vec<Association>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT tracker_id, database_path, cursor_json, last_run_at,
+                    last_success_at, last_error, games_imported_total
+             FROM tracker_associations WHERE tracker_id = ?1
+             ORDER BY database_path",
+        )?;
+        let rows = stmt.query_map(params![id.0], row_to_association)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn associations_for_database(&self, database_path: &Path) -> Result<Vec<Association>> {
+        let path = canonical_database_path(database_path);
+        let mut stmt = self.conn.prepare(
+            "SELECT tracker_id, database_path, cursor_json, last_run_at,
+                    last_success_at, last_error, games_imported_total
+             FROM tracker_associations WHERE database_path = ?1
+             ORDER BY tracker_id",
+        )?;
+        let rows = stmt.query_map(params![path.to_string_lossy()], row_to_association)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// All trackers with their associations grouped in, for `tracker list`.
+    pub fn list_trackers_with_associations(&self) -> Result<Vec<TrackerWithAssociations>> {
+        let trackers = self.list_trackers()?;
+        let mut by_tracker: HashMap<i64, Vec<Association>> = HashMap::new();
+        {
+            let mut stmt = self.conn.prepare(
+                "SELECT tracker_id, database_path, cursor_json, last_run_at,
+                        last_success_at, last_error, games_imported_total
+                 FROM tracker_associations ORDER BY database_path",
+            )?;
+            let rows = stmt.query_map([], row_to_association)?;
+            for row in rows {
+                let assoc = row?;
+                by_tracker.entry(assoc.tracker_id.0).or_default().push(assoc);
+            }
+        }
+        Ok(trackers
+            .into_iter()
+            .map(|tracker| {
+                let associations = by_tracker.remove(&tracker.id.0).unwrap_or_default();
+                TrackerWithAssociations {
+                    tracker,
+                    associations,
+                }
+            })
+            .collect())
+    }
+
+    /// Records a successful run: advance the cursor and refresh timestamps.
+    pub fn record_run_success(
+        &self,
+        id: TrackerId,
+        database_path: &Path,
+        next_cursor: Option<&str>,
+        games_added: u32,
+        now: i64,
+    ) -> Result<()> {
+        let path = canonical_database_path(database_path);
+        self.conn.execute(
+            "UPDATE tracker_associations
+             SET cursor_json = COALESCE(?3, cursor_json),
+                 last_run_at = ?4,
+                 last_success_at = ?4,
+                 last_error = NULL,
+                 games_imported_total = games_imported_total + ?5
+             WHERE tracker_id = ?1 AND database_path = ?2",
+            params![id.0, path.to_string_lossy(), next_cursor, now, games_added],
+        )?;
+        Ok(())
+    }
+
+    /// Records a failed run: refresh the run time (so staleness does not
+    /// retry immediately) and store the error, leaving the cursor untouched.
+    pub fn record_run_error(
+        &self,
+        id: TrackerId,
+        database_path: &Path,
+        error: &str,
+        now: i64,
+    ) -> Result<()> {
+        let path = canonical_database_path(database_path);
+        self.conn.execute(
+            "UPDATE tracker_associations
+             SET last_run_at = ?3, last_error = ?4
+             WHERE tracker_id = ?1 AND database_path = ?2",
+            params![id.0, path.to_string_lossy(), now, error],
+        )?;
+        Ok(())
+    }
+}
+
+fn row_to_tracker(row: &rusqlite::Row<'_>) -> rusqlite::Result<Tracker> {
+    let provider_raw: String = row.get(2)?;
+    let spec_json: String = row.get(3)?;
+    let provider = Provider::parse(&provider_raw).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            2,
+            rusqlite::types::Type::Text,
+            Box::new(ChessBrowserError::Tracker(format!(
+                "unknown provider '{provider_raw}'"
+            ))),
+        )
+    })?;
+    let spec: TrackerSpec = serde_json::from_str(&spec_json).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(error))
+    })?;
+    Ok(Tracker {
+        id: TrackerId(row.get(0)?),
+        name: row.get(1)?,
+        provider,
+        spec,
+        stale_after_secs: row.get(4)?,
+        created_at: row.get(5)?,
+        updated_at: row.get(6)?,
+    })
+}
+
+fn row_to_association(row: &rusqlite::Row<'_>) -> rusqlite::Result<Association> {
+    Ok(Association {
+        tracker_id: TrackerId(row.get(0)?),
+        database_path: PathBuf::from(row.get::<_, String>(1)?),
+        cursor_json: row.get(2)?,
+        last_run_at: row.get(3)?,
+        last_success_at: row.get(4)?,
+        last_error: row.get(5)?,
+        games_imported_total: row.get(6)?,
+    })
+}
+
+fn map_unique_name(error: rusqlite::Error, name: &str) -> ChessBrowserError {
+    if let rusqlite::Error::SqliteFailure(inner, _) = &error
+        && inner.code == rusqlite::ErrorCode::ConstraintViolation
+    {
+        return ChessBrowserError::Tracker(format!("a tracker named '{name}' already exists"));
+    }
+    error.into()
+}
+
+/// Best-effort canonical form of a database path so the same database is
+/// recognized regardless of how it was spelled. Falls back to the input when
+/// the path cannot be canonicalized.
+pub(crate) fn canonical_database_path(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tracker::model::{GameFilters, TrackerSpec};
+
+    fn store() -> (tempfile::TempDir, TrackerStore) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = TrackerStore::open(&dir.path().join("trackers.db")).unwrap();
+        (dir, store)
+    }
+
+    fn spec(player: &str) -> TrackerSpec {
+        TrackerSpec::player_games(player, GameFilters::default())
+    }
+
+    #[test]
+    fn create_get_and_unique_name() {
+        let (_dir, store) = store();
+        let created = store
+            .create_tracker("games", Provider::Lichess, &spec("alice"), 3600, 100)
+            .unwrap();
+        assert_eq!(created.id.0, 1);
+        assert_eq!(store.get_tracker(created.id).unwrap().unwrap(), created);
+        assert!(
+            store
+                .create_tracker("games", Provider::Lichess, &spec("bob"), 3600, 100)
+                .is_err()
+        );
+        assert_eq!(store.list_trackers().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn update_changes_spec_and_resets_cursor() {
+        let (dir, store) = store();
+        let created = store
+            .create_tracker("games", Provider::Lichess, &spec("alice"), 3600, 0)
+            .unwrap();
+        let db = dir.path().join("db.cbdb");
+        std::fs::create_dir_all(&db).unwrap();
+        store.associate(created.id, &db).unwrap();
+        store
+            .record_run_success(created.id, &db, Some("{\"since_ms\":1}"), 3, 10)
+            .unwrap();
+
+        let association = store.get_association(created.id, &db).unwrap().unwrap();
+        assert_eq!(association.cursor_json.as_deref(), Some("{\"since_ms\":1}"));
+        assert_eq!(association.games_imported_total, 3);
+
+        let updated = store
+            .update_tracker(created.id, "renamed", &spec("bob"), 7200, 20)
+            .unwrap();
+        assert_eq!(updated.name, "renamed");
+        assert_eq!(updated.stale_after_secs, 7200);
+        assert!(
+            matches!(updated.spec, TrackerSpec::PlayerGames { ref username, .. } if username == "bob")
+        );
+
+        let association = store.get_association(created.id, &db).unwrap().unwrap();
+        assert!(association.cursor_json.is_none(), "spec change resets cursor");
+        assert_eq!(association.games_imported_total, 3, "totals are preserved");
+    }
+
+    #[test]
+    fn associate_is_idempotent_and_disassociate_removes() {
+        let (dir, store) = store();
+        let created = store
+            .create_tracker("games", Provider::Lichess, &spec("alice"), 3600, 0)
+            .unwrap();
+        let db = dir.path().join("db.cbdb");
+        std::fs::create_dir_all(&db).unwrap();
+        store.associate(created.id, &db).unwrap();
+        store.associate(created.id, &db).unwrap();
+        assert_eq!(store.associations_for_tracker(created.id).unwrap().len(), 1);
+        assert_eq!(
+            store.list_trackers_with_associations().unwrap()[0]
+                .associations
+                .len(),
+            1
+        );
+        assert!(store.disassociate(created.id, &db).unwrap());
+        assert!(!store.disassociate(created.id, &db).unwrap());
+    }
+
+    #[test]
+    fn delete_cascades_associations() {
+        let (dir, store) = store();
+        let created = store
+            .create_tracker("games", Provider::Lichess, &spec("alice"), 3600, 0)
+            .unwrap();
+        let db = dir.path().join("db.cbdb");
+        std::fs::create_dir_all(&db).unwrap();
+        store.associate(created.id, &db).unwrap();
+        assert!(store.delete_tracker(created.id).unwrap());
+        assert!(store.get_tracker(created.id).unwrap().is_none());
+        assert!(store.associations_for_tracker(created.id).unwrap().is_empty());
+    }
+}

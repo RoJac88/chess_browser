@@ -87,6 +87,11 @@ pub enum ChessBrowserError {
     #[error("Unsupported operation '{op}' for {kind:?} database")]
     Unsupported { kind: crate::db_traits::DbKind, op: String },
 
+    /// Tracker store/engine/provider failure. String payload only, keeping
+    /// this enum small (`clippy::result_large_err` is denied).
+    #[error("Tracker error: {0}")]
+    Tracker(String),
+
     #[error("{0}")]
     Other(String),
 
