@@ -131,6 +131,25 @@ light = "#dceaf7"
 dark = "#5b82a8"
 ```
 
+### Theme-Adaptive Board
+
+The bundled `theme` board resolves its squares from the active UI theme
+instead of fixed hex values, so it tracks light/dark theme switches with no
+further configuration:
+
+```toml
+board_style = "theme"
+
+[boards.theme]
+light = "var(--color-bg-surface)"
+dark = "var(--color-selection-bg)"
+```
+
+Any custom board may use the same pattern: `light`/`dark` accept
+`var(--theme-token)` references, where the token is a kebab-case theme key
+(see `src/themes.ts` for the snake_case to kebab-case mapping). The reference
+resolves live, so editing the theme repaints the board immediately.
+
 ### Complete Board Texture
 
 A complete board texture is useful for wood grain, paper, patterned, or

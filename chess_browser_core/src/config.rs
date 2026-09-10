@@ -469,6 +469,14 @@ fn bundled_board(background: &str) -> BoardStyleConfig {
     }
 }
 
+fn bundled_solid(light: &str, dark: &str) -> BoardStyleConfig {
+    BoardStyleConfig {
+        light: Some(light.into()),
+        dark: Some(dark.into()),
+        ..Default::default()
+    }
+}
+
 fn bundled_piece_set(name: &str, extension: &str) -> PieceSetConfig {
     let asset =
         |color: &str, piece: &str| Some(format!("/piece/{name}/{color}{piece}.{extension}"));
@@ -750,13 +758,27 @@ impl Default for Config {
             "blue-marble".into(),
             bundled_board("/boards/blue-marble.jpg"),
         );
-        boards.insert(
-            "green-plastic".into(),
-            bundled_board("/boards/green-plastic.png"),
-        );
         boards.insert("maple".into(), bundled_board("/boards/maple.jpg"));
         boards.insert("metal".into(), bundled_board("/boards/metal.jpg"));
         boards.insert("wood".into(), bundled_board("/boards/wood.jpg"));
+        boards.insert("slate".into(), bundled_solid("#E2E8EE", "#5F7D95"));
+        boards.insert("navy".into(), bundled_solid("#D9E4F5", "#334E7A"));
+        boards.insert("teal".into(), bundled_solid("#D3E8E4", "#2C7A74"));
+        boards.insert("burgundy".into(), bundled_solid("#ECD9D9", "#78363E"));
+        boards.insert(
+            "lichess-blue".into(),
+            bundled_solid("#DEE3E6", "#8CA2AD"),
+        );
+        boards.insert(
+            "lichess-gray".into(),
+            bundled_solid("#E8E8E8", "#7D7D7D"),
+        );
+        boards.insert("green".into(), bundled_solid("#FFFFDD", "#86A666"));
+        boards.insert("linen".into(), bundled_board("/boards/linen.svg"));
+        boards.insert(
+            "theme".into(),
+            bundled_solid("var(--color-bg-surface)", "var(--color-selection-bg)"),
+        );
         Self {
             favorites: Vec::new(),
             pinned_folders: Vec::new(),
@@ -1517,7 +1539,51 @@ pub fn sanitize_config(config: &mut Config) -> bool {
             changed = true;
         }
     }
+    changed |= prune_retired_board_styles(config);
     changed |= merge_bundled_styles(config);
+    changed
+}
+
+/// Board styles retired from the bundled catalog: the name plus the stock
+/// background asset they shipped with. Config files written by older versions
+/// still carry these tables, and `merge_bundled_styles` below only ever adds
+/// entries — so without pruning, a retired board would linger in `boards`
+/// (and therefore in the settings dropdown) even though its asset is gone.
+const RETIRED_BOARD_STYLES: [(&str, &str); 1] =
+    [("green-plastic", "/boards/green-plastic.png")];
+
+/// Removes retired bundled board entries left over from older configs.
+/// Only untouched stock entries are removed: a retired entry the user
+/// customized (different background or any colors) is kept as their own
+/// custom board. A selection pointing at a removed or otherwise undefined
+/// retired entry is remapped to `maple`, matching the runtime fallback.
+/// Returns `true` if anything changed.
+fn prune_retired_board_styles(config: &mut Config) -> bool {
+    let mut changed = false;
+    for (name, stock_background) in RETIRED_BOARD_STYLES {
+        if let Some(boards) = config.boards.as_mut() {
+            let is_stock = boards.get(name).is_some_and(|board| {
+                board.builtin.is_none()
+                    && board.background.as_deref() == Some(stock_background)
+                    && board.light.is_none()
+                    && board.dark.is_none()
+                    && board.squares.is_empty()
+            });
+            if is_stock {
+                boards.remove(name);
+                changed = true;
+            }
+        }
+        if config.board_style.as_deref() == Some(name)
+            && !config
+                .boards
+                .as_ref()
+                .is_some_and(|boards| boards.contains_key(name))
+        {
+            config.board_style = Some("maple".into());
+            changed = true;
+        }
+    }
     changed
 }
 
@@ -1778,10 +1844,18 @@ pub fn style_catalog() -> StyleCatalog {
         board_styles: vec![
             "brown".into(),
             "blue-marble".into(),
-            "green-plastic".into(),
             "maple".into(),
             "metal".into(),
             "wood".into(),
+            "slate".into(),
+            "navy".into(),
+            "teal".into(),
+            "burgundy".into(),
+            "lichess-blue".into(),
+            "lichess-gray".into(),
+            "green".into(),
+            "linen".into(),
+            "theme".into(),
         ],
     }
 }
@@ -2394,10 +2468,33 @@ mod tests {
             .into();
         assert_eq!(generated.keybindings, result.config.keybindings);
         assert_eq!(generated.themes, result.config.themes);
-        for name in ["blue-marble", "green-plastic", "maple", "metal", "wood"] {
+        for name in ["blue-marble", "linen", "maple", "metal", "wood"] {
             assert_eq!(
                 generated.boards.as_ref().unwrap()[name].background,
                 result.config.boards.as_ref().unwrap()[name].background
+            );
+        }
+        for name in [
+            "slate",
+            "navy",
+            "teal",
+            "burgundy",
+            "lichess-blue",
+            "lichess-gray",
+            "green",
+            "theme",
+        ] {
+            let expected = result.config.boards.as_ref().unwrap()[name].clone();
+            assert!(expected.background.is_none());
+            assert!(expected.light.is_some());
+            assert!(expected.dark.is_some());
+            assert_eq!(
+                generated.boards.as_ref().unwrap()[name].light,
+                expected.light
+            );
+            assert_eq!(
+                generated.boards.as_ref().unwrap()[name].dark,
+                expected.dark
             );
         }
         for name in ["alpha", "chessbase", "companion", "fresca", "merida"] {
@@ -2442,7 +2539,7 @@ mod tests {
         let boards = Config::default().boards.expect("default boards");
         let expected = [
             ("blue-marble", "/boards/blue-marble.jpg"),
-            ("green-plastic", "/boards/green-plastic.png"),
+            ("linen", "/boards/linen.svg"),
             ("maple", "/boards/maple.jpg"),
             ("metal", "/boards/metal.jpg"),
             ("wood", "/boards/wood.jpg"),
@@ -2453,6 +2550,28 @@ mod tests {
             assert_eq!(board.background.as_deref(), Some(background));
             assert_eq!(board.background_size.as_deref(), Some("cover"));
             assert!(board.builtin.is_none());
+        }
+
+        let solids = [
+            ("slate", "#E2E8EE", "#5F7D95"),
+            ("navy", "#D9E4F5", "#334E7A"),
+            ("teal", "#D3E8E4", "#2C7A74"),
+            ("burgundy", "#ECD9D9", "#78363E"),
+            ("lichess-blue", "#DEE3E6", "#8CA2AD"),
+            ("lichess-gray", "#E8E8E8", "#7D7D7D"),
+            ("green", "#FFFFDD", "#86A666"),
+            (
+                "theme",
+                "var(--color-bg-surface)",
+                "var(--color-selection-bg)",
+            ),
+        ];
+        for (name, light, dark) in solids {
+            let board = boards.get(name).expect("bundled solid board style");
+            assert!(board.background.is_none());
+            assert!(board.builtin.is_none());
+            assert_eq!(board.light.as_deref(), Some(light));
+            assert_eq!(board.dark.as_deref(), Some(dark));
         }
     }
 
@@ -2570,7 +2689,22 @@ mod tests {
             assert!(sets.contains_key(name), "missing bundled piece set {name}");
         }
         let boards = config.boards.unwrap();
-        for name in ["brown", "blue-marble", "green-plastic", "maple", "metal", "wood"] {
+        for name in [
+            "brown",
+            "blue-marble",
+            "maple",
+            "metal",
+            "wood",
+            "slate",
+            "navy",
+            "teal",
+            "burgundy",
+            "lichess-blue",
+            "lichess-gray",
+            "green",
+            "linen",
+            "theme",
+        ] {
             assert!(boards.contains_key(name), "missing bundled board {name}");
         }
         let themes = config.themes.unwrap();
@@ -2835,6 +2969,66 @@ direction = "asc"
     }
 
     #[test]
+    fn sanitize_config_prunes_retired_stock_board_and_remaps_selection() {
+        let mut boards = HashMap::new();
+        boards.insert(
+            "green-plastic".into(),
+            bundled_board("/boards/green-plastic.png"),
+        );
+        let mut config = Config {
+            board_style: Some("green-plastic".into()),
+            boards: Some(boards),
+            ..Config::default()
+        };
+        // Start from the full current defaults minus the retired entry's
+        // slot, so the only sanitize change under test is the prune itself
+        // plus the selection remap (merge finds nothing missing).
+        for (name, board) in Config::default().boards.expect("default boards") {
+            config
+                .boards
+                .as_mut()
+                .unwrap()
+                .entry(name)
+                .or_insert(board);
+        }
+        assert!(sanitize_config(&mut config));
+        assert!(
+            !config.boards.as_ref().unwrap().contains_key("green-plastic"),
+            "retired stock board must be removed"
+        );
+        assert_eq!(config.board_style.as_deref(), Some("maple"));
+        assert!(config_diagnostics(&config).is_empty());
+    }
+
+    #[test]
+    fn sanitize_config_keeps_customized_retired_board() {
+        let mut boards = Config::default().boards.expect("default boards");
+        boards.insert(
+            "green-plastic".into(),
+            BoardStyleConfig {
+                background: Some("/home/user/my-green.png".into()),
+                background_size: Some("cover".into()),
+                ..Default::default()
+            },
+        );
+        let mut config = Config {
+            board_style: Some("green-plastic".into()),
+            boards: Some(boards),
+            ..Config::default()
+        };
+        sanitize_config(&mut config);
+        // A user-customized entry under the retired name is their own custom
+        // board now: the entry and the selection survive the prune.
+        assert_eq!(
+            config.boards.as_ref().unwrap()["green-plastic"]
+                .background
+                .as_deref(),
+            Some("/home/user/my-green.png")
+        );
+        assert_eq!(config.board_style.as_deref(), Some("green-plastic"));
+    }
+
+    #[test]
     fn reference_database_round_trips_through_toml() {
         let (config, migrated, _) = parse_config(
             "reference_database = \"/home/chess/masters.cbdb\"\n",
@@ -2910,10 +3104,18 @@ direction = "asc"
             vec![
                 "brown",
                 "blue-marble",
-                "green-plastic",
                 "maple",
                 "metal",
                 "wood",
+                "slate",
+                "navy",
+                "teal",
+                "burgundy",
+                "lichess-blue",
+                "lichess-gray",
+                "green",
+                "linen",
+                "theme",
             ]
         );
         assert_eq!(

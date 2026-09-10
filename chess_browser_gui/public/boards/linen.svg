@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800" viewBox="0 0 800 800">
+  <defs>
+    <!-- 2x2 checker tile: cool grey-blue paper tones (no brown/wood hues). -->
+    <pattern id="checker" width="200" height="200" patternUnits="userSpaceOnUse">
+      <rect width="200" height="200" fill="#E9EAEC"/>
+      <rect width="100" height="100" fill="#98A0A7"/>
+      <rect x="100" y="100" width="100" height="100" fill="#98A0A7"/>
+    </pattern>
+    <!-- Plain-weave thread overlay: light horizontal picks, dark vertical ends. -->
+    <pattern id="weave" width="6" height="6" patternUnits="userSpaceOnUse">
+      <path d="M0 0.5H6" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1"/>
+      <path d="M0.5 0V6" stroke="#1C2733" stroke-opacity="0.08" stroke-width="1"/>
+    </pattern>
+    <!-- Wider slub threads for a woven (non-flat) read at board scale. -->
+    <pattern id="slub" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M0 12H48" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="2"/>
+      <path d="M24 0V48" stroke="#1C2733" stroke-opacity="0.04" stroke-width="2"/>
+    </pattern>
+  </defs>
+  <rect width="800" height="800" fill="url(#checker)"/>
+  <rect width="800" height="800" fill="url(#slub)"/>
+  <rect width="800" height="800" fill="url(#weave)"/>
+</svg>

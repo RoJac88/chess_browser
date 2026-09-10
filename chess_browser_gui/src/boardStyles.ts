@@ -11,23 +11,33 @@ const FALLBACK_BOARD_STYLE = "maple";
 const BUILTIN_BOARD_STYLES = new Set([
 	"brown",
 	"blue-marble",
-	"green-plastic",
 	"maple",
 	"metal",
 	"wood",
+	"slate",
+	"navy",
+	"teal",
+	"burgundy",
+	"lichess-blue",
+	"lichess-gray",
+	"green",
+	"linen",
+	"theme",
 ]);
+function bundledSolid(light: string, dark: string): BoardStyleConfig {
+	return {
+		builtin: null,
+		background: null,
+		backgroundSize: null,
+		light,
+		dark,
+		squares: {},
+	};
+}
 const BUNDLED_BOARD_STYLES: Record<string, BoardStyleConfig> = {
 	"blue-marble": {
 		builtin: null,
 		background: "/boards/blue-marble.jpg",
-		backgroundSize: "cover",
-		light: null,
-		dark: null,
-		squares: {},
-	},
-	"green-plastic": {
-		builtin: null,
-		background: "/boards/green-plastic.png",
 		backgroundSize: "cover",
 		light: null,
 		dark: null,
@@ -57,6 +67,25 @@ const BUNDLED_BOARD_STYLES: Record<string, BoardStyleConfig> = {
 		dark: null,
 		squares: {},
 	},
+	slate: bundledSolid("#E2E8EE", "#5F7D95"),
+	navy: bundledSolid("#D9E4F5", "#334E7A"),
+	teal: bundledSolid("#D3E8E4", "#2C7A74"),
+	burgundy: bundledSolid("#ECD9D9", "#78363E"),
+	"lichess-blue": bundledSolid("#DEE3E6", "#8CA2AD"),
+	"lichess-gray": bundledSolid("#E8E8E8", "#7D7D7D"),
+	green: bundledSolid("#FFFFDD", "#86A666"),
+	linen: {
+		builtin: null,
+		background: "/boards/linen.svg",
+		backgroundSize: "cover",
+		light: null,
+		dark: null,
+		squares: {},
+	},
+	// Theme-adaptive board: square colors resolve from the active UI theme
+	// (`themes.ts` maps snake_case theme keys to kebab-case CSS variables),
+	// so the board tracks light/dark theme switches with no JS.
+	theme: bundledSolid("var(--color-bg-surface)", "var(--color-selection-bg)"),
 };
 const BUNDLED_PIECE_SETS: Record<string, PieceSetConfig> = {
 	alpha: bundledPieceSet("alpha", "svg"),
@@ -148,6 +177,12 @@ function loadImage(source: string): Promise<void> {
 }
 
 function validColor(value: string | null): boolean {
+	// `var(--theme-token)` references (used by the `theme` board) resolve
+	// against the active UI theme at computed-value time; accept them
+	// without asking CSS.supports, whose var() handling varies by engine.
+	if (value != null && /^var\s*\(\s*--[\w-]+\s*\)$/.test(value.trim())) {
+		return true;
+	}
 	return value != null && CSS.supports("color", value);
 }
 
