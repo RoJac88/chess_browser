@@ -98,15 +98,26 @@ impl GameProvider for LichessProvider {
         }
     }
 
+    fn seed_cursor(&self, now_ms: i64) -> String {
+        format!(
+            "{{\"since_ms\":{},\"last_id\":null}}",
+            now_ms.max(LICHESS_MIN_SINCE_MS)
+        )
+    }
+
     fn fetch(
         &self,
         spec: &TrackerSpec,
         cursor: Option<&str>,
+        page_cap: Option<u32>,
         transport: &dyn HttpTransport,
     ) -> Result<FetchResult> {
         let TrackerSpec::PlayerGames { username, filters } = spec;
         let cursor = parse_cursor(cursor);
-        let url = build_url(username, filters, &cursor);
+        // The engine pages with an explicit per-request cap; fall back to the
+        // user's run budget for direct adapter use.
+        let request_max = page_cap.or(filters.max);
+        let url = build_url(username, filters, &cursor, request_max);
         let token = std::env::var("LICHESS_TOKEN").ok();
         let user_agent = format!(
             "{}/{}",
@@ -253,7 +264,12 @@ fn parse_cursor(cursor: Option<&str>) -> LichessCursor {
         .unwrap_or_default()
 }
 
-fn build_url(username: &str, filters: &GameFilters, cursor: &LichessCursor) -> String {
+fn build_url(
+    username: &str,
+    filters: &GameFilters,
+    cursor: &LichessCursor,
+    max: Option<u32>,
+) -> String {
     let mut params: Vec<String> = vec![
         "sort=dateAsc".into(),
         "pgnInJson=true".into(),
@@ -276,7 +292,7 @@ fn build_url(username: &str, filters: &GameFilters, cursor: &LichessCursor) -> S
     if let Some(until) = filters.until {
         params.push(format!("until={until}"));
     }
-    if let Some(max) = filters.max {
+    if let Some(max) = max {
         params.push(format!("max={max}"));
     }
     if !filters.time_controls.is_empty() {
@@ -384,16 +400,25 @@ mod tests {
             since_ms: Some(1_650_000_000_000),
             last_id: Some("old".into()),
         };
-        let url = build_url("DrSoos", &filters, &cursor);
+        let url = build_url("DrSoos", &filters, &cursor, Some(10));
         assert!(url.starts_with("https://lichess.org/api/games/user/DrSoos?"));
         assert!(url.contains("sort=dateAsc"));
         assert!(url.contains("perfType=blitz,rapid"));
         assert!(url.contains("since=1650000000000")); // max(filter, cursor)
         assert!(url.contains("until=1700000000000"));
+        assert!(url.contains("max=10"));
         assert!(url.contains("rated=true"));
         assert!(url.contains("color=white"));
         assert!(url.contains("vs=magnus"));
         assert!(url.contains("analysed=true"));
+    }
+
+    #[test]
+    fn seed_cursor_starts_at_now() {
+        let cursor: LichessCursor =
+            serde_json::from_str(&LICHESS.seed_cursor(1_700_000_000_000)).unwrap();
+        assert_eq!(cursor.since_ms, Some(1_700_000_000_000));
+        assert!(cursor.last_id.is_none());
     }
 
     #[test]
@@ -416,7 +441,9 @@ mod tests {
         })
         .unwrap();
         let spec = TrackerSpec::player_games("x", GameFilters::default());
-        let result = LICHESS.fetch(&spec, Some(&cursor), &transport).unwrap();
+        let result = LICHESS
+            .fetch(&spec, Some(&cursor), None, &transport)
+            .unwrap();
         assert_eq!(result.games.len(), 1);
         assert_eq!(result.games[0].external_id, "fresh");
         assert_eq!(result.games[0].meta.time_control, Some(TimeControl::Blitz));
@@ -440,7 +467,7 @@ mod tests {
             },
         };
         let spec = TrackerSpec::player_games("x", GameFilters::default());
-        let result = LICHESS.fetch(&spec, None, &transport).unwrap();
+        let result = LICHESS.fetch(&spec, None, None, &transport).unwrap();
         assert!(result.games.is_empty());
         assert!(result.next_cursor.is_none());
     }

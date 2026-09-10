@@ -90,7 +90,8 @@ pub struct GameFilters {
     pub since: Option<i64>,
     /// Inclusive upper bound on game creation time (epoch milliseconds).
     pub until: Option<i64>,
-    /// Maximum number of games fetched in one run (adapter-handled).
+    /// Maximum number of games imported in one run (run budget; requests are
+    /// paged internally). Omit for no cap.
     pub max: Option<u32>,
     /// Restrict to these time controls; empty means all.
     #[serde(alias = "perfTypes", alias = "perf_types")]
@@ -224,13 +225,22 @@ pub struct TrackerWithAssociations {
 pub enum RunOutcome {
     /// The association was fresh and `--force` was not set.
     Fresh,
-    /// Fetched and imported.
+    /// Fetched and imported, possibly across several pages.
     Ran {
         fetched: usize,
         added: u32,
         restored: u32,
         skipped: u32,
+        pages: u32,
     },
+}
+
+/// Progress emitted after each page of a run, for long backfills.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackerProgress {
+    pub pages_done: u32,
+    pub fetched_total: usize,
+    pub added_total: u32,
 }
 
 /// Result of running one tracker against one database association.

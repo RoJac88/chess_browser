@@ -143,12 +143,22 @@ pub trait GameProvider {
     /// What this provider can do for `spec`.
     fn capabilities(&self, spec: &TrackerSpec) -> ProviderCapabilities;
 
-    /// Fetches games for `spec`, resuming from `cursor` (opaque JSON written
-    /// by a previous run). On success returns the games and the next cursor.
+    /// Opaque cursor that starts the frontier at `now_ms` (epoch
+    /// milliseconds). The engine uses it when an association has never run
+    /// and the filters set no `since`, so fresh trackers pick up only new
+    /// games; an explicit `--since` takes the history path instead.
+    fn seed_cursor(&self, now_ms: i64) -> String;
+
+    /// Fetches one page of games for `spec`, resuming from `cursor` (opaque
+    /// JSON written by a previous run). `page_cap` bounds how many games this
+    /// call returns; `None` leaves the size to the adapter (honouring
+    /// `filters.max`). On success returns the page and the cursor advanced
+    /// over the raw page, independent of any client-side filtering.
     fn fetch(
         &self,
         spec: &TrackerSpec,
         cursor: Option<&str>,
+        page_cap: Option<u32>,
         transport: &dyn HttpTransport,
     ) -> Result<FetchResult>;
 }

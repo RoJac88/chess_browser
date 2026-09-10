@@ -19,7 +19,14 @@ pub struct UreqTransport {
 impl UreqTransport {
     pub fn new() -> Self {
         let config = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(60)))
+            // Every tracker request fetches one bounded page (the engine
+            // pages to exhaustion), so a generous per-request global cap can
+            // only fire on a genuinely stuck connection — never on a healthy
+            // but throttled export stream (Lichess paces anonymous exports at
+            // ~20 games/s, so a page takes well under a minute).
+            .timeout_resolve(Some(Duration::from_secs(10)))
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_global(Some(Duration::from_secs(15 * 60)))
             // Inspect 4xx/5xx ourselves: the Lichess adapter needs
             // `Retry-After` and a structured status rather than an opaque
             // status-code error.

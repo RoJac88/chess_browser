@@ -18,10 +18,12 @@ pub mod store;
 #[cfg(feature = "providers")]
 mod http;
 
-pub use engine::{purge_tracker_from_databases, run_due_for_database, run_tracker};
+pub use engine::{
+    RunContext, purge_tracker_from_databases, run_due_for_database, run_tracker,
+};
 pub use model::{
     Association, GameFilters, Provider, ResourceType, RunOutcome, Tracker, TrackerId,
-    TrackerRunReport, TrackerSpec, TrackerWithAssociations,
+    TrackerProgress, TrackerRunReport, TrackerSpec, TrackerWithAssociations,
 };
 pub use provider::{
     ExtraKind, ExtraOption, FetchResult, FilterSupport, GameProvider, HttpTransport,

@@ -423,16 +423,26 @@ pub(crate) fn run_run(id: i64, db: Option<&Path>, force: bool) -> Result<()> {
     let provider = provider_for(tracker.provider);
     let transport = UreqTransport::new();
     let now = now_secs();
+    let ctx = chess_browser_core::RunContext {
+        store: &store,
+        transport: &transport,
+        now,
+    };
     for database_path in targets {
         let mut database = Database::open_writer(database_path.clone())?;
         let report = run_tracker(
-            &store,
+            &ctx,
             TrackerId(id),
             &mut database,
             force,
             provider,
-            &transport,
-            now,
+            |progress| {
+                println!(
+                    "  page {}: fetched {} total, added {} total",
+                    progress.pages_done, progress.fetched_total, progress.added_total
+                );
+                Ok(())
+            },
         )?;
         match report.outcome {
             chess_browser_core::RunOutcome::Fresh => {
@@ -447,9 +457,10 @@ pub(crate) fn run_run(id: i64, db: Option<&Path>, force: bool) -> Result<()> {
                 added,
                 restored,
                 skipped,
+                pages,
             } => {
                 println!(
-                    "Tracker {} -> {}: fetched {fetched}, added {added}, restored {restored}, skipped {skipped}",
+                    "Tracker {} -> {}: fetched {fetched} in {pages} page(s), added {added}, restored {restored}, skipped {skipped}",
                     report.tracker_id,
                     database_path.display()
                 );

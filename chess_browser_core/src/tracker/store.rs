@@ -328,20 +328,24 @@ impl TrackerStore {
     }
 
     /// Records a failed run: refresh the run time (so staleness does not
-    /// retry immediately) and store the error, leaving the cursor untouched.
+    /// retry immediately), store the error, and persist the frontier through
+    /// the last good page when one is given, so the next run resumes instead
+    /// of restarting. `None` leaves the cursor untouched.
     pub fn record_run_error(
         &self,
         id: TrackerId,
         database_path: &Path,
         error: &str,
+        cursor: Option<&str>,
         now: i64,
     ) -> Result<()> {
         let path = canonical_database_path(database_path);
         self.conn.execute(
             "UPDATE tracker_associations
-             SET last_run_at = ?3, last_error = ?4
+             SET cursor_json = COALESCE(?5, cursor_json),
+                 last_run_at = ?3, last_error = ?4
              WHERE tracker_id = ?1 AND database_path = ?2",
-            params![id.0, path.to_string_lossy(), now, error],
+            params![id.0, path.to_string_lossy(), now, error, cursor],
         )?;
         Ok(())
     }

@@ -249,13 +249,14 @@ pub struct FilterArgs {
     /// Only games against this opponent
     #[arg(long)]
     pub opponent: Option<String>,
-    /// Only games on/after this date (YYYY-MM-DD)
+    /// Only games on/after this date (YYYY-MM-DD). Omit to track only games
+    /// finished after the first run; pass an explicit date to backfill history.
     #[arg(long)]
     pub since: Option<String>,
     /// Only games on/before this date (YYYY-MM-DD)
     #[arg(long)]
     pub until: Option<String>,
-    /// Maximum number of games fetched per run
+    /// Maximum number of games imported per run
     #[arg(long)]
     pub max: Option<u32>,
     /// Provider-only option, e.g. `--provider-option analysed=true`

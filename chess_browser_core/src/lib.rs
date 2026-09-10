@@ -121,9 +121,10 @@ pub use types::{
 };
 pub use tracker::{
     Association, ExtraKind, ExtraOption, FetchResult, FilterSupport, GameFilters, GameProvider,
-    HttpTransport, Provider, ProviderCapabilities, ResourceType, RunOutcome, Tracker, TrackerId,
-    TrackerRunReport, TrackerSpec, TrackerStore, TrackerWithAssociations, provider_for,
-    purge_tracker_from_databases, run_due_for_database, run_tracker, validate_filters,
+    HttpTransport, Provider, ProviderCapabilities, ResourceType, RunContext, RunOutcome, Tracker,
+    TrackerId, TrackerProgress, TrackerRunReport, TrackerSpec, TrackerStore,
+    TrackerWithAssociations, provider_for, purge_tracker_from_databases, run_due_for_database,
+    run_tracker, validate_filters,
 };
 #[cfg(feature = "providers")]
 pub use tracker::UreqTransport;
