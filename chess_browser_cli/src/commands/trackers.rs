@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chess_browser_core::{
-    ChessBrowserError, Color, Database, GameFilters, PerfType, Provider, Result, TrackerId,
-    TrackerSpec, TrackerStore, UreqTransport, is_database_dir, provider_for,
-    purge_tracker_from_databases, run_tracker,
+    ChessBrowserError, Color, Database, GameFilters, JsonScalar, Provider, Result, TimeControl,
+    TrackerId, TrackerSpec, TrackerStore, UreqTransport, Variant, is_database_dir, provider_for,
+    purge_tracker_from_databases, run_tracker, validate_filters,
 };
 
-use crate::cli::{ColorArg, FilterArgs, PerfArg, ProviderArg};
+use crate::cli::{ColorArg, FilterArgs, ProviderArg, SpeedArg, VariantArg};
 
 fn now_secs() -> i64 {
     SystemTime::now()
@@ -25,14 +25,28 @@ fn provider_arg(arg: ProviderArg) -> Provider {
     }
 }
 
-fn perf_arg(arg: PerfArg) -> PerfType {
+fn speed_arg(arg: SpeedArg) -> TimeControl {
     match arg {
-        PerfArg::UltraBullet => PerfType::UltraBullet,
-        PerfArg::Bullet => PerfType::Bullet,
-        PerfArg::Blitz => PerfType::Blitz,
-        PerfArg::Rapid => PerfType::Rapid,
-        PerfArg::Classical => PerfType::Classical,
-        PerfArg::Correspondence => PerfType::Correspondence,
+        SpeedArg::UltraBullet => TimeControl::UltraBullet,
+        SpeedArg::Bullet => TimeControl::Bullet,
+        SpeedArg::Blitz => TimeControl::Blitz,
+        SpeedArg::Rapid => TimeControl::Rapid,
+        SpeedArg::Classical => TimeControl::Classical,
+        SpeedArg::Correspondence => TimeControl::Correspondence,
+    }
+}
+
+fn variant_arg(arg: VariantArg) -> Variant {
+    match arg {
+        VariantArg::Standard => Variant::Standard,
+        VariantArg::Chess960 => Variant::Chess960,
+        VariantArg::Crazyhouse => Variant::Crazyhouse,
+        VariantArg::Antichess => Variant::Antichess,
+        VariantArg::Atomic => Variant::Atomic,
+        VariantArg::Horde => Variant::Horde,
+        VariantArg::KingOfTheHill => Variant::KingOfTheHill,
+        VariantArg::RacingKings => Variant::RacingKings,
+        VariantArg::ThreeCheck => Variant::ThreeCheck,
     }
 }
 
@@ -47,8 +61,11 @@ fn color_arg(arg: ColorArg) -> Color {
 /// An empty/absent field leaves the existing value untouched, so the same
 /// routine serves `create` (starting from defaults) and `update`.
 fn overlay_filters(mut filters: GameFilters, args: &FilterArgs) -> Result<GameFilters> {
-    if !args.perf.is_empty() {
-        filters.perf_types = args.perf.iter().copied().map(perf_arg).collect();
+    if !args.speed.is_empty() {
+        filters.time_controls = args.speed.iter().copied().map(speed_arg).collect();
+    }
+    if !args.variant.is_empty() {
+        filters.variants = args.variant.iter().copied().map(variant_arg).collect();
     }
     if args.rated || args.casual {
         filters.rated = Some(args.rated);
@@ -68,7 +85,44 @@ fn overlay_filters(mut filters: GameFilters, args: &FilterArgs) -> Result<GameFi
     if let Some(max) = args.max {
         filters.max = Some(max);
     }
+    for raw in &args.provider_options {
+        let (key, value) = parse_provider_option(raw)?;
+        filters.extra.insert(key, value);
+    }
     Ok(filters)
+}
+
+/// Parses `key=value`; `true`/`false` become flags, unsigned integers become
+/// numbers, anything else text.
+fn parse_provider_option(raw: &str) -> Result<(String, JsonScalar)> {
+    let (key, value) = raw.split_once('=').ok_or_else(|| {
+        ChessBrowserError::Tracker(format!(
+            "invalid provider option '{raw}' (expected KEY=VALUE)"
+        ))
+    })?;
+    let key = key.trim();
+    if key.is_empty() {
+        return Err(ChessBrowserError::Tracker(format!(
+            "invalid provider option '{raw}': empty key"
+        )));
+    }
+    let value = value.trim();
+    let scalar = match value {
+        "true" => JsonScalar::Flag(true),
+        "false" => JsonScalar::Flag(false),
+        _ => match value.parse::<u32>() {
+            Ok(number) => JsonScalar::Num(number),
+            Err(_) => JsonScalar::Text(value.to_string()),
+        },
+    };
+    Ok((key.to_string(), scalar))
+}
+
+/// Rejects filters/options the chosen provider cannot represent, so users get
+/// immediate feedback instead of silently ignored filters.
+fn validate_spec(provider: Provider, spec: &TrackerSpec) -> Result<()> {
+    let capabilities = provider_for(provider).capabilities(spec);
+    validate_filters(spec, &capabilities)
 }
 
 /// Parses `YYYY-MM-DD` to epoch milliseconds (start of day, or end of day
@@ -168,12 +222,14 @@ pub(crate) fn run_create(
     }
     let filters = overlay_filters(GameFilters::default(), filters)?;
     let spec = TrackerSpec::player_games(player, filters);
+    validate_spec(provider_arg(provider), &spec)?;
     let stale = parse_duration_secs(stale_after)?;
     let tracker = store.create_tracker(name, provider_arg(provider), &spec, stale, now_secs())?;
     println!(
         "Created tracker {} '{}' ({} / {}, fresh for {}s)",
         tracker.id, tracker.name, tracker.provider, player, tracker.stale_after_secs
     );
+    print_spec(&tracker.spec);
     Ok(())
 }
 
@@ -287,6 +343,7 @@ pub(crate) fn run_update(
             TrackerSpec::player_games(username, filters)
         }
     };
+    validate_spec(existing.provider, &new_spec)?;
     let tracker = store.update_tracker(TrackerId(id), new_name, &new_spec, stale, now_secs())?;
     println!("Updated tracker {}", tracker.id);
     print_spec(&tracker.spec);
@@ -407,13 +464,24 @@ fn print_spec(spec: &TrackerSpec) {
         TrackerSpec::PlayerGames { username, filters } => {
             println!("  player: {username}");
             let mut parts = Vec::new();
-            if !filters.perf_types.is_empty() {
+            if !filters.time_controls.is_empty() {
                 parts.push(format!(
-                    "perf={}",
+                    "speed={}",
                     filters
-                        .perf_types
+                        .time_controls
                         .iter()
-                        .map(|p| p.as_str())
+                        .map(|tc| tc.as_str())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ));
+            }
+            if !filters.variants.is_empty() {
+                parts.push(format!(
+                    "variant={}",
+                    filters
+                        .variants
+                        .iter()
+                        .map(|v| v.as_str())
                         .collect::<Vec<_>>()
                         .join(",")
                 ));
@@ -439,7 +507,24 @@ fn print_spec(spec: &TrackerSpec) {
             if !parts.is_empty() {
                 println!("  filters: {}", parts.join(" "));
             }
+            if !filters.extra.is_empty() {
+                let options = filters
+                    .extra
+                    .iter()
+                    .map(|(key, value)| format!("{key}={}", render_scalar(value)))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                println!("  provider options: {options}");
+            }
         }
+    }
+}
+
+fn render_scalar(value: &JsonScalar) -> String {
+    match value {
+        JsonScalar::Text(text) => text.clone(),
+        JsonScalar::Num(number) => number.to_string(),
+        JsonScalar::Flag(flag) => flag.to_string(),
     }
 }
 

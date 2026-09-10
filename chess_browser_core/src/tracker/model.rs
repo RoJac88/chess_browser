@@ -6,11 +6,12 @@
 //! many-to-many; the cursor and staleness state live on the association
 //! because each database has its own import frontier.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::types::Color;
+use crate::types::{Color, JsonScalar, TimeControl, Variant};
 
 /// Stable identifier of a tracker in the global store.
 #[derive(
@@ -77,52 +78,11 @@ impl ResourceType {
     }
 }
 
-/// Lichess perf types (game speeds). Ordered roughly by time control.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PerfType {
-    UltraBullet,
-    Bullet,
-    Blitz,
-    Rapid,
-    Classical,
-    Correspondence,
-}
-
-impl PerfType {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::UltraBullet => "ultraBullet",
-            Self::Bullet => "bullet",
-            Self::Blitz => "blitz",
-            Self::Rapid => "rapid",
-            Self::Classical => "classical",
-            Self::Correspondence => "correspondence",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "ultraBullet" | "ultrabullet" => Some(Self::UltraBullet),
-            "bullet" => Some(Self::Bullet),
-            "blitz" => Some(Self::Blitz),
-            "rapid" => Some(Self::Rapid),
-            "classical" => Some(Self::Classical),
-            "correspondence" => Some(Self::Correspondence),
-            _ => None,
-        }
-    }
-}
-
-impl std::fmt::Display for PerfType {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// Filters over the games a tracker fetches. This is the provider-agnostic
-/// superset; a provider's capabilities say which fields it can push down to
-/// its API and which the engine must apply after fetching.
+/// Filters over the games a tracker fetches. This is the provider-neutral
+/// superset of user intents; a provider's capabilities say which fields it
+/// can push down to its API and which the engine must apply after fetching.
+/// The `extra` map carries provider-only options (validated against the
+/// provider's declared [`crate::tracker::provider::ExtraOption`]s).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GameFilters {
@@ -130,20 +90,27 @@ pub struct GameFilters {
     pub since: Option<i64>,
     /// Inclusive upper bound on game creation time (epoch milliseconds).
     pub until: Option<i64>,
-    /// Maximum number of games fetched in one run.
+    /// Maximum number of games fetched in one run (adapter-handled).
     pub max: Option<u32>,
-    /// Restrict to these perf types; empty means all.
-    pub perf_types: Vec<PerfType>,
+    /// Restrict to these time controls; empty means all.
+    #[serde(alias = "perfTypes", alias = "perf_types")]
+    pub time_controls: Vec<TimeControl>,
+    /// Restrict to these variants; empty means all. `--variant standard` is
+    /// how "standard games only" is expressed.
+    pub variants: Vec<Variant>,
     /// `Some(true)` rated only, `Some(false)` casual only, `None` both.
     pub rated: Option<bool>,
     /// Restrict to games played as this color.
     pub color: Option<Color>,
     /// Restrict to games against this opponent username.
     pub opponent: Option<String>,
+    /// Provider-only options, keyed by the provider's declared option keys.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, JsonScalar>,
 }
 
 impl GameFilters {
-    /// True when no field is set.
+    /// True when no filter field is set (provider-only options included).
     pub fn is_empty(&self) -> bool {
         self == &Self::default()
     }
@@ -182,6 +149,14 @@ impl TrackerSpec {
     pub fn filters(&self) -> &GameFilters {
         match self {
             Self::PlayerGames { filters, .. } => filters,
+        }
+    }
+
+    /// The tracked player's username, when the resource is player-oriented.
+    /// Used by client-side color/opponent filtering.
+    pub fn player_username(&self) -> Option<&str> {
+        match self {
+            Self::PlayerGames { username, .. } => Some(username),
         }
     }
 }

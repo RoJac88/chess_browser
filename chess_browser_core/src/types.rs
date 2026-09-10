@@ -137,7 +137,9 @@ pub struct GameInfo {
 /// full `Value` union (whose `Number` variant specta-typescript refuses to
 /// emit). `u32` is just the vehicle for emitting plain `number`; the wire
 /// values are small by construction (UCI defaults, user-set scalars).
-#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
 #[serde(untagged)]
 pub enum JsonScalar {
     Text(String),
@@ -171,6 +173,125 @@ pub struct IngestReport {
     pub errors: Vec<(usize, String)>,
 }
 
+/// Provider-neutral game-speed category, used by tracker filters. Adapters
+/// map it to their own vocabulary (Lichess `perfType` / `speed`, chess.com
+/// `time_class`).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TimeControl {
+    UltraBullet,
+    Bullet,
+    Blitz,
+    Rapid,
+    Classical,
+    Correspondence,
+}
+
+impl TimeControl {
+    /// Lichess-compatible identifier (`perfType`/`speed` value).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::UltraBullet => "ultraBullet",
+            Self::Bullet => "bullet",
+            Self::Blitz => "blitz",
+            Self::Rapid => "rapid",
+            Self::Classical => "classical",
+            Self::Correspondence => "correspondence",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "ultraBullet" | "ultrabullet" | "ultra_bullet" => Some(Self::UltraBullet),
+            "bullet" => Some(Self::Bullet),
+            "blitz" => Some(Self::Blitz),
+            "rapid" => Some(Self::Rapid),
+            "classical" => Some(Self::Classical),
+            "correspondence" | "daily" => Some(Self::Correspondence),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for TimeControl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Provider-neutral chess variant, used by tracker filters. Adapters map it
+/// to their own vocabulary (Lichess `variant`, chess.com `rules`).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Variant {
+    Standard,
+    Chess960,
+    Crazyhouse,
+    Antichess,
+    Atomic,
+    Horde,
+    KingOfTheHill,
+    RacingKings,
+    ThreeCheck,
+}
+
+impl Variant {
+    /// Lichess-compatible identifier.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Chess960 => "chess960",
+            Self::Crazyhouse => "crazyhouse",
+            Self::Antichess => "antichess",
+            Self::Atomic => "atomic",
+            Self::Horde => "horde",
+            Self::KingOfTheHill => "kingOfTheHill",
+            Self::RacingKings => "racingKings",
+            Self::ThreeCheck => "threeCheck",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "standard" => Some(Self::Standard),
+            "chess960" => Some(Self::Chess960),
+            "crazyhouse" => Some(Self::Crazyhouse),
+            "antichess" => Some(Self::Antichess),
+            "atomic" => Some(Self::Atomic),
+            "horde" => Some(Self::Horde),
+            "kingOfTheHill" | "king_of_the_hill" | "king-of-the-hill" => Some(Self::KingOfTheHill),
+            "racingKings" | "racing_kings" | "racing-kings" => Some(Self::RacingKings),
+            "threeCheck" | "three_check" | "three-check" => Some(Self::ThreeCheck),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for Variant {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Provider-neutral metadata about a fetched game, used by the engine to
+/// apply filters a provider cannot push down to its API. Adapters populate
+/// what they can; missing fields simply cannot be post-filtered on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GameMeta {
+    pub time_control: Option<TimeControl>,
+    pub variant: Option<Variant>,
+    pub rated: Option<bool>,
+    pub white: Option<String>,
+    pub black: Option<String>,
+    /// Game creation time in epoch milliseconds (compared against the
+    /// `since`/`until` filters when they are not server-side).
+    pub created_at_ms: Option<i64>,
+}
+
 /// One game fetched from an external provider (a tracker source), ready to
 /// be imported into a CBDB. `external_id` is the provider-scoped stable id
 /// (e.g. a Lichess game id), stored for incremental fetch/cursor support and
@@ -180,6 +301,7 @@ pub struct IngestReport {
 pub struct ExternalGame {
     pub external_id: String,
     pub pgn: String,
+    pub meta: GameMeta,
 }
 
 /// Which indexes to skip building during an import. When deferred the

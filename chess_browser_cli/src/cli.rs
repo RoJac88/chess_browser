@@ -179,15 +179,38 @@ pub enum ProviderArg {
     Lichess,
 }
 
-/// Lichess perf types accepted by `--perf`.
+/// Provider-neutral game speeds accepted by `--speed` (`--perf` alias).
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PerfArg {
+pub enum SpeedArg {
     UltraBullet,
     Bullet,
     Blitz,
     Rapid,
     Classical,
     Correspondence,
+}
+
+/// Provider-neutral variants accepted by `--variant`.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VariantArg {
+    #[value(name = "standard")]
+    Standard,
+    #[value(name = "chess960")]
+    Chess960,
+    #[value(name = "crazyhouse")]
+    Crazyhouse,
+    #[value(name = "antichess")]
+    Antichess,
+    #[value(name = "atomic")]
+    Atomic,
+    #[value(name = "horde")]
+    Horde,
+    #[value(name = "king-of-the-hill")]
+    KingOfTheHill,
+    #[value(name = "racing-kings")]
+    RacingKings,
+    #[value(name = "three-check")]
+    ThreeCheck,
 }
 
 /// Color filter accepted by `--color`.
@@ -201,9 +224,19 @@ pub enum ColorArg {
 /// actually provided are replaced.
 #[derive(clap::Args, Clone, Debug, Default)]
 pub struct FilterArgs {
-    /// Only these perf types (comma-separated or repeated); omit for all
+    /// Only these game speeds (comma-separated or repeated); omit for all.
+    /// `--perf` is accepted as an alias for `--speed`.
+    #[arg(
+        long = "speed",
+        visible_alias = "perf",
+        value_enum,
+        value_delimiter = ','
+    )]
+    pub speed: Vec<SpeedArg>,
+    /// Only these variants (comma-separated or repeated); omit for all.
+    /// `--variant standard` restricts to standard chess.
     #[arg(long, value_enum, value_delimiter = ',')]
-    pub perf: Vec<PerfArg>,
+    pub variant: Vec<VariantArg>,
     /// Only rated games
     #[arg(long, conflicts_with = "casual")]
     pub rated: bool,
@@ -225,6 +258,10 @@ pub struct FilterArgs {
     /// Maximum number of games fetched per run
     #[arg(long)]
     pub max: Option<u32>,
+    /// Provider-only option, e.g. `--provider-option analysed=true`
+    /// (repeatable; see `tracker show`/provider docs for accepted keys)
+    #[arg(long = "provider-option", value_name = "KEY=VALUE")]
+    pub provider_options: Vec<String>,
 }
 
 #[derive(Subcommand)]

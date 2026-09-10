@@ -1850,7 +1850,7 @@ impl Drop for BulkImport<'_> {
 mod external_ingest_tests {
     use super::*;
     use crate::testutil::temp_db;
-    use crate::types::ExternalGame;
+    use crate::types::{ExternalGame, GameMeta};
 
     fn game(white: &str, black: &str) -> String {
         format!(
@@ -1863,6 +1863,7 @@ mod external_ingest_tests {
         ExternalGame {
             external_id: id.to_string(),
             pgn: game(white, black),
+            meta: GameMeta::default(),
         }
     }
 

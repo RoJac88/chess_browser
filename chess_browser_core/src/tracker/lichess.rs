@@ -9,21 +9,63 @@
 //! identity dedup (in the database) remains the correctness backstop.
 //!
 //! Server-side filtering supported: `since`, `until`, `max`, `perfType`,
-//! `rated`, `color`, `vs`. A token in `LICHESS_TOKEN` raises the rate limit
-//! (anonymous: 20 games/s, authenticated: up to 60).
+//! `rated`, `color`, `vs`, `analysed`. Variants are applied client-side by the
+//! engine from the structured `GameMeta` this adapter attaches. A token in
+//! `LICHESS_TOKEN` raises the rate limit (anonymous: 20 games/s, authenticated
+//! up to 60).
 
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
-use crate::types::ExternalGame;
+use crate::types::{ExternalGame, GameMeta, JsonScalar, TimeControl, Variant};
 
 use super::model::{GameFilters, Provider, TrackerSpec};
 use super::provider::{
-    FetchResult, FilterSupport, GameProvider, HttpTransport, ProviderCapabilities,
+    ExtraKind, ExtraOption, FetchResult, FilterSupport, GameProvider, HttpTransport,
+    ProviderCapabilities,
 };
 
 /// Lichess rejects `since` values below its epoch floor; clamp to it.
 const LICHESS_MIN_SINCE_MS: i64 = 1_356_998_400_070;
+
+const TIME_CONTROLS: &[TimeControl] = &[
+    TimeControl::UltraBullet,
+    TimeControl::Bullet,
+    TimeControl::Blitz,
+    TimeControl::Rapid,
+    TimeControl::Classical,
+    TimeControl::Correspondence,
+];
+
+const VARIANTS: &[Variant] = &[
+    Variant::Standard,
+    Variant::Chess960,
+    Variant::Crazyhouse,
+    Variant::Antichess,
+    Variant::Atomic,
+    Variant::Horde,
+    Variant::KingOfTheHill,
+    Variant::RacingKings,
+    Variant::ThreeCheck,
+];
+
+const EXTRA: &[ExtraOption] = &[
+    ExtraOption {
+        key: "analysed",
+        kind: ExtraKind::Flag,
+        description: "only games with (or without) computer analysis",
+    },
+    ExtraOption {
+        key: "clocks",
+        kind: ExtraKind::Flag,
+        description: "include clock comments in the PGN",
+    },
+    ExtraOption {
+        key: "evals",
+        kind: ExtraKind::Flag,
+        description: "include evaluation comments in the PGN",
+    },
+];
 
 pub(crate) static LICHESS: LichessProvider = LichessProvider;
 
@@ -42,11 +84,16 @@ impl GameProvider for LichessProvider {
                     since: true,
                     until: true,
                     max: true,
-                    perf_types: true,
+                    time_controls: true,
+                    // Lichess has no `variant` query parameter.
+                    variants: false,
                     rated: true,
                     color: true,
                     opponent: true,
                 },
+                time_controls: TIME_CONTROLS,
+                variants: VARIANTS,
+                extra: EXTRA,
             },
         }
     }
@@ -85,8 +132,10 @@ impl GameProvider for LichessProvider {
         }
 
         let mut games = Vec::new();
-        let mut last_created_at = None;
-        let mut last_id = None;
+        // Cursor frontier tracks the last raw game returned, independent of
+        // what the engine's client-side filters keep, so filtered games do
+        // not stall or skip the frontier.
+        let mut last_seen: Option<(String, Option<i64>)> = None;
         for line in response.body.lines() {
             let line = line.trim();
             if line.is_empty() {
@@ -103,21 +152,20 @@ impl GameProvider for LichessProvider {
             {
                 continue;
             }
+            last_seen = Some((game.id.clone(), game.created_at));
+            let meta = game.meta();
             let Some(pgn) = game.pgn else {
                 continue;
             };
-            last_created_at = game.created_at;
-            last_id = Some(game.id.clone());
             games.push(ExternalGame {
                 external_id: game.id,
                 pgn,
+                meta,
             });
         }
 
-        // Advance the cursor only when something was actually returned;
-        // otherwise leave the previous one in place.
-        let next_cursor = last_id.map(|id| {
-            let created = last_created_at
+        let next_cursor = last_seen.map(|(id, created)| {
+            let created = created
                 .or(cursor.since_ms)
                 .unwrap_or(LICHESS_MIN_SINCE_MS);
             let cursor = LichessCursor {
@@ -138,6 +186,57 @@ struct LichessGame {
     pgn: Option<String>,
     #[serde(default, rename = "createdAt")]
     created_at: Option<i64>,
+    #[serde(default)]
+    rated: Option<bool>,
+    #[serde(default)]
+    speed: Option<String>,
+    #[serde(default)]
+    variant: Option<String>,
+    #[serde(default)]
+    players: Option<LichessPlayers>,
+}
+
+impl LichessGame {
+    fn meta(&self) -> GameMeta {
+        GameMeta {
+            time_control: self.speed.as_deref().and_then(TimeControl::parse),
+            variant: self.variant.as_deref().and_then(Variant::parse),
+            rated: self.rated,
+            white: self.player_name(true),
+            black: self.player_name(false),
+            created_at_ms: self.created_at,
+        }
+    }
+
+    fn player_name(&self, white: bool) -> Option<String> {
+        let players = self.players.as_ref()?;
+        let player = if white {
+            players.white.as_ref()
+        } else {
+            players.black.as_ref()
+        }?;
+        player.user.as_ref()?.name.clone()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct LichessPlayers {
+    #[serde(default)]
+    white: Option<LichessPlayer>,
+    #[serde(default)]
+    black: Option<LichessPlayer>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LichessPlayer {
+    #[serde(default)]
+    user: Option<LichessUser>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LichessUser {
+    #[serde(default)]
+    name: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -160,8 +259,6 @@ fn build_url(username: &str, filters: &GameFilters, cursor: &LichessCursor) -> S
         "pgnInJson=true".into(),
         "moves=true".into(),
         "tags=true".into(),
-        "clocks=false".into(),
-        "evals=false".into(),
         "opening=false".into(),
         "ongoing=false".into(),
         "finished=true".into(),
@@ -182,11 +279,11 @@ fn build_url(username: &str, filters: &GameFilters, cursor: &LichessCursor) -> S
     if let Some(max) = filters.max {
         params.push(format!("max={max}"));
     }
-    if !filters.perf_types.is_empty() {
+    if !filters.time_controls.is_empty() {
         let perf = filters
-            .perf_types
+            .time_controls
             .iter()
-            .map(|perf| perf.as_str())
+            .map(|time_control| time_control.as_str())
             .collect::<Vec<_>>()
             .join(",");
         params.push(format!("perfType={perf}"));
@@ -201,11 +298,25 @@ fn build_url(username: &str, filters: &GameFilters, cursor: &LichessCursor) -> S
         params.push(format!("vs={}", percent_encode(opponent)));
     }
 
+    // Provider-only options; PGN formatting defaults stay off unless set.
+    params.push(format!("clocks={}", flag_extra(filters, "clocks").unwrap_or(false)));
+    params.push(format!("evals={}", flag_extra(filters, "evals").unwrap_or(false)));
+    if let Some(analysed) = flag_extra(filters, "analysed") {
+        params.push(format!("analysed={analysed}"));
+    }
+
     format!(
         "https://lichess.org/api/games/user/{}?{}",
         percent_encode(username),
         params.join("&")
     )
+}
+
+fn flag_extra(filters: &GameFilters, key: &str) -> Option<bool> {
+    match filters.extra.get(key) {
+        Some(JsonScalar::Flag(flag)) => Some(*flag),
+        _ => None,
+    }
 }
 
 fn color_name(color: crate::types::Color) -> &'static str {
@@ -233,28 +344,26 @@ fn percent_encode(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tracker::model::{PerfType, TrackerSpec};
+    use crate::tracker::provider::HttpResponse;
     use crate::types::Color;
-    use crate::tracker::provider::HttpTransport;
 
     struct FakeTransport {
         response: HttpResponse,
-        seen_url: std::sync::Mutex<Option<String>>,
     }
 
-    // Re-export the response type path locally for the fake.
-    use super::super::provider::HttpResponse;
-
     impl HttpTransport for FakeTransport {
-        fn get(&self, url: &str, _headers: &[(&str, &str)]) -> Result<HttpResponse> {
-            *self.seen_url.lock().unwrap() = Some(url.to_string());
+        fn get(&self, _url: &str, _headers: &[(&str, &str)]) -> Result<HttpResponse> {
             Ok(self.response.clone())
         }
     }
 
     fn body_game(id: &str, created_at: i64) -> String {
         format!(
-            "{{\"id\":\"{id}\",\"createdAt\":{created_at},\"pgn\":\"[White \\\"a\\\"]\\n[Black \\\"b\\\"]\\n\\n1. e4 e5 *\"}}"
+            "{{\"id\":\"{id}\",\"createdAt\":{created_at},\"rated\":true,\
+             \"speed\":\"blitz\",\"variant\":\"standard\",\
+             \"players\":{{\"white\":{{\"user\":{{\"name\":\"Alice\"}}}},\
+             \"black\":{{\"user\":{{\"name\":\"Bob\"}}}}}},\
+             \"pgn\":\"[White \\\"Alice\\\"]\\n[Black \\\"Bob\\\"]\\n\\n1. e4 e5 *\"}}"
         )
     }
 
@@ -264,17 +373,18 @@ mod tests {
             since: Some(1_600_000_000_000),
             until: Some(1_700_000_000_000),
             max: Some(10),
-            perf_types: vec![PerfType::Blitz, PerfType::Rapid],
+            time_controls: vec![TimeControl::Blitz, TimeControl::Rapid],
+            variants: vec![Variant::Standard],
             rated: Some(true),
             color: Some(Color::White),
             opponent: Some("magnus".into()),
+            extra: [("analysed".to_string(), JsonScalar::Flag(true))].into(),
         };
-        let spec = TrackerSpec::player_games("DrSoos", filters);
         let cursor = LichessCursor {
             since_ms: Some(1_650_000_000_000),
             last_id: Some("old".into()),
         };
-        let url = build_url("DrSoos", spec.filters(), &cursor);
+        let url = build_url("DrSoos", &filters, &cursor);
         assert!(url.starts_with("https://lichess.org/api/games/user/DrSoos?"));
         assert!(url.contains("sort=dateAsc"));
         assert!(url.contains("perfType=blitz,rapid"));
@@ -283,10 +393,11 @@ mod tests {
         assert!(url.contains("rated=true"));
         assert!(url.contains("color=white"));
         assert!(url.contains("vs=magnus"));
+        assert!(url.contains("analysed=true"));
     }
 
     #[test]
-    fn parses_ndjson_and_drops_the_cursor_boundary() {
+    fn parses_ndjson_meta_and_advances_past_raw_last() {
         let body = format!(
             "{}\n{}\n",
             body_game("boundary", 1_650_000_000_000),
@@ -298,7 +409,6 @@ mod tests {
                 retry_after_secs: None,
                 body,
             },
-            seen_url: std::sync::Mutex::new(None),
         };
         let cursor = serde_json::to_string(&LichessCursor {
             since_ms: Some(1_650_000_000_000),
@@ -309,6 +419,11 @@ mod tests {
         let result = LICHESS.fetch(&spec, Some(&cursor), &transport).unwrap();
         assert_eq!(result.games.len(), 1);
         assert_eq!(result.games[0].external_id, "fresh");
+        assert_eq!(result.games[0].meta.time_control, Some(TimeControl::Blitz));
+        assert_eq!(result.games[0].meta.variant, Some(Variant::Standard));
+        assert_eq!(result.games[0].meta.rated, Some(true));
+        assert_eq!(result.games[0].meta.white.as_deref(), Some("Alice"));
+        assert_eq!(result.games[0].meta.black.as_deref(), Some("Bob"));
         let next: LichessCursor =
             serde_json::from_str(result.next_cursor.as_deref().unwrap()).unwrap();
         assert_eq!(next.last_id.as_deref(), Some("fresh"));
@@ -323,7 +438,6 @@ mod tests {
                 retry_after_secs: None,
                 body: String::new(),
             },
-            seen_url: std::sync::Mutex::new(None),
         };
         let spec = TrackerSpec::player_games("x", GameFilters::default());
         let result = LICHESS.fetch(&spec, None, &transport).unwrap();

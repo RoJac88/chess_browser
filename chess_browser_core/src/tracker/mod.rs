@@ -20,11 +20,12 @@ mod http;
 
 pub use engine::{purge_tracker_from_databases, run_due_for_database, run_tracker};
 pub use model::{
-    Association, GameFilters, PerfType, Provider, ResourceType, RunOutcome, Tracker, TrackerId,
+    Association, GameFilters, Provider, ResourceType, RunOutcome, Tracker, TrackerId,
     TrackerRunReport, TrackerSpec, TrackerWithAssociations,
 };
 pub use provider::{
-    FetchResult, FilterSupport, GameProvider, HttpTransport, ProviderCapabilities, provider_for,
+    ExtraKind, ExtraOption, FetchResult, FilterSupport, GameProvider, HttpTransport,
+    ProviderCapabilities, provider_for, validate_filters,
 };
 pub use store::TrackerStore;
 
