@@ -1,10 +1,10 @@
-import { Slider } from "@kobalte/core/slider";
 import type { GameViewerConfig } from "../../commands";
 import { CheckboxRow } from "../ui/CheckboxRow";
 import { Field } from "../ui/Field";
 import { NumberInput } from "../ui/NumberInput";
 import { Section } from "../ui/Section";
 import { SelectField } from "../ui/SelectField";
+import { UiSlider } from "../ui/Slider";
 
 export function GameViewerTab(props: {
 	config: GameViewerConfig;
@@ -170,7 +170,7 @@ export function GameViewerTab(props: {
 							defaultValue={String(props.config.autoplayIntervalMs)}
 							value={String(props.config.autoplayIntervalMs)}
 							min={10}
-							max={1000}
+							max={2000}
 							step={10}
 							ariaLabel="Autoplay interval in milliseconds"
 							size="numeric"
@@ -187,23 +187,16 @@ export function GameViewerTab(props: {
 								}
 							}}
 						/>
-						<Slider
-							class="ui-slider"
-							minValue={10}
-							maxValue={1000}
+						<UiSlider
+							min={10}
+							max={1000}
 							step={10}
-							value={[props.config.autoplayIntervalMs]}
-							onChange={(v) =>
-								props.onChange({ autoplayIntervalMs: v[0] }, false)
-							}
-							onChangeEnd={(v) => props.onChange({ autoplayIntervalMs: v[0] })}
-							getValueLabel={(params) => `${params.values[0]}ms`}
-						>
-							<Slider.Track class="ui-slider__track">
-								<Slider.Fill class="ui-slider__fill" />
-								<Slider.Thumb class="ui-slider__thumb" />
-							</Slider.Track>
-						</Slider>
+							value={props.config.autoplayIntervalMs}
+							onInput={(v) => props.onChange({ autoplayIntervalMs: v }, false)}
+							onCommit={(v) => props.onChange({ autoplayIntervalMs: v })}
+							formatValue={(v) => `${v}ms`}
+							ariaLabel="Autoplay interval in milliseconds"
+						/>
 					</div>
 				</Field>
 			</Section>

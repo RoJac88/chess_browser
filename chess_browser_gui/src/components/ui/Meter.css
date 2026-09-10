@@ -1,0 +1,90 @@
+/* Shared bar-gauge primitive. The track copies the database-properties
+   compression bar: a `var(--color-border)` pill that stays distinguishable
+   from every bg-primary/secondary/surface background in both themes, so the
+   empty portion and the begin/end never blend into the backdrop. */
+
+.ui-meter {
+	display: flex;
+	align-items: center;
+	width: 100%;
+	min-width: 0;
+}
+
+.ui-meter__track {
+	display: flex;
+	width: 100%;
+	min-width: 0;
+	overflow: hidden;
+	border-radius: 999px;
+	background: var(--color-border);
+}
+
+/* sm matches the compression bar, md the task progress bar, lg the taller
+   labelled result-distribution bar. */
+.ui-meter--sm .ui-meter__track {
+	height: 6px;
+}
+
+.ui-meter--md .ui-meter__track {
+	height: 8px;
+}
+
+.ui-meter--lg .ui-meter__track {
+	height: 16px;
+}
+
+.ui-meter__fill {
+	height: 100%;
+	border-radius: inherit;
+}
+
+.ui-meter__fill--accent {
+	background: var(--color-accent);
+}
+
+.ui-meter__fill--success {
+	background: var(--color-success);
+}
+
+.ui-meter__fill--info {
+	background: var(--color-info);
+}
+
+.ui-meter__fill--warning {
+	background: var(--color-warning);
+}
+
+.ui-meter__fill--error {
+	background: var(--color-error);
+}
+
+.ui-meter__fill--determinate {
+	transition: width 0.2s ease;
+}
+
+.ui-meter__fill--indeterminate {
+	width: 40%;
+	animation: ui-meter__slide 1.2s ease-in-out infinite;
+}
+
+@keyframes ui-meter__slide {
+	from {
+		transform: translateX(-100%);
+	}
+	to {
+		transform: translateX(250%);
+	}
+}
+
+/* Segmented mode: hard internal edges, rounded ends clipped by the track.
+   Carries the label typography so domain wrappers only add fill colors. */
+.ui-meter__segment {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 0;
+	font-size: var(--font-size-2xs);
+	font-weight: var(--font-weight-medium);
+	line-height: 1;
+	user-select: none;
+}

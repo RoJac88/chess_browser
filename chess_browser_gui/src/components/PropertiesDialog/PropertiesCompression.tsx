@@ -1,8 +1,8 @@
-import { Slider } from "@kobalte/core/slider";
 import { For, Show } from "solid-js";
 import { FileEntryIcon } from "../FileEntryIcon";
 import { Button } from "../ui/Button";
 import { Skeleton } from "../ui/Skeleton";
+import { UiSlider } from "../ui/Slider";
 
 export function PropertiesCompression(props: {
 	storedLevel: number | null | undefined;
@@ -37,23 +37,17 @@ export function PropertiesCompression(props: {
 						<span>fast · larger files</span>
 						<span>smaller files · slower</span>
 					</div>
-					<Slider
-						class="ui-slider"
-						minValue={1}
-						maxValue={22}
+					<UiSlider
+						min={1}
+						max={22}
 						step={1}
-						value={[props.sliderLevel]}
+						value={props.sliderLevel}
 						disabled={props.levelSaving}
-						onChange={(v) => props.setStoredLevel(v[0])}
-						onChangeEnd={(v) => props.changeCompressionLevel(v[0])}
-						getValueLabel={(params) => `level ${params.values[0]}`}
-						aria-label="Default compression level for imports"
-					>
-						<Slider.Track class="ui-slider__track">
-							<Slider.Fill class="ui-slider__fill" />
-							<Slider.Thumb class="ui-slider__thumb" />
-						</Slider.Track>
-					</Slider>
+						onInput={(v) => props.setStoredLevel(v)}
+						onCommit={(v) => props.changeCompressionLevel(v)}
+						formatValue={(v) => `level ${v}`}
+						ariaLabel="Default compression level for imports"
+					/>
 					<div class="properties-dialog__compression-ticks">
 						<For each={[1, 3, 19]}>
 							{(preset) => (

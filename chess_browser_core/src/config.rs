@@ -267,6 +267,70 @@ fn default_themes() -> HashMap<String, HashMap<String, String>> {
         ]),
     );
     themes.insert(
+        "nord_light".into(),
+        HashMap::from([
+            ("color_accent".into(), "#5E81AC".into()),
+            (
+                "color_accent_focus".into(),
+                "rgba(94, 129, 172, 0.25)".into(),
+            ),
+            ("color_accent_hover".into(), "#4C6A92".into()),
+            (
+                "color_accent_soft".into(),
+                "rgba(94, 129, 172, 0.15)".into(),
+            ),
+            ("color_bg_error".into(), "#F5DFDA".into()),
+            ("color_bg_hover".into(), "#D8DEE9".into()),
+            ("color_bg_info".into(), "#DDEAF5".into()),
+            ("color_bg_primary".into(), "#ECEFF4".into()),
+            ("color_bg_secondary".into(), "#E5E9F0".into()),
+            ("color_bg_success".into(), "#E3EEDF".into()),
+            ("color_bg_surface".into(), "#E5E9F0".into()),
+            ("color_bg_warning".into(), "#F5ECD0".into()),
+            ("color_border".into(), "#D8DEE9".into()),
+            ("color_database".into(), "#C8952E".into()),
+            ("color_directory".into(), "#5E81AC".into()),
+            ("color_error".into(), "#BF616A".into()),
+            ("color_info".into(), "#5E81AC".into()),
+            ("color_nag_blunder".into(), "#BF616A".into()),
+            ("color_nag_brilliant".into(), "#5E81AC".into()),
+            ("color_nag_good".into(), "#7A9A6A".into()),
+            ("color_nag_inaccuracy".into(), "#C8952E".into()),
+            ("color_nag_interesting".into(), "#61908B".into()),
+            ("color_nag_mistake".into(), "#D08770".into()),
+            ("color_nag_other".into(), "#7B8496".into()),
+            ("color_overlay".into(), "rgba(0, 0, 0, 0.35)".into()),
+            ("color_pgn".into(), "#7A9A6A".into()),
+            ("color_result_draw".into(), "#7B8496".into()),
+            ("color_result_win_b".into(), "#BF616A".into()),
+            ("color_result_win_w".into(), "#5E81AC".into()),
+            ("color_selection_bg".into(), "#8CA9C7".into()),
+            (
+                "color_selection_bg_soft".into(),
+                "rgba(94, 129, 172, 0.15)".into(),
+            ),
+            ("color_selection_fg".into(), "#000000".into()),
+            ("color_separator".into(), "#CBD3E1".into()),
+            ("color_success".into(), "#7A9A6A".into()),
+            ("color_text_comment".into(), "#6B5E7A".into()),
+            ("color_text_error".into(), "#BF616A".into()),
+            ("color_text_info".into(), "#5E81AC".into()),
+            ("color_text_muted".into(), "#7B8496".into()),
+            ("color_text_on_accent".into(), "#ECEFF4".into()),
+            ("color_text_primary".into(), "#2E3440".into()),
+            ("color_text_secondary".into(), "#3B4252".into()),
+            ("color_text_success".into(), "#6A8A5A".into()),
+            ("color_text_warning".into(), "#7C5E10".into()),
+            ("color_warning".into(), "#C8952E".into()),
+            ("scg_brush_blue".into(), "#8FB8E8".into()),
+            ("scg_brush_engine".into(), "#7BD4E8".into()),
+            ("scg_brush_green".into(), "#A6D18A".into()),
+            ("scg_brush_last_move".into(), "#C49BC7".into()),
+            ("scg_brush_red".into(), "#E06C75".into()),
+            ("scg_brush_yellow".into(), "#F0C674".into()),
+        ]),
+    );
+    themes.insert(
         "solarized_light".into(),
         HashMap::from([
             ("color_accent".into(), "#268BD2".into()),
@@ -1030,7 +1094,7 @@ fn default_notation_style() -> String {
     "standard".into()
 }
 fn default_move_input() -> String {
-    "cg".into()
+    "heumas".into()
 }
 
 config_pair! {
@@ -1457,11 +1521,13 @@ pub fn sanitize_config(config: &mut Config) -> bool {
     changed
 }
 
-/// Ensures every bundled piece set and board style is present in the config's
-/// `piece_sets`/`boards` maps. Legacy or manually condensed config files may
-/// list only a subset (e.g. `brown`); bundled styles are always
-/// available regardless, so this fills the gaps to keep the maps consistent
-/// with the full catalog. Returns `true` if anything was added.
+/// Ensures every bundled piece set, board style and theme is present in the
+/// config's `piece_sets`/`boards`/`themes` maps. Legacy or manually condensed
+/// config files may list only a subset (e.g. `brown`); bundled styles are
+/// always available regardless, so this fills the gaps to keep the maps
+/// consistent with the full catalog. Only missing entries are added — user
+/// customizations of bundled entries are never overwritten.
+/// Returns `true` if anything was added.
 fn merge_bundled_styles(config: &mut Config) -> bool {
     let defaults = Config::default();
     let mut changed = false;
@@ -1481,6 +1547,16 @@ fn merge_bundled_styles(config: &mut Config) -> bool {
         for (name, board) in bundled {
             if !boards.contains_key(name) {
                 boards.insert(name.clone(), board.clone());
+                changed = true;
+            }
+        }
+    }
+    if let Some(themes) = config.themes.as_mut()
+        && let Some(bundled) = defaults.themes.as_ref()
+    {
+        for (name, theme) in bundled {
+            if !themes.contains_key(name) {
+                themes.insert(name.clone(), theme.clone());
                 changed = true;
             }
         }
@@ -2226,16 +2302,16 @@ mod tests {
 
     #[test]
     fn config_toml_round_trips_move_input() {
-        let content = "[game_viewer]\nmove_input = \"heumas\"\n";
+        let content = "[game_viewer]\nmove_input = \"cg\"\n";
         let parsed: Config = toml::from_str::<ConfigFile>(content)
             .expect("parse config")
             .into();
-        assert_eq!(parsed.game_viewer.as_ref().unwrap().move_input, "heumas");
+        assert_eq!(parsed.game_viewer.as_ref().unwrap().move_input, "cg");
 
         let serialized = toml::to_string(&ConfigFile::from(&Config::default()))
             .expect("serialize config");
         assert!(serialized.contains("[game_viewer]"));
-        assert!(serialized.contains("move_input = \"cg\""));
+        assert!(serialized.contains("move_input = \"heumas\""));
     }
 
     #[test]
@@ -2246,7 +2322,7 @@ mod tests {
             .into();
         let viewer = parsed.game_viewer.as_ref().unwrap();
         assert_eq!(viewer.mouse_wheel, "prompt");
-        assert_eq!(viewer.move_input, "cg");
+        assert_eq!(viewer.move_input, "heumas");
     }
 
     #[test]
@@ -2255,7 +2331,7 @@ mod tests {
         config.game_viewer.as_mut().unwrap().move_input = "leela".into();
         let changed = sanitize_config(&mut config);
         assert!(changed);
-        assert_eq!(config.game_viewer.as_ref().unwrap().move_input, "cg");
+        assert_eq!(config.game_viewer.as_ref().unwrap().move_input, "heumas");
     }
 
     #[test]
@@ -2458,11 +2534,19 @@ mod tests {
                 ..Default::default()
             },
         );
+        // A condensed themes map with a user-customized bundled entry: the
+        // merge must add missing bundled themes without touching it.
+        let mut themes = HashMap::new();
+        themes.insert(
+            "nord".into(),
+            HashMap::from([("color_accent".into(), "#CUSTOM".into())]),
+        );
         let mut config = Config {
             piece_set: Some("companion".into()),
             board_style: Some("maple".into()),
             piece_sets: Some(sets),
             boards: Some(boards),
+            themes: Some(themes),
             ..Config::default()
         };
 
@@ -2489,6 +2573,23 @@ mod tests {
         for name in ["brown", "blue-marble", "green-plastic", "maple", "metal", "wood"] {
             assert!(boards.contains_key(name), "missing bundled board {name}");
         }
+        let themes = config.themes.unwrap();
+        for name in [
+            "nord",
+            "nord_light",
+            "gruvbox",
+            "claude_light",
+            "claude_dark",
+            "solarized_light",
+            "solarized_dark",
+        ] {
+            assert!(themes.contains_key(name), "missing bundled theme {name}");
+        }
+        // The pre-existing customized entry must survive the merge untouched.
+        assert_eq!(
+            themes["nord"].get("color_accent").map(String::as_str),
+            Some("#CUSTOM")
+        );
     }
 
     #[test]
@@ -2512,9 +2613,10 @@ mod tests {
     #[test]
     fn default_themes_share_the_schema() {
         let themes = Config::default().themes.expect("default themes");
-        assert_eq!(themes.len(), 6);
+        assert_eq!(themes.len(), 7);
         assert!(themes.contains_key("claude_light"));
         assert!(themes.contains_key("solarized_light"));
+        assert!(themes.contains_key("nord_light"));
         assert!(themes.contains_key("nord"));
         assert!(themes.contains_key("gruvbox"));
         assert!(themes.contains_key("claude_dark"));

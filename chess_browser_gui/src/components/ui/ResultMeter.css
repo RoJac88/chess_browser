@@ -1,36 +1,11 @@
+/* Domain fills for the Book tab's result-distribution meter. Track, sizing
+   and label typography come from the shared `Meter`; only the three themed
+   section colors live here. */
+
 .result-meter {
 	display: inline-flex;
 	min-width: 0;
 	flex: 1;
-}
-
-.result-meter__root {
-	display: flex;
-	align-items: center;
-	width: 100%;
-	min-width: 0;
-}
-
-.result-meter__track {
-	display: flex;
-	width: 100%;
-	height: 16px;
-	min-width: 0;
-	overflow: hidden;
-	/* Rounded ends with hard internal section edges. */
-	border-radius: calc(var(--border-radius) + 2px);
-	background: var(--color-bg-hover);
-}
-
-.result-meter__section {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	min-width: 0;
-	font-size: var(--font-size-2xs);
-	font-weight: var(--font-weight-medium);
-	line-height: 1;
-	user-select: none;
 }
 
 .result-meter__section--white {
@@ -48,10 +23,4 @@
 .result-meter__section--black {
 	background: var(--color-result-win-b);
 	color: var(--color-text-on-accent);
-}
-
-/* No decided games yet: a quiet placeholder bar instead of three zeros. */
-.result-meter__section--empty {
-	width: 100%;
-	background: var(--color-bg-hover);
 }

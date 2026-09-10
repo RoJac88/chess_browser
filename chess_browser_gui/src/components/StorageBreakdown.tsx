@@ -1,6 +1,7 @@
 import { For, Show } from "solid-js";
 import type { CompressionStats, StorageEntry } from "../commands";
 import { formatBytes } from "../utils";
+import { Meter } from "./ui/Meter";
 import "./StorageBreakdown.css";
 
 const STORAGE_COLORS: Record<string, string> = {
@@ -144,12 +145,16 @@ export function StorageBreakdown(props: StorageBreakdownProps) {
 							<span>Compression</span>
 							<span>{c().ratioPercent}%</span>
 						</div>
-						<div class="storage-breakdown__compression-bar">
-							<div
-								class="storage-breakdown__compression-fill"
-								style={{ width: `${Math.min(100, c().ratioPercent)}%` }}
-							/>
-						</div>
+						<Meter
+							kind="meter"
+							size="sm"
+							tone="success"
+							value={Math.min(100, c().ratioPercent)}
+							minValue={0}
+							maxValue={100}
+							label={`Compression ${c().ratioPercent}%`}
+							class="storage-breakdown__compression-meter"
+						/>
 						<p class="storage-breakdown__compression-note">
 							{c().compressedRecords.toLocaleString()}/
 							{c().records.toLocaleString()} records compressed ·{" "}

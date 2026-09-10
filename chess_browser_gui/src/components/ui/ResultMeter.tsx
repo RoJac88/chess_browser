@@ -1,12 +1,12 @@
-import { Meter } from "@kobalte/core/meter";
-import { For, Show } from "solid-js";
+import { Meter, type MeterSegment } from "./Meter";
 import "./ResultMeter.css";
 
 /**
  * The Book tab's result-distribution meter: one rounded bar split into a
  * white / draw / black section, each labelled with its integer percentage.
- * Built on Kobalte's `Meter` primitives (role="meter", aria-valuenow
- * reporting the white share) with three themed section fills.
+ * A thin domain wrapper over the shared `Meter` (role="meter",
+ * aria-valuenow reporting the white share) that only adds the three themed
+ * section fills.
  */
 
 /** Below this width a section's label would not fit; the tooltip carries it. */
@@ -47,8 +47,14 @@ export function sharePercentages(
 	return [rounded[0], rounded[1], rounded[2]];
 }
 
+function sectionTitle(section: MeterSection): string {
+	if (section.kind === "white") return `${section.pct}% white wins`;
+	if (section.kind === "draw") return `${section.pct}% draws`;
+	return `${section.pct}% black wins`;
+}
+
 export function ResultMeter(props: ResultMeterProps) {
-	const sections = (): MeterSection[] => {
+	const segments = (): MeterSegment[] => {
 		const [white, draw, black] = sharePercentages(
 			props.white,
 			props.draws,
@@ -59,43 +65,35 @@ export function ResultMeter(props: ResultMeterProps) {
 			{ kind: "draw", pct: draw },
 			{ kind: "black", pct: black },
 		];
-		return all.filter((section) => section.pct > 0);
+		return all
+			.filter((section) => section.pct > 0)
+			.map((section) => ({
+				percent: section.pct,
+				class: `result-meter__section--${section.kind}`,
+				title: sectionTitle(section),
+				children:
+					section.pct >= LABEL_MIN_SECTION_PCT ? `${section.pct}%` : undefined,
+			}));
 	};
+
+	// Zero games: no segments, so the shared track shows bare — still
+	// visible thanks to the standard track color.
+	const whiteShare = () =>
+		sharePercentages(props.white, props.draws, props.black)[0];
 
 	return (
 		<span class="result-meter" title={props.label}>
 			<Meter
-				class="result-meter__root"
-				value={sharePercentages(props.white, props.draws, props.black)[0]}
+				size="lg"
+				value={whiteShare()}
 				minValue={0}
 				maxValue={100}
+				label={props.label ?? "Results"}
 				getValueLabel={(params) =>
 					`${props.label ?? "Results"}: ${Math.round(params.value)}% white wins`
 				}
-			>
-				<Meter.Track class="result-meter__track">
-					<Show
-						when={sections().length > 0}
-						fallback={
-							<span class="result-meter__section result-meter__section--empty" />
-						}
-					>
-						<For each={sections()}>
-							{(section) => (
-								<span
-									class={`result-meter__section result-meter__section--${section.kind}`}
-									style={{ width: `${section.pct}%` }}
-									title={`${section.pct}% ${section.kind === "white" ? "white wins" : section.kind === "draw" ? "draws" : "black wins"}`}
-								>
-									<Show when={section.pct >= LABEL_MIN_SECTION_PCT}>
-										{section.pct}%
-									</Show>
-								</span>
-							)}
-						</For>
-					</Show>
-				</Meter.Track>
-			</Meter>
+				segments={segments()}
+			/>
 		</span>
 	);
 }

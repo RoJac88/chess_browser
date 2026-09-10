@@ -1,4 +1,3 @@
-import { Slider } from "@kobalte/core/slider";
 import { createMemo, createSignal, Show } from "solid-js";
 import { applyBoardStyles } from "../boardStyles";
 import type { BoardBehaviorConfig, Config, StyleCatalog } from "../commands";
@@ -16,6 +15,7 @@ import { Field } from "./ui/Field";
 import { NumberInput } from "./ui/NumberInput";
 import { Section } from "./ui/Section";
 import { SelectField } from "./ui/SelectField";
+import { UiSlider } from "./ui/Slider";
 import "./BoardStylesSection.css";
 
 interface BoardStylesSectionProps {
@@ -248,25 +248,21 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 									}
 								}}
 							/>
-							<Slider
-								class="ui-slider ui-slider--70ms-marker"
-								minValue={0}
-								maxValue={1000}
+							<UiSlider
+								min={0}
+								max={1000}
 								step={10}
-								value={[props.config?.boardAnimationDuration ?? 0]}
-								onChange={(v) => {
-									void handleAnimationDurationChange(v[0], false);
+								value={props.config?.boardAnimationDuration ?? 0}
+								onInput={(v) => {
+									void handleAnimationDurationChange(v, false);
 								}}
-								onChangeEnd={(v) => {
-									void handleAnimationDurationChange(v[0]);
+								onCommit={(v) => {
+									void handleAnimationDurationChange(v);
 								}}
-								getValueLabel={(params) => `${params.values[0]}ms`}
-							>
-								<Slider.Track class="ui-slider__track">
-									<Slider.Fill class="ui-slider__fill" />
-									<Slider.Thumb class="ui-slider__thumb" />
-								</Slider.Track>
-							</Slider>
+								formatValue={(v) => `${v}ms`}
+								markers={[70]}
+								ariaLabel="Animation duration in milliseconds"
+							/>
 						</div>
 					</Field>
 				</div>

@@ -22,7 +22,6 @@ import { DialogFooter } from "./ui/DialogFooter";
 import { Modal } from "./ui/Modal";
 import { Skeleton, SkeletonText } from "./ui/Skeleton";
 import { StatusMessage } from "./ui/StatusMessage";
-import "./ui/Slider.css";
 import "./PropertiesDialog.css";
 import { PropertiesAssociatedFiles } from "./PropertiesDialog/PropertiesAssociatedFiles";
 import { PropertiesCompression } from "./PropertiesDialog/PropertiesCompression";

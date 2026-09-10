@@ -136,18 +136,8 @@
 	color: var(--color-text-secondary);
 }
 
-.storage-breakdown__compression-bar {
-	height: 6px;
+.storage-breakdown__compression-meter {
 	margin-top: var(--spacing-xs);
-	border-radius: 999px;
-	background: var(--color-border);
-	overflow: hidden;
-}
-
-.storage-breakdown__compression-fill {
-	height: 100%;
-	border-radius: 999px;
-	background: var(--color-success);
 }
 
 .storage-breakdown__compression-note {
