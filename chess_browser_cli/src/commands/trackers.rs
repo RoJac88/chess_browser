@@ -319,6 +319,28 @@ pub(crate) fn run_show(id: i64) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn run_options(provider: ProviderArg) -> Result<()> {
+    let provider = provider_arg(provider);
+    // Capabilities are described per resource spec; extras are resource-scoped,
+    // so describe them via an empty player-games spec.
+    let spec = TrackerSpec::player_games("", GameFilters::default());
+    let capabilities = provider_for(provider).capabilities(&spec);
+    if capabilities.extra.is_empty() {
+        println!("Provider {provider} accepts no --provider-option keys.");
+        return Ok(());
+    }
+    println!("Provider {provider} accepts the following --provider-option keys:");
+    for option in capabilities.extra {
+        println!(
+            "  {}={} - {}",
+            option.key,
+            option.kind.value_hint(),
+            option.description
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn run_update(
     id: i64,
     name: Option<&str>,

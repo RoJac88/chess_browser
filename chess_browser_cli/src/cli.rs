@@ -259,8 +259,11 @@ pub struct FilterArgs {
     /// Maximum number of games imported per run
     #[arg(long)]
     pub max: Option<u32>,
-    /// Provider-only option, e.g. `--provider-option analysed=true`
-    /// (repeatable; see `tracker show`/provider docs for accepted keys)
+    /// Provider-specific extra filter as KEY=VALUE (repeatable; last value wins).
+    /// Values are `true`/`false` for flags, integers for numbers, anything
+    /// else as text. Lichess accepts `analysed`, `clocks` and `evals`
+    /// (all true/false). Run `tracker options --provider lichess` to list
+    /// all accepted keys for a provider.
     #[arg(long = "provider-option", value_name = "KEY=VALUE")]
     pub provider_options: Vec<String>,
 }
@@ -331,6 +334,12 @@ pub enum TrackerCommand {
         /// Path to the CBDB database directory
         #[arg(long)]
         db: PathBuf,
+    },
+    /// List the provider-specific options accepted by `--provider-option`
+    Options {
+        /// External provider to describe
+        #[arg(long, value_enum, default_value_t = ProviderArg::Lichess)]
+        provider: ProviderArg,
     },
     /// Run a tracker against its associated database(s)
     Run {

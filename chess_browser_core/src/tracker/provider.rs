@@ -56,10 +56,17 @@ pub enum ExtraKind {
     Text,
 }
 
+impl ExtraKind {
+    /// Short hint naming the accepted value shape, for CLI help and errors.
+    pub fn value_hint(self) -> &'static str {
+        extra_kind_name(self)
+    }
+}
+
 /// A provider-only filter/option that has no place in the neutral filter set
 /// (e.g. Lichess `analysed`). The CLI exposes these as
-/// `--provider-option key=value`; the engine validates keys and value kinds
-/// against this declaration.
+/// `--provider-option key=value` (see `tracker options` for accepted keys);
+/// the engine validates keys and value kinds against this declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExtraOption {
     pub key: &'static str,

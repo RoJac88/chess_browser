@@ -93,6 +93,9 @@ fn main() -> ExitCode {
             crate::cli::TrackerCommand::Disassociate { id, db } => {
                 commands::trackers::run_disassociate(id, &db)
             }
+            crate::cli::TrackerCommand::Options { provider } => {
+                commands::trackers::run_options(provider)
+            }
             crate::cli::TrackerCommand::Run { id, db, force } => {
                 commands::trackers::run_run(id, db.as_deref(), force)
             }
