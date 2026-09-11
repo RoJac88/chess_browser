@@ -17,14 +17,19 @@ use super::model::{
 };
 
 /// Schema version stored in `PRAGMA user_version`.
-const TRACKER_SCHEMA_VERSION: i64 = 1;
+///
+/// v2 adds per-association retry state (`next_attempt_at`, `consecutive_failures`)
+/// so partial/transient-failed runs resume on a short backoff instead of being
+/// treated as fresh for the full staleness window.
+const TRACKER_SCHEMA_VERSION: i64 = 2;
 
 pub struct TrackerStore {
     conn: Connection,
 }
 
 impl TrackerStore {
-    /// Opens (creating if needed) the tracker store at `path`.
+    /// Opens (creating if needed) the tracker store at `path`, migrating older
+    /// schemas in place.
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
@@ -33,6 +38,8 @@ impl TrackerStore {
         }
         let conn = Connection::open(path)?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;")?;
+        let version: i64 =
+            conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS trackers (
                 id                INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -52,10 +59,26 @@ impl TrackerStore {
                 last_success_at     INTEGER,
                 last_error          TEXT,
                 games_imported_total INTEGER NOT NULL DEFAULT 0,
+                next_attempt_at      INTEGER,
+                consecutive_failures INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (tracker_id, database_path),
                 FOREIGN KEY (tracker_id) REFERENCES trackers(id) ON DELETE CASCADE
             );",
         )?;
+        if version < 2 {
+            add_column_if_missing(
+                &conn,
+                "tracker_associations",
+                "next_attempt_at",
+                "INTEGER",
+            )?;
+            add_column_if_missing(
+                &conn,
+                "tracker_associations",
+                "consecutive_failures",
+                "INTEGER NOT NULL DEFAULT 0",
+            )?;
+        }
         conn.execute_batch(&format!("PRAGMA user_version = {TRACKER_SCHEMA_VERSION};"))?;
         Ok(Self { conn })
     }
@@ -182,7 +205,9 @@ impl TrackerStore {
             .map_err(|error| map_unique_name(error, name))?;
         if spec_changed {
             self.conn.execute(
-                "UPDATE tracker_associations SET cursor_json = NULL WHERE tracker_id = ?1",
+                "UPDATE tracker_associations
+                 SET cursor_json = NULL, next_attempt_at = NULL, consecutive_failures = 0
+                 WHERE tracker_id = ?1",
                 params![id.0],
             )?;
         }
@@ -235,7 +260,8 @@ impl TrackerStore {
         self.conn
             .query_row(
                 "SELECT tracker_id, database_path, cursor_json, last_run_at,
-                        last_success_at, last_error, games_imported_total
+                        last_success_at, last_error, games_imported_total,
+                        next_attempt_at, consecutive_failures
                  FROM tracker_associations
                  WHERE tracker_id = ?1 AND database_path = ?2",
                 params![id.0, path.to_string_lossy()],
@@ -248,7 +274,8 @@ impl TrackerStore {
     pub fn associations_for_tracker(&self, id: TrackerId) -> Result<Vec<Association>> {
         let mut stmt = self.conn.prepare(
             "SELECT tracker_id, database_path, cursor_json, last_run_at,
-                    last_success_at, last_error, games_imported_total
+                    last_success_at, last_error, games_imported_total,
+                        next_attempt_at, consecutive_failures
              FROM tracker_associations WHERE tracker_id = ?1
              ORDER BY database_path",
         )?;
@@ -264,7 +291,8 @@ impl TrackerStore {
         let path = canonical_database_path(database_path);
         let mut stmt = self.conn.prepare(
             "SELECT tracker_id, database_path, cursor_json, last_run_at,
-                    last_success_at, last_error, games_imported_total
+                    last_success_at, last_error, games_imported_total,
+                        next_attempt_at, consecutive_failures
              FROM tracker_associations WHERE database_path = ?1
              ORDER BY tracker_id",
         )?;
@@ -283,7 +311,8 @@ impl TrackerStore {
         {
             let mut stmt = self.conn.prepare(
                 "SELECT tracker_id, database_path, cursor_json, last_run_at,
-                        last_success_at, last_error, games_imported_total
+                        last_success_at, last_error, games_imported_total,
+                        next_attempt_at, consecutive_failures
                  FROM tracker_associations ORDER BY database_path",
             )?;
             let rows = stmt.query_map([], row_to_association)?;
@@ -320,6 +349,8 @@ impl TrackerStore {
                  last_run_at = ?4,
                  last_success_at = ?4,
                  last_error = NULL,
+                 next_attempt_at = NULL,
+                 consecutive_failures = 0,
                  games_imported_total = games_imported_total + ?5
              WHERE tracker_id = ?1 AND database_path = ?2",
             params![id.0, path.to_string_lossy(), next_cursor, now, games_added],
@@ -327,10 +358,46 @@ impl TrackerStore {
         Ok(())
     }
 
-    /// Records a failed run: refresh the run time (so staleness does not
-    /// retry immediately), store the error, and persist the frontier through
-    /// the last good page when one is given, so the next run resumes instead
-    /// of restarting. `None` leaves the cursor untouched.
+    /// Records a run that stopped at a run cap with more work remaining:
+    /// progress is kept and the association is scheduled to resume after
+    /// `retry_at` (a short backoff), rather than being treated as fresh for
+    /// the whole staleness window.
+    pub fn record_run_partial(
+        &self,
+        id: TrackerId,
+        database_path: &Path,
+        next_cursor: Option<&str>,
+        games_added: u32,
+        now: i64,
+        retry_at: i64,
+    ) -> Result<()> {
+        let path = canonical_database_path(database_path);
+        self.conn.execute(
+            "UPDATE tracker_associations
+             SET cursor_json = COALESCE(?3, cursor_json),
+                 last_run_at = ?4,
+                 last_success_at = ?4,
+                 last_error = NULL,
+                 next_attempt_at = ?6,
+                 consecutive_failures = 0,
+                 games_imported_total = games_imported_total + ?5
+             WHERE tracker_id = ?1 AND database_path = ?2",
+            params![
+                id.0,
+                path.to_string_lossy(),
+                next_cursor,
+                now,
+                games_added,
+                retry_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Records a failed run: store the error, persist the frontier through the
+    /// last good page so the next attempt resumes, and schedule `retry_at`
+    /// after growing the consecutive-failure count. The cursor is untouched
+    /// when `cursor` is `None`.
     pub fn record_run_error(
         &self,
         id: TrackerId,
@@ -338,14 +405,25 @@ impl TrackerStore {
         error: &str,
         cursor: Option<&str>,
         now: i64,
+        retry_at: i64,
     ) -> Result<()> {
         let path = canonical_database_path(database_path);
         self.conn.execute(
             "UPDATE tracker_associations
              SET cursor_json = COALESCE(?5, cursor_json),
-                 last_run_at = ?3, last_error = ?4
+                 last_run_at = ?3,
+                 last_error = ?4,
+                 next_attempt_at = ?6,
+                 consecutive_failures = consecutive_failures + 1
              WHERE tracker_id = ?1 AND database_path = ?2",
-            params![id.0, path.to_string_lossy(), now, error, cursor],
+            params![
+                id.0,
+                path.to_string_lossy(),
+                now,
+                error,
+                cursor,
+                retry_at
+            ],
         )?;
         Ok(())
     }
@@ -386,6 +464,8 @@ fn row_to_association(row: &rusqlite::Row<'_>) -> rusqlite::Result<Association> 
         last_success_at: row.get(4)?,
         last_error: row.get(5)?,
         games_imported_total: row.get(6)?,
+        next_attempt_at: row.get(7)?,
+        consecutive_failures: row.get(8)?,
     })
 }
 
@@ -403,6 +483,28 @@ fn map_unique_name(error: rusqlite::Error, name: &str) -> ChessBrowserError {
 /// the path cannot be canonicalized.
 pub(crate) fn canonical_database_path(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Adds a column only when the table does not already have it, so migrating an
+/// older store is idempotent.
+fn add_column_if_missing(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    declaration: &str,
+) -> Result<()> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let exists = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .filter_map(std::result::Result::ok)
+        .any(|name| name == column);
+    drop(stmt);
+    if !exists {
+        conn.execute_batch(&format!(
+            "ALTER TABLE {table} ADD COLUMN {column} {declaration};"
+        ))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -500,5 +602,95 @@ mod tests {
         assert!(store.delete_tracker(created.id).unwrap());
         assert!(store.get_tracker(created.id).unwrap().is_none());
         assert!(store.associations_for_tracker(created.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn retry_state_transitions_and_due_logic() {
+        let (dir, store) = store();
+        let created = store
+            .create_tracker("games", Provider::Lichess, &spec("alice"), 3600, 0)
+            .unwrap();
+        let db = dir.path().join("db.cbdb");
+        std::fs::create_dir_all(&db).unwrap();
+        store.associate(created.id, &db).unwrap();
+
+        // First failure: one failure, backoff scheduled, cursor kept.
+        store
+            .record_run_error(created.id, &db, "boom", Some("c1"), 100, 130)
+            .unwrap();
+        let association = store.get_association(created.id, &db).unwrap().unwrap();
+        assert_eq!(association.consecutive_failures, 1);
+        assert_eq!(association.next_attempt_at, Some(130));
+        assert_eq!(association.cursor_json.as_deref(), Some("c1"));
+        assert!(!association.is_due(3600, 129, false));
+        assert!(association.is_due(3600, 130, false));
+        assert!(association.is_due(3600, 100, true), "force bypasses backoff");
+
+        // Second failure: counter grows; a `None` cursor leaves it untouched.
+        store
+            .record_run_error(created.id, &db, "boom", None, 200, 260)
+            .unwrap();
+        let association = store.get_association(created.id, &db).unwrap().unwrap();
+        assert_eq!(association.consecutive_failures, 2);
+        assert_eq!(association.next_attempt_at, Some(260));
+        assert_eq!(association.cursor_json.as_deref(), Some("c1"));
+
+        // Partial run: failures reset, short resume scheduled, progress kept.
+        store
+            .record_run_partial(created.id, &db, Some("c2"), 5, 300, 330)
+            .unwrap();
+        let association = store.get_association(created.id, &db).unwrap().unwrap();
+        assert_eq!(association.consecutive_failures, 0);
+        assert_eq!(association.next_attempt_at, Some(330));
+        assert_eq!(association.games_imported_total, 5);
+        assert!(association.last_error.is_none());
+        assert_eq!(association.cursor_json.as_deref(), Some("c2"));
+
+        // Success clears the retry schedule and keeps accumulating.
+        store
+            .record_run_success(created.id, &db, Some("c3"), 2, 400)
+            .unwrap();
+        let association = store.get_association(created.id, &db).unwrap().unwrap();
+        assert_eq!(association.consecutive_failures, 0);
+        assert_eq!(association.next_attempt_at, None);
+        assert_eq!(association.games_imported_total, 7);
+        assert!(!association.is_due(3600, 401, false));
+        assert!(association.is_due(0, 401, false), "zero window is always due");
+    }
+
+    #[test]
+    fn migrates_v1_associations_to_v2() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trackers.db");
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE tracker_associations (
+                    tracker_id          INTEGER NOT NULL,
+                    database_path       TEXT NOT NULL,
+                    cursor_json         TEXT,
+                    last_run_at         INTEGER,
+                    last_success_at     INTEGER,
+                    last_error          TEXT,
+                    games_imported_total INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (tracker_id, database_path)
+                );
+                PRAGMA user_version = 1;",
+            )
+            .unwrap();
+        }
+        let store = TrackerStore::open(&path).unwrap();
+        let created = store
+            .create_tracker("games", Provider::Lichess, &spec("alice"), 3600, 0)
+            .unwrap();
+        let db = dir.path().join("db.cbdb");
+        std::fs::create_dir_all(&db).unwrap();
+        store.associate(created.id, &db).unwrap();
+        store
+            .record_run_partial(created.id, &db, Some("c1"), 1, 10, 40)
+            .unwrap();
+        let association = store.get_association(created.id, &db).unwrap().unwrap();
+        assert_eq!(association.next_attempt_at, Some(40));
+        assert_eq!(association.consecutive_failures, 0);
     }
 }

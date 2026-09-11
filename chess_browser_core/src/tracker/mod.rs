@@ -24,7 +24,8 @@ pub mod store;
 mod http;
 
 pub use engine::{
-    RunContext, purge_tracker_from_databases, run_due_for_database, run_tracker,
+    Clock, RunContext, RunLimits, SystemClock, purge_tracker_from_databases,
+    run_due_for_database, run_tracker,
 };
 pub use model::{
     Association, GameFilters, Provider, ResourceType, RunOutcome, Tracker, TrackerId,

@@ -375,8 +375,18 @@ pub enum TrackerCommand {
         /// more than one association)
         #[arg(long)]
         db: Option<PathBuf>,
-        /// Run even when the association is fresh
+        /// Run even when the association is not due
         #[arg(long)]
         force: bool,
+        /// Ignore the default per-run cap (and run to exhaustion); a tracker's
+        /// stored --max still applies
+        #[arg(long)]
+        all: bool,
+        /// Cap games imported in this run (default 10000)
+        #[arg(long, value_name = "N")]
+        max_games: Option<u64>,
+        /// Cap this run's wall-clock time in seconds (default 600)
+        #[arg(long, value_name = "SECS")]
+        max_seconds: Option<u64>,
     },
 }

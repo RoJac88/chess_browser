@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chess_browser_core::{
-    ChessBrowserError, Color, Database, GameFilters, JsonScalar, Provider, Result, TimeControl,
-    TrackerId, TrackerSpec, TrackerStore, UreqTransport, Variant, is_database_dir, list_broadcasts,
-    normalize_broadcast_id, provider_for, purge_tracker_from_databases, run_tracker,
-    validate_filters,
+    ChessBrowserError, Color, Database, GameFilters, JsonScalar, Provider, Result, RunLimits,
+    SystemClock, TimeControl, TrackerId, TrackerSpec, TrackerStore, UreqTransport, Variant,
+    is_database_dir, list_broadcasts, normalize_broadcast_id, provider_for,
+    purge_tracker_from_databases, run_tracker, validate_filters,
 };
 
 use crate::cli::{ColorArg, FilterArgs, ProviderArg, SpeedArg, VariantArg};
@@ -296,6 +296,20 @@ pub(crate) fn run_list(db: Option<&Path>) -> Result<()> {
             println!("  (no database associations)");
         } else {
             for association in associations {
+                let mut suffix = association
+                    .last_error
+                    .as_deref()
+                    .map(|e| format!(" | last error: {e}"))
+                    .unwrap_or_default();
+                if let Some(retry_at) = association.next_attempt_at {
+                    suffix.push_str(&format!(" | retry at: {retry_at}"));
+                }
+                if association.consecutive_failures > 0 {
+                    suffix.push_str(&format!(
+                        " | failures: {}",
+                        association.consecutive_failures
+                    ));
+                }
                 println!(
                     "  -> {} | last run: {} | last success: {} | imported: {}{}",
                     association.database_path.display(),
@@ -308,11 +322,7 @@ pub(crate) fn run_list(db: Option<&Path>) -> Result<()> {
                         .map(|t| t.to_string())
                         .unwrap_or_else(|| "never".into()),
                     association.games_imported_total,
-                    association
-                        .last_error
-                        .as_deref()
-                        .map(|e| format!(" | last error: {e}"))
-                        .unwrap_or_default(),
+                    suffix,
                 );
             }
         }
@@ -337,7 +347,7 @@ pub(crate) fn run_show(id: i64) -> Result<()> {
     print_spec(&tracker.spec);
     for association in store.associations_for_tracker(TrackerId(id))? {
         println!(
-            "  -> {} | cursor: {} | last run: {} | imported: {}",
+            "  -> {} | cursor: {} | last run: {} | imported: {} | retry at: {} | failures: {}",
             association.database_path.display(),
             association.cursor_json.as_deref().unwrap_or("none"),
             association
@@ -345,6 +355,11 @@ pub(crate) fn run_show(id: i64) -> Result<()> {
                 .map(|t| t.to_string())
                 .unwrap_or_else(|| "never".into()),
             association.games_imported_total,
+            association
+                .next_attempt_at
+                .map(|t| t.to_string())
+                .unwrap_or_else(|| "none".into()),
+            association.consecutive_failures,
         );
     }
     Ok(())
@@ -501,10 +516,30 @@ pub(crate) fn run_disassociate(id: i64, db: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn run_run(id: i64, db: Option<&Path>, force: bool) -> Result<()> {
+pub(crate) fn run_run(
+    id: i64,
+    db: Option<&Path>,
+    force: bool,
+    all: bool,
+    max_games: Option<u64>,
+    max_seconds: Option<u64>,
+) -> Result<()> {
     let store = open_store()?;
     let tracker = require_tracker(&store, id)?;
     let associations = store.associations_for_tracker(TrackerId(id))?;
+
+    // A plain run is bounded by a default cap so one invocation is
+    // predictable; `--all` lifts it (an explicit flag still overrides the
+    // matching default). A tracker's stored `--max` always applies.
+    let limits = if all {
+        RunLimits::unlimited()
+    } else {
+        let defaults = RunLimits::default();
+        RunLimits {
+            max_games: max_games.or(defaults.max_games),
+            max_seconds: max_seconds.or(defaults.max_seconds),
+        }
+    };
 
     let targets: Vec<PathBuf> = match db {
         Some(path) => {
@@ -537,11 +572,11 @@ pub(crate) fn run_run(id: i64, db: Option<&Path>, force: bool) -> Result<()> {
 
     let provider = provider_for(tracker.provider);
     let transport = UreqTransport::new();
-    let now = now_secs();
+    let clock = SystemClock;
     let ctx = chess_browser_core::RunContext {
         store: &store,
         transport: &transport,
-        now,
+        clock: &clock,
     };
     for database_path in targets {
         let mut database = Database::open_writer(database_path.clone())?;
@@ -550,6 +585,7 @@ pub(crate) fn run_run(id: i64, db: Option<&Path>, force: bool) -> Result<()> {
             TrackerId(id),
             &mut database,
             force,
+            limits,
             provider,
             |progress| {
                 println!(
@@ -562,7 +598,7 @@ pub(crate) fn run_run(id: i64, db: Option<&Path>, force: bool) -> Result<()> {
         match report.outcome {
             chess_browser_core::RunOutcome::Fresh => {
                 println!(
-                    "Tracker {} is fresh for {}; skipping (use --force to run)",
+                    "Tracker {} is not due for {}; skipping (use --force to run)",
                     report.tracker_id,
                     database_path.display()
                 );
@@ -573,12 +609,26 @@ pub(crate) fn run_run(id: i64, db: Option<&Path>, force: bool) -> Result<()> {
                 restored,
                 skipped,
                 pages,
+                complete,
             } => {
-                println!(
+                let summary = format!(
                     "Tracker {} -> {}: fetched {fetched} in {pages} page(s), added {added}, restored {restored}, skipped {skipped}",
                     report.tracker_id,
                     database_path.display()
                 );
+                if complete {
+                    println!("{summary}; complete");
+                } else {
+                    let retry_at = store
+                        .get_association(TrackerId(id), &database_path)?
+                        .and_then(|association| association.next_attempt_at);
+                    match retry_at {
+                        Some(retry_at) => println!(
+                            "{summary}; partial (run cap reached), resumes at {retry_at} (or re-run with --force)"
+                        ),
+                        None => println!("{summary}; partial (run cap reached)"),
+                    }
+                }
             }
         }
     }

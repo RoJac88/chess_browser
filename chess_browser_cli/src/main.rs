@@ -109,9 +109,21 @@ fn main() -> ExitCode {
                 limit,
                 provider,
             ),
-            crate::cli::TrackerCommand::Run { id, db, force } => {
-                commands::trackers::run_run(id, db.as_deref(), force)
-            }
+            crate::cli::TrackerCommand::Run {
+                id,
+                db,
+                force,
+                all,
+                max_games,
+                max_seconds,
+            } => commands::trackers::run_run(
+                id,
+                db.as_deref(),
+                force,
+                all,
+                max_games,
+                max_seconds,
+            ),
         },
     };
 

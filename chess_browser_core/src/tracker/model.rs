@@ -238,11 +238,35 @@ pub struct Association {
     pub last_success_at: Option<i64>,
     pub last_error: Option<String>,
     pub games_imported_total: i64,
+    /// Epoch seconds before which a partial/failed run should not be retried
+    /// (short backoff after a partial import, exponential after failures).
+    pub next_attempt_at: Option<i64>,
+    /// Consecutive failed runs, reset on any successful or partial run. Drives
+    /// the error backoff.
+    pub consecutive_failures: i64,
 }
 
 impl Association {
     pub fn cursor(&self) -> Option<&str> {
         self.cursor_json.as_deref()
+    }
+
+    /// Whether the association should run now. True when it has never run, a
+    /// scheduled retry has come due, or the tracker's staleness window has
+    /// elapsed. `force` bypasses every check.
+    pub fn is_due(&self, stale_after_secs: i64, now: i64, force: bool) -> bool {
+        if force {
+            return true;
+        }
+        if let Some(retry_at) = self.next_attempt_at
+            && now >= retry_at
+        {
+            return true;
+        }
+        match self.last_run_at {
+            None => true,
+            Some(last) => now.saturating_sub(last) >= stale_after_secs,
+        }
     }
 }
 
@@ -258,13 +282,16 @@ pub struct TrackerWithAssociations {
 pub enum RunOutcome {
     /// The association was fresh and `--force` was not set.
     Fresh,
-    /// Fetched and imported, possibly across several pages.
+    /// Fetched and imported, possibly across several pages. `complete` is
+    /// false when a run cap (games or wall-clock) stopped the run with more
+    /// work remaining, in which case the association stays due for a resume.
     Ran {
         fetched: usize,
         added: u32,
         restored: u32,
         skipped: u32,
         pages: u32,
+        complete: bool,
     },
 }
 

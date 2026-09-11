@@ -2,15 +2,40 @@
 //! rustls). Feature-gated behind `providers` so consumers that never track
 //! do not pull a TLS stack.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::Result;
 
 use super::provider::{HttpResponse, HttpTransport};
 
-/// Retries on `429` using `Retry-After` (falling back to a fixed delay).
-const MAX_RETRIES: u32 = 4;
-const DEFAULT_RETRY_SECS: u64 = 5;
+/// Total attempts (initial call plus retries) for retryable failures.
+const MAX_ATTEMPTS: u32 = 6;
+/// Exponential backoff base and cap.
+const BASE_BACKOFF_MS: u64 = 500;
+const MAX_BACKOFF_MS: u64 = 60_000;
+
+/// Statuses worth retrying: rate limiting and transient server errors.
+fn retryable_status(status: u16) -> bool {
+    matches!(status, 429 | 500 | 502 | 503 | 504)
+}
+
+/// Exponential backoff with up to 25% jitter, capped.
+fn backoff_delay(attempt: u32) -> Duration {
+    let base = BASE_BACKOFF_MS.saturating_mul(1u64 << attempt.min(16));
+    let capped = base.min(MAX_BACKOFF_MS);
+    Duration::from_millis(capped.saturating_add(jitter_ms(capped)))
+}
+
+fn jitter_ms(bound: u64) -> u64 {
+    if bound == 0 {
+        return 0;
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| u64::from(elapsed.subsec_nanos()))
+        .unwrap_or(0);
+    nanos % (bound / 4 + 1)
+}
 
 pub struct UreqTransport {
     agent: ureq::Agent,
@@ -46,39 +71,55 @@ impl Default for UreqTransport {
 
 impl HttpTransport for UreqTransport {
     fn get(&self, url: &str, headers: &[(&str, &str)]) -> Result<HttpResponse> {
-        let mut attempt = 0;
+        let mut attempt = 0u32;
         loop {
             let mut request = self.agent.get(url);
             for (name, value) in headers {
                 request = request.header(*name, *value);
             }
-            let mut response = request.call().map_err(|error| {
-                crate::ChessBrowserError::Tracker(format!("HTTP request failed: {error}"))
-            })?;
 
-            let status = response.status().as_u16();
-            let retry_after = response
-                .headers()
-                .get("retry-after")
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.trim().parse::<u64>().ok());
+            match request.call() {
+                Ok(mut response) => {
+                    let status = response.status().as_u16();
+                    let retry_after = response
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|value| value.to_str().ok())
+                        .and_then(|value| value.trim().parse::<u64>().ok());
 
-            if status == 429 && attempt < MAX_RETRIES {
-                attempt += 1;
-                std::thread::sleep(Duration::from_secs(
-                    retry_after.unwrap_or(DEFAULT_RETRY_SECS),
-                ));
-                continue;
+                    if retryable_status(status) && attempt + 1 < MAX_ATTEMPTS {
+                        // Honour an explicit Retry-After, else back off.
+                        let delay = retry_after
+                            .map(Duration::from_secs)
+                            .unwrap_or_else(|| backoff_delay(attempt));
+                        std::thread::sleep(delay);
+                        attempt += 1;
+                        continue;
+                    }
+
+                    let body = response.body_mut().read_to_string().map_err(|error| {
+                        crate::ChessBrowserError::Tracker(format!(
+                            "HTTP body read failed: {error}"
+                        ))
+                    })?;
+                    return Ok(HttpResponse {
+                        status,
+                        retry_after_secs: retry_after,
+                        body,
+                    });
+                }
+                Err(error) => {
+                    if attempt + 1 < MAX_ATTEMPTS {
+                        std::thread::sleep(backoff_delay(attempt));
+                        attempt += 1;
+                        continue;
+                    }
+                    return Err(crate::ChessBrowserError::Tracker(format!(
+                        "HTTP request failed after {} attempts: {error}",
+                        attempt + 1
+                    )));
+                }
             }
-
-            let body = response.body_mut().read_to_string().map_err(|error| {
-                crate::ChessBrowserError::Tracker(format!("HTTP body read failed: {error}"))
-            })?;
-            return Ok(HttpResponse {
-                status,
-                retry_after_secs: retry_after,
-                body,
-            });
         }
     }
 }

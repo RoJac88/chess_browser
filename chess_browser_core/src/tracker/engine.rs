@@ -6,6 +6,8 @@
 //! the normal content dedup) and advances the cursor per page, so a failure
 //! resumes from the last good page instead of restarting.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use crate::types::{Color, ExternalGame, GameMeta};
 use crate::{ChessBrowserError, Database, IngestOptions, Result};
 
@@ -21,13 +23,76 @@ const PAGE_SIZE: u32 = 1000;
 /// Safety net against a cursor that never advances.
 const MAX_PAGES_PER_RUN: u32 = 10_000;
 
+/// Default games cap for one run, unless `--all` or an explicit limit overrides.
+const DEFAULT_MAX_GAMES_PER_RUN: u64 = 10_000;
+/// Default wall-clock cap for one run.
+const DEFAULT_MAX_SECONDS_PER_RUN: u64 = 600;
+/// Short backoff before resuming a run that stopped at a cap.
+const PARTIAL_RETRY_SECS: i64 = 30;
+/// Failure backoff base and ceiling.
+const ERROR_BACKOFF_BASE_SECS: i64 = 30;
+const ERROR_BACKOFF_MAX_SECS: i64 = 6 * 3_600;
+
+/// Wall-clock source, injectable so run limits are testable.
+pub trait Clock: Send + Sync {
+    fn now_secs(&self) -> i64;
+}
+
+/// The real clock.
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now_secs(&self) -> i64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs() as i64)
+            .unwrap_or(0)
+    }
+}
+
+/// Per-invocation run bounds. `None` means that dimension is unbounded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunLimits {
+    pub max_games: Option<u64>,
+    pub max_seconds: Option<u64>,
+}
+
+impl Default for RunLimits {
+    fn default() -> Self {
+        Self {
+            max_games: Some(DEFAULT_MAX_GAMES_PER_RUN),
+            max_seconds: Some(DEFAULT_MAX_SECONDS_PER_RUN),
+        }
+    }
+}
+
+impl RunLimits {
+    /// No games or wall-clock bound (`--all`). A stored `--max` still applies.
+    pub fn unlimited() -> Self {
+        Self {
+            max_games: None,
+            max_seconds: None,
+        }
+    }
+}
+
 /// Shared context for running trackers: dependencies plus the clock.
 /// Bundling these keeps the run entry points under the argument-count lint
 /// without obscuring call sites.
 pub struct RunContext<'a> {
     pub store: &'a TrackerStore,
     pub transport: &'a dyn HttpTransport,
-    pub now: i64,
+    pub clock: &'a dyn Clock,
+}
+
+/// Why the pager stopped.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Stop {
+    /// Provider exhausted, or a `--until` bound was reached.
+    #[default]
+    Complete,
+    /// A games or wall-clock cap stopped the run with work remaining.
+    Partial,
 }
 
 /// Runs one tracker against one database association. Returns
@@ -42,10 +107,11 @@ pub fn run_tracker(
     tracker_id: TrackerId,
     db: &mut Database,
     force: bool,
+    limits: RunLimits,
     provider: &dyn GameProvider,
     mut on_progress: impl FnMut(TrackerProgress) -> Result<()>,
 ) -> Result<TrackerRunReport> {
-    let now = ctx.now;
+    let now = ctx.clock.now_secs();
     let tracker = ctx.store.get_tracker(tracker_id)?.ok_or_else(|| {
         crate::ChessBrowserError::Tracker(format!("tracker {tracker_id} not found"))
     })?;
@@ -69,7 +135,7 @@ pub fn run_tracker(
             ))
         })?;
 
-    if !tracker.is_stale(association.last_run_at, now, force) {
+    if !association.is_due(tracker.stale_after_secs, now, force) {
         return Ok(TrackerRunReport {
             tracker_id,
             tracker_name: tracker.name,
@@ -87,12 +153,14 @@ pub fn run_tracker(
         association.cursor(),
         provider,
         ctx.transport,
+        ctx.clock,
         now_ms,
+        limits,
         &mut on_progress,
     );
 
     match error {
-        None => {
+        None if totals.stop == Stop::Complete => {
             ctx.store.record_run_success(
                 tracker_id,
                 &database_path,
@@ -110,20 +178,54 @@ pub fn run_tracker(
                     restored: totals.restored,
                     skipped: totals.skipped,
                     pages: totals.pages,
+                    complete: true,
+                },
+            })
+        }
+        None => {
+            let retry_at = now.saturating_add(PARTIAL_RETRY_SECS);
+            ctx.store.record_run_partial(
+                tracker_id,
+                &database_path,
+                totals.cursor.as_deref(),
+                totals.added,
+                now,
+                retry_at,
+            )?;
+            Ok(TrackerRunReport {
+                tracker_id,
+                tracker_name: tracker.name,
+                database_path,
+                outcome: RunOutcome::Ran {
+                    fetched: totals.fetched,
+                    added: totals.added,
+                    restored: totals.restored,
+                    skipped: totals.skipped,
+                    pages: totals.pages,
+                    complete: false,
                 },
             })
         }
         Some(error) => {
+            let failures = association.consecutive_failures.max(0) as u32 + 1;
+            let retry_at = now.saturating_add(error_backoff_secs(failures));
             let _ = ctx.store.record_run_error(
                 tracker_id,
                 &database_path,
                 &error.to_string(),
                 totals.cursor.as_deref(),
                 now,
+                retry_at,
             );
             Err(error)
         }
     }
+}
+
+/// Exponential backoff (30s, 1m, 2m, … capped at 6h) for consecutive failures.
+fn error_backoff_secs(failures: u32) -> i64 {
+    let shift = failures.saturating_sub(1).min(20);
+    (ERROR_BACKOFF_BASE_SECS << shift).min(ERROR_BACKOFF_MAX_SECS)
 }
 
 #[derive(Default)]
@@ -136,6 +238,7 @@ struct PageTotals {
     /// Frontier through the last good page (or the seed, when nothing was
     /// fetched yet). Persisted on success and on partial failure alike.
     cursor: Option<String>,
+    stop: Stop,
 }
 
 /// Fetches page by page until exhaustion or the `--max` budget, importing
@@ -152,7 +255,9 @@ fn run_paged(
     cursor: Option<&str>,
     provider: &dyn GameProvider,
     transport: &dyn HttpTransport,
+    clock: &dyn Clock,
     now_ms: i64,
+    limits: RunLimits,
     on_progress: &mut impl FnMut(TrackerProgress) -> Result<()>,
 ) -> (PageTotals, Option<ChessBrowserError>) {
     let capabilities = provider.capabilities(spec);
@@ -179,7 +284,16 @@ fn run_paged(
         totals.cursor = current_cursor.clone();
     }
 
-    let mut remaining: Option<u64> = spec.filters().max.map(u64::from);
+    // The effective games budget is the stricter of the tracker's stored
+    // `--max` and this invocation's cap.
+    let stored_max = spec.filters().max.map(u64::from);
+    let mut remaining: Option<u64> = match (stored_max, limits.max_games) {
+        (Some(stored), Some(limit)) => Some(stored.min(limit)),
+        (Some(stored), None) => Some(stored),
+        (None, Some(limit)) => Some(limit),
+        (None, None) => None,
+    };
+    let started_at = clock.now_secs();
     let mut page_index = 0u32;
     loop {
         if page_index >= MAX_PAGES_PER_RUN {
@@ -190,10 +304,22 @@ fn run_paged(
                 )),
             );
         }
+        // Check the wall-clock cap before each page after the first, so a run
+        // always makes at least one page of progress and checkpoints per page.
+        if page_index > 0
+            && let Some(max_seconds) = limits.max_seconds
+            && clock.now_secs().saturating_sub(started_at) >= max_seconds as i64
+        {
+            totals.stop = Stop::Partial;
+            break;
+        }
         page_index += 1;
 
         let request_cap = match remaining {
-            Some(0) => break,
+            Some(0) => {
+                totals.stop = Stop::Partial;
+                break;
+            }
             Some(left) => Some(left.min(u64::from(PAGE_SIZE)) as u32),
             None => Some(PAGE_SIZE),
         };
@@ -382,6 +508,7 @@ pub fn run_due_for_database(
                 association.tracker_id,
                 db,
                 force,
+                RunLimits::default(),
                 provider,
                 &mut on_progress,
             )
@@ -416,6 +543,31 @@ mod tests {
         FetchResult, FilterSupport, HttpResponse, ProviderCapabilities,
     };
     use crate::types::{ExternalGame, TimeControl, Variant};
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    /// A clock the test can move forward, so wall-clock run limits are
+    /// deterministic.
+    struct ManualClock {
+        now: AtomicI64,
+    }
+
+    impl ManualClock {
+        fn new(now: i64) -> Self {
+            Self {
+                now: AtomicI64::new(now),
+            }
+        }
+
+        fn advance(&self, secs: i64) {
+            self.now.fetch_add(secs, Ordering::SeqCst);
+        }
+    }
+
+    impl Clock for ManualClock {
+        fn now_secs(&self) -> i64 {
+            self.now.load(Ordering::SeqCst)
+        }
+    }
 
     struct FakeProvider {
         games: Vec<ExternalGame>,
@@ -632,16 +784,18 @@ mod tests {
                 meta_game("drop-variant", "d1", "d2", TimeControl::Blitz, Variant::Chess960),
             ],
         };
+        let clock = ManualClock::new(1000);
         let ctx = RunContext {
             store: &store,
             transport: &NoTransport,
-            now: 1000,
+            clock: &clock,
         };
         let report = run_tracker(
             &ctx,
             tracker.id,
             &mut db,
             false,
+            RunLimits::unlimited(),
             &provider,
             |_| Ok(()),
         )
@@ -672,16 +826,18 @@ mod tests {
         let provider = FakeProvider {
             games: vec![game("g1")],
         };
+        let clock = ManualClock::new(1000);
         let ctx = RunContext {
             store: &store,
             transport: &NoTransport,
-            now: 1000,
+            clock: &clock,
         };
         let report = run_tracker(
             &ctx,
             tracker.id,
             &mut db,
             false,
+            RunLimits::unlimited(),
             &provider,
             |_| Ok(()),
         )
@@ -698,26 +854,37 @@ mod tests {
 
         // Not stale yet (1 second of a 3600-second window): Fresh, no fetch.
         let empty = FakeProvider { games: vec![] };
+        let clock = ManualClock::new(1001);
         let ctx = RunContext {
             store: &store,
             transport: &NoTransport,
-            now: 1001,
+            clock: &clock,
         };
-        let report = run_tracker(&ctx, tracker.id, &mut db, false, &empty, |_| Ok(()))
+        let report = run_tracker(
+            &ctx,
+            tracker.id,
+            &mut db,
+            false,
+            RunLimits::unlimited(),
+            &empty,
+            |_| Ok(()),
+        )
         .unwrap();
         assert_eq!(report.outcome, RunOutcome::Fresh);
 
         // Forced re-run: same content, so skipped rather than duplicated.
+        let clock = ManualClock::new(1002);
         let ctx = RunContext {
             store: &store,
             transport: &NoTransport,
-            now: 1002,
+            clock: &clock,
         };
         let report = run_tracker(
             &ctx,
             tracker.id,
             &mut db,
             true,
+            RunLimits::unlimited(),
             &provider,
             |_| Ok(()),
         )
@@ -744,14 +911,23 @@ mod tests {
         let db_path = dir.path().join("db.cbdb");
         let mut db = Database::create(db_path).unwrap();
         let provider = FakeProvider { games: vec![] };
+        let clock = ManualClock::new(1000);
         let ctx = RunContext {
             store: &store,
             transport: &NoTransport,
-            now: 1000,
+            clock: &clock,
         };
         assert!(
-            run_tracker(&ctx, tracker.id, &mut db, false, &provider, |_| Ok(()))
-                .is_err()
+            run_tracker(
+                &ctx,
+                tracker.id,
+                &mut db,
+                false,
+                RunLimits::unlimited(),
+                &provider,
+                |_| Ok(()),
+            )
+            .is_err()
         );
     }
 
@@ -783,16 +959,18 @@ mod tests {
             Ok(page(&["b1"], Some("{\"since_ms\":3}"))),
         ]);
         let progress = std::cell::RefCell::new(Vec::new());
+        let clock = ManualClock::new(1000);
         let ctx = RunContext {
             store: &store,
             transport: &NoTransport,
-            now: 1000,
+            clock: &clock,
         };
         let report = run_tracker(
             &ctx,
             id,
             &mut db,
             false,
+            RunLimits::unlimited(),
             &provider,
             |event| {
                 progress.borrow_mut().push(event);
@@ -833,12 +1011,21 @@ mod tests {
             Ok(page(&["a1", "a2"], Some("{\"since_ms\":2}"))),
             Ok(page(&["b1"], Some("{\"since_ms\":3}"))),
         ]);
+        let clock = ManualClock::new(1000);
         let ctx = RunContext {
             store: &store,
             transport: &NoTransport,
-            now: 1000,
+            clock: &clock,
         };
-        let report = run_tracker(&ctx, id, &mut db, false, &provider, |_| Ok(()))
+        let report = run_tracker(
+            &ctx,
+            id,
+            &mut db,
+            false,
+            RunLimits::unlimited(),
+            &provider,
+            |_| Ok(()),
+        )
         .unwrap();
         assert!(matches!(
             report.outcome,
@@ -868,12 +1055,21 @@ mod tests {
             Ok(page(&first_refs, Some("{\"since_ms\":2}"))),
             Err(ChessBrowserError::Tracker("boom".into())),
         ]);
+        let clock = ManualClock::new(1000);
         let ctx = RunContext {
             store: &store,
             transport: &NoTransport,
-            now: 1000,
+            clock: &clock,
         };
-        let result = run_tracker(&ctx, id, &mut db, false, &provider, |_| Ok(()));
+        let result = run_tracker(
+            &ctx,
+            id,
+            &mut db,
+            false,
+            RunLimits::unlimited(),
+            &provider,
+            |_| Ok(()),
+        );
         assert!(result.is_err());
         assert_eq!(db.game_count().unwrap(), 1000);
         let association = store.get_association(id, &db_path).unwrap().unwrap();
@@ -930,12 +1126,21 @@ mod tests {
         let provider = CursorCapturingProvider {
             seen: std::cell::RefCell::new(Vec::new()),
         };
+        let clock = ManualClock::new(1000);
         let ctx = RunContext {
             store: &store,
             transport: &NoTransport,
-            now: 1000,
+            clock: &clock,
         };
-        let report = run_tracker(&ctx, id, &mut db, false, &provider, |_| Ok(()))
+        let report = run_tracker(
+            &ctx,
+            id,
+            &mut db,
+            false,
+            RunLimits::unlimited(),
+            &provider,
+            |_| Ok(()),
+        )
         .unwrap();
         assert!(matches!(
             report.outcome,
@@ -966,13 +1171,130 @@ mod tests {
         let provider = CursorCapturingProvider {
             seen: std::cell::RefCell::new(Vec::new()),
         };
+        let clock = ManualClock::new(1000);
         let ctx = RunContext {
             store: &store,
             transport: &NoTransport,
-            now: 1000,
+            clock: &clock,
         };
-        run_tracker(&ctx, id, &mut db, false, &provider, |_| Ok(()))
+        run_tracker(
+            &ctx,
+            id,
+            &mut db,
+            false,
+            RunLimits::unlimited(),
+            &provider,
+            |_| Ok(()),
+        )
         .unwrap();
         assert_eq!(*provider.seen.borrow(), vec![None]);
+    }
+
+    /// Advances the shared clock on every fetch, so the wall-clock budget can
+    /// be exercised deterministically.
+    struct ClockAdvancingProvider {
+        clock: std::sync::Arc<ManualClock>,
+        games: Vec<ExternalGame>,
+        next_cursor: Option<String>,
+    }
+
+    impl GameProvider for ClockAdvancingProvider {
+        fn provider(&self) -> Provider {
+            Provider::Lichess
+        }
+        fn capabilities(&self, _spec: &TrackerSpec) -> ProviderCapabilities {
+            ProviderCapabilities::default()
+        }
+        fn seed_cursor(&self, now_ms: i64) -> String {
+            format!("{{\"since_ms\":{now_ms},\"last_id\":null}}")
+        }
+        fn fetch(
+            &self,
+            _spec: &TrackerSpec,
+            _cursor: Option<&str>,
+            _page_cap: Option<u32>,
+            _transport: &dyn HttpTransport,
+        ) -> Result<FetchResult> {
+            self.clock.advance(100);
+            Ok(FetchResult {
+                games: self.games.clone(),
+                next_cursor: self.next_cursor.clone(),
+            })
+        }
+    }
+
+    #[test]
+    fn games_cap_marks_partial_and_schedules_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = TrackerStore::open(&dir.path().join("trackers.db")).unwrap();
+        let spec = TrackerSpec::player_games("alice", GameFilters::default());
+        let db_path = dir.path().join("db.cbdb");
+        let (id, mut db) = test_tracker(&store, &spec, &db_path);
+        let full: Vec<String> = (0..1000).map(|n| format!("a{n}")).collect();
+        let full_refs: Vec<&str> = full.iter().map(String::as_str).collect();
+        let provider = scripted(vec![Ok(page(&full_refs, Some("{\"since_ms\":2}")))]);
+        let clock = ManualClock::new(1000);
+        let ctx = RunContext {
+            store: &store,
+            transport: &NoTransport,
+            clock: &clock,
+        };
+        let limits = RunLimits {
+            max_games: Some(1000),
+            max_seconds: None,
+        };
+        let report = run_tracker(&ctx, id, &mut db, false, limits, &provider, |_| Ok(()))
+            .unwrap();
+        assert!(matches!(
+            report.outcome,
+            RunOutcome::Ran {
+                complete: false,
+                pages: 1,
+                ..
+            }
+        ));
+        let association = store.get_association(id, &db_path).unwrap().unwrap();
+        assert_eq!(association.next_attempt_at, Some(1000 + PARTIAL_RETRY_SECS));
+        assert!(!association.is_due(3600, 1029, false));
+        assert!(association.is_due(3600, 1030, false));
+    }
+
+    #[test]
+    fn wall_clock_cap_marks_partial() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = TrackerStore::open(&dir.path().join("trackers.db")).unwrap();
+        let spec = TrackerSpec::player_games("alice", GameFilters::default());
+        let db_path = dir.path().join("db.cbdb");
+        let (id, mut db) = test_tracker(&store, &spec, &db_path);
+        let full: Vec<String> = (0..1000).map(|n| format!("a{n}")).collect();
+        let full_refs: Vec<&str> = full.iter().map(String::as_str).collect();
+        let first = page(&full_refs, Some("{\"since_ms\":2}"));
+        let clock = std::sync::Arc::new(ManualClock::new(1000));
+        let provider = ClockAdvancingProvider {
+            clock: clock.clone(),
+            games: first.games,
+            next_cursor: first.next_cursor,
+        };
+        let ctx = RunContext {
+            store: &store,
+            transport: &NoTransport,
+            clock: clock.as_ref(),
+        };
+        let limits = RunLimits {
+            max_games: None,
+            max_seconds: Some(50),
+        };
+        let report = run_tracker(&ctx, id, &mut db, false, limits, &provider, |_| Ok(()))
+            .unwrap();
+        assert!(matches!(
+            report.outcome,
+            RunOutcome::Ran {
+                complete: false,
+                pages: 1,
+                ..
+            }
+        ));
+        let association = store.get_association(id, &db_path).unwrap().unwrap();
+        assert_eq!(association.next_attempt_at, Some(1030));
     }
 }
