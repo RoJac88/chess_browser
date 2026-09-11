@@ -479,6 +479,8 @@ mod tests {
                 time_controls: &[TimeControl::Blitz, TimeControl::Rapid],
                 variants: &[Variant::Standard, Variant::Chess960],
                 extra: &[],
+                player_scoped: true,
+                supports_rated: true,
             }
         }
         fn seed_cursor(&self, now_ms: i64) -> String {
@@ -541,6 +543,8 @@ mod tests {
                     Variant::ThreeCheck,
                 ],
                 extra: &[],
+                player_scoped: true,
+                supports_rated: true,
             }
         }
         fn seed_cursor(&self, now_ms: i64) -> String {

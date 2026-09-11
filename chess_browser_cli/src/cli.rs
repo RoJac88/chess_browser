@@ -34,6 +34,10 @@ pub enum DeferIndexesArg {
     All,
 }
 
+// The tracker subcommand carries many option fields; boxing it would force
+// dereferencing through the whole dispatch, and `Command` is built once per
+// invocation, so the size difference is harmless.
+#[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 pub enum Command {
     /// Import and process a PGN file into a database
@@ -280,9 +284,14 @@ pub enum TrackerCommand {
         /// External provider
         #[arg(long, value_enum, default_value_t = ProviderArg::Lichess)]
         provider: ProviderArg,
-        /// Player username to follow
+        /// Player username to follow (exactly one of --player/--broadcast)
         #[arg(long)]
-        player: String,
+        player: Option<String>,
+        /// Lichess broadcast tour to follow by id or URL, e.g.
+        /// `AbCd1234` or `https://lichess.org/broadcast/event/AbCd1234`
+        /// (exactly one of --player/--broadcast)
+        #[arg(long)]
+        broadcast: Option<String>,
         #[command(flatten)]
         filters: FilterArgs,
         /// How long the tracker stays fresh, e.g. 30m, 6h, 7d (default 24h)
@@ -307,9 +316,12 @@ pub enum TrackerCommand {
         /// New name
         #[arg(long)]
         name: Option<String>,
-        /// New player username
+        /// New player username (player trackers only)
         #[arg(long)]
         player: Option<String>,
+        /// New broadcast tour id or URL (broadcast trackers only)
+        #[arg(long)]
+        broadcast: Option<String>,
         #[command(flatten)]
         filters: FilterArgs,
         /// New freshness window, e.g. 30m, 6h, 7d
@@ -340,6 +352,18 @@ pub enum TrackerCommand {
     /// List the provider-specific options accepted by `--provider-option`
     Options {
         /// External provider to describe
+        #[arg(long, value_enum, default_value_t = ProviderArg::Lichess)]
+        provider: ProviderArg,
+    },
+    /// Discover Lichess broadcasts (relay events) to track
+    ListBroadcasts {
+        /// Search recent official broadcasts by name instead of listing
+        #[arg(long)]
+        query: Option<String>,
+        /// Maximum number of broadcasts to show (default 20, max 100)
+        #[arg(long)]
+        limit: Option<usize>,
+        /// External provider (broadcasts are Lichess-only)
         #[arg(long, value_enum, default_value_t = ProviderArg::Lichess)]
         provider: ProviderArg,
     },

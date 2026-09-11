@@ -66,7 +66,11 @@ impl GameProvider for ChessComProvider {
                 time_controls: TIME_CONTROLS,
                 variants: VARIANTS,
                 extra: EXTRA,
+                player_scoped: true,
+                supports_rated: true,
             },
+            // chess.com's PubAPI has no broadcast/relay endpoint.
+            TrackerSpec::BroadcastGames { .. } => ProviderCapabilities::default(),
         }
     }
 
@@ -85,7 +89,11 @@ impl GameProvider for ChessComProvider {
         page_cap: Option<u32>,
         transport: &dyn HttpTransport,
     ) -> Result<FetchResult> {
-        let TrackerSpec::PlayerGames { username, filters } = spec;
+        let TrackerSpec::PlayerGames { username, filters } = spec else {
+            return Err(crate::ChessBrowserError::Tracker(
+                "chess.com does not support broadcast trackers".into(),
+            ));
+        };
         let cursor = parse_cursor(cursor);
         let page_cap = page_cap.map(|cap| cap as usize).unwrap_or(usize::MAX);
 

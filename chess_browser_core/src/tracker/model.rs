@@ -64,18 +64,21 @@ impl std::fmt::Display for Provider {
 #[serde(rename_all = "snake_case")]
 pub enum ResourceType {
     PlayerGames,
+    BroadcastGames,
 }
 
 impl ResourceType {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::PlayerGames => "player_games",
+            Self::BroadcastGames => "broadcast_games",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "player_games" => Some(Self::PlayerGames),
+            "broadcast_games" | "broadcasts" | "broadcast" => Some(Self::BroadcastGames),
             _ => None,
         }
     }
@@ -133,12 +136,22 @@ pub enum TrackerSpec {
         #[serde(default)]
         filters: GameFilters,
     },
+    /// A Lichess broadcast (relay event): one tournament tour, all of whose
+    /// finished rounds are imported. `broadcast` holds the 8-character tour id
+    /// (normalized from a URL or id at creation time).
+    #[serde(rename_all = "camelCase")]
+    BroadcastGames {
+        broadcast: String,
+        #[serde(default)]
+        filters: GameFilters,
+    },
 }
 
 impl TrackerSpec {
     pub fn resource_type(&self) -> ResourceType {
         match self {
             Self::PlayerGames { .. } => ResourceType::PlayerGames,
+            Self::BroadcastGames { .. } => ResourceType::BroadcastGames,
         }
     }
 
@@ -149,18 +162,35 @@ impl TrackerSpec {
         }
     }
 
+    pub fn broadcast_games(broadcast: impl Into<String>, filters: GameFilters) -> Self {
+        Self::BroadcastGames {
+            broadcast: broadcast.into(),
+            filters,
+        }
+    }
+
     /// The filters carried by this spec (empty for resources without any).
     pub fn filters(&self) -> &GameFilters {
         match self {
-            Self::PlayerGames { filters, .. } => filters,
+            Self::PlayerGames { filters, .. } | Self::BroadcastGames { filters, .. } => filters,
         }
     }
 
     /// The tracked player's username, when the resource is player-oriented.
-    /// Used by client-side color/opponent filtering.
+    /// Used by client-side color/opponent filtering. Broadcasts have no single
+    /// target player, so this is `None`.
     pub fn player_username(&self) -> Option<&str> {
         match self {
             Self::PlayerGames { username, .. } => Some(username),
+            Self::BroadcastGames { .. } => None,
+        }
+    }
+
+    /// The broadcast tour id, when the resource is a broadcast.
+    pub fn broadcast(&self) -> Option<&str> {
+        match self {
+            Self::BroadcastGames { broadcast, .. } => Some(broadcast),
+            Self::PlayerGames { .. } => None,
         }
     }
 }

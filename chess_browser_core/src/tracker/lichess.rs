@@ -94,7 +94,10 @@ impl GameProvider for LichessProvider {
                 time_controls: TIME_CONTROLS,
                 variants: VARIANTS,
                 extra: EXTRA,
+                player_scoped: true,
+                supports_rated: true,
             },
+            TrackerSpec::BroadcastGames { .. } => super::broadcasts::capabilities(),
         }
     }
 
@@ -112,7 +115,9 @@ impl GameProvider for LichessProvider {
         page_cap: Option<u32>,
         transport: &dyn HttpTransport,
     ) -> Result<FetchResult> {
-        let TrackerSpec::PlayerGames { username, filters } = spec;
+        let TrackerSpec::PlayerGames { username, filters } = spec else {
+            return super::broadcasts::fetch(spec, cursor, page_cap, transport);
+        };
         let cursor = parse_cursor(cursor);
         // The engine pages with an explicit per-request cap; fall back to the
         // user's run budget for direct adapter use.

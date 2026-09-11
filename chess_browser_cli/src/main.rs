@@ -58,12 +58,14 @@ fn main() -> ExitCode {
                 name,
                 provider,
                 player,
+                broadcast,
                 filters,
                 stale_after,
             } => commands::trackers::run_create(
                 &name,
                 provider,
-                &player,
+                player.as_deref(),
+                broadcast.as_deref(),
                 &filters,
                 &stale_after,
             ),
@@ -75,12 +77,14 @@ fn main() -> ExitCode {
                 id,
                 name,
                 player,
+                broadcast,
                 filters,
                 stale_after,
             } => commands::trackers::run_update(
                 id,
                 name.as_deref(),
                 player.as_deref(),
+                broadcast.as_deref(),
                 &filters,
                 stale_after.as_deref(),
             ),
@@ -96,6 +100,15 @@ fn main() -> ExitCode {
             crate::cli::TrackerCommand::Options { provider } => {
                 commands::trackers::run_options(provider)
             }
+            crate::cli::TrackerCommand::ListBroadcasts {
+                query,
+                limit,
+                provider,
+            } => commands::trackers::run_list_broadcasts(
+                query.as_deref(),
+                limit,
+                provider,
+            ),
             crate::cli::TrackerCommand::Run { id, db, force } => {
                 commands::trackers::run_run(id, db.as_deref(), force)
             }

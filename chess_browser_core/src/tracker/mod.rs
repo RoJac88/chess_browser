@@ -9,8 +9,10 @@
 //! - [`provider`] — provider adapter trait + capability descriptors.
 //! - [`lichess`] — the Lichess adapter.
 //! - [`chesscom`] — the chess.com PubAPI adapter.
+//! - [`broadcasts`] — the Lichess broadcast (relay event) resource.
 //! - [`engine`] — run a tracker against one database (staleness, cursor).
 
+pub mod broadcasts;
 pub mod chesscom;
 pub mod engine;
 pub mod lichess;
@@ -33,6 +35,10 @@ pub use provider::{
     ProviderCapabilities, provider_for, validate_filters,
 };
 pub use store::TrackerStore;
+
+pub use broadcasts::{
+    BroadcastSummary, list_broadcasts, normalize_broadcast_id,
+};
 
 #[cfg(feature = "providers")]
 pub use http::UreqTransport;

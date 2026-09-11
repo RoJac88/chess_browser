@@ -7,8 +7,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use chess_browser_core::{
     ChessBrowserError, Color, Database, GameFilters, JsonScalar, Provider, Result, TimeControl,
-    TrackerId, TrackerSpec, TrackerStore, UreqTransport, Variant, is_database_dir, provider_for,
-    purge_tracker_from_databases, run_tracker, validate_filters,
+    TrackerId, TrackerSpec, TrackerStore, UreqTransport, Variant, is_database_dir, list_broadcasts,
+    normalize_broadcast_id, provider_for, purge_tracker_from_databases, run_tracker,
+    validate_filters,
 };
 
 use crate::cli::{ColorArg, FilterArgs, ProviderArg, SpeedArg, VariantArg};
@@ -212,24 +213,52 @@ fn require_tracker(store: &TrackerStore, id: i64) -> Result<chess_browser_core::
 pub(crate) fn run_create(
     name: &str,
     provider: ProviderArg,
-    player: &str,
+    player: Option<&str>,
+    broadcast: Option<&str>,
     filters: &FilterArgs,
     stale_after: &str,
 ) -> Result<()> {
-    let store = open_store()?;
-    if player.trim().is_empty() {
-        return Err(ChessBrowserError::Tracker(
-            "player username must not be empty".into(),
-        ));
-    }
+    let provider = provider_arg(provider);
     let filters = overlay_filters(GameFilters::default(), filters)?;
-    let spec = TrackerSpec::player_games(player, filters);
-    validate_spec(provider_arg(provider), &spec)?;
+    let spec = match (player, broadcast) {
+        (Some(player), None) => {
+            if player.trim().is_empty() {
+                return Err(ChessBrowserError::Tracker(
+                    "player username must not be empty".into(),
+                ));
+            }
+            TrackerSpec::player_games(player, filters)
+        }
+        (None, Some(broadcast)) => {
+            if provider != Provider::Lichess {
+                return Err(ChessBrowserError::Tracker(
+                    "broadcast trackers are only supported by provider lichess".into(),
+                ));
+            }
+            let id = normalize_broadcast_id(broadcast).ok_or_else(|| {
+                ChessBrowserError::Tracker(format!(
+                    "invalid broadcast '{broadcast}' (expected an id or lichess.org/broadcast URL)"
+                ))
+            })?;
+            TrackerSpec::broadcast_games(id, filters)
+        }
+        _ => {
+            return Err(ChessBrowserError::Tracker(
+                "provide exactly one of --player or --broadcast".into(),
+            ));
+        }
+    };
+    validate_spec(provider, &spec)?;
     let stale = parse_duration_secs(stale_after)?;
-    let tracker = store.create_tracker(name, provider_arg(provider), &spec, stale, now_secs())?;
+    let store = open_store()?;
+    let tracker = store.create_tracker(name, provider, &spec, stale, now_secs())?;
     println!(
         "Created tracker {} '{}' ({} / {}, fresh for {}s)",
-        tracker.id, tracker.name, tracker.provider, player, tracker.stale_after_secs
+        tracker.id,
+        tracker.name,
+        tracker.provider,
+        tracker.resource_type().as_str(),
+        tracker.stale_after_secs
     );
     print_spec(&tracker.spec);
     Ok(())
@@ -343,10 +372,47 @@ pub(crate) fn run_options(provider: ProviderArg) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn run_list_broadcasts(
+    query: Option<&str>,
+    limit: Option<usize>,
+    provider: ProviderArg,
+) -> Result<()> {
+    if provider_arg(provider) != Provider::Lichess {
+        return Err(ChessBrowserError::Tracker(
+            "broadcast discovery is only available for provider lichess".into(),
+        ));
+    }
+    let transport = UreqTransport::new();
+    let limit = limit.unwrap_or(20).clamp(1, 100);
+    let entries = list_broadcasts(query, limit, &transport)?;
+    if entries.is_empty() {
+        println!("No broadcasts found.");
+        return Ok(());
+    }
+    for entry in entries {
+        let mut line = format!(
+            "{} | {} | {}",
+            entry.id,
+            if entry.active { "active" } else { "past" },
+            entry.name
+        );
+        if let Some(total) = entry.rounds {
+            line.push_str(&format!(
+                " | rounds {}/{}",
+                entry.finished_rounds, total
+            ));
+        }
+        line.push_str(&format!(" | {}", entry.url));
+        println!("{line}");
+    }
+    Ok(())
+}
+
 pub(crate) fn run_update(
     id: i64,
     name: Option<&str>,
     player: Option<&str>,
+    broadcast: Option<&str>,
     filters: &FilterArgs,
     stale_after: Option<&str>,
 ) -> Result<()> {
@@ -362,9 +428,34 @@ pub(crate) fn run_update(
             username,
             filters: current,
         } => {
+            if broadcast.is_some() {
+                return Err(ChessBrowserError::Tracker(
+                    "cannot change a player tracker into a broadcast tracker".into(),
+                ));
+            }
             let username = player.unwrap_or(&username).to_string();
             let filters = overlay_filters(current, filters)?;
             TrackerSpec::player_games(username, filters)
+        }
+        TrackerSpec::BroadcastGames {
+            broadcast: current,
+            filters: current_filters,
+        } => {
+            if player.is_some() {
+                return Err(ChessBrowserError::Tracker(
+                    "cannot change a broadcast tracker into a player tracker".into(),
+                ));
+            }
+            let broadcast = match broadcast {
+                Some(value) => normalize_broadcast_id(value).ok_or_else(|| {
+                    ChessBrowserError::Tracker(format!(
+                        "invalid broadcast '{value}' (expected an id or lichess.org/broadcast URL)"
+                    ))
+                })?,
+                None => current,
+            };
+            let filters = overlay_filters(current_filters, filters)?;
+            TrackerSpec::broadcast_games(broadcast, filters)
         }
     };
     validate_spec(existing.provider, &new_spec)?;
@@ -498,60 +589,68 @@ fn print_spec(spec: &TrackerSpec) {
     match spec {
         TrackerSpec::PlayerGames { username, filters } => {
             println!("  player: {username}");
-            let mut parts = Vec::new();
-            if !filters.time_controls.is_empty() {
-                parts.push(format!(
-                    "speed={}",
-                    filters
-                        .time_controls
-                        .iter()
-                        .map(|tc| tc.as_str())
-                        .collect::<Vec<_>>()
-                        .join(",")
-                ));
-            }
-            if !filters.variants.is_empty() {
-                parts.push(format!(
-                    "variant={}",
-                    filters
-                        .variants
-                        .iter()
-                        .map(|v| v.as_str())
-                        .collect::<Vec<_>>()
-                        .join(",")
-                ));
-            }
-            if let Some(rated) = filters.rated {
-                parts.push(format!("rated={rated}"));
-            }
-            if let Some(color) = filters.color {
-                parts.push(format!("color={color:?}"));
-            }
-            if let Some(opponent) = &filters.opponent {
-                parts.push(format!("opponent={opponent}"));
-            }
-            if let Some(since) = filters.since {
-                parts.push(format!("since={since}"));
-            }
-            if let Some(until) = filters.until {
-                parts.push(format!("until={until}"));
-            }
-            if let Some(max) = filters.max {
-                parts.push(format!("max={max}"));
-            }
-            if !parts.is_empty() {
-                println!("  filters: {}", parts.join(" "));
-            }
-            if !filters.extra.is_empty() {
-                let options = filters
-                    .extra
-                    .iter()
-                    .map(|(key, value)| format!("{key}={}", render_scalar(value)))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                println!("  provider options: {options}");
-            }
+            print_filters(filters);
         }
+        TrackerSpec::BroadcastGames { broadcast, filters } => {
+            println!("  broadcast: {broadcast}");
+            print_filters(filters);
+        }
+    }
+}
+
+fn print_filters(filters: &GameFilters) {
+    let mut parts = Vec::new();
+    if !filters.time_controls.is_empty() {
+        parts.push(format!(
+            "speed={}",
+            filters
+                .time_controls
+                .iter()
+                .map(|tc| tc.as_str())
+                .collect::<Vec<_>>()
+                .join(",")
+        ));
+    }
+    if !filters.variants.is_empty() {
+        parts.push(format!(
+            "variant={}",
+            filters
+                .variants
+                .iter()
+                .map(|v| v.as_str())
+                .collect::<Vec<_>>()
+                .join(",")
+        ));
+    }
+    if let Some(rated) = filters.rated {
+        parts.push(format!("rated={rated}"));
+    }
+    if let Some(color) = filters.color {
+        parts.push(format!("color={color:?}"));
+    }
+    if let Some(opponent) = &filters.opponent {
+        parts.push(format!("opponent={opponent}"));
+    }
+    if let Some(since) = filters.since {
+        parts.push(format!("since={since}"));
+    }
+    if let Some(until) = filters.until {
+        parts.push(format!("until={until}"));
+    }
+    if let Some(max) = filters.max {
+        parts.push(format!("max={max}"));
+    }
+    if !parts.is_empty() {
+        println!("  filters: {}", parts.join(" "));
+    }
+    if !filters.extra.is_empty() {
+        let options = filters
+            .extra
+            .iter()
+            .map(|(key, value)| format!("{key}={}", render_scalar(value)))
+            .collect::<Vec<_>>()
+            .join(" ");
+        println!("  provider options: {options}");
     }
 }
 

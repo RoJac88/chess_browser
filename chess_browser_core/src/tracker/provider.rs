@@ -86,6 +86,12 @@ pub struct ProviderCapabilities {
     pub variants: &'static [Variant],
     /// Provider-only options accepted in `GameFilters::extra`.
     pub extra: &'static [ExtraOption],
+    /// Whether the resource targets a single player, making the neutral
+    /// `color`/`opponent` filters meaningful. Broadcast/event resources have
+    /// no target player and reject them.
+    pub player_scoped: bool,
+    /// Whether the neutral `rated` filter is meaningful for this resource.
+    pub supports_rated: bool,
 }
 
 /// Validates a tracker's filters against a provider's declared capabilities.
@@ -119,6 +125,23 @@ pub fn validate_filters(spec: &TrackerSpec, capabilities: &ProviderCapabilities)
                 "provider option '{key}' expects {}",
                 extra_kind_name(option.kind)
             )));
+        }
+    }
+    if !capabilities.supports_rated && filters.rated.is_some() {
+        return Err(crate::ChessBrowserError::Tracker(
+            "provider does not support the 'rated' filter".into(),
+        ));
+    }
+    if !capabilities.player_scoped {
+        if filters.color.is_some() {
+            return Err(crate::ChessBrowserError::Tracker(
+                "provider does not support the 'color' filter".into(),
+            ));
+        }
+        if filters.opponent.is_some() {
+            return Err(crate::ChessBrowserError::Tracker(
+                "provider does not support the 'opponent' filter".into(),
+            ));
         }
     }
     Ok(())
