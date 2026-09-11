@@ -58,12 +58,12 @@ const EXTRA: &[ExtraOption] = &[
     ExtraOption {
         key: "clocks",
         kind: ExtraKind::Flag,
-        description: "include clock comments in the PGN",
+        description: "include clock comments in the PGN (default true; set false to opt out)",
     },
     ExtraOption {
         key: "evals",
         kind: ExtraKind::Flag,
-        description: "include evaluation comments in the PGN",
+        description: "include evaluation comments in the PGN (default true; set false to opt out)",
     },
 ];
 
@@ -314,9 +314,10 @@ fn build_url(
         params.push(format!("vs={}", percent_encode(opponent)));
     }
 
-    // Provider-only options; PGN formatting defaults stay off unless set.
-    params.push(format!("clocks={}", flag_extra(filters, "clocks").unwrap_or(false)));
-    params.push(format!("evals={}", flag_extra(filters, "evals").unwrap_or(false)));
+    // Clock and eval annotations are on by default so imported games keep
+    // their `%clk`/`%eval` comments; provider-only options can opt out.
+    params.push(format!("clocks={}", flag_extra(filters, "clocks").unwrap_or(true)));
+    params.push(format!("evals={}", flag_extra(filters, "evals").unwrap_or(true)));
     if let Some(analysed) = flag_extra(filters, "analysed") {
         params.push(format!("analysed={analysed}"));
     }
@@ -373,6 +374,21 @@ mod tests {
         }
     }
 
+    struct CapturingTransport {
+        url: std::sync::Mutex<String>,
+    }
+
+    impl HttpTransport for CapturingTransport {
+        fn get(&self, url: &str, _headers: &[(&str, &str)]) -> Result<HttpResponse> {
+            *self.url.lock().unwrap() = url.to_string();
+            Ok(HttpResponse {
+                status: 200,
+                retry_after_secs: None,
+                body: String::new(),
+            })
+        }
+    }
+
     fn body_game(id: &str, created_at: i64) -> String {
         format!(
             "{{\"id\":\"{id}\",\"createdAt\":{created_at},\"rated\":true,\
@@ -411,6 +427,24 @@ mod tests {
         assert!(url.contains("color=white"));
         assert!(url.contains("vs=magnus"));
         assert!(url.contains("analysed=true"));
+        // Clock and eval annotations default on so `%clk`/`%eval` survive.
+        assert!(url.contains("clocks=true"));
+        assert!(url.contains("evals=true"));
+    }
+
+    #[test]
+    fn clock_and_eval_annotations_can_opt_out() {
+        let filters = GameFilters {
+            extra: [
+                ("clocks".to_string(), JsonScalar::Flag(false)),
+                ("evals".to_string(), JsonScalar::Flag(false)),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let url = build_url("x", &filters, &LichessCursor::default(), None);
+        assert!(url.contains("clocks=false"));
+        assert!(url.contains("evals=false"));
     }
 
     #[test]
@@ -455,6 +489,18 @@ mod tests {
             serde_json::from_str(result.next_cursor.as_deref().unwrap()).unwrap();
         assert_eq!(next.last_id.as_deref(), Some("fresh"));
         assert_eq!(next.since_ms, Some(1_650_000_001_000));
+    }
+
+    #[test]
+    fn fetch_requests_clocks_and_evals_by_default() {
+        let transport = CapturingTransport {
+            url: std::sync::Mutex::new(String::new()),
+        };
+        let spec = TrackerSpec::player_games("x", GameFilters::default());
+        LICHESS.fetch(&spec, None, None, &transport).unwrap();
+        let url = transport.url.lock().unwrap().clone();
+        assert!(url.contains("clocks=true"), "url: {url}");
+        assert!(url.contains("evals=true"), "url: {url}");
     }
 
     #[test]
