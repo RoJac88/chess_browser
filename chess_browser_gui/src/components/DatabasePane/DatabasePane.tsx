@@ -11,6 +11,7 @@ import { useAction, useDispatch } from "../../actions";
 import { events as backendEvents } from "../../bindings";
 import type {
 	CommandError,
+	DatabaseTracker,
 	EntityEntry,
 	GameFilter,
 	GameRecord,
@@ -33,6 +34,7 @@ import {
 	extractError,
 	type GameSelector,
 	getFileProperties,
+	listDatabaseTrackers,
 	listDirectory,
 	listEvents,
 	listPlayers,
@@ -95,12 +97,14 @@ import { getWindowKind } from "../../windowKind";
 import { ROW_HEIGHT } from "../DataTable";
 import { DEFAULT_COLUMNS, GamesTable } from "../GamesTable";
 import { PropertiesDialog } from "../PropertiesDialog";
+import { SettingsModal } from "../SettingsModal";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { LoadingState } from "../ui/LoadingState";
 import { StatusBar } from "../ui/StatusBar";
 import type { ClipboardSource } from "./ClipboardSourceDialog";
 import { ClipboardSourceDialog } from "./ClipboardSourceDialog";
 import type { DatabaseTab } from "./DatabaseTabs";
+import { DatabaseTrackersDialog } from "./DatabaseTrackersDialog";
 import { DbEmptyContextMenu } from "./DbEmptyContextMenu";
 import { DbEntityTab } from "./DbEntityTab";
 import { DbPickers } from "./DbPickers";
@@ -224,6 +228,42 @@ export function DatabasePane(props: DatabasePaneProps) {
 	const [moving, setMoving] = createSignal(false);
 	const [clearing, setClearing] = createSignal(false);
 	const [appClearTarget, setAppClearTarget] = createSignal(false);
+	const [databaseTrackers, setDatabaseTrackers] = createSignal<
+		DatabaseTracker[]
+	>([]);
+	const [trackersOpen, setTrackersOpen] = createSignal(false);
+	const [trackersSettingsOpen, setTrackersSettingsOpen] = createSignal(false);
+
+	const dueTrackerCount = () =>
+		databaseTrackers().filter((row) => row.isDue).length;
+
+	// Only CBDB databases can be associated with trackers.
+	const canTrack = () => props.database.kind === "chess_browser";
+
+	const refreshDatabaseTrackers = async () => {
+		if (!canTrack()) {
+			setDatabaseTrackers([]);
+			return;
+		}
+		try {
+			setDatabaseTrackers(await listDatabaseTrackers(props.database.path));
+		} catch {
+			setDatabaseTrackers([]);
+		}
+	};
+
+	createEffect(() => {
+		// Reload tracker status whenever the pane switches database.
+		props.database.path;
+		void refreshDatabaseTrackers();
+	});
+
+	const notifyTrackerRun = () => {
+		showInfo(
+			"Not available yet",
+			"Running trackers from the database pane is coming in a later update.",
+		);
+	};
 
 	useTauriEvent(backendEvents.indexRebuildProgress, (progress) => {
 		if (progress.path === props.database.path) {
@@ -1552,6 +1592,9 @@ export function DatabasePane(props: DatabasePaneProps) {
 				onDismissOldCbdb={() => setIsOldCbdb(false)}
 				pgnErrors={pgnErrors()}
 				onDismissPgnErrors={() => setPgnErrors([])}
+				trackerDueCount={dueTrackerCount()}
+				onRerunTrackers={notifyTrackerRun}
+				onManageTrackers={() => setTrackersOpen(true)}
 				loadError={loadError()}
 				onLoadErrorClose={props.onClose}
 			/>
@@ -1581,6 +1624,9 @@ export function DatabasePane(props: DatabasePaneProps) {
 						moving={moving()}
 						clearing={clearing()}
 						totalCount={totalCount()}
+						showTrackers={canTrack()}
+						trackerDueCount={dueTrackerCount()}
+						onOpenTrackers={() => setTrackersOpen(true)}
 					/>
 					<Show when={filterOpen()}>
 						<FilterDialog
@@ -1752,6 +1798,28 @@ export function DatabasePane(props: DatabasePaneProps) {
 					showYears
 					countLabel="events"
 					loadingLabel="Loading events..."
+				/>
+			</Show>
+			<Show when={trackersOpen()}>
+				<DatabaseTrackersDialog
+					path={props.database.path}
+					name={props.database.name}
+					onChanged={() => void refreshDatabaseTrackers()}
+					onOpenSettings={() => {
+						setTrackersOpen(false);
+						setTrackersSettingsOpen(true);
+					}}
+					onClose={() => setTrackersOpen(false)}
+				/>
+			</Show>
+			<Show when={trackersSettingsOpen()}>
+				<SettingsModal
+					initialTab="trackers"
+					onClose={() => {
+						setTrackersSettingsOpen(false);
+						setTrackersOpen(true);
+						void refreshDatabaseTrackers();
+					}}
 				/>
 			</Show>
 		</div>

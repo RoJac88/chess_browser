@@ -291,6 +291,60 @@ impl TrackerDto {
     }
 }
 
+/// A tracker associated with one database, with the due/staleness state the
+/// database pane needs for its banner and toolbar badge. `is_due` is computed
+/// by the core engine's `Association::is_due` so the UI never re-implements
+/// (or mismatches) the staleness rules.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseTrackerDto {
+    #[specta(type = specta_typescript::Number)]
+    pub tracker_id: i64,
+    pub name: String,
+    pub provider: ProviderDto,
+    pub resource_type: ResourceTypeDto,
+    pub target: String,
+    pub is_due: bool,
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub last_run_at: Option<i64>,
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub last_success_at: Option<i64>,
+    pub last_error: Option<String>,
+    #[specta(type = specta_typescript::Number)]
+    pub games_imported_total: i64,
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub next_attempt_at: Option<i64>,
+    #[specta(type = specta_typescript::Number)]
+    pub consecutive_failures: i64,
+}
+
+impl DatabaseTrackerDto {
+    pub fn from_core(tracker: &Tracker, association: &Association, now: i64) -> Self {
+        let (resource_type, target) = match &tracker.spec {
+            TrackerSpec::PlayerGames { username, .. } => {
+                (ResourceTypeDto::PlayerGames, username.clone())
+            }
+            TrackerSpec::BroadcastGames { broadcast, .. } => {
+                (ResourceTypeDto::BroadcastGames, broadcast.clone())
+            }
+        };
+        Self {
+            tracker_id: tracker.id.0,
+            name: tracker.name.clone(),
+            provider: ProviderDto::from_core(tracker.provider),
+            resource_type,
+            target,
+            is_due: association.is_due(tracker.stale_after_secs, now, false),
+            last_run_at: association.last_run_at,
+            last_success_at: association.last_success_at,
+            last_error: association.last_error.clone(),
+            games_imported_total: association.games_imported_total,
+            next_attempt_at: association.next_attempt_at,
+            consecutive_failures: association.consecutive_failures,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtraOptionDto {

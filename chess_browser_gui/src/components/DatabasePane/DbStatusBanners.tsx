@@ -15,6 +15,10 @@ export interface DbStatusBannersProps {
 	onDismissOldCbdb: () => void;
 	pgnErrors: PgnParseError[];
 	onDismissPgnErrors: () => void;
+	/** Associated trackers that are due to run for this database. */
+	trackerDueCount: number;
+	onRerunTrackers: () => void;
+	onManageTrackers: () => void;
 	loadError: CommandError | null;
 	/** Dismissing a generic load error closes the window (mirrors the old
 	 * banner behaviour). */
@@ -37,6 +41,34 @@ export function DbStatusBanners(props: DbStatusBannersProps) {
 						</button>
 					</StatusMessage>
 				)}
+			</Show>
+			<Show when={props.trackerDueCount > 0}>
+				<StatusMessage
+					variant="warning"
+					class="status-message--standalone"
+					actions={
+						<>
+							<Button
+								variant="primary"
+								size="sm"
+								onClick={props.onRerunTrackers}
+							>
+								Rerun all
+							</Button>
+							<Button
+								variant="ghost"
+								size="sm"
+								onClick={props.onManageTrackers}
+							>
+								Manage…
+							</Button>
+						</>
+					}
+				>
+					{props.trackerDueCount} tracker
+					{props.trackerDueCount === 1 ? " is" : "s are"} due to run for this
+					database.
+				</StatusMessage>
 			</Show>
 			<Show when={props.isChessbase}>
 				<StatusMessage

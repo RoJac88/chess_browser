@@ -26,9 +26,10 @@ import "./SettingsModal.css";
 
 interface SettingsModalProps {
 	onClose: () => void;
+	initialTab?: SettingsTab;
 }
 
-type SettingsTab =
+export type SettingsTab =
 	| "appearance"
 	| "board"
 	| "engines"
@@ -65,7 +66,9 @@ export function SettingsModal(props: SettingsModalProps) {
 	const [originalIconSize, setOriginalIconSize] = createSignal<string | null>(
 		null,
 	);
-	const [activeTab, setActiveTab] = createSignal<SettingsTab>("appearance");
+	const [activeTab, setActiveTab] = createSignal<SettingsTab>(
+		props.initialTab ?? "appearance",
+	);
 
 	const loading = () => configStore.loading() || catalogLoading();
 

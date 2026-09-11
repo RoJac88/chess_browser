@@ -15,6 +15,7 @@ import {
 	NewGameIcon,
 	OpenGameIcon,
 	PasteIcon,
+	TrackersIcon,
 } from "../icons";
 import { IconButton } from "../ui/IconButton";
 import { Toolbar, ToolbarSpacer } from "../ui/Toolbar";
@@ -47,6 +48,9 @@ interface GamesToolbarProps {
 	filterDisabled?: boolean;
 	infoDisabled?: boolean;
 	deleteActionId?: ActionId;
+	showTrackers?: boolean;
+	trackerDueCount?: number;
+	onOpenTrackers?: () => void;
 }
 
 export function GamesToolbar(props: GamesToolbarProps) {
@@ -177,16 +181,32 @@ export function GamesToolbar(props: GamesToolbarProps) {
 					</IconButton>
 				</Show>
 			</div>
-			<Show when={props.showInfo !== false}>
+			<Show when={props.showInfo !== false || props.showTrackers}>
 				<ToolbarSpacer />
 				<div class="games-toolbar__info">
-					<ToolbarButton
-						dispatch={props.dispatch}
-						action="db.open-properties"
-						icon={InfoIcon}
-						title="Database properties"
-						disabled={!!props.infoDisabled}
-					/>
+					<Show when={props.showTrackers}>
+						<IconButton
+							onClick={() => props.onOpenTrackers?.()}
+							title="Trackers for this database"
+							aria-label="Trackers for this database"
+						>
+							<TrackersIcon size={toolbarIconSize(20)} />
+							<Show when={(props.trackerDueCount ?? 0) > 0}>
+								<span class="games-toolbar__badge">
+									{props.trackerDueCount}
+								</span>
+							</Show>
+						</IconButton>
+					</Show>
+					<Show when={props.showInfo !== false}>
+						<ToolbarButton
+							dispatch={props.dispatch}
+							action="db.open-properties"
+							icon={InfoIcon}
+							title="Database properties"
+							disabled={!!props.infoDisabled}
+						/>
+					</Show>
 				</div>
 			</Show>
 		</Toolbar>

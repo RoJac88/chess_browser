@@ -1,6 +1,7 @@
 import { commands as gen } from "../bindings";
 import { fromRaw, fromResult } from "./error";
 import type {
+	DatabaseTracker,
 	Tracker,
 	TrackerCapabilities,
 	TrackerInput,
@@ -10,6 +11,12 @@ import type {
 
 export function listTrackers(): Promise<Tracker[]> {
 	return fromResult(gen.listTrackers());
+}
+
+export function listDatabaseTrackers(
+	dbPath: string,
+): Promise<DatabaseTracker[]> {
+	return fromResult(gen.listDatabaseTrackers(dbPath), { silent: true });
 }
 
 export function createTracker(input: TrackerInput): Promise<Tracker> {

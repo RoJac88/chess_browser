@@ -195,6 +195,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         engine::engine_continue,
         engine::engine_stop,
         tracker::list_trackers,
+        tracker::list_database_trackers,
         tracker::create_tracker,
         tracker::update_tracker,
         tracker::delete_tracker,

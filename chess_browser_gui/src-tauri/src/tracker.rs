@@ -12,8 +12,8 @@ use chess_browser_core::{
 
 use crate::error::{CommandError, cmd_error, task_panicked};
 use crate::tracker_dto::{
-    ExtraKindDto, ExtraOptionDto, ProviderDto, ResourceTypeDto, TimeControlDto,
-    TrackerCapabilitiesDto, TrackerDto, TrackerInputDto, VariantDto,
+    DatabaseTrackerDto, ExtraKindDto, ExtraOptionDto, ProviderDto, ResourceTypeDto,
+    TimeControlDto, TrackerCapabilitiesDto, TrackerDto, TrackerInputDto, VariantDto,
 };
 
 fn now_secs() -> i64 {
@@ -85,6 +85,34 @@ pub async fn list_trackers() -> Result<Vec<TrackerDto>, CommandError> {
             .into_iter()
             .map(|entry| TrackerDto::from_core(entry.tracker, &entry.associations))
             .collect())
+    })
+    .await
+    .map_err(task_panicked)?
+}
+
+/// Trackers associated with one database, with due state, for the database
+/// pane's banner, toolbar badge and manage dialog.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_database_trackers(
+    db_path: String,
+) -> Result<Vec<DatabaseTrackerDto>, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = TrackerStore::open_default().map_err(cmd_error)?;
+        let associations = store
+            .associations_for_database(Path::new(&db_path))
+            .map_err(cmd_error)?;
+        let now = now_secs();
+        let mut rows = Vec::with_capacity(associations.len());
+        for association in associations {
+            if let Some(tracker) = store
+                .get_tracker(association.tracker_id)
+                .map_err(cmd_error)?
+            {
+                rows.push(DatabaseTrackerDto::from_core(&tracker, &association, now));
+            }
+        }
+        Ok(rows)
     })
     .await
     .map_err(task_panicked)?

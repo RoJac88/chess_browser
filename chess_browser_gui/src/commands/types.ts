@@ -45,6 +45,7 @@ export type {
 	ConfigLoadStatus,
 	CopyGamesPgnDto as CopyGamesPgnResult,
 	DatabasesChangedDto as DatabasesChangedPayload,
+	DatabaseTrackerDto as DatabaseTracker,
 	DbCacheClearedDto as DbCacheClearedPayload,
 	DeepChecksDto as DeepChecks,
 	EngineHandshakeDto as EngineHandshake,

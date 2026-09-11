@@ -201,6 +201,11 @@ export const commands = {
 	engineContinue: (label: string) => typedError<null, CommandError>(__TAURI_INVOKE("engine_continue", { label })),
 	engineStop: (label: string) => typedError<null, CommandError>(__TAURI_INVOKE("engine_stop", { label })),
 	listTrackers: () => typedError<TrackerDto_Serialize[], CommandError>(__TAURI_INVOKE("list_trackers")),
+	/**
+	 *  Trackers associated with one database, with due state, for the database
+	 *  pane's banner, toolbar badge and manage dialog.
+	 */
+	listDatabaseTrackers: (dbPath: string) => typedError<DatabaseTrackerDto[], CommandError>(__TAURI_INVOKE("list_database_trackers", { dbPath })),
 	createTracker: (input: TrackerInputDto_Deserialize) => typedError<TrackerDto_Serialize, CommandError>(__TAURI_INVOKE("create_tracker", { input })),
 	updateTracker: (id: number, input: TrackerInputDto_Deserialize) => typedError<TrackerDto_Serialize, CommandError>(__TAURI_INVOKE("update_tracker", { id, input })),
 	deleteTracker: (id: number) => typedError<null, CommandError>(__TAURI_INVOKE("delete_tracker", { id })),
@@ -641,6 +646,27 @@ export type DatabaseOpenFailedDto = {
 	path: string,
 	code: string,
 	message: string,
+};
+
+/**
+ *  A tracker associated with one database, with the due/staleness state the
+ *  database pane needs for its banner and toolbar badge. `is_due` is computed
+ *  by the core engine's `Association::is_due` so the UI never re-implements
+ *  (or mismatches) the staleness rules.
+ */
+export type DatabaseTrackerDto = {
+	trackerId: number,
+	name: string,
+	provider: ProviderDto,
+	resourceType: ResourceTypeDto,
+	target: string,
+	isDue: boolean,
+	lastRunAt: number | null,
+	lastSuccessAt: number | null,
+	lastError: string | null,
+	gamesImportedTotal: number,
+	nextAttemptAt: number | null,
+	consecutiveFailures: number,
 };
 
 export type DatabasesChanged = DatabasesChangedDto;
