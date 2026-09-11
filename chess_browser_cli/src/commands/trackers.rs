@@ -1,5 +1,6 @@
-//! `chess_browser_cli tracker ...`: manage external-API trackers (Lichess
-//! player games today), associate them with CBDB databases and run them.
+//! `chess_browser_cli tracker ...`: manage external-API trackers (Lichess and
+//! chess.com player games today), associate them with CBDB databases and run
+//! them.
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -22,6 +23,7 @@ fn now_secs() -> i64 {
 fn provider_arg(arg: ProviderArg) -> Provider {
     match arg {
         ProviderArg::Lichess => Provider::Lichess,
+        ProviderArg::ChessCom => Provider::ChessCom,
     }
 }
 

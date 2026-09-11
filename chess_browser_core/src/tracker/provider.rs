@@ -174,5 +174,6 @@ pub trait GameProvider {
 pub fn provider_for(provider: Provider) -> &'static dyn GameProvider {
     match provider {
         Provider::Lichess => &super::lichess::LICHESS,
+        Provider::ChessCom => &super::chesscom::CHESSCOM,
     }
 }

@@ -25,24 +25,27 @@ impl std::fmt::Display for TrackerId {
     }
 }
 
-/// External game source. Only Lichess is implemented; chess.com is a new
+/// External game source. Lichess and chess.com are implemented; each is a
 /// variant plus an adapter, with no store/engine/CLI shape change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
     Lichess,
+    ChessCom,
 }
 
 impl Provider {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Lichess => "lichess",
+            Self::ChessCom => "chess_com",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "lichess" => Some(Self::Lichess),
+            "chess_com" | "chesscom" | "chess-com" | "chess.com" => Some(Self::ChessCom),
             _ => None,
         }
     }

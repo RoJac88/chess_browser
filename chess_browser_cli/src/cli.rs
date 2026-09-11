@@ -177,6 +177,8 @@ pub enum Command {
 pub enum ProviderArg {
     #[default]
     Lichess,
+    #[value(name = "chesscom", alias = "chess-com")]
+    ChessCom,
 }
 
 /// Provider-neutral game speeds accepted by `--speed` (`--perf` alias).
@@ -261,9 +263,9 @@ pub struct FilterArgs {
     pub max: Option<u32>,
     /// Provider-specific extra filter as KEY=VALUE (repeatable; last value wins).
     /// Values are `true`/`false` for flags, integers for numbers, anything
-    /// else as text. Lichess accepts `analysed`, `clocks` and `evals`
-    /// (all true/false). Run `tracker options --provider lichess` to list
-    /// all accepted keys for a provider.
+    /// else as text. Run `tracker options --provider <name>` to list the
+    /// accepted keys for a provider (Lichess: `analysed`, `clocks`, `evals`;
+    /// chess.com: none).
     #[arg(long = "provider-option", value_name = "KEY=VALUE")]
     pub provider_options: Vec<String>,
 }
