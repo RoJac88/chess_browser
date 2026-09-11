@@ -13,11 +13,13 @@ import {
 	DatabaseIcon,
 	EngineIcon,
 	PaletteIcon,
+	TrackersIcon,
 	WrenchIcon,
 } from "./icons";
 import { AppearanceTab } from "./SettingsModal/AppearanceTab";
 import { DatabasesTab } from "./SettingsModal/DatabasesTab";
 import { GameViewerTab } from "./SettingsModal/GameViewerTab";
+import { TrackersTab } from "./SettingsModal/TrackersTab";
 import { DialogHeader } from "./ui/DialogHeader";
 import { Modal } from "./ui/Modal";
 import "./SettingsModal.css";
@@ -31,12 +33,14 @@ type SettingsTab =
 	| "board"
 	| "engines"
 	| "gameViewer"
-	| "databases";
+	| "databases"
+	| "trackers";
 
 const SETTINGS_TABS = [
 	{ id: "appearance", label: "Appearance", Icon: PaletteIcon },
 	{ id: "board", label: "Board & Pieces", Icon: ChessIcon },
 	{ id: "databases", label: "Databases", Icon: DatabaseIcon },
+	{ id: "trackers", label: "Trackers", Icon: TrackersIcon },
 	{ id: "engines", label: "Engines", Icon: EngineIcon },
 	{ id: "gameViewer", label: "Game Viewer", Icon: WrenchIcon },
 ] as const;
@@ -367,6 +371,9 @@ export function SettingsModal(props: SettingsModalProps) {
 								}
 								onChange={handleReferenceDatabaseChange}
 							/>
+						</Show>
+						<Show when={activeTab() === "trackers"}>
+							<TrackersTab />
 						</Show>
 						<Show when={activeTab() === "engines"}>
 							<EnginesSection

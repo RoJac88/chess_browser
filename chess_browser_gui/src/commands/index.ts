@@ -15,5 +15,6 @@ export * from "./explorer";
 export * from "./pgn";
 export * from "./properties";
 export * from "./tasks";
+export * from "./trackers";
 export * from "./transfer";
 export * from "./types";

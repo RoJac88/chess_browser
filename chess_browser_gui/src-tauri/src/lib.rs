@@ -34,6 +34,8 @@ mod paste;
 mod pgn;
 mod pgn_session;
 mod tasks;
+mod tracker;
+mod tracker_dto;
 
 /// Single-slot cache for expensive position-candidate scans, so paging a
 /// large filtered selection does not rescan index matches on every page.
@@ -192,6 +194,13 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         engine::engine_set_position,
         engine::engine_continue,
         engine::engine_stop,
+        tracker::list_trackers,
+        tracker::create_tracker,
+        tracker::update_tracker,
+        tracker::delete_tracker,
+        tracker::associate_tracker,
+        tracker::disassociate_tracker,
+        tracker::get_tracker_capabilities,
     ])
     .events(tauri_specta::collect_events![
         events::TaskUpdated,

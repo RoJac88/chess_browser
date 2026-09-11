@@ -1,0 +1,78 @@
+.tracker-dialog__body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-lg);
+}
+
+.tracker-dialog__checks {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+	gap: var(--spacing-xs);
+}
+
+.tracker-dialog__advanced-toggle {
+	align-self: flex-start;
+	display: inline-flex;
+	align-items: center;
+	gap: var(--spacing-xs);
+	padding-left: 0;
+}
+
+.tracker-dialog__advanced {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-md);
+	margin-top: var(--spacing-sm);
+	padding-top: var(--spacing-md);
+	border-top: 1px solid var(--color-separator);
+}
+
+.tracker-dialog__chevron--open {
+	transform: rotate(180deg);
+}
+
+.tracker-dialog__associations {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-xs);
+	margin-bottom: var(--spacing-sm);
+}
+
+.tracker-dialog__association {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-sm);
+	padding: var(--spacing-xs) var(--spacing-sm);
+	border: 1px solid var(--color-border);
+	border-radius: var(--border-radius);
+	background: var(--color-bg-secondary);
+}
+
+.tracker-dialog__association-text {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	flex: 1;
+}
+
+.tracker-dialog__association-path {
+	color: var(--color-text-primary);
+	font-size: var(--font-size-sm);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tracker-dialog__association-meta {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-xs);
+	color: var(--color-text-muted);
+	font-size: var(--font-size-xs);
+}
+
+.tracker-dialog__empty {
+	margin: 0;
+	color: var(--color-text-muted);
+	font-size: var(--font-size-sm);
+}

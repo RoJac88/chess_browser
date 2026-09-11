@@ -46,6 +46,7 @@ import {
 	FaSolidSliders,
 	FaSolidSort,
 	FaSolidStar,
+	FaSolidTowerBroadcast,
 	FaSolidTrash,
 	FaSolidWrench,
 	FaSolidXmark,
@@ -316,6 +317,10 @@ export function MoveIcon(props: IconProps) {
 
 export function EngineIcon(props: IconProps) {
 	return <FaSolidMicrochip {...props} />;
+}
+
+export function TrackersIcon(props: IconProps) {
+	return <FaSolidTowerBroadcast {...props} />;
 }
 
 export function BackwardStepIcon(props: IconProps) {

@@ -200,6 +200,17 @@ export const commands = {
 	engineSetPosition: (label: string, fen: string) => typedError<null, CommandError>(__TAURI_INVOKE("engine_set_position", { label, fen })),
 	engineContinue: (label: string) => typedError<null, CommandError>(__TAURI_INVOKE("engine_continue", { label })),
 	engineStop: (label: string) => typedError<null, CommandError>(__TAURI_INVOKE("engine_stop", { label })),
+	listTrackers: () => typedError<TrackerDto_Serialize[], CommandError>(__TAURI_INVOKE("list_trackers")),
+	createTracker: (input: TrackerInputDto_Deserialize) => typedError<TrackerDto_Serialize, CommandError>(__TAURI_INVOKE("create_tracker", { input })),
+	updateTracker: (id: number, input: TrackerInputDto_Deserialize) => typedError<TrackerDto_Serialize, CommandError>(__TAURI_INVOKE("update_tracker", { id, input })),
+	deleteTracker: (id: number) => typedError<null, CommandError>(__TAURI_INVOKE("delete_tracker", { id })),
+	associateTracker: (id: number, dbPath: string) => typedError<null, CommandError>(__TAURI_INVOKE("associate_tracker", { id, dbPath })),
+	disassociateTracker: (id: number, dbPath: string) => typedError<null, CommandError>(__TAURI_INVOKE("disassociate_tracker", { id, dbPath })),
+	/**
+	 *  Filter capabilities for a provider/resource pair, so the dialog only
+	 *  offers fields the backend can actually represent.
+	 */
+	getTrackerCapabilities: (provider: ProviderDto, resource: ResourceTypeDto) => __TAURI_INVOKE<TrackerCapabilitiesDto>("get_tracker_capabilities", { provider, resource }),
 };
 
 /** Events */
@@ -234,6 +245,16 @@ export type AnnotatedMove = {
  *  * window may now close. Payload carries no data — JSON `null`. 
  */
 export type AppCloseRequested = null;
+
+export type AssociationDto = {
+	databasePath: string,
+	lastRunAt: number | null,
+	lastSuccessAt: number | null,
+	lastError: string | null,
+	gamesImportedTotal: number,
+	nextAttemptAt: number | null,
+	consecutiveFailures: number,
+};
 
 export type BoardBehaviorConfig = {
 	showDests?: boolean,
@@ -743,6 +764,14 @@ export type ExplorerSortConfig = {
 	direction?: string,
 };
 
+export type ExtraKindDto = "flag" | "number" | "text";
+
+export type ExtraOptionDto = {
+	key: string,
+	kind: ExtraKindDto,
+	description: string,
+};
+
 export type FavoriteEntry = {
 	name: string,
 	path: string,
@@ -826,6 +855,32 @@ export type FsEntry = {
 };
 
 export type FsEntryType = "directory" | "pgn_file" | "database" | "chessbase" | "executable";
+
+export type GameFiltersDto = GameFiltersDto_Serialize | GameFiltersDto_Deserialize;
+
+export type GameFiltersDto_Deserialize = {
+	since?: number | null,
+	until?: number | null,
+	max?: number | null,
+	timeControls?: TimeControlDto[],
+	variants?: VariantDto[],
+	rated?: boolean | null,
+	color?: Color | null,
+	opponent?: string | null,
+	extra?: { [key in string]: JsonScalar },
+};
+
+export type GameFiltersDto_Serialize = {
+	since: number | null,
+	until: number | null,
+	max: number | null,
+	timeControls: TimeControlDto[],
+	variants: VariantDto[],
+	rated: boolean | null,
+	color: Color | null,
+	opponent: string | null,
+	extra?: { [key in string]: JsonScalar },
+};
 
 export type GameIdsPageDto = {
 	total: number,
@@ -1117,6 +1172,8 @@ export type PositionInfo = {
 	is_chess960_start: boolean,
 };
 
+export type ProviderDto = "lichess" | "chess_com";
+
 /**  One companion-file rename of a ChessBase database.  */
 export type RenamedPathDto = {
 	from: string,
@@ -1132,6 +1189,8 @@ export type ReplyMoves = {
 	threat: number,
 	moves: { [key in string]: MoveIntel },
 };
+
+export type ResourceTypeDto = "player_games" | "broadcast_games";
 
 export type SaveGameRequest = {
 	gameId: number,
@@ -1266,6 +1325,73 @@ export type TaskTransferSourceDto = {
 /**  A background task changed (progress, status, result).  */
 export type TaskUpdated = TaskDto;
 
+export type TimeControlDto = "ultra_bullet" | "bullet" | "blitz" | "rapid" | "classical" | "correspondence";
+
+export type TrackerCapabilitiesDto = {
+	supportsIncremental: boolean,
+	playerScoped: boolean,
+	supportsRated: boolean,
+	timeControls: TimeControlDto[],
+	variants: VariantDto[],
+	extra: ExtraOptionDto[],
+};
+
+export type TrackerDto = TrackerDto_Serialize | TrackerDto_Deserialize;
+
+export type TrackerDto_Deserialize = {
+	id: number,
+	name: string,
+	provider: ProviderDto,
+	spec: TrackerSpecDto_Deserialize,
+	staleAfterSecs: number,
+	createdAt: number,
+	updatedAt: number,
+	associations: AssociationDto[],
+};
+
+export type TrackerDto_Serialize = {
+	id: number,
+	name: string,
+	provider: ProviderDto,
+	spec: TrackerSpecDto_Serialize,
+	staleAfterSecs: number,
+	createdAt: number,
+	updatedAt: number,
+	associations: AssociationDto[],
+};
+
+export type TrackerInputDto = TrackerInputDto_Serialize | TrackerInputDto_Deserialize;
+
+export type TrackerInputDto_Deserialize = {
+	name: string,
+	provider: ProviderDto,
+	spec: TrackerSpecDto_Deserialize,
+	staleAfterSecs: number,
+};
+
+export type TrackerInputDto_Serialize = {
+	name: string,
+	provider: ProviderDto,
+	spec: TrackerSpecDto_Serialize,
+	staleAfterSecs: number,
+};
+
+export type TrackerSpecDto = TrackerSpecDto_Serialize | TrackerSpecDto_Deserialize;
+
+export type TrackerSpecDto_Deserialize = {
+	resourceType: ResourceTypeDto,
+	username: string | null,
+	broadcast: string | null,
+	filters: GameFiltersDto_Deserialize,
+};
+
+export type TrackerSpecDto_Serialize = {
+	resourceType: ResourceTypeDto,
+	username?: string | null,
+	broadcast?: string | null,
+	filters: GameFiltersDto_Serialize,
+};
+
 export type TransferInspectionDto = {
 	sourceIds: number[],
 	count: number,
@@ -1293,6 +1419,8 @@ export type UciOptionDto = {
 	max: number | null,
 	vars: string[] | null,
 };
+
+export type VariantDto = "standard" | "chess960" | "crazyhouse" | "antichess" | "atomic" | "horde" | "king_of_the_hill" | "racing_kings" | "three_check";
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

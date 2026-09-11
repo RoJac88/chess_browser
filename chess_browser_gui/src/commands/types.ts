@@ -28,6 +28,7 @@ export type { CommandError };
 
 export type {
 	AnnotatedMove as AnnotatedMoveDto,
+	AssociationDto as TrackerAssociation,
 	BoardStateInfo,
 	BookIndexStateDto as BookIndexState,
 	BookIndexStatusDto as BookIndexStatus,
@@ -52,10 +53,14 @@ export type {
 	EntryMoveReport,
 	EntryOperationFailure,
 	EntryOperationReport,
+	ExtraKindDto as TrackerExtraKind,
+	ExtraOptionDto as TrackerExtraOption,
 	FavoriteStatus,
 	FilterCoverageDto as FilterCoverage,
 	FsEntry,
 	FsEntryType,
+	GameFiltersDto_Deserialize as TrackerFiltersInput,
+	GameFiltersDto_Serialize as TrackerFilters,
 	GameIdsPageDto,
 	GameRecordDto as GameRecord,
 	GamesPageDto as GamesPage,
@@ -73,7 +78,9 @@ export type {
 	PasteSourcesDto as PasteSources,
 	PgnErrorDto as PgnParseError,
 	PositionInfo as PositionInfoDto,
+	ProviderDto as TrackerProvider,
 	ReplyMoves,
+	ResourceTypeDto as TrackerResourceType,
 	SelectionStatsDto as SelectionStats,
 	SourcePresenceDto as SourcePresence,
 	StorageEntryDto as StorageEntry,
@@ -83,8 +90,15 @@ export type {
 	TaskPayloadDto as TaskPayload,
 	TaskProgressDto as TaskProgress,
 	TaskStatusDto as TaskStatus,
+	TimeControlDto as TrackerTimeControl,
+	TrackerCapabilitiesDto as TrackerCapabilities,
+	TrackerDto_Serialize as Tracker,
+	TrackerInputDto_Deserialize as TrackerInput,
+	TrackerSpecDto_Deserialize as TrackerSpecInput,
+	TrackerSpecDto_Serialize as TrackerSpec,
 	TransferInspectionDto as TransferInspection,
 	UciOptionDto as UciOption,
+	VariantDto as TrackerVariant,
 } from "../bindings";
 
 export type PasteConflict = Extract<PasteOutcome, { kind: "conflict" }>;

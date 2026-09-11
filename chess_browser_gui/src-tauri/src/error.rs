@@ -110,6 +110,7 @@ pub fn cmd_error(e: chess_browser_core::ChessBrowserError) -> CommandError {
                 format!("Unsupported operation '{op}' for {kind:?} database"),
             ),
         },
+        ChessBrowserError::Tracker(message) => CommandError::new("tracker_error", message),
         ChessBrowserError::Other(message) => CommandError::new("error", message),
         other => CommandError::new("error", other.to_string()),
     }

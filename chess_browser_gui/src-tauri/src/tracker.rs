@@ -1,0 +1,243 @@
+//! Tracker settings commands: CRUD over the global tracker store plus the
+//! per-database associations. Running trackers (HTTP) is a later phase and
+//! intentionally absent here.
+
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use chess_browser_core::{
+    GameFilters, Provider, TrackerId, TrackerSpec, TrackerStore, is_database_dir,
+    normalize_broadcast_id, provider_for, purge_tracker_from_databases, validate_filters,
+};
+
+use crate::error::{CommandError, cmd_error, task_panicked};
+use crate::tracker_dto::{
+    ExtraKindDto, ExtraOptionDto, ProviderDto, ResourceTypeDto, TimeControlDto,
+    TrackerCapabilitiesDto, TrackerDto, TrackerInputDto, VariantDto,
+};
+
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Turns the wire spec into a validated core spec, enforcing the provider /
+/// resource combinations the CLI also enforces.
+fn build_spec(input: &TrackerInputDto) -> Result<TrackerSpec, CommandError> {
+    let provider = input.provider.to_core();
+    let filters = input.spec.filters.to_core();
+    match input.spec.resource_type {
+        ResourceTypeDto::PlayerGames => {
+            let username = input
+                .spec
+                .username
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| {
+                    CommandError::new("tracker_error", "A player username is required")
+                })?;
+            Ok(TrackerSpec::player_games(username, filters))
+        }
+        ResourceTypeDto::BroadcastGames => {
+            if provider != Provider::Lichess {
+                return Err(CommandError::new(
+                    "tracker_error",
+                    "Broadcast trackers are only supported by Lichess",
+                ));
+            }
+            let raw = input
+                .spec
+                .broadcast
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| {
+                    CommandError::new("tracker_error", "A broadcast id or URL is required")
+                })?;
+            let id = normalize_broadcast_id(raw).ok_or_else(|| {
+                CommandError::new(
+                    "tracker_error",
+                    format!(
+                        "Invalid broadcast '{raw}' (expected an id or lichess.org/broadcast URL)"
+                    ),
+                )
+            })?;
+            Ok(TrackerSpec::broadcast_games(id, filters))
+        }
+    }
+}
+
+fn ensure_filters_supported(provider: Provider, spec: &TrackerSpec) -> Result<(), CommandError> {
+    let capabilities = provider_for(provider).capabilities(spec);
+    validate_filters(spec, &capabilities).map_err(cmd_error)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_trackers() -> Result<Vec<TrackerDto>, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = TrackerStore::open_default().map_err(cmd_error)?;
+        let entries = store.list_trackers_with_associations().map_err(cmd_error)?;
+        Ok(entries
+            .into_iter()
+            .map(|entry| TrackerDto::from_core(entry.tracker, &entry.associations))
+            .collect())
+    })
+    .await
+    .map_err(task_panicked)?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn create_tracker(input: TrackerInputDto) -> Result<TrackerDto, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let provider = input.provider.to_core();
+        let spec = build_spec(&input)?;
+        ensure_filters_supported(provider, &spec)?;
+        let store = TrackerStore::open_default().map_err(cmd_error)?;
+        let tracker = store
+            .create_tracker(
+                input.name.trim(),
+                provider,
+                &spec,
+                input.stale_after_secs,
+                now_secs(),
+            )
+            .map_err(cmd_error)?;
+        Ok(TrackerDto::from_core(tracker, &[]))
+    })
+    .await
+    .map_err(task_panicked)?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn update_tracker(
+    id: u32,
+    input: TrackerInputDto,
+) -> Result<TrackerDto, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let provider = input.provider.to_core();
+        let spec = build_spec(&input)?;
+        ensure_filters_supported(provider, &spec)?;
+        let store = TrackerStore::open_default().map_err(cmd_error)?;
+        let existing = store.get_tracker(TrackerId(i64::from(id))).map_err(cmd_error)?.ok_or_else(|| {
+            CommandError::new("tracker_error", format!("Tracker {id} not found"))
+        })?;
+        if existing.provider != provider {
+            return Err(CommandError::new(
+                "tracker_error",
+                "A tracker's provider cannot be changed; delete and recreate it",
+            ));
+        }
+        let tracker = store
+            .update_tracker(
+                TrackerId(i64::from(id)),
+                input.name.trim(),
+                &spec,
+                input.stale_after_secs,
+                now_secs(),
+            )
+            .map_err(cmd_error)?;
+        let associations = store.associations_for_tracker(TrackerId(i64::from(id))).map_err(cmd_error)?;
+        Ok(TrackerDto::from_core(tracker, &associations))
+    })
+    .await
+    .map_err(task_panicked)?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_tracker(id: u32) -> Result<(), CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = TrackerStore::open_default().map_err(cmd_error)?;
+        purge_tracker_from_databases(&store, TrackerId(i64::from(id))).map_err(cmd_error)?;
+        store.delete_tracker(TrackerId(i64::from(id))).map_err(cmd_error)?;
+        Ok(())
+    })
+    .await
+    .map_err(task_panicked)?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn associate_tracker(id: u32, db_path: String) -> Result<(), CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !is_database_dir(Path::new(&db_path)) {
+            return Err(CommandError::new(
+                "tracker_error",
+                format!("{db_path} is not a Chess Browser database"),
+            ));
+        }
+        let store = TrackerStore::open_default().map_err(cmd_error)?;
+        store
+            .associate(TrackerId(i64::from(id)), Path::new(&db_path))
+            .map_err(cmd_error)?;
+        Ok(())
+    })
+    .await
+    .map_err(task_panicked)?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn disassociate_tracker(id: u32, db_path: String) -> Result<(), CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = TrackerStore::open_default().map_err(cmd_error)?;
+        store
+            .disassociate(TrackerId(i64::from(id)), Path::new(&db_path))
+            .map_err(cmd_error)?;
+        Ok(())
+    })
+    .await
+    .map_err(task_panicked)?
+}
+
+/// Filter capabilities for a provider/resource pair, so the dialog only
+/// offers fields the backend can actually represent.
+#[tauri::command]
+#[specta::specta]
+pub fn get_tracker_capabilities(
+    provider: ProviderDto,
+    resource: ResourceTypeDto,
+) -> TrackerCapabilitiesDto {
+    let provider = provider.to_core();
+    let spec = match resource {
+        ResourceTypeDto::PlayerGames => {
+            TrackerSpec::player_games("", GameFilters::default())
+        }
+        ResourceTypeDto::BroadcastGames => {
+            TrackerSpec::broadcast_games("", GameFilters::default())
+        }
+    };
+    let capabilities = provider_for(provider).capabilities(&spec);
+    TrackerCapabilitiesDto {
+        supports_incremental: capabilities.supports_incremental,
+        player_scoped: capabilities.player_scoped,
+        supports_rated: capabilities.supports_rated,
+        time_controls: capabilities
+            .time_controls
+            .iter()
+            .copied()
+            .map(TimeControlDto::from_core)
+            .collect(),
+        variants: capabilities
+            .variants
+            .iter()
+            .copied()
+            .map(VariantDto::from_core)
+            .collect(),
+        extra: capabilities
+            .extra
+            .iter()
+            .map(|option| ExtraOptionDto {
+                key: option.key.to_string(),
+                kind: ExtraKindDto::from_core(option.kind),
+                description: option.description.to_string(),
+            })
+            .collect(),
+    }
+}
