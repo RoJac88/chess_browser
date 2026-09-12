@@ -71,6 +71,7 @@ import {
 	playlistKeyFor,
 	writePlaylist,
 } from "../../lib/playlist";
+import { runTrackers } from "../../lib/trackerTasks";
 import { showError, showInfo, showSuccess } from "../../notify";
 import { useConfig } from "../../stores/configStore";
 import {
@@ -84,6 +85,7 @@ import {
 	createGameTransferTaskAuto,
 	isActiveStatus,
 	openTasksTab,
+	useTasks,
 } from "../../stores/tasksStore";
 import {
 	applyColumnDefaults,
@@ -233,9 +235,21 @@ export function DatabasePane(props: DatabasePaneProps) {
 	>([]);
 	const [trackersOpen, setTrackersOpen] = createSignal(false);
 	const [trackersSettingsOpen, setTrackersSettingsOpen] = createSignal(false);
+	const { tasks } = useTasks();
 
 	const dueTrackerCount = () =>
 		databaseTrackers().filter((row) => row.isDue).length;
+
+	// A tracker is busy when the GUI has an active run task for it or the
+	// backend reports a live lease (which also covers CLI runs).
+	const trackerRunBusy = () =>
+		databaseTrackers().some((row) => row.isRunning) ||
+		tasks().some(
+			(task) =>
+				task.kind === "tracker-run" &&
+				isActiveStatus(task.status) &&
+				task.targetPath === props.database.path,
+		);
 
 	// Only CBDB databases can be associated with trackers.
 	const canTrack = () => props.database.kind === "chess_browser";
@@ -252,18 +266,24 @@ export function DatabasePane(props: DatabasePaneProps) {
 		}
 	};
 
-	createEffect(() => {
-		// Reload tracker status whenever the pane switches database.
-		props.database.path;
-		void refreshDatabaseTrackers();
-	});
-
-	const notifyTrackerRun = () => {
-		showInfo(
-			"Not available yet",
-			"Running trackers from the database pane is coming in a later update.",
+	const runAllDueTrackers = () => {
+		const due = databaseTrackers().filter((row) => row.isDue && !row.isRunning);
+		void runTrackers(
+			due.map((row) => ({ trackerId: row.trackerId, name: row.name })),
+			props.database.path,
 		);
 	};
+
+	createEffect(() => {
+		// Reload tracker status whenever the pane switches database, and poll
+		// so runs started by the CLI (or another window) surface here too.
+		props.database.path;
+		void refreshDatabaseTrackers();
+		const interval = window.setInterval(() => {
+			void refreshDatabaseTrackers();
+		}, 5000);
+		onCleanup(() => window.clearInterval(interval));
+	});
 
 	useTauriEvent(backendEvents.indexRebuildProgress, (progress) => {
 		if (progress.path === props.database.path) {
@@ -1593,7 +1613,8 @@ export function DatabasePane(props: DatabasePaneProps) {
 				pgnErrors={pgnErrors()}
 				onDismissPgnErrors={() => setPgnErrors([])}
 				trackerDueCount={dueTrackerCount()}
-				onRerunTrackers={notifyTrackerRun}
+				trackersBusy={trackerRunBusy()}
+				onRerunTrackers={runAllDueTrackers}
 				onManageTrackers={() => setTrackersOpen(true)}
 				loadError={loadError()}
 				onLoadErrorClose={props.onClose}
@@ -1626,6 +1647,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 						totalCount={totalCount()}
 						showTrackers={canTrack()}
 						trackerDueCount={dueTrackerCount()}
+						trackersBusy={trackerRunBusy()}
 						onOpenTrackers={() => setTrackersOpen(true)}
 					/>
 					<Show when={filterOpen()}>
@@ -1804,6 +1826,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 				<DatabaseTrackersDialog
 					path={props.database.path}
 					name={props.database.name}
+					trackers={databaseTrackers()}
 					onChanged={() => void refreshDatabaseTrackers()}
 					onOpenSettings={() => {
 						setTrackersOpen(false);

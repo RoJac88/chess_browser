@@ -1,4 +1,4 @@
-import type { IngestReport, Task } from "../commands";
+import type { IngestReport, Task, TrackerRunReport } from "../commands";
 import { formatBytes, formatCount } from "./format";
 
 /** Human-readable one-line summary of a finished import's reports. */
@@ -84,6 +84,17 @@ export function summarizeTaskResult(task: Task): string | undefined {
 			const count = Number(result);
 			if (Number.isNaN(count)) return undefined;
 			return `Book cache ready (${formatCount(count)} games).`;
+		}
+		case "tracker-run": {
+			const report = result as TrackerRunReport;
+			const outcome = report.outcome;
+			if (outcome === "fresh") return "Tracker was not due.";
+			if (outcome === "alreadyRunning") return "Tracker was already running.";
+			if (typeof outcome === "object" && outcome !== null && "ran" in outcome) {
+				const ran = outcome.ran;
+				return `${formatCount(ran.added)} added · ${formatCount(ran.fetched)} fetched${ran.complete ? "" : " · partial"}`;
+			}
+			return undefined;
 		}
 		default:
 			return undefined;

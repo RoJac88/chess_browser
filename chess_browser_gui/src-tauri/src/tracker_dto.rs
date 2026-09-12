@@ -305,6 +305,10 @@ pub struct DatabaseTrackerDto {
     pub resource_type: ResourceTypeDto,
     pub target: String,
     pub is_due: bool,
+    /// True while a run holds this tracker's cross-process lease.
+    pub is_running: bool,
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub running_since: Option<i64>,
     #[specta(type = Option<specta_typescript::Number>)]
     pub last_run_at: Option<i64>,
     #[specta(type = Option<specta_typescript::Number>)]
@@ -319,7 +323,12 @@ pub struct DatabaseTrackerDto {
 }
 
 impl DatabaseTrackerDto {
-    pub fn from_core(tracker: &Tracker, association: &Association, now: i64) -> Self {
+    pub fn from_core(
+        tracker: &Tracker,
+        association: &Association,
+        now: i64,
+        running_since: Option<i64>,
+    ) -> Self {
         let (resource_type, target) = match &tracker.spec {
             TrackerSpec::PlayerGames { username, .. } => {
                 (ResourceTypeDto::PlayerGames, username.clone())
@@ -335,6 +344,8 @@ impl DatabaseTrackerDto {
             resource_type,
             target,
             is_due: association.is_due(tracker.stale_after_secs, now, false),
+            is_running: running_since.is_some(),
+            running_since,
             last_run_at: association.last_run_at,
             last_success_at: association.last_success_at,
             last_error: association.last_error.clone(),

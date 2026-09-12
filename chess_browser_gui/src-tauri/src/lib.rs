@@ -125,6 +125,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         tasks::create_import_task,
         tasks::create_game_transfer_task,
         tasks::create_maintenance_task,
+        tasks::create_tracker_run_task,
         tasks::start_task,
         tasks::cancel_task,
         tasks::remove_task,

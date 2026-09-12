@@ -1203,6 +1203,12 @@ pub enum TaskPayloadDto {
         destination_name: String,
         destination_kind: String,
     },
+    #[serde(rename_all = "camelCase")]
+    TrackerRun {
+        #[specta(type = specta_typescript::Number)]
+        tracker_id: i64,
+        tracker_name: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, specta::Type)]

@@ -278,10 +278,13 @@ pub struct TrackerWithAssociations {
 }
 
 /// What a single tracker run did.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum RunOutcome {
     /// The association was fresh and `--force` was not set.
     Fresh,
+    /// Another run (GUI task or CLI) currently holds the tracker's run lease.
+    AlreadyRunning,
     /// Fetched and imported, possibly across several pages. `complete` is
     /// false when a run cap (games or wall-clock) stopped the run with more
     /// work remaining, in which case the association stays due for a resume.
@@ -304,7 +307,8 @@ pub struct TrackerProgress {
 }
 
 /// Result of running one tracker against one database association.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TrackerRunReport {
     pub tracker_id: TrackerId,
     pub tracker_name: String,

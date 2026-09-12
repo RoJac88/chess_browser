@@ -21,7 +21,15 @@ use super::model::{
 /// v2 adds per-association retry state (`next_attempt_at`, `consecutive_failures`)
 /// so partial/transient-failed runs resume on a short backoff instead of being
 /// treated as fresh for the full staleness window.
-const TRACKER_SCHEMA_VERSION: i64 = 2;
+///
+/// v3 adds the global per-tracker run lease (`running_*` on `trackers`) so the
+/// CLI and GUI can never run the same tracker at once and either can see that
+/// the other is running.
+const TRACKER_SCHEMA_VERSION: i64 = 3;
+
+/// How long a run lease stays valid without a heartbeat. A crashed or killed
+/// runner self-expires after this window so it can be retried.
+pub const RUN_LEASE_TTL_SECS: i64 = 15 * 60;
 
 pub struct TrackerStore {
     conn: Connection,
@@ -49,7 +57,11 @@ impl TrackerStore {
                 spec_json         TEXT NOT NULL,
                 stale_after_secs  INTEGER NOT NULL,
                 created_at        INTEGER NOT NULL,
-                updated_at        INTEGER NOT NULL
+                updated_at        INTEGER NOT NULL,
+                running_owner     TEXT,
+                running_database  TEXT,
+                running_since     INTEGER,
+                running_heartbeat INTEGER
             );
             CREATE TABLE IF NOT EXISTS tracker_associations (
                 tracker_id          INTEGER NOT NULL,
@@ -78,6 +90,12 @@ impl TrackerStore {
                 "consecutive_failures",
                 "INTEGER NOT NULL DEFAULT 0",
             )?;
+        }
+        if version < 3 {
+            add_column_if_missing(&conn, "trackers", "running_owner", "TEXT")?;
+            add_column_if_missing(&conn, "trackers", "running_database", "TEXT")?;
+            add_column_if_missing(&conn, "trackers", "running_since", "INTEGER")?;
+            add_column_if_missing(&conn, "trackers", "running_heartbeat", "INTEGER")?;
         }
         conn.execute_batch(&format!("PRAGMA user_version = {TRACKER_SCHEMA_VERSION};"))?;
         Ok(Self { conn })
@@ -427,6 +445,83 @@ impl TrackerStore {
         )?;
         Ok(())
     }
+
+    /// Attempts to take the global run lease for `id`. Succeeds only when no
+    /// live lease is held (a previous holder whose heartbeat went stale past
+    /// `ttl_secs` is reclaimable). Returns whether the lease was acquired; the
+    /// caller must later [`heartbeat_run`] and [`end_run`] with the same owner.
+    pub fn try_begin_run(
+        &self,
+        id: TrackerId,
+        database_path: &Path,
+        owner: &str,
+        now: i64,
+        ttl_secs: i64,
+    ) -> Result<bool> {
+        let path = canonical_database_path(database_path);
+        let stale_before = now.saturating_sub(ttl_secs);
+        let changed = self.conn.execute(
+            "UPDATE trackers
+             SET running_owner = ?2, running_database = ?3,
+                 running_since = ?4, running_heartbeat = ?4
+             WHERE id = ?1
+               AND (running_owner IS NULL
+                    OR running_heartbeat IS NULL
+                    OR running_heartbeat < ?5)",
+            params![id.0, owner, path.to_string_lossy(), now, stale_before],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Refreshes the lease heartbeat so the run is not considered stale.
+    pub fn heartbeat_run(&self, id: TrackerId, owner: &str, now: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE trackers SET running_heartbeat = ?3
+             WHERE id = ?1 AND running_owner = ?2",
+            params![id.0, owner, now],
+        )?;
+        Ok(())
+    }
+
+    /// Releases the lease. Only clears state owned by `owner`, so a run cannot
+    /// clobber a lease another process reclaimed after a stall.
+    pub fn end_run(&self, id: TrackerId, owner: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE trackers
+             SET running_owner = NULL, running_database = NULL,
+                 running_since = NULL, running_heartbeat = NULL
+             WHERE id = ?1 AND running_owner = ?2",
+            params![id.0, owner],
+        )?;
+        Ok(())
+    }
+
+    /// Whether `id` currently holds a live run lease.
+    pub fn is_running(&self, id: TrackerId, now: i64, ttl_secs: i64) -> Result<bool> {
+        Ok(self
+            .running_since(id, now, ttl_secs)?
+            .is_some())
+    }
+
+    /// The live run's start time, when a run is in progress.
+    pub fn running_since(
+        &self,
+        id: TrackerId,
+        now: i64,
+        ttl_secs: i64,
+    ) -> Result<Option<i64>> {
+        let stale_before = now.saturating_sub(ttl_secs);
+        self.conn
+            .query_row(
+                "SELECT running_since FROM trackers
+                 WHERE id = ?1 AND running_owner IS NOT NULL
+                   AND running_heartbeat IS NOT NULL AND running_heartbeat >= ?2",
+                params![id.0, stale_before],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(Into::into)
+    }
 }
 
 fn row_to_tracker(row: &rusqlite::Row<'_>) -> rusqlite::Result<Tracker> {
@@ -656,6 +751,36 @@ mod tests {
         assert_eq!(association.games_imported_total, 7);
         assert!(!association.is_due(3600, 401, false));
         assert!(association.is_due(0, 401, false), "zero window is always due");
+    }
+
+    #[test]
+    fn run_lease_is_exclusive_and_expires() {
+        let (dir, store) = store();
+        let created = store
+            .create_tracker("games", Provider::Lichess, &spec("alice"), 3600, 0)
+            .unwrap();
+        let db = dir.path().join("db.cbdb");
+        std::fs::create_dir_all(&db).unwrap();
+        store.associate(created.id, &db).unwrap();
+
+        assert!(store.try_begin_run(created.id, &db, "a", 100, 600).unwrap());
+        assert!(store.is_running(created.id, 100, 600).unwrap());
+        assert_eq!(store.running_since(created.id, 100, 600).unwrap(), Some(100));
+        // A second owner is refused while the lease is live.
+        assert!(!store.try_begin_run(created.id, &db, "b", 100, 600).unwrap());
+
+        // Heartbeat keeps it live past the original window.
+        store.heartbeat_run(created.id, "a", 200).unwrap();
+        assert!(store.is_running(created.id, 700, 600).unwrap());
+
+        // A stale lease (heartbeat older than the TTL) is reclaimable.
+        assert!(store.try_begin_run(created.id, &db, "c", 900, 600).unwrap());
+        // The previous owner must not release the new lease.
+        store.end_run(created.id, "a").unwrap();
+        assert!(store.is_running(created.id, 900, 600).unwrap());
+        // The current owner releases it.
+        store.end_run(created.id, "c").unwrap();
+        assert!(!store.is_running(created.id, 900, 600).unwrap());
     }
 
     #[test]

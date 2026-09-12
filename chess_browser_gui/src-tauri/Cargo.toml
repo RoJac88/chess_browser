@@ -35,7 +35,9 @@ tokio = { version = "1", features = ["time", "process", "io-util", "sync", "macr
 trash.workspace = true
 vampirc-uci = "0.11"
 which.workspace = true
-chess_browser_core = { path = "../../chess_browser_core" }
+# `providers` enables the blocking HTTP transport (`UreqTransport`) so the GUI
+# can run trackers itself; it is the only consumer that needs it here.
+chess_browser_core = { path = "../../chess_browser_core", features = ["providers"] }
 # Pinned exact: tauri-specta v2 is RC-only and released in lockstep with
 # specta; unpinned ranges risk pulling mismatched RCs. Generates
 # `src/bindings.ts` from the #[tauri::command] signatures (replaces the

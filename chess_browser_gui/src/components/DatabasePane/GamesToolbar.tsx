@@ -50,6 +50,7 @@ interface GamesToolbarProps {
 	deleteActionId?: ActionId;
 	showTrackers?: boolean;
 	trackerDueCount?: number;
+	trackersBusy?: boolean;
 	onOpenTrackers?: () => void;
 }
 
@@ -187,10 +188,19 @@ export function GamesToolbar(props: GamesToolbarProps) {
 					<Show when={props.showTrackers}>
 						<IconButton
 							onClick={() => props.onOpenTrackers?.()}
-							title="Trackers for this database"
+							title={
+								props.trackersBusy
+									? "Trackers are running"
+									: "Trackers for this database"
+							}
 							aria-label="Trackers for this database"
 						>
-							<TrackersIcon size={toolbarIconSize(20)} />
+							<Show
+								when={props.trackersBusy}
+								fallback={<TrackersIcon size={toolbarIconSize(20)} />}
+							>
+								<span class="spinner spinner--mini" />
+							</Show>
 							<Show when={(props.trackerDueCount ?? 0) > 0}>
 								<span class="games-toolbar__badge">
 									{props.trackerDueCount}

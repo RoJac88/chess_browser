@@ -17,6 +17,8 @@ export interface DbStatusBannersProps {
 	onDismissPgnErrors: () => void;
 	/** Associated trackers that are due to run for this database. */
 	trackerDueCount: number;
+	/** A tracker run is active for this database. */
+	trackersBusy: boolean;
 	onRerunTrackers: () => void;
 	onManageTrackers: () => void;
 	loadError: CommandError | null;
@@ -51,9 +53,10 @@ export function DbStatusBanners(props: DbStatusBannersProps) {
 							<Button
 								variant="primary"
 								size="sm"
+								disabled={props.trackersBusy}
 								onClick={props.onRerunTrackers}
 							>
-								Rerun all
+								{props.trackersBusy ? "Rerunning…" : "Rerun all"}
 							</Button>
 							<Button
 								variant="ghost"

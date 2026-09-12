@@ -181,6 +181,10 @@ enum TaskJob {
     },
     GameTransfer(GameTransferParams),
     Maintenance(MaintenanceKind, String),
+    TrackerRun {
+        tracker_id: i64,
+        db_path: String,
+    },
 }
 
 #[derive(Clone)]
@@ -651,7 +655,67 @@ fn build_worker(job: TaskJob) -> Worker {
             serde_json::to_value(reports).map_err(|e| format!("Serialization failed: {e}"))
         }),
         TaskJob::Maintenance(kind, path) => Box::new(move |ctx| run_maintenance(kind, &path, ctx)),
+        TaskJob::TrackerRun {
+            tracker_id,
+            db_path,
+        } => Box::new(move |ctx| run_tracker_job(tracker_id, &db_path, ctx)),
     }
+}
+
+/// Runs one tracker against one database. The GUI never forces: a fresh
+/// tracker is reported as such and a tracker already running elsewhere (CLI or
+/// another GUI run) is reported as already-running, both without failing.
+fn run_tracker_job(
+    tracker_id: i64,
+    db_path: &str,
+    ctx: &TaskContext,
+) -> Result<Value, String> {
+    use chess_browser_core::{
+        Database, RunContext, RunLimits, SystemClock, TrackerId, TrackerStore, UreqTransport,
+        provider_for, run_tracker,
+    };
+
+    let store = TrackerStore::open_default().map_err(|e| e.to_string())?;
+    let tracker = store
+        .get_tracker(TrackerId(tracker_id))
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Tracker {tracker_id} not found"))?;
+    let transport = UreqTransport::new();
+    let clock = SystemClock;
+    let run_ctx = RunContext {
+        store: &store,
+        transport: &transport,
+        clock: &clock,
+    };
+    let provider = provider_for(tracker.provider);
+    let mut db =
+        Database::open_writer(std::path::Path::new(db_path).to_path_buf()).map_err(|e| e.to_string())?;
+
+    ctx.report_indeterminate("Starting tracker…");
+    let report = run_tracker(
+        &run_ctx,
+        TrackerId(tracker_id),
+        &mut db,
+        false,
+        RunLimits::default(),
+        provider,
+        |progress| {
+            ctx.report(
+                progress.fetched_total as u64,
+                None,
+                format!(
+                    "Page {} · {} fetched · {} added",
+                    progress.pages_done, progress.fetched_total, progress.added_total
+                ),
+            );
+            Ok(())
+        },
+    )
+    .map_err(|e| e.to_string())?;
+
+    ctx.bump_generation();
+    ctx.emit_changed(db_path);
+    serde_json::to_value(report).map_err(|e| format!("Serialization failed: {e}"))
 }
 
 /// Adapts a [`chess_browser_core::OperationProgress`] stream to task progress
@@ -1048,6 +1112,9 @@ pub async fn create_game_transfer_task(
 
 /// Registers a maintenance/bulk-edit task and starts it right away (it still
 /// queues behind anything else targeting the same database).
+// Each parameter maps 1:1 to a `TaskManager::register` field, so a wrapper
+// struct would only add indirection at the two call sites.
+#[allow(clippy::too_many_arguments)]
 fn register_and_start(
     manager: &TaskManager,
     app: &AppHandle,
@@ -1056,6 +1123,7 @@ fn register_and_start(
     title: &str,
     path: String,
     cancellable: bool,
+    payload: Option<TaskPayloadDto>,
 ) -> TaskDto {
     let shared = manager.register(
         job,
@@ -1064,7 +1132,7 @@ fn register_and_start(
         Some(path.clone()),
         tail_name(&path),
         cancellable,
-        None,
+        payload,
         None,
         TaskStatusDto::Queued,
     );
@@ -1112,6 +1180,39 @@ pub async fn create_maintenance_task(
         title,
         path,
         cancellable,
+        None,
+    ))
+}
+
+/// Queues a run of one tracker against one database. The run is due-only (no
+/// force) and non-cancellable; a tracker already running elsewhere is reported
+/// as already-running rather than failed.
+#[tauri::command]
+#[specta::specta]
+pub async fn create_tracker_run_task(
+    app: tauri::AppHandle,
+    tracker_id: u32,
+    tracker_name: String,
+    db_path: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<TaskDto, CommandError> {
+    let tracker_id = i64::from(tracker_id);
+    let title = format!("Run tracker '{tracker_name}'");
+    Ok(register_and_start(
+        &state.tasks,
+        &app,
+        TaskJob::TrackerRun {
+            tracker_id,
+            db_path: db_path.clone(),
+        },
+        "tracker-run",
+        &title,
+        db_path,
+        false,
+        Some(TaskPayloadDto::TrackerRun {
+            tracker_id,
+            tracker_name,
+        }),
     ))
 }
 

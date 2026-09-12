@@ -467,3 +467,24 @@ export interface MigrationResult {
 	fromVersion: number;
 	report: MigrationReport | null;
 }
+
+export interface TrackerRanOutcome {
+	fetched: number;
+	added: number;
+	restored: number;
+	skipped: number;
+	pages: number;
+	complete: boolean;
+}
+
+export type TrackerRunOutcome =
+	| "fresh"
+	| "alreadyRunning"
+	| { ran: TrackerRanOutcome };
+
+export interface TrackerRunReport {
+	trackerId: number;
+	trackerName: string;
+	databasePath: string;
+	outcome: TrackerRunOutcome;
+}

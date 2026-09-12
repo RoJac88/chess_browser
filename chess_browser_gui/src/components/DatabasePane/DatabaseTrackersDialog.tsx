@@ -5,11 +5,11 @@ import {
 	type DatabaseTracker,
 	disassociateTracker,
 	extractError,
-	listDatabaseTrackers,
 	listTrackers,
 	type Tracker,
 } from "../../commands";
-import { showInfo } from "../../notify";
+import { runTrackers } from "../../lib/trackerTasks";
+import { isActiveStatus, useTasks } from "../../stores/tasksStore";
 import { DeleteIcon, NewGameIcon, PlayIcon } from "../icons";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -36,6 +36,7 @@ function statusOf(row: DatabaseTracker): {
 	variant: "success" | "warning" | "neutral" | "danger";
 	label: string;
 } {
+	if (row.isRunning) return { variant: "warning", label: "Running" };
 	if (row.lastError != null) return { variant: "danger", label: "Error" };
 	if (row.lastRunAt == null) return { variant: "neutral", label: "Never run" };
 	if (row.isDue) return { variant: "warning", label: "Due" };
@@ -63,13 +64,15 @@ function metaText(row: DatabaseTracker): string {
 export function DatabaseTrackersDialog(props: {
 	path: string;
 	name: string;
+	trackers: DatabaseTracker[];
 	onChanged: () => void;
 	onOpenSettings: () => void;
 	onClose: () => void;
 }) {
 	// The header close button dispatches the shared `dialog.cancel` action.
 	useAction({ id: "dialog.cancel", run: props.onClose });
-	const [associated, setAssociated] = createSignal<DatabaseTracker[]>([]);
+
+	const { tasks } = useTasks();
 	const [allTrackers, setAllTrackers] = createSignal<Tracker[]>([]);
 	const [selected, setSelected] = createSignal<Set<number>>(new Set());
 	const [newTrackerId, setNewTrackerId] = createSignal<number | null>(null);
@@ -77,19 +80,9 @@ export function DatabaseTrackersDialog(props: {
 	const [busy, setBusy] = createSignal(false);
 	const [error, setError] = createSignal<string | null>(null);
 
-	const load = async (notifyParent = false) => {
+	const load = async () => {
 		try {
-			const [rows, trackers] = await Promise.all([
-				listDatabaseTrackers(props.path),
-				listTrackers(),
-			]);
-			setAssociated(rows);
-			setAllTrackers(trackers);
-			setSelected((prev) => {
-				const ids = new Set(rows.map((row) => row.trackerId));
-				return new Set([...prev].filter((id) => ids.has(id)));
-			});
-			if (notifyParent) props.onChanged();
+			setAllTrackers(await listTrackers());
 		} catch {
 			// listTrackers toasts; keep the previous view.
 		} finally {
@@ -101,8 +94,34 @@ export function DatabaseTrackersDialog(props: {
 		void load();
 	});
 
+	// A tracker is "running" when the backend reports a live lease (covers CLI
+	// runs) or when this app has an active task for it.
+	const runningTrackerIds = createMemo(() => {
+		const ids = new Set(
+			props.trackers.filter((row) => row.isRunning).map((row) => row.trackerId),
+		);
+		for (const task of tasks()) {
+			if (
+				task.kind === "tracker-run" &&
+				isActiveStatus(task.status) &&
+				task.payload?.type === "trackerRun"
+			) {
+				ids.add(task.payload.trackerId);
+			}
+		}
+		return ids;
+	});
+
+	const isRunning = (trackerId: number) => runningTrackerIds().has(trackerId);
+
+	const runnable = createMemo(() =>
+		props.trackers.filter(
+			(row) => row.isDue && !runningTrackerIds().has(row.trackerId),
+		),
+	);
+
 	const associatedIds = createMemo(
-		() => new Set(associated().map((row) => row.trackerId)),
+		() => new Set(props.trackers.map((row) => row.trackerId)),
 	);
 	const available = createMemo(() =>
 		allTrackers().filter((tracker) => !associatedIds().has(tracker.id)),
@@ -117,10 +136,14 @@ export function DatabaseTrackersDialog(props: {
 		});
 	};
 
-	const notifyRerun = () => {
-		showInfo(
-			"Not available yet",
-			"Running trackers from the database pane is coming in a later update.",
+	const selectedRunnable = createMemo(() =>
+		runnable().filter((row) => selected().has(row.trackerId)),
+	);
+
+	const run = (rows: DatabaseTracker[]) => {
+		void runTrackers(
+			rows.map((row) => ({ trackerId: row.trackerId, name: row.name })),
+			props.path,
 		);
 	};
 
@@ -132,7 +155,7 @@ export function DatabaseTrackersDialog(props: {
 		try {
 			await associateTracker(id, props.path);
 			setNewTrackerId(null);
-			await load(true);
+			props.onChanged();
 		} catch (e) {
 			setError(extractError(e).message);
 		} finally {
@@ -145,13 +168,17 @@ export function DatabaseTrackersDialog(props: {
 		setError(null);
 		try {
 			await disassociateTracker(trackerId, props.path);
-			await load(true);
+			props.onChanged();
 		} catch (e) {
 			setError(extractError(e).message);
 		} finally {
 			setBusy(false);
 		}
 	};
+
+	const runningCount = createMemo(
+		() => props.trackers.filter((row) => isRunning(row.trackerId)).length,
+	);
 
 	return (
 		<Modal
@@ -186,17 +213,18 @@ export function DatabaseTrackersDialog(props: {
 						</div>
 					</Show>
 
-					<Show when={!loading() && associated().length === 0}>
+					<Show when={!loading() && props.trackers.length === 0}>
 						<p class="database-trackers__empty">
 							No trackers are associated with this database yet.
 						</p>
 					</Show>
 
-					<Show when={!loading() && associated().length > 0}>
+					<Show when={!loading() && props.trackers.length > 0}>
 						<div class="database-trackers__list">
-							<For each={associated()}>
+							<For each={props.trackers}>
 								{(row) => {
 									const status = statusOf(row);
+									const running = () => isRunning(row.trackerId);
 									return (
 										<div
 											class="database-trackers__row"
@@ -234,19 +262,37 @@ export function DatabaseTrackersDialog(props: {
 												</span>
 											</div>
 											<div class="database-trackers__actions">
-												<IconButton
-													size="sm"
-													title="Rerun"
-													aria-label={`Rerun ${row.name}`}
-													onClick={notifyRerun}
+												<Show
+													when={running()}
+													fallback={
+														<IconButton
+															size="sm"
+															title={row.isDue ? "Run" : "Up to date"}
+															aria-label={`Run ${row.name}`}
+															disabled={!row.isDue}
+															onClick={() => run([row])}
+														>
+															<PlayIcon size={12} />
+														</IconButton>
+													}
 												>
-													<PlayIcon size={12} />
-												</IconButton>
+													<span
+														class="spinner spinner--mini"
+														role="status"
+														title="Running"
+														aria-label={`${row.name} is running`}
+													/>
+												</Show>
 												<IconButton
 													size="sm"
 													variant="danger"
-													title="Remove association"
+													title={
+														running()
+															? "Cannot remove a running tracker"
+															: "Remove association"
+													}
 													aria-label={`Remove ${row.name}`}
+													disabled={running()}
 													onClick={() => void remove(row.trackerId)}
 												>
 													<DeleteIcon size={12} />
@@ -260,14 +306,24 @@ export function DatabaseTrackersDialog(props: {
 						<div class="database-trackers__run-actions">
 							<Button
 								size="sm"
-								disabled={selected().size === 0}
-								onClick={notifyRerun}
+								disabled={selectedRunnable().length === 0}
+								onClick={() => run(selectedRunnable())}
 							>
-								Rerun selected ({selected().size})
+								Rerun selected ({selectedRunnable().length})
 							</Button>
-							<Button size="sm" onClick={notifyRerun}>
+							<Button
+								size="sm"
+								disabled={runnable().length === 0}
+								onClick={() => run(runnable())}
+							>
 								Rerun all
 							</Button>
+							<Show when={runningCount() > 0}>
+								<span class="database-trackers__running">
+									<span class="spinner spinner--mini" />
+									Running {runningCount()}…
+								</span>
+							</Show>
 						</div>
 					</Show>
 				</Section>

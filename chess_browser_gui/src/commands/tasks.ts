@@ -45,6 +45,20 @@ export function createMaintenanceTask(
 	return fromResult(gen.createMaintenanceTask(kind, path), { silent: true });
 }
 
+/**
+ * Queues a due-only, non-cancellable run of one tracker against one database.
+ * The task starts immediately (queued behind other work on that database).
+ */
+export function createTrackerRunTask(
+	trackerId: number,
+	trackerName: string,
+	dbPath: string,
+): Promise<Task> {
+	return fromResult(gen.createTrackerRunTask(trackerId, trackerName, dbPath), {
+		silent: true,
+	});
+}
+
 export function listTasks(): Promise<Task[]> {
 	return fromResult(gen.listTasks(), { silent: true });
 }

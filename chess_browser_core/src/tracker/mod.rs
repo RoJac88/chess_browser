@@ -35,7 +35,7 @@ pub use provider::{
     ExtraKind, ExtraOption, FetchResult, FilterSupport, GameProvider, HttpTransport,
     ProviderCapabilities, provider_for, validate_filters,
 };
-pub use store::TrackerStore;
+pub use store::{RUN_LEASE_TTL_SECS, TrackerStore};
 
 pub use broadcasts::{
     BroadcastSummary, list_broadcasts, normalize_broadcast_id,

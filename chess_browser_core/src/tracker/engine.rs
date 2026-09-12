@@ -13,7 +13,7 @@ use crate::{ChessBrowserError, Database, IngestOptions, Result};
 
 use super::model::{RunOutcome, TrackerId, TrackerProgress, TrackerRunReport, TrackerSpec};
 use super::provider::{FilterSupport, GameProvider, HttpTransport, validate_filters};
-use super::store::TrackerStore;
+use super::store::{RUN_LEASE_TTL_SECS, TrackerStore};
 
 /// Games requested per fetch. Bounds one HTTP response and one import batch:
 /// at ~20 games/s anonymous Lichess pacing a page takes well under a minute,
@@ -95,6 +95,20 @@ enum Stop {
     Partial,
 }
 
+/// Releases the tracker's global run lease when the run ends, including on
+/// early returns and panics.
+struct RunLeaseGuard<'a> {
+    store: &'a TrackerStore,
+    tracker_id: TrackerId,
+    owner: String,
+}
+
+impl Drop for RunLeaseGuard<'_> {
+    fn drop(&mut self) {
+        let _ = self.store.end_run(self.tracker_id, &self.owner);
+    }
+}
+
 /// Runs one tracker against one database association. Returns
 /// [`RunOutcome::Fresh`] without fetching when the association is not stale
 /// and `force` is false.
@@ -144,7 +158,33 @@ pub fn run_tracker(
         });
     }
 
+    // Global, cross-process run lease: at most one runner (GUI task or CLI)
+    // per tracker, so a second run is refused rather than double-fetching.
+    let owner = format!("{}-{}", std::process::id(), now);
+    if !ctx
+        .store
+        .try_begin_run(tracker_id, &database_path, &owner, now, RUN_LEASE_TTL_SECS)?
+    {
+        return Ok(TrackerRunReport {
+            tracker_id,
+            tracker_name: tracker.name,
+            database_path,
+            outcome: RunOutcome::AlreadyRunning,
+        });
+    }
+    let _lease = RunLeaseGuard {
+        store: ctx.store,
+        tracker_id,
+        owner: owner.clone(),
+    };
+
     let now_ms = now.saturating_mul(1000);
+    let store = ctx.store;
+    let mut heartbeat = |progress: TrackerProgress| -> Result<()> {
+        // Best-effort heartbeat: a transient store error must not abort a run.
+        let _ = store.heartbeat_run(tracker_id, &owner, ctx.clock.now_secs());
+        on_progress(progress)
+    };
     let (totals, error) = run_paged(
         db,
         &tracker.spec,
@@ -156,7 +196,7 @@ pub fn run_tracker(
         ctx.clock,
         now_ms,
         limits,
-        &mut on_progress,
+        &mut heartbeat,
     );
 
     match error {
@@ -1296,5 +1336,43 @@ mod tests {
         ));
         let association = store.get_association(id, &db_path).unwrap().unwrap();
         assert_eq!(association.next_attempt_at, Some(1030));
+    }
+
+    #[test]
+    fn refuses_a_tracker_another_run_already_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = TrackerStore::open(&dir.path().join("trackers.db")).unwrap();
+        let spec = TrackerSpec::player_games("alice", GameFilters::default());
+        let db_path = dir.path().join("db.cbdb");
+        let (id, mut db) = test_tracker(&store, &spec, &db_path);
+
+        // Another process holds the run lease.
+        assert!(
+            store
+                .try_begin_run(id, &db_path, "other", 1000, RUN_LEASE_TTL_SECS)
+                .unwrap()
+        );
+
+        let provider = FakeProvider {
+            games: vec![game("g1")],
+        };
+        let clock = ManualClock::new(1000);
+        let ctx = RunContext {
+            store: &store,
+            transport: &NoTransport,
+            clock: &clock,
+        };
+        let report = run_tracker(
+            &ctx,
+            id,
+            &mut db,
+            false,
+            RunLimits::unlimited(),
+            &provider,
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(report.outcome, RunOutcome::AlreadyRunning);
+        assert_eq!(db.game_count().unwrap(), 0, "no games were imported");
     }
 }

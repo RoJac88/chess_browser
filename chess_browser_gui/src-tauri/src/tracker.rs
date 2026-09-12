@@ -1,13 +1,14 @@
 //! Tracker settings commands: CRUD over the global tracker store plus the
-//! per-database associations. Running trackers (HTTP) is a later phase and
-//! intentionally absent here.
+//! per-database associations. Actual runs happen through the task system
+//! (see `tasks::create_tracker_run_task`); this module only reads run state.
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chess_browser_core::{
-    GameFilters, Provider, TrackerId, TrackerSpec, TrackerStore, is_database_dir,
-    normalize_broadcast_id, provider_for, purge_tracker_from_databases, validate_filters,
+    GameFilters, Provider, RUN_LEASE_TTL_SECS, TrackerId, TrackerSpec, TrackerStore,
+    is_database_dir, normalize_broadcast_id, provider_for, purge_tracker_from_databases,
+    validate_filters,
 };
 
 use crate::error::{CommandError, cmd_error, task_panicked};
@@ -109,7 +110,15 @@ pub async fn list_database_trackers(
                 .get_tracker(association.tracker_id)
                 .map_err(cmd_error)?
             {
-                rows.push(DatabaseTrackerDto::from_core(&tracker, &association, now));
+                let running_since = store
+                    .running_since(tracker.id, now, RUN_LEASE_TTL_SECS)
+                    .map_err(cmd_error)?;
+                rows.push(DatabaseTrackerDto::from_core(
+                    &tracker,
+                    &association,
+                    now,
+                    running_since,
+                ));
             }
         }
         Ok(rows)

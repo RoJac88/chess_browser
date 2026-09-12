@@ -1,5 +1,10 @@
 import { For, type JSX, Show } from "solid-js";
-import type { CompactionResult, Task, VerifyReport } from "../../commands";
+import type {
+	CompactionResult,
+	Task,
+	TrackerRunReport,
+	VerifyReport,
+} from "../../commands";
 import { formatBytes } from "../../lib/format";
 import { ImportResult } from "../ImportResult";
 import { StatusMessage } from "../ui/StatusMessage";
@@ -72,6 +77,41 @@ function CountView(props: { text: string }) {
 	return <p class="task-result__summary">{props.text}</p>;
 }
 
+function TrackerRunResultView(props: { report: TrackerRunReport }) {
+	const outcome = () => props.report.outcome;
+	const ran = () => {
+		const value = outcome();
+		if (typeof value === "object" && value !== null && "ran" in value) {
+			return value.ran;
+		}
+		return null;
+	};
+	return (
+		<div class="task-result">
+			<Show when={outcome() === "fresh"}>
+				<p class="task-result__summary">
+					Tracker was not due, so nothing was imported.
+				</p>
+			</Show>
+			<Show when={outcome() === "alreadyRunning"}>
+				<p class="task-result__summary">
+					Tracker was already running elsewhere; skipped.
+				</p>
+			</Show>
+			<Show when={ran()}>
+				{(stats) => (
+					<p class="task-result__summary">
+						Imported <strong>{stats().added.toLocaleString()}</strong> game
+						{stats().added === 1 ? "" : "s"} ({stats().fetched.toLocaleString()}{" "}
+						fetched · {stats().skipped.toLocaleString()} skipped
+						{stats().complete ? "" : " · partial"}).
+					</p>
+				)}
+			</Show>
+		</div>
+	);
+}
+
 function MigrationResultView(props: {
 	report: { migrated?: boolean; fromVersion?: number };
 }) {
@@ -131,6 +171,9 @@ export function TaskResult(props: TaskResultProps): JSX.Element {
 				<CountView
 					text={`Removed ${Number(result()).toLocaleString()} games.`}
 				/>
+			</Show>
+			<Show when={props.task.kind === "tracker-run"}>
+				<TrackerRunResultView report={result() as TrackerRunReport} />
 			</Show>
 		</Show>
 	);

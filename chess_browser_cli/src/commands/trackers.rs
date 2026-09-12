@@ -603,6 +603,13 @@ pub(crate) fn run_run(
                     database_path.display()
                 );
             }
+            chess_browser_core::RunOutcome::AlreadyRunning => {
+                println!(
+                    "Tracker {} is already running; skipping {}",
+                    report.tracker_id,
+                    database_path.display()
+                );
+            }
             chess_browser_core::RunOutcome::Ran {
                 fetched,
                 added,

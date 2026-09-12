@@ -82,6 +82,12 @@ export const commands = {
 	createImportTask: (dbPath: string, pgnPaths: string[]) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("create_import_task", { dbPath, pgnPaths })),
 	createGameTransferTask: (sources: TransferSourceDto[], destinationKind: string, destinationPath: string, destinationPane: string | null, destinationName: string, autoConfirmMs: number | null) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("create_game_transfer_task", { sources, destinationKind, destinationPath, destinationPane, destinationName, autoConfirmMs })),
 	createMaintenanceTask: (kind: string, path: string) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("create_maintenance_task", { kind, path })),
+	/**
+	 *  Queues a run of one tracker against one database. The run is due-only (no
+	 *  force) and non-cancellable; a tracker already running elsewhere is reported
+	 *  as already-running rather than failed.
+	 */
+	createTrackerRunTask: (trackerId: number, trackerName: string, dbPath: string) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("create_tracker_run_task", { trackerId, trackerName, dbPath })),
 	startTask: (id: number) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("start_task", { id })),
 	cancelTask: (id: number) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("cancel_task", { id })),
 	removeTask: (id: number) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("remove_task", { id })),
@@ -661,6 +667,9 @@ export type DatabaseTrackerDto = {
 	resourceType: ResourceTypeDto,
 	target: string,
 	isDue: boolean,
+	/**  True while a run holds this tracker's cross-process lease. */
+	isRunning: boolean,
+	runningSince: number | null,
 	lastRunAt: number | null,
 	lastSuccessAt: number | null,
 	lastError: string | null,
@@ -1323,7 +1332,7 @@ export type TaskDto = {
  *  Structured content shown while a task awaits confirmation, so the Tasks
  *  pane can render the same summary the old dialogs did.
  */
-export type TaskPayloadDto = { type: "importPgn"; files: string[] } | { type: "gameTransfer"; sources: TaskTransferSourceDto[]; destinationName: string; destinationKind: string };
+export type TaskPayloadDto = { type: "importPgn"; files: string[] } | { type: "gameTransfer"; sources: TaskTransferSourceDto[]; destinationName: string; destinationKind: string } | { type: "trackerRun"; trackerId: number; trackerName: string };
 
 /**
  *  Snapshot of a task's progress. `total` is `None` when the operation

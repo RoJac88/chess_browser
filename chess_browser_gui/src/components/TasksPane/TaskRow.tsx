@@ -128,6 +128,7 @@ export function TaskRow(props: TaskRowProps) {
 		if (payload.type === "gameTransfer") {
 			return sourceSummaryText(payload.sources.map((source) => source.name));
 		}
+		if (payload.type === "trackerRun") return null;
 		return sourceSummaryText(payload.files);
 	};
 
