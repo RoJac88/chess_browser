@@ -692,7 +692,7 @@ fn run_tracker_job(
         Database::open_writer(std::path::Path::new(db_path).to_path_buf()).map_err(|e| e.to_string())?;
 
     ctx.report_indeterminate("Starting tracker…");
-    let report = run_tracker(
+    let result = run_tracker(
         &run_ctx,
         TrackerId(tracker_id),
         &mut db,
@@ -710,11 +710,12 @@ fn run_tracker_job(
             );
             Ok(())
         },
-    )
-    .map_err(|e| e.to_string())?;
-
+    );
+    // A failed run can still leave committed pages behind (core records the
+    // error at the last-good cursor), so refresh the view either way.
     ctx.bump_generation();
     ctx.emit_changed(db_path);
+    let report = result.map_err(|e| e.to_string())?;
     serde_json::to_value(report).map_err(|e| format!("Serialization failed: {e}"))
 }
 
