@@ -13,8 +13,9 @@ use chess_browser_core::{
 
 use crate::error::{CommandError, cmd_error, task_panicked};
 use crate::tracker_dto::{
-    DatabaseTrackerDto, ExtraKindDto, ExtraOptionDto, ProviderDto, ResourceTypeDto,
-    TimeControlDto, TrackerCapabilitiesDto, TrackerDto, TrackerInputDto, VariantDto,
+    BroadcastSummaryDto, DatabaseTrackerDto, ExtraKindDto, ExtraOptionDto, ProviderDto,
+    ResourceTypeDto, TimeControlDto, TopBroadcastsDto, TrackerCapabilitiesDto, TrackerDto,
+    TrackerInputDto, VariantDto,
 };
 
 fn now_secs() -> i64 {
@@ -277,4 +278,59 @@ pub fn get_tracker_capabilities(
             })
             .collect(),
     }
+}
+
+/// Discover Lichess broadcasts for the picker: official list by default,
+/// server-side search when `query` is set. Runs on a blocking thread since
+/// it performs network I/O through the shared core transport.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_broadcasts(
+    query: Option<String>,
+    limit: Option<u32>,
+) -> Result<Vec<BroadcastSummaryDto>, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let transport = chess_browser_core::UreqTransport::new();
+        let limit = limit.unwrap_or(20).clamp(1, 100) as usize;
+        let entries =
+            chess_browser_core::list_broadcasts(query.as_deref(), limit, &transport)
+                .map_err(cmd_error)?;
+        Ok(entries
+            .iter()
+            .map(BroadcastSummaryDto::from_core)
+            .collect())
+    })
+    .await
+    .map_err(task_panicked)?
+}
+
+/// Paginated browse matching lichess.org/broadcast: active events plus one
+/// page of past events. Backs the picker's "Past" tab.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_top_broadcasts(
+    page: Option<u32>,
+) -> Result<TopBroadcastsDto, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let transport = chess_browser_core::UreqTransport::new();
+        let page = chess_browser_core::list_top_broadcasts(page.unwrap_or(1), &transport)
+            .map_err(cmd_error)?;
+        Ok(TopBroadcastsDto {
+            active: page
+                .active
+                .iter()
+                .map(BroadcastSummaryDto::from_core)
+                .collect(),
+            past: page
+                .past
+                .iter()
+                .map(BroadcastSummaryDto::from_core)
+                .collect(),
+            current_page: i64::from(page.current_page),
+            next_page: page.next_page.map(i64::from),
+            previous_page: page.previous_page.map(i64::from),
+        })
+    })
+    .await
+    .map_err(task_panicked)?
 }

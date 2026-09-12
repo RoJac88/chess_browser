@@ -222,6 +222,17 @@ export const commands = {
 	 *  offers fields the backend can actually represent.
 	 */
 	getTrackerCapabilities: (provider: ProviderDto, resource: ResourceTypeDto) => __TAURI_INVOKE<TrackerCapabilitiesDto>("get_tracker_capabilities", { provider, resource }),
+	/**
+	 *  Discover Lichess broadcasts for the picker: official list by default,
+	 *  server-side search when `query` is set. Runs on a blocking thread since
+	 *  it performs network I/O through the shared core transport.
+	 */
+	listBroadcasts: (query: string | null, limit: number | null) => typedError<BroadcastSummaryDto[], CommandError>(__TAURI_INVOKE("list_broadcasts", { query, limit })),
+	/**
+	 *  Paginated browse matching lichess.org/broadcast: active events plus one
+	 *  page of past events. Backs the picker's "Past" tab.
+	 */
+	listTopBroadcasts: (page: number | null) => typedError<TopBroadcastsDto, CommandError>(__TAURI_INVOKE("list_top_broadcasts", { page })),
 };
 
 /** Events */
@@ -341,6 +352,40 @@ export type BookPositionStatsDto = {
 	avgRating: number | null,
 	performance: number | null,
 	moves: BookMoveStatsDto[],
+};
+
+/**  One round preview for broadcast discovery cards. */
+export type BroadcastRoundDto = {
+	id: string,
+	name: string,
+	url: string,
+	startsAt: number | null,
+	finishedAt: number | null,
+	ongoing: boolean,
+};
+
+/**
+ *  Rich broadcast preview for the GUI picker: title/status/rounds/dates
+ *  plus the tour context the cards can grow into.
+ */
+export type BroadcastSummaryDto = {
+	id: string,
+	name: string,
+	slug: string,
+	url: string,
+	rounds: number | null,
+	finishedRounds: number,
+	active: boolean,
+	startsAt: number | null,
+	tier: number | null,
+	image: string | null,
+	dates: number[],
+	group: string | null,
+	format: string | null,
+	timeControl: string | null,
+	location: string | null,
+	players: string | null,
+	roundsDetail: BroadcastRoundDto[],
 };
 
 /**  A clipboard pane's source content changed.  */
@@ -1361,6 +1406,15 @@ export type TaskTransferSourceDto = {
 export type TaskUpdated = TaskDto;
 
 export type TimeControlDto = "ultra_bullet" | "bullet" | "blitz" | "rapid" | "classical" | "correspondence";
+
+/**  One page of the `/api/broadcast/top` browse interface. */
+export type TopBroadcastsDto = {
+	active: BroadcastSummaryDto[],
+	past: BroadcastSummaryDto[],
+	currentPage: number,
+	nextPage: number | null,
+	previousPage: number | null,
+};
 
 export type TrackerCapabilitiesDto = {
 	supportsIncremental: boolean,

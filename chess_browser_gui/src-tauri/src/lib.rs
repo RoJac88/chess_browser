@@ -203,6 +203,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         tracker::associate_tracker,
         tracker::disassociate_tracker,
         tracker::get_tracker_capabilities,
+        tracker::list_broadcasts,
+        tracker::list_top_broadcasts,
     ])
     .events(tauri_specta::collect_events![
         events::TaskUpdated,

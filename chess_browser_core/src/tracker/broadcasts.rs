@@ -245,7 +245,18 @@ fn get(transport: &dyn HttpTransport, url: &str, accept: &str) -> Result<String>
 
 // ─── Discovery ──────────────────────────────────────────────────────────────
 
-/// One broadcast preview for `tracker list-broadcasts`.
+/// One round preview for broadcast discovery cards.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BroadcastRoundSummary {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub starts_at: Option<i64>,
+    pub finished_at: Option<i64>,
+    pub ongoing: bool,
+}
+
+/// One broadcast preview for `tracker list-broadcasts` and the GUI picker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BroadcastSummary {
     pub id: String,
@@ -259,6 +270,36 @@ pub struct BroadcastSummary {
     /// True when at least one round has not finished yet.
     pub active: bool,
     pub starts_at: Option<i64>,
+    /// Tier of the official broadcast (higher is more prominent), when known.
+    pub tier: Option<u32>,
+    /// Thumbnail URL served by Lichess image CDN, when present.
+    pub image: Option<String>,
+    /// Tour dates (`tour.dates`), epoch milliseconds.
+    pub dates: Vec<i64>,
+    /// Grouping label shared by split tours (e.g. Olympiad sections).
+    pub group: Option<String>,
+    /// Event format from `tour.info.format` (e.g. "11-round swiss").
+    pub format: Option<String>,
+    /// Human time control from `tour.info.tc`.
+    pub time_control: Option<String>,
+    /// Venue from `tour.info.location`.
+    pub location: Option<String>,
+    /// Featured players from `tour.info.players`.
+    pub players: Option<String>,
+    /// Per-round detail for cards and future expansion. Search previews
+    /// carry at most one entry; official listings carry all rounds.
+    pub rounds_detail: Vec<BroadcastRoundSummary>,
+}
+
+/// One page of the `/api/broadcast/top` browse interface: active events
+/// (page 1 only) plus the requested past page with navigation cursors.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TopBroadcastsPage {
+    pub active: Vec<BroadcastSummary>,
+    pub past: Vec<BroadcastSummary>,
+    pub current_page: u32,
+    pub next_page: Option<u32>,
+    pub previous_page: Option<u32>,
 }
 
 /// Lists official broadcasts (active first, then recently finished), or, when
@@ -315,14 +356,27 @@ fn summary_from_item(item: BroadcastItem) -> BroadcastSummary {
     };
     let finished_rounds = rounds
         .iter()
-        .filter(|round| round.finished_at.is_some())
+        .filter(|round| round.finished_at.is_some() || round.finished.unwrap_or(false))
         .count();
-    let active = rounds.iter().any(|round| round.finished_at.is_none());
+    let active = rounds
+        .iter()
+        .any(|round| round.finished_at.is_none() && !round.finished.unwrap_or(false));
     let starts_at = rounds
         .iter()
         .filter_map(|round| round.starts_at)
         .min()
         .or_else(|| item.tour.dates.first().copied());
+    let rounds_detail = rounds
+        .iter()
+        .map(|round| BroadcastRoundSummary {
+            id: round.id.clone().unwrap_or_default(),
+            name: round.name.clone().unwrap_or_default(),
+            url: round.url.clone().unwrap_or_default(),
+            starts_at: round.starts_at,
+            finished_at: round.finished_at,
+            ongoing: round.ongoing.unwrap_or(false),
+        })
+        .collect();
     BroadcastSummary {
         id: item.tour.id,
         name: item.tour.name,
@@ -332,7 +386,48 @@ fn summary_from_item(item: BroadcastItem) -> BroadcastSummary {
         finished_rounds,
         active,
         starts_at,
+        tier: item.tour.tier,
+        image: item.tour.image,
+        dates: item.tour.dates,
+        group: item.group,
+        format: item.tour.info.as_ref().and_then(|info| info.format.clone()),
+        time_control: item.tour.info.as_ref().and_then(|info| info.tc.clone()),
+        location: item.tour.info.as_ref().and_then(|info| info.location.clone()),
+        players: item.tour.info.as_ref().and_then(|info| info.players.clone()),
+        rounds_detail,
     }
+}
+
+/// Paginated browse matching `https://lichess.org/broadcast`: active events
+/// plus one page of past events with navigation cursors.
+pub fn list_top_broadcasts(
+    page: u32,
+    transport: &dyn HttpTransport,
+) -> Result<TopBroadcastsPage> {
+    let page = page.clamp(1, 20);
+    let url = format!("{API_BASE}/top?page={page}");
+    let body = get(transport, &url, "application/json")?;
+    let response: TopResponse = serde_json::from_str(&body).map_err(|error| {
+        crate::ChessBrowserError::Tracker(format!(
+            "lichess returned unexpected broadcast top JSON: {error}"
+        ))
+    })?;
+    Ok(TopBroadcastsPage {
+        active: response
+            .active
+            .into_iter()
+            .map(summary_from_item)
+            .collect(),
+        past: response
+            .past
+            .current_page_results
+            .into_iter()
+            .map(summary_from_item)
+            .collect(),
+        current_page: response.past.current_page.unwrap_or(page),
+        next_page: response.past.next_page,
+        previous_page: response.past.previous_page,
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -368,6 +463,8 @@ struct BroadcastItem {
     rounds: Vec<BroadcastRound>,
     #[serde(default)]
     round: Option<BroadcastRound>,
+    #[serde(default)]
+    group: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -381,15 +478,65 @@ struct BroadcastTour {
     url: String,
     #[serde(default)]
     dates: Vec<i64>,
+    #[serde(default)]
+    tier: Option<u32>,
+    #[serde(default)]
+    image: Option<String>,
+    #[serde(default)]
+    info: Option<BroadcastTourInfo>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct BroadcastTourInfo {
+    #[serde(default)]
+    format: Option<String>,
+    #[serde(default, rename = "tc")]
+    tc: Option<String>,
+    #[serde(default)]
+    location: Option<String>,
+    #[serde(default)]
+    players: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BroadcastRound {
     #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    finished: Option<bool>,
+    #[serde(default)]
+    ongoing: Option<bool>,
+    #[serde(default)]
     finished_at: Option<i64>,
     #[serde(default)]
     starts_at: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TopResponse {
+    #[serde(default)]
+    active: Vec<BroadcastItem>,
+    #[serde(default)]
+    past: PastPage,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PastPage {
+    #[serde(default)]
+    current_page_results: Vec<BroadcastItem>,
+    #[serde(default)]
+    current_page: Option<u32>,
+    #[serde(default)]
+    next_page: Option<u32>,
+    #[serde(default)]
+    previous_page: Option<u32>,
 }
 
 /// Minimal RFC 3986 unreserved-set percent encoding for the search query.
@@ -700,5 +847,84 @@ mod tests {
         let transport = RoutingTransport::new(&[]);
         let spec = TrackerSpec::broadcast_games("AbCd1234", GameFilters::default());
         assert!(fetch(&spec, None, Some(10), &transport).is_err());
+    }
+
+    #[test]
+    fn parses_rich_official_fields() {
+        let body = serde_json::json!({
+            "tour": {
+                "id": "AbCd1234",
+                "name": "Rich Cup",
+                "slug": "rich-cup",
+                "url": "https://lichess.org/broadcast/rich-cup/AbCd1234",
+                "tier": 5,
+                "dates": [1_700_000_000_000i64],
+                "image": "https://image.lichess1.org/display?fmt=webp&w=800",
+                "info": {
+                    "format": "11-round swiss",
+                    "tc": "90 min + 30 sec",
+                    "location": "Samarkand, Uzbekistan",
+                    "players": "Caruana, So"
+                }
+            },
+            "group": "Rich Group",
+            "rounds": [
+                {"id": "r1", "name": "Round 1", "url": "https://lichess.org/broadcast/x/round-1/r1",
+                 "startsAt": 1_700_000_000_000i64, "finishedAt": 1_700_000_100_000i64, "finished": true},
+                {"id": "r2", "name": "Round 2", "url": "https://lichess.org/broadcast/x/round-2/r2",
+                 "startsAt": 1_700_000_200_000i64, "ongoing": true}
+            ]
+        })
+        .to_string();
+        let transport = RoutingTransport::new(&[
+            (&format!("{API_BASE}?nb=20"), body.as_str()),
+        ]);
+        let list = list_broadcasts(None, 20, &transport).unwrap();
+        assert_eq!(list.len(), 1);
+        let entry = &list[0];
+        assert_eq!(entry.tier, Some(5));
+        assert!(entry.image.as_deref().unwrap().contains("lichess1.org"));
+        assert_eq!(entry.group.as_deref(), Some("Rich Group"));
+        assert_eq!(entry.format.as_deref(), Some("11-round swiss"));
+        assert_eq!(entry.time_control.as_deref(), Some("90 min + 30 sec"));
+        assert_eq!(entry.location.as_deref(), Some("Samarkand, Uzbekistan"));
+        assert_eq!(entry.players.as_deref(), Some("Caruana, So"));
+        assert_eq!(entry.dates, vec![1_700_000_000_000]);
+        assert_eq!(entry.rounds_detail.len(), 2);
+        assert_eq!(entry.rounds_detail[0].name, "Round 1");
+        assert!(entry.rounds_detail[1].ongoing);
+        assert!(entry.active);
+    }
+
+    #[test]
+    fn lists_top_broadcasts_with_pagination() {
+        let body = serde_json::json!({
+            "active": [{
+                "tour": {"id": "Live0001", "name": "Live Cup", "slug": "live-cup",
+                         "url": "https://lichess.org/broadcast/live-cup/Live0001"},
+                "round": {"id": "r1", "name": "Round 1", "startsAt": 1_700_000_000_000i64}
+            }],
+            "past": {
+                "currentPage": 2,
+                "currentPageResults": [{
+                    "tour": {"id": "Past0002", "name": "Past Cup", "slug": "past-cup",
+                             "url": "https://lichess.org/broadcast/past-cup/Past0002"},
+                    "round": {"id": "r9", "name": "Round 9", "finishedAt": 1_700_000_100_000i64}
+                }],
+                "previousPage": 1,
+                "nextPage": 3
+            }
+        })
+        .to_string();
+        let transport =
+            RoutingTransport::new(&[(&format!("{API_BASE}/top?page=2"), body.as_str())]);
+        let page = list_top_broadcasts(2, &transport).unwrap();
+        assert_eq!(page.current_page, 2);
+        assert_eq!(page.previous_page, Some(1));
+        assert_eq!(page.next_page, Some(3));
+        assert_eq!(page.active.len(), 1);
+        assert_eq!(page.active[0].id, "Live0001");
+        assert_eq!(page.past.len(), 1);
+        assert_eq!(page.past[0].id, "Past0002");
     }
 }

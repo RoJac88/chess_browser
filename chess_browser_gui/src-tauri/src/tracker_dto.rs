@@ -364,6 +364,98 @@ pub struct ExtraOptionDto {
     pub description: String,
 }
 
+/// One round preview for broadcast discovery cards.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BroadcastRoundDto {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub starts_at: Option<i64>,
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub finished_at: Option<i64>,
+    pub ongoing: bool,
+}
+
+/// Rich broadcast preview for the GUI picker: title/status/rounds/dates
+/// plus the tour context the cards can grow into.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BroadcastSummaryDto {
+    pub id: String,
+    pub name: String,
+    pub slug: String,
+    pub url: String,
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub rounds: Option<i64>,
+    #[specta(type = specta_typescript::Number)]
+    pub finished_rounds: i64,
+    pub active: bool,
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub starts_at: Option<i64>,
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub tier: Option<u32>,
+    pub image: Option<String>,
+    #[specta(type = Vec<specta_typescript::Number>)]
+    pub dates: Vec<i64>,
+    pub group: Option<String>,
+    pub format: Option<String>,
+    pub time_control: Option<String>,
+    pub location: Option<String>,
+    pub players: Option<String>,
+    pub rounds_detail: Vec<BroadcastRoundDto>,
+}
+
+impl BroadcastSummaryDto {
+    pub fn from_core(summary: &chess_browser_core::BroadcastSummary) -> Self {
+        Self {
+            id: summary.id.clone(),
+            name: summary.name.clone(),
+            slug: summary.slug.clone(),
+            url: summary.url.clone(),
+            rounds: summary.rounds.map(|rounds| rounds as i64),
+            finished_rounds: summary.finished_rounds as i64,
+            active: summary.active,
+            starts_at: summary.starts_at,
+            tier: summary.tier,
+            image: summary.image.clone(),
+            dates: summary.dates.clone(),
+            group: summary.group.clone(),
+            format: summary.format.clone(),
+            time_control: summary.time_control.clone(),
+            location: summary.location.clone(),
+            players: summary.players.clone(),
+            rounds_detail: summary
+                .rounds_detail
+                .iter()
+                .map(|round| BroadcastRoundDto {
+                    id: round.id.clone(),
+                    name: round.name.clone(),
+                    url: round.url.clone(),
+                    starts_at: round.starts_at,
+                    finished_at: round.finished_at,
+                    ongoing: round.ongoing,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// One page of the `/api/broadcast/top` browse interface.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TopBroadcastsDto {
+    pub active: Vec<BroadcastSummaryDto>,
+    pub past: Vec<BroadcastSummaryDto>,
+    #[specta(type = specta_typescript::Number)]
+    pub current_page: i64,
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub next_page: Option<i64>,
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub previous_page: Option<i64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackerCapabilitiesDto {

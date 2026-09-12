@@ -1,7 +1,9 @@
 import { commands as gen } from "../bindings";
 import { fromRaw, fromResult } from "./error";
 import type {
+	BroadcastSummary,
 	DatabaseTracker,
+	TopBroadcasts,
 	Tracker,
 	TrackerCapabilities,
 	TrackerInput,
@@ -47,4 +49,17 @@ export function getTrackerCapabilities(
 	resource: TrackerResourceType,
 ): Promise<TrackerCapabilities> {
 	return fromRaw(gen.getTrackerCapabilities(provider, resource));
+}
+
+export function listBroadcasts(
+	query?: string | null,
+	limit?: number | null,
+): Promise<BroadcastSummary[]> {
+	return fromResult(gen.listBroadcasts(query ?? null, limit ?? null));
+}
+
+export function listTopBroadcasts(
+	page?: number | null,
+): Promise<TopBroadcasts> {
+	return fromResult(gen.listTopBroadcasts(page ?? null));
 }

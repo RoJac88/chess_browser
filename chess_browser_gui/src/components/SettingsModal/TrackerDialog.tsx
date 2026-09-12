@@ -30,6 +30,7 @@ import { NumberInput } from "../ui/NumberInput";
 import { Section } from "../ui/Section";
 import { SelectField } from "../ui/SelectField";
 import { StatusMessage } from "../ui/StatusMessage";
+import { BroadcastPickerDialog } from "./BroadcastPickerDialog";
 import "./TrackerDialog.css";
 
 const PROVIDER_OPTIONS = ["lichess", "chess_com"] as const;
@@ -145,6 +146,7 @@ export function TrackerDialog(props: {
 	const [addedPaths, setAddedPaths] = createSignal<string[]>([]);
 	const [removedPaths, setRemovedPaths] = createSignal<string[]>([]);
 	const [pickerOpen, setPickerOpen] = createSignal(false);
+	const [broadcastPickerOpen, setBroadcastPickerOpen] = createSignal(false);
 
 	const [capabilities, setCapabilities] =
 		createSignal<TrackerCapabilities | null>(null);
@@ -382,14 +384,22 @@ export function TrackerDialog(props: {
 						fallback={
 							<Field
 								label="Broadcast"
-								hint="A Lichess broadcast id (8 characters) or its URL."
+								hint="A Lichess broadcast id (8 characters) or its URL. Use Browse to pick an event."
 							>
-								<LabeledTextField
-									value={broadcast()}
-									onChange={setBroadcast}
-									placeholder="AbCd1234 or https://lichess.org/broadcast/…"
-									ariaLabel="Broadcast id or URL"
-								/>
+								<div class="tracker-dialog__broadcast-row">
+									<LabeledTextField
+										value={broadcast()}
+										onChange={setBroadcast}
+										placeholder="AbCd1234 or https://lichess.org/broadcast/…"
+										ariaLabel="Broadcast id or URL"
+									/>
+									<Button
+										size="sm"
+										onClick={() => setBroadcastPickerOpen(true)}
+									>
+										Browse…
+									</Button>
+								</div>
 							</Field>
 						}
 					>
@@ -743,6 +753,17 @@ export function TrackerDialog(props: {
 					fallbackPath={loadLastOpenedDir()}
 					onSelect={addPath}
 					onClose={() => setPickerOpen(false)}
+				/>
+			</Show>
+
+			<Show when={broadcastPickerOpen()}>
+				<BroadcastPickerDialog
+					initialQuery={name()}
+					onSelect={(id) => {
+						setBroadcast(id);
+						setBroadcastPickerOpen(false);
+					}}
+					onClose={() => setBroadcastPickerOpen(false)}
 				/>
 			</Show>
 		</Modal>
