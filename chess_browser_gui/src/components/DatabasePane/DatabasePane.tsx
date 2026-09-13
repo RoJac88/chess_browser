@@ -71,7 +71,6 @@ import {
 	playlistKeyFor,
 	writePlaylist,
 } from "../../lib/playlist";
-import { runTrackers } from "../../lib/trackerTasks";
 import { showError, showInfo, showSuccess } from "../../notify";
 import { useConfig } from "../../stores/configStore";
 import {
@@ -264,14 +263,6 @@ export function DatabasePane(props: DatabasePaneProps) {
 		} catch {
 			setDatabaseTrackers([]);
 		}
-	};
-
-	const runAllDueTrackers = () => {
-		const due = databaseTrackers().filter((row) => row.isDue && !row.isRunning);
-		void runTrackers(
-			due.map((row) => ({ trackerId: row.trackerId, name: row.name })),
-			props.database.path,
-		);
 	};
 
 	createEffect(() => {
@@ -1612,10 +1603,6 @@ export function DatabasePane(props: DatabasePaneProps) {
 				onDismissOldCbdb={() => setIsOldCbdb(false)}
 				pgnErrors={pgnErrors()}
 				onDismissPgnErrors={() => setPgnErrors([])}
-				trackerDueCount={dueTrackerCount()}
-				trackersBusy={trackerRunBusy()}
-				onRerunTrackers={runAllDueTrackers}
-				onManageTrackers={() => setTrackersOpen(true)}
 				loadError={loadError()}
 				onLoadErrorClose={props.onClose}
 			/>
