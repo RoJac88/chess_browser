@@ -9,12 +9,13 @@ import {
 } from "../../commands";
 import { showSuccess } from "../../notify";
 import { DeleteIcon, EditIcon, NewGameIcon } from "../icons";
-import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { EmptyState } from "../ui/EmptyState";
 import { IconButton } from "../ui/IconButton";
 import { Section } from "../ui/Section";
+import type { TrackerCardStat } from "../ui/TrackerCard/TrackerCard";
+import { TrackerCard } from "../ui/TrackerCard/TrackerCard";
 import { TrackerDialog } from "./TrackerDialog";
 import "./TrackersTab.css";
 
@@ -69,6 +70,27 @@ function latestRun(associations: TrackerAssociation[]): number | null {
 function formatTimestamp(seconds: number | null): string {
 	if (seconds == null) return "never";
 	return new Date(seconds * 1000).toLocaleString();
+}
+
+function statsOf(tracker: Tracker): TrackerCardStat[] {
+	const stats: TrackerCardStat[] = [
+		{
+			label: "Databases",
+			value: String(tracker.associations.length),
+		},
+		{
+			label: "Last run",
+			value: formatTimestamp(latestRun(tracker.associations)),
+		},
+	];
+	return stats;
+}
+
+function filterStats(tracker: Tracker): TrackerCardStat[] {
+	const filters = tracker.spec.filters;
+	const values = filterSummary(filters);
+	if (values === "no filters") return [];
+	return [{ label: "Filters", value: values, title: values }];
 }
 
 interface TrackerDialogState {
@@ -163,61 +185,64 @@ export function TrackersTab() {
 										(association) => association.lastError != null,
 									);
 								return (
-									<div class="settings-trackers__row">
-										<button
-											type="button"
-											class="settings-trackers__open"
-											onClick={() => setDialog({ mode: "edit", tracker })}
-										>
-											<span class="settings-trackers__title">
-												<span class="settings-trackers__name">
-													{tracker.name}
-												</span>
-												<Badge variant="neutral">
-													{providerLabel(tracker.provider)}
-												</Badge>
-												<Badge variant="neutral">
-													{resourceLabel(tracker)}
-												</Badge>
-												<Show when={hasError()}>
-													<Badge variant="danger">error</Badge>
-												</Show>
-												<Show when={tracker.associations.length === 0}>
-													<Badge variant="warning">no database</Badge>
-												</Show>
-											</span>
-											<span class="settings-trackers__target">
-												{targetLabel(tracker)}
-											</span>
-											<span class="settings-trackers__meta">
-												{filterSummary(tracker.spec.filters)}
-											</span>
-											<span class="settings-trackers__meta">
-												{tracker.associations.length} database
-												{tracker.associations.length === 1 ? "" : "s"} · last
-												run {formatTimestamp(latestRun(tracker.associations))}
-											</span>
-										</button>
-										<div class="settings-trackers__actions">
-											<IconButton
-												size="sm"
-												aria-label={`Edit ${tracker.name}`}
-												title="Edit"
-												onClick={() => setDialog({ mode: "edit", tracker })}
-											>
-												<EditIcon size={13} />
-											</IconButton>
-											<IconButton
-												size="sm"
-												variant="danger"
-												aria-label={`Delete ${tracker.name}`}
-												title="Delete"
-												onClick={() => setDeleteTarget(tracker)}
-											>
-												<DeleteIcon size={13} />
-											</IconButton>
-										</div>
-									</div>
+									<TrackerCard
+										name={tracker.name}
+										providerLabel={providerLabel(tracker.provider)}
+										resourceLabel={resourceLabel(tracker)}
+										status={
+											hasError()
+												? { variant: "danger", label: "Error" }
+												: tracker.associations.length === 0
+													? { variant: "warning", label: "No database" }
+													: { variant: "neutral", label: "Configured" }
+										}
+										badges={(() => {
+											const badges: {
+												label: string;
+												variant: "danger" | "warning";
+											}[] = [];
+											if (hasError())
+												badges.push({ label: "error", variant: "danger" });
+											if (tracker.associations.length === 0) {
+												badges.push({
+													label: "no database",
+													variant: "warning",
+												});
+											}
+											return badges;
+										})()}
+										target={targetLabel(tracker)}
+										stats={[...filterStats(tracker), ...statsOf(tracker)]}
+										onClick={() => setDialog({ mode: "edit", tracker })}
+										chevron
+										trailing={
+											<>
+												<IconButton
+													size="sm"
+													aria-label={`Edit ${tracker.name}`}
+													title="Edit"
+													onClick={(event) => {
+														event.stopPropagation();
+														setDialog({ mode: "edit", tracker });
+													}}
+												>
+													<EditIcon size={13} />
+												</IconButton>
+												<IconButton
+													size="sm"
+													variant="danger"
+													aria-label={`Delete ${tracker.name}`}
+													title="Delete"
+													onClick={(event) => {
+														event.stopPropagation();
+														setDeleteTarget(tracker);
+													}}
+												>
+													<DeleteIcon size={13} />
+												</IconButton>
+											</>
+										}
+									/>
 								);
 							}}
 						</For>

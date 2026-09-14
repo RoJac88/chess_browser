@@ -22,55 +22,6 @@
 	gap: var(--spacing-xs);
 }
 
-.database-trackers__row {
-	display: flex;
-	align-items: center;
-	gap: var(--spacing-sm);
-	padding: var(--spacing-sm);
-	border: 1px solid var(--color-border);
-	border-radius: var(--border-radius);
-	background: var(--color-bg-surface);
-}
-
-.database-trackers__main {
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
-	flex: 1;
-	min-width: 0;
-}
-
-.database-trackers__title {
-	display: flex;
-	align-items: center;
-	gap: var(--spacing-xs);
-	flex-wrap: wrap;
-}
-
-.database-trackers__name {
-	color: var(--color-text-primary);
-	font-weight: var(--font-weight-semibold);
-}
-
-.database-trackers__target {
-	color: var(--color-text-secondary);
-	font-size: var(--font-size-sm);
-}
-
-.database-trackers__meta {
-	color: var(--color-text-muted);
-	font-size: var(--font-size-xs);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.database-trackers__actions {
-	display: flex;
-	align-items: center;
-	gap: var(--spacing-xs);
-}
-
 .database-trackers__run-actions {
 	display: flex;
 	align-items: center;

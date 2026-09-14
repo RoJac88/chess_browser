@@ -15,6 +15,7 @@ import {
 	FaSolidChessBoard,
 	FaSolidChessKnight,
 	FaSolidChevronDown,
+	FaSolidChevronRight,
 	FaSolidCircleExclamation,
 	FaSolidCircleInfo,
 	FaSolidClipboard,
@@ -87,6 +88,10 @@ export function SearchIcon(props: IconProps) {
 
 export function ChevronDownIcon(props: IconProps) {
 	return <FaSolidChevronDown {...props} />;
+}
+
+export function ChevronRightIcon(props: IconProps) {
+	return <FaSolidChevronRight {...props} />;
 }
 
 export function TasksIcon(props: IconProps) {

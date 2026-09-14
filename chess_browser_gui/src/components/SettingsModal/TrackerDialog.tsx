@@ -338,181 +338,201 @@ export function TrackerDialog(props: {
 				</Show>
 
 				<Section title="Configuration">
-					<Field label="Name">
-						<LabeledTextField
-							value={name()}
-							onChange={setName}
-							placeholder="e.g. Hikaru's rated games"
-							ariaLabel="Tracker name"
-							autofocus
-						/>
-					</Field>
-					<div class="form-row">
-						<Field label="Provider">
-							<SelectField<string>
-								options={[...PROVIDER_OPTIONS]}
-								optionValue={(value) => value}
-								optionLabel={(value) =>
-									value === "lichess" ? "Lichess" : "Chess.com"
-								}
-								value={provider()}
-								onChange={changeProvider}
-								disabled={isEdit}
-								ariaLabel="Provider"
+					<div class="tracker-dialog__config">
+						<Field label="Name">
+							<LabeledTextField
+								value={name()}
+								onChange={setName}
+								placeholder="e.g. Hikaru's rated games"
+								ariaLabel="Tracker name"
+								autofocus
 							/>
 						</Field>
-						<Field label="Resource">
-							<SelectField<string>
-								options={
-									provider() === "lichess"
-										? RESOURCE_OPTIONS_LICHESS
-										: RESOURCE_OPTIONS_CHESSCOM
-								}
-								optionValue={(value) => value}
-								optionLabel={(value) =>
-									value === "broadcast_games" ? "Broadcast" : "Player games"
-								}
-								value={resource()}
-								onChange={changeResource}
-								disabled={isEdit}
-								ariaLabel="Resource type"
+						<div class="tracker-dialog__row">
+							<Field label="Provider">
+								<SelectField<string>
+									options={[...PROVIDER_OPTIONS]}
+									optionValue={(value) => value}
+									optionLabel={(value) =>
+										value === "lichess" ? "Lichess" : "Chess.com"
+									}
+									value={provider()}
+									onChange={changeProvider}
+									disabled={isEdit}
+									ariaLabel="Provider"
+								/>
+							</Field>
+							<Field label="Resource">
+								<SelectField<string>
+									options={
+										provider() === "lichess"
+											? RESOURCE_OPTIONS_LICHESS
+											: RESOURCE_OPTIONS_CHESSCOM
+									}
+									optionValue={(value) => value}
+									optionLabel={(value) =>
+										value === "broadcast_games" ? "Broadcast" : "Player games"
+									}
+									value={resource()}
+									onChange={changeResource}
+									disabled={isEdit}
+									ariaLabel="Resource type"
+								/>
+							</Field>
+						</div>
+						<Show
+							when={resource() === "player_games"}
+							fallback={
+								<Field
+									label="Broadcast"
+									hint="A Lichess broadcast id (8 characters) or its URL. Use Browse to pick an event."
+								>
+									<div class="tracker-dialog__broadcast-row">
+										<LabeledTextField
+											value={broadcast()}
+											onChange={setBroadcast}
+											placeholder="AbCd1234 or https://lichess.org/broadcast/…"
+											ariaLabel="Broadcast id or URL"
+										/>
+										<Button
+											size="sm"
+											onClick={() => setBroadcastPickerOpen(true)}
+										>
+											Browse…
+										</Button>
+									</div>
+								</Field>
+							}
+						>
+							<Field label="Player username">
+								<LabeledTextField
+									value={username()}
+									onChange={setUsername}
+									placeholder="e.g. DrNykterstein"
+									ariaLabel="Player username"
+								/>
+							</Field>
+						</Show>
+						<Field
+							label="Refresh interval (hours)"
+							hint="How long a successful run stays fresh before it is due again."
+						>
+							<NumberInput
+								defaultValue={staleHours()}
+								value={staleHours()}
+								min={1}
+								max={8760}
+								onInput={setStaleHours}
+								ariaLabel="Freshness window in hours"
 							/>
 						</Field>
 					</div>
-					<Show
-						when={resource() === "player_games"}
-						fallback={
-							<Field
-								label="Broadcast"
-								hint="A Lichess broadcast id (8 characters) or its URL. Use Browse to pick an event."
-							>
-								<div class="tracker-dialog__broadcast-row">
-									<LabeledTextField
-										value={broadcast()}
-										onChange={setBroadcast}
-										placeholder="AbCd1234 or https://lichess.org/broadcast/…"
-										ariaLabel="Broadcast id or URL"
-									/>
-									<Button
-										size="sm"
-										onClick={() => setBroadcastPickerOpen(true)}
-									>
-										Browse…
-									</Button>
-								</div>
-							</Field>
-						}
-					>
-						<Field label="Player username">
-							<LabeledTextField
-								value={username()}
-								onChange={setUsername}
-								placeholder="e.g. DrNykterstein"
-								ariaLabel="Player username"
-							/>
-						</Field>
-					</Show>
 				</Section>
 
 				<Section
 					title="Filters"
 					description="Leave empty to include everything."
 				>
-					<Show when={capabilities()?.supportsRated}>
-						<Field label="Rated">
-							<SelectField<string>
-								options={["any", "rated", "casual"]}
-								optionValue={(value) => value}
-								optionLabel={(value) =>
-									value === "any"
-										? "Any"
-										: value === "rated"
-											? "Rated"
-											: "Casual"
-								}
-								value={rated()}
-								onChange={(value) =>
-									setRated(
-										value === "rated"
-											? "rated"
-											: value === "casual"
-												? "casual"
-												: "any",
-									)
-								}
-								ariaLabel="Rated"
-							/>
-						</Field>
-					</Show>
-
-					<Show when={(capabilities()?.timeControls.length ?? 0) > 0}>
-						<Field label="Time controls">
-							<div class="tracker-dialog__checks">
-								<For each={capabilities()?.timeControls ?? []}>
-									{(value) => (
-										<CheckboxRow
-											checked={timeControls().has(value)}
-											onChange={(checked) => toggleTimeControl(value, checked)}
-											label={TIME_CONTROL_LABELS[value]}
-										/>
-									)}
-								</For>
-							</div>
-						</Field>
-					</Show>
-
-					<Show when={(capabilities()?.variants.length ?? 0) > 0}>
-						<Field label="Variants">
-							<div class="tracker-dialog__checks">
-								<For each={capabilities()?.variants ?? []}>
-									{(value) => (
-										<CheckboxRow
-											checked={variants().has(value)}
-											onChange={(checked) => toggleVariant(value, checked)}
-											label={VARIANT_LABELS[value]}
-										/>
-									)}
-								</For>
-							</div>
-						</Field>
-					</Show>
-
-					<Show when={capabilities()?.playerScoped}>
-						<div class="form-row">
-							<Field label="Color">
-								<SelectField<string>
-									options={["any", "white", "black"]}
-									optionValue={(value) => value}
-									optionLabel={(value) =>
-										value === "any"
-											? "Any"
-											: value === "white"
-												? "White"
-												: "Black"
-									}
-									value={color()}
-									onChange={(value) =>
-										setColor(
-											value === "white"
-												? "white"
-												: value === "black"
-													? "black"
-													: "any",
-										)
-									}
-									ariaLabel="Color"
-								/>
-							</Field>
-							<Field label="Opponent">
-								<LabeledTextField
-									value={opponent()}
-									onChange={setOpponent}
-									placeholder="Any opponent"
-									ariaLabel="Opponent"
-								/>
-							</Field>
+					<div class="tracker-dialog__filters">
+						<div class="tracker-dialog__row">
+							<Show when={capabilities()?.supportsRated}>
+								<Field label="Rated">
+									<SelectField<string>
+										options={["any", "rated", "casual"]}
+										optionValue={(value) => value}
+										optionLabel={(value) =>
+											value === "any"
+												? "Any"
+												: value === "rated"
+													? "Rated"
+													: "Casual"
+										}
+										value={rated()}
+										onChange={(value) =>
+											setRated(
+												value === "rated"
+													? "rated"
+													: value === "casual"
+														? "casual"
+														: "any",
+											)
+										}
+										ariaLabel="Rated"
+									/>
+								</Field>
+							</Show>
+							<Show when={capabilities()?.playerScoped}>
+								<Field label="Color">
+									<SelectField<string>
+										options={["any", "white", "black"]}
+										optionValue={(value) => value}
+										optionLabel={(value) =>
+											value === "any"
+												? "Any"
+												: value === "white"
+													? "White"
+													: "Black"
+										}
+										value={color()}
+										onChange={(value) =>
+											setColor(
+												value === "white"
+													? "white"
+													: value === "black"
+														? "black"
+														: "any",
+											)
+										}
+										ariaLabel="Color"
+									/>
+								</Field>
+							</Show>
+							<Show when={capabilities()?.playerScoped}>
+								<Field label="Opponent">
+									<LabeledTextField
+										value={opponent()}
+										onChange={setOpponent}
+										placeholder="Any opponent"
+										ariaLabel="Opponent"
+									/>
+								</Field>
+							</Show>
 						</div>
-					</Show>
+
+						<Show when={(capabilities()?.timeControls.length ?? 0) > 0}>
+							<Field label="Time controls">
+								<div class="tracker-dialog__checks">
+									<For each={capabilities()?.timeControls ?? []}>
+										{(value) => (
+											<CheckboxRow
+												checked={timeControls().has(value)}
+												onChange={(checked) =>
+													toggleTimeControl(value, checked)
+												}
+												label={TIME_CONTROL_LABELS[value]}
+											/>
+										)}
+									</For>
+								</div>
+							</Field>
+						</Show>
+
+						<Show when={(capabilities()?.variants.length ?? 0) > 0}>
+							<Field label="Variants">
+								<div class="tracker-dialog__checks">
+									<For each={capabilities()?.variants ?? []}>
+										{(value) => (
+											<CheckboxRow
+												checked={variants().has(value)}
+												onChange={(checked) => toggleVariant(value, checked)}
+												label={VARIANT_LABELS[value]}
+											/>
+										)}
+									</For>
+								</div>
+							</Field>
+						</Show>
+					</div>
 
 					<Button
 						variant="ghost"
@@ -529,7 +549,7 @@ export function TrackerDialog(props: {
 
 					<Show when={showAdvanced()}>
 						<div class="tracker-dialog__advanced">
-							<div class="form-row">
+							<div class="tracker-dialog__row">
 								<Field label="Since">
 									<input
 										type="date"
@@ -548,20 +568,20 @@ export function TrackerDialog(props: {
 										aria-label="Until date"
 									/>
 								</Field>
+								<Field
+									label="Max games per run"
+									hint="Run budget; leave empty for the default."
+								>
+									<NumberInput
+										defaultValue={maxGames()}
+										value={maxGames()}
+										min={1}
+										onInput={setMaxGames}
+										placeholder="10000"
+										ariaLabel="Max games per run"
+									/>
+								</Field>
 							</div>
-							<Field
-								label="Max games per run"
-								hint="Run budget; leave empty for the default."
-							>
-								<NumberInput
-									defaultValue={maxGames()}
-									value={maxGames()}
-									min={1}
-									onInput={setMaxGames}
-									placeholder="10000"
-									ariaLabel="Max games per run"
-								/>
-							</Field>
 
 							<For each={flagExtras()}>
 								{(option) => {
@@ -711,26 +731,12 @@ export function TrackerDialog(props: {
 							</p>
 						</Show>
 					</div>
-					<Button size="sm" onClick={() => setPickerOpen(true)}>
-						<DatabaseIcon size={13} />
-						Add database…
-					</Button>
-				</Section>
-
-				<Section
-					title="Refresh"
-					description="How long a successful run stays fresh before it is due again."
-				>
-					<Field label="Freshness window (hours)">
-						<NumberInput
-							defaultValue={staleHours()}
-							value={staleHours()}
-							min={1}
-							max={8760}
-							onInput={setStaleHours}
-							ariaLabel="Freshness window in hours"
-						/>
-					</Field>
+					<div class="tracker-dialog__associations-toolbar">
+						<Button size="sm" onClick={() => setPickerOpen(true)}>
+							<DatabaseIcon size={13} />
+							Add database…
+						</Button>
+					</div>
 				</Section>
 			</div>
 			<DialogFooter>

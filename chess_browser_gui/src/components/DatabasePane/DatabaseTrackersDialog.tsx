@@ -11,7 +11,6 @@ import {
 import { runTrackers } from "../../lib/trackerTasks";
 import { isActiveStatus, useTasks } from "../../stores/tasksStore";
 import { DeleteIcon, NewGameIcon, PlayIcon } from "../icons";
-import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { CheckboxRow } from "../ui/CheckboxRow";
 import { DialogFooter } from "../ui/DialogFooter";
@@ -21,6 +20,8 @@ import { Modal } from "../ui/Modal";
 import { Section } from "../ui/Section";
 import { SelectField } from "../ui/SelectField";
 import { StatusMessage } from "../ui/StatusMessage";
+import type { TrackerCardStat } from "../ui/TrackerCard/TrackerCard";
+import { TrackerCard } from "../ui/TrackerCard/TrackerCard";
 import "./DatabaseTrackersDialog.css";
 
 function formatTimestamp(seconds: number | null): string {
@@ -43,22 +44,31 @@ function statusOf(row: DatabaseTracker): {
 	return { variant: "success", label: "Up to date" };
 }
 
-function metaText(row: DatabaseTracker): string {
-	const parts = [`${row.gamesImportedTotal} imported`];
-	parts.push(
-		row.lastRunAt == null
-			? "never run"
-			: `last run ${formatTimestamp(row.lastRunAt)}`,
-	);
+function statsOf(row: DatabaseTracker): TrackerCardStat[] {
+	const stats: TrackerCardStat[] = [
+		{
+			label: "Imported",
+			value: String(row.gamesImportedTotal),
+		},
+		{
+			label: "Last run",
+			value: row.lastRunAt == null ? "never" : formatTimestamp(row.lastRunAt),
+		},
+	];
 	if (row.nextAttemptAt != null) {
-		parts.push(`retry at ${formatTimestamp(row.nextAttemptAt)}`);
+		stats.push({
+			label: "Retry at",
+			value: formatTimestamp(row.nextAttemptAt),
+		});
 	}
 	if (row.consecutiveFailures > 0) {
-		parts.push(
-			`${row.consecutiveFailures} failure${row.consecutiveFailures === 1 ? "" : "s"}`,
-		);
+		stats.push({
+			label: "Failures",
+			value: String(row.consecutiveFailures),
+			variant: "warning",
+		});
 	}
-	return parts.join(" · ");
+	return stats;
 }
 
 export function DatabaseTrackersDialog(props: {
@@ -226,79 +236,69 @@ export function DatabaseTrackersDialog(props: {
 									const status = statusOf(row);
 									const running = () => isRunning(row.trackerId);
 									return (
-										<div
-											class="database-trackers__row"
+										<TrackerCard
+											name={row.name}
+											providerLabel={
+												row.provider === "lichess" ? "Lichess" : "Chess.com"
+											}
+											resourceLabel={
+												row.resourceType === "broadcast_games"
+													? "Broadcast"
+													: "Player games"
+											}
+											status={status}
+											target={targetLabel(row)}
+											stats={statsOf(row)}
 											title={row.lastError ?? undefined}
-										>
-											<CheckboxRow
-												checked={selected().has(row.trackerId)}
-												onChange={(checked) =>
-													toggleSelected(row.trackerId, checked)
-												}
-												ariaLabel={`Select ${row.name}`}
-											/>
-											<div class="database-trackers__main">
-												<div class="database-trackers__title">
-													<span class="database-trackers__name">
-														{row.name}
-													</span>
-													<Badge variant="neutral">
-														{row.provider === "lichess"
-															? "Lichess"
-															: "Chess.com"}
-													</Badge>
-													<Badge variant="neutral">
-														{row.resourceType === "broadcast_games"
-															? "Broadcast"
-															: "Player games"}
-													</Badge>
-													<Badge variant={status.variant}>{status.label}</Badge>
-												</div>
-												<span class="database-trackers__target">
-													{targetLabel(row)}
-												</span>
-												<span class="database-trackers__meta">
-													{metaText(row)}
-												</span>
-											</div>
-											<div class="database-trackers__actions">
-												<Show
-													when={running()}
-													fallback={
-														<IconButton
-															size="sm"
-															title={row.isDue ? "Run" : "Up to date"}
-															aria-label={`Run ${row.name}`}
-															disabled={!row.isDue}
-															onClick={() => run([row])}
-														>
-															<PlayIcon size={12} />
-														</IconButton>
+											checkbox={
+												<CheckboxRow
+													checked={selected().has(row.trackerId)}
+													onChange={(checked) =>
+														toggleSelected(row.trackerId, checked)
 													}
-												>
-													<span
-														class="spinner spinner--mini"
-														role="status"
-														title="Running"
-														aria-label={`${row.name} is running`}
-													/>
-												</Show>
-												<IconButton
-													size="sm"
-													variant="danger"
-													title={
-														running()
-															? "Cannot remove a running tracker"
-															: "Remove association"
-													}
-													aria-label={`Remove ${row.name}`}
-													disabled={running()}
-													onClick={() => void remove(row.trackerId)}
-												>
-													<DeleteIcon size={12} />
-												</IconButton>
-											</div>
-										</div>
+													ariaLabel={`Select ${row.name}`}
+												/>
+											}
+											trailing={
+												<>
+													<Show
+														when={running()}
+														fallback={
+															<IconButton
+																size="sm"
+																title={row.isDue ? "Run" : "Up to date"}
+																aria-label={`Run ${row.name}`}
+																disabled={!row.isDue}
+																onClick={() => run([row])}
+															>
+																<PlayIcon size={12} />
+															</IconButton>
+														}
+													>
+														<span
+															class="spinner spinner--mini"
+															role="status"
+															title="Running"
+															aria-label={`${row.name} is running`}
+														/>
+													</Show>
+													<IconButton
+														size="sm"
+														variant="danger"
+														title={
+															running()
+																? "Cannot remove a running tracker"
+																: "Remove association"
+														}
+														aria-label={`Remove ${row.name}`}
+														disabled={running()}
+														onClick={() => void remove(row.trackerId)}
+													>
+														<DeleteIcon size={12} />
+													</IconButton>
+												</>
+											}
+										/>
 									);
 								}}
 							</For>

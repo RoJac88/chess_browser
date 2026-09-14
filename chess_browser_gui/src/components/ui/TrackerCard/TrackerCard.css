@@ -1,0 +1,216 @@
+.tcard {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-sm);
+	padding: var(--spacing-sm) var(--spacing-md);
+	border: 1px solid var(--color-border);
+	border-radius: var(--border-radius);
+	background: var(--color-bg-surface);
+	overflow: hidden;
+}
+
+/* Status accent rail */
+.tcard::before {
+	content: "";
+	position: absolute;
+	inset: 0 auto 0 0;
+	width: 3px;
+	background: transparent;
+}
+
+.tcard--success::before {
+	background: var(--color-success);
+}
+
+.tcard--warning::before {
+	background: var(--color-warning);
+}
+
+.tcard--danger::before {
+	background: var(--color-error);
+}
+
+.tcard--neutral::before {
+	background: var(--color-border);
+}
+
+.tcard--clickable {
+	cursor: pointer;
+	transition:
+		background var(--duration-fast, 120ms) ease,
+		border-color var(--duration-fast, 120ms) ease;
+}
+
+.tcard--clickable:hover {
+	background: var(--color-bg-hover);
+	border-color: var(--color-accent);
+}
+
+.tcard--clickable:focus-visible {
+	outline: none;
+	box-shadow: var(--focus-ring);
+}
+
+.tcard__fields {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	flex: 1;
+	min-width: 0;
+}
+
+.tcard__header {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-xs);
+	flex-wrap: wrap;
+}
+
+.tcard__name {
+	color: var(--color-text-primary);
+	font-weight: var(--font-weight-semibold);
+}
+
+/* Subtle identity chip, distinct from the status pill */
+.tcard__context {
+	padding: 1px 6px;
+	border-radius: 999px;
+	border: 1px solid var(--color-border);
+	color: var(--color-text-secondary);
+	font-size: var(--font-size-2xs);
+	font-weight: var(--font-weight-medium);
+	letter-spacing: 0.02em;
+	line-height: 1.4;
+	white-space: nowrap;
+}
+
+/* Status pill with dot */
+.tcard__status {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 1px 8px;
+	border-radius: 999px;
+	font-size: var(--font-size-2xs);
+	font-weight: var(--font-weight-semibold);
+	letter-spacing: 0.02em;
+	line-height: 1.4;
+	white-space: nowrap;
+	background: var(--tcard-status-bg, var(--color-bg-secondary));
+	color: var(--tcard-status-fg, var(--color-text-secondary));
+}
+
+.tcard__status-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	flex: none;
+	background: currentColor;
+}
+
+.tcard--success .tcard__status {
+	--tcard-status-bg: var(--color-bg-success);
+	--tcard-status-fg: var(--color-text-success);
+}
+
+.tcard--warning .tcard__status {
+	--tcard-status-bg: var(--color-bg-warning);
+	--tcard-status-fg: var(--color-text-warning);
+}
+
+.tcard--danger .tcard__status {
+	--tcard-status-bg: var(--color-bg-error);
+	--tcard-status-fg: var(--color-text-error);
+}
+
+.tcard--neutral .tcard__status {
+	--tcard-status-bg: var(--color-bg-secondary);
+	--tcard-status-fg: var(--color-text-muted);
+}
+
+/* Out-of-band badges rendered beside the status pill (error, no database) */
+.tcard__status--badge.tcard__status--danger {
+	--tcard-status-bg: var(--color-bg-error);
+	--tcard-status-fg: var(--color-text-error);
+}
+
+.tcard__status--badge.tcard__status--warning {
+	--tcard-status-bg: var(--color-bg-warning);
+	--tcard-status-fg: var(--color-text-warning);
+}
+
+.tcard__status--badge.tcard__status--success {
+	--tcard-status-bg: var(--color-bg-success);
+	--tcard-status-fg: var(--color-text-success);
+}
+
+.tcard__status--badge.tcard__status--neutral {
+	--tcard-status-bg: var(--color-bg-secondary);
+	--tcard-status-fg: var(--color-text-muted);
+}
+
+.tcard__target {
+	color: var(--color-text-secondary);
+	font-size: var(--font-size-sm);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* Labeled stat strip */
+.tcard__stats {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--spacing-md);
+	flex-wrap: wrap;
+	margin-top: 1px;
+}
+
+.tcard__stat {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-width: 0;
+}
+
+.tcard__stat-label {
+	color: var(--color-text-muted);
+	font-size: var(--font-size-2xs);
+	font-weight: var(--font-weight-semibold);
+	letter-spacing: 0.05em;
+	line-height: 1;
+	text-transform: uppercase;
+}
+
+.tcard__stat-value {
+	color: var(--color-text-secondary);
+	font-size: var(--font-size-xs);
+	line-height: 1.2;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tcard__stat--warning .tcard__stat-value {
+	color: var(--color-text-warning);
+}
+
+.tcard__actions {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-xs);
+	flex: none;
+	margin-left: auto;
+}
+
+.tcard__spinner {
+	display: inline-flex;
+}
+
+.tcard__chevron {
+	display: inline-flex;
+	color: var(--color-text-muted);
+	margin-left: var(--spacing-xs);
+	flex: none;
+}
