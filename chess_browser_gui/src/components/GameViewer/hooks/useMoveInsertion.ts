@@ -84,6 +84,7 @@ export function useMoveInsertion(
 		const data = gameStore.gameData();
 		if (!data) return;
 		const node = gameStore.getNodeAt(data.tree, gameStore.currentPath());
+		if (!node) return;
 		await insertOrAdvance(node, from + to + (promotion ?? ""), "prompt");
 	}
 
@@ -148,6 +149,7 @@ export function useMoveInsertion(
 		const data = gameStore.gameData();
 		if (!data) return;
 		const node = gameStore.getNodeAt(data.tree, gameStore.currentPath());
+		if (!node) return;
 
 		for (let i = 0; i < node.children.length; i++) {
 			if (node.children[i].uci === uci) {

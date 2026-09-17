@@ -1,4 +1,5 @@
 import {
+	batch,
 	createEffect,
 	createMemo,
 	createSignal,
@@ -441,10 +442,15 @@ export function GameViewer(props: GameViewerProps) {
 				: isChessbase
 					? await cbhLoadGame(props.dbPath, id)
 					: await loadGame(props.dbPath, id);
-			gameStore.setGameData(data);
-			gameStore.setSavedSnapshot(gameStore.editableGameSnapshot(data));
-			gameStore.setCurrentPath([]);
-			gameStore.clearHistory();
+			// Reset the path in the same batch as the tree swap so
+			// derived memos never observe the new game through the old
+			// (possibly variation-deep) path.
+			batch(() => {
+				gameStore.setCurrentPath([]);
+				gameStore.setGameData(data);
+				gameStore.setSavedSnapshot(gameStore.editableGameSnapshot(data));
+				gameStore.clearHistory();
+			});
 			setCurrentGameId(id);
 			syncGameUrl(id);
 			await refreshWindowTitle(data.tags, id);

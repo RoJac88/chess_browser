@@ -37,6 +37,7 @@ export function useMoveEditor(
 		const data = gameStore.gameData();
 		if (!data) return;
 		const node = gameStore.getNodeAt(data.tree, entry.path);
+		if (!node) return;
 		setEditTarget({
 			path: entry.path,
 			comment: node.comment ?? "",

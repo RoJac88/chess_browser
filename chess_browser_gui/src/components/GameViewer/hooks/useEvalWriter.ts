@@ -66,12 +66,15 @@ export function useEvalWriter(
 
 		const data = gameStore.gameData();
 		if (!data || suppressAutoEvalWrites) return;
-		lastEvalDepth = depth;
 		const path = gameStore.currentPath();
+		// The path may be stale (e.g. an engine tick racing a game switch);
+		// skip the write instead of throwing on a missing node.
 		const currentTags =
 			path.length === 0
 				? data.initial_tags
-				: gameStore.getNodeAt(data.tree, path).tags;
+				: gameStore.getNodeAt(data.tree, path)?.tags;
+		if (currentTags === undefined) return;
+		lastEvalDepth = depth;
 		const result = applyEvalPolicy(
 			currentTags,
 			value,
@@ -91,7 +94,9 @@ export function useEvalWriter(
 			if (path.length === 0) {
 				next.initial_tags = result.tags;
 			} else {
-				gameStore.getNodeAt(next.tree, path).tags = result.tags;
+				const target = gameStore.getNodeAt(next.tree, path);
+				if (!target) return prev;
+				target.tags = result.tags;
 			}
 			return next;
 		});

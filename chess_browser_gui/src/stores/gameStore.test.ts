@@ -1,6 +1,6 @@
-import { createRoot } from "solid-js";
+import { batch, createRoot } from "solid-js";
 import { describe, expect, it } from "vitest";
-import type { GameViewData, PositionInfoDto } from "../commands";
+import type { GameTreeNode, GameViewData, PositionInfoDto } from "../commands";
 import { INITIAL_FEN } from "../lib/chess/fen";
 import { createGameStore } from "./gameStore";
 
@@ -57,6 +57,43 @@ function info(fen: string, is_chess960_start: boolean): PositionInfoDto {
 		legal_moves: {},
 		is_chess960_start,
 	};
+}
+
+function moveNode(san: string, uci: string, children: GameTreeNode[] = []) {
+	return {
+		fen: `${san}`,
+		turn_color: "black" as const,
+		is_check: false,
+		is_checkmate: false,
+		legal_moves: {},
+		san,
+		uci,
+		nags: [],
+		comment: null,
+		tags: [],
+		children,
+	};
+}
+
+function gameWithVariations(): GameViewData {
+	const data = draft();
+	data.tree = {
+		...emptyTree(INITIAL_FEN),
+		children: [
+			moveNode("e4", "e2e4", [moveNode("e5", "e7e5")]),
+			moveNode("d4", "d2d4", [moveNode("d5", "d7d5")]),
+		],
+	};
+	return data;
+}
+
+function shortGame(): GameViewData {
+	const data = draft();
+	data.tree = {
+		...emptyTree(INITIAL_FEN),
+		children: [moveNode("e4", "e2e4")],
+	};
+	return data;
 }
 
 describe("setInitialPosition Variant tag", () => {
@@ -132,6 +169,47 @@ describe("setInitialPosition Variant tag", () => {
 				["TimeControl", "300+2"],
 				["Variant", "Chess960"],
 			]);
+			dispose();
+		});
+	});
+});
+
+describe("stale path after game switch", () => {
+	it("returns null instead of throwing when the path is out of bounds", () => {
+		createRoot((dispose) => {
+			const store = createGameStore();
+			expect(store.getNodeAt(gameWithVariations().tree, [1, 0])?.san).toBe(
+				"d5",
+			);
+			expect(store.getNodeAt(shortGame().tree, [1, 0])).toBeNull();
+			dispose();
+		});
+	});
+
+	it("survives swapping to a shorter game while deep in a variation", () => {
+		createRoot((dispose) => {
+			const store = createGameStore();
+			store.setGameData(gameWithVariations());
+			store.setCurrentPath([1, 0]);
+			expect(store.currentNode()?.san).toBe("d5");
+
+			// Previously this threw `undefined.children` (surfaced as
+			// "Could not open game") because the memo observed the new
+			// tree through the old variation-deep path.
+			let threw = false;
+			try {
+				store.setGameData(shortGame());
+				expect(store.currentNode()).toBeNull();
+			} catch {
+				threw = true;
+			}
+			expect(threw).toBe(false);
+
+			batch(() => {
+				store.setCurrentPath([]);
+				store.setGameData(shortGame());
+			});
+			expect(store.currentNode()?.fen).toBe(INITIAL_FEN);
 			dispose();
 		});
 	});

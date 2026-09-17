@@ -1,6 +1,7 @@
 import type { DrawShape } from "solid-chessboard";
 import {
 	type Accessor,
+	batch,
 	createContext,
 	createMemo,
 	createSignal,
@@ -81,7 +82,7 @@ export interface GameStoreValue {
 	redo: () => void;
 	clearHistory: () => void;
 
-	getNodeAt: (tree: GameTreeNode, path: number[]) => GameTreeNode;
+	getNodeAt: (tree: GameTreeNode, path: number[]) => GameTreeNode | null;
 	insertMoveAsMainline: (uci: string, result: MoveResultDto) => void;
 	insertMoveAsVariation: (uci: string, result: MoveResultDto) => void;
 	setInitialPosition: (fen: string, info: PositionInfoDto) => void;
@@ -109,10 +110,11 @@ function editableGameSnapshot(data: GameViewData): string {
 	});
 }
 
-function getNodeAt(tree: GameTreeNode, path: number[]): GameTreeNode {
-	let node = tree;
+function getNodeAt(tree: GameTreeNode, path: number[]): GameTreeNode | null {
+	let node: GameTreeNode | undefined = tree;
 	for (const i of path) {
-		node = node.children[i];
+		node = node?.children[i];
+		if (!node) return null;
 	}
 	return node;
 }
@@ -252,13 +254,15 @@ export function createGameStore(): GameStoreValue {
 		const entry = stack[stack.length - 1];
 		const current = gameData();
 		if (!entry || !current) return;
-		setUndoStack((prev) => prev.slice(0, -1));
-		setRedoStack((prev) => [
-			...prev,
-			{ data: structuredClone(current), path: currentPath() },
-		]);
-		setGameData(structuredClone(entry.data));
-		setCurrentPath(entry.path);
+		batch(() => {
+			setUndoStack((prev) => prev.slice(0, -1));
+			setRedoStack((prev) => [
+				...prev,
+				{ data: structuredClone(current), path: currentPath() },
+			]);
+			setCurrentPath(entry.path);
+			setGameData(structuredClone(entry.data));
+		});
 	}
 
 	function redo() {
@@ -266,13 +270,15 @@ export function createGameStore(): GameStoreValue {
 		const entry = stack[stack.length - 1];
 		const current = gameData();
 		if (!entry || !current) return;
-		setRedoStack((prev) => prev.slice(0, -1));
-		setUndoStack((prev) => [
-			...prev.slice(-(maxHistory() - 1)),
-			{ data: structuredClone(current), path: currentPath() },
-		]);
-		setGameData(structuredClone(entry.data));
-		setCurrentPath(entry.path);
+		batch(() => {
+			setRedoStack((prev) => prev.slice(0, -1));
+			setUndoStack((prev) => [
+				...prev.slice(-(maxHistory() - 1)),
+				{ data: structuredClone(current), path: currentPath() },
+			]);
+			setCurrentPath(entry.path);
+			setGameData(structuredClone(entry.data));
+		});
 	}
 
 	/**
@@ -309,7 +315,7 @@ export function createGameStore(): GameStoreValue {
 		const varIndex =
 			placement === "variation"
 				? gameData()
-					? getNodeAt(gameData()!.tree, path).children.length
+					? (getNodeAt(gameData()!.tree, path)?.children.length ?? 0)
 					: 0
 				: 0;
 		pushHistory();
@@ -317,6 +323,7 @@ export function createGameStore(): GameStoreValue {
 			if (!prev) return prev;
 			const newTree = structuredClone(prev.tree);
 			const parent = getNodeAt(newTree, path);
+			if (!parent) return prev;
 			const newNode = buildNode(uci, result);
 			if (placement === "mainline")
 				parent.children = [newNode, ...parent.children];
@@ -344,40 +351,48 @@ export function createGameStore(): GameStoreValue {
 	 * the full GameViewData. */
 	function setInitialPosition(fen: string, info: PositionInfoDto) {
 		pushHistory();
-		setGameData((prev) => {
-			if (!prev) return prev;
-			const root: GameTreeNode = {
-				fen: info.fen,
-				turn_color: info.turn_color,
-				is_check: info.is_check,
-				is_checkmate: info.is_checkmate,
-				legal_moves: info.legal_moves,
-				san: "",
-				uci: "",
-				nags: [],
-				comment: null,
-				tags: [],
-				children: [],
-			};
-			const customTags: [string, string][] = [...(prev.tags.custom_tags ?? [])];
-			const variantIndex = customTags.findIndex(([name]) => name === "Variant");
-			if (info.is_chess960_start && fen !== INITIAL_FEN) {
-				if (variantIndex === -1) customTags.push(["Variant", "Chess960"]);
-				else customTags[variantIndex] = ["Variant", "Chess960"];
-			} else if (
-				variantIndex !== -1 &&
-				customTags[variantIndex][1] === "Chess960"
-			) {
-				customTags.splice(variantIndex, 1);
-			}
-			return {
-				...prev,
-				initial_fen: fen,
-				tree: root,
-				tags: { ...prev.tags, custom_tags: customTags },
-			};
+		// Reset the path first (batched below with the tree swap) so memos
+		// never observe the new empty tree through the old deep path.
+		batch(() => {
+			setCurrentPath([]);
+			setGameData((prev) => {
+				if (!prev) return prev;
+				const root: GameTreeNode = {
+					fen: info.fen,
+					turn_color: info.turn_color,
+					is_check: info.is_check,
+					is_checkmate: info.is_checkmate,
+					legal_moves: info.legal_moves,
+					san: "",
+					uci: "",
+					nags: [],
+					comment: null,
+					tags: [],
+					children: [],
+				};
+				const customTags: [string, string][] = [
+					...(prev.tags.custom_tags ?? []),
+				];
+				const variantIndex = customTags.findIndex(
+					([name]) => name === "Variant",
+				);
+				if (info.is_chess960_start && fen !== INITIAL_FEN) {
+					if (variantIndex === -1) customTags.push(["Variant", "Chess960"]);
+					else customTags[variantIndex] = ["Variant", "Chess960"];
+				} else if (
+					variantIndex !== -1 &&
+					customTags[variantIndex][1] === "Chess960"
+				) {
+					customTags.splice(variantIndex, 1);
+				}
+				return {
+					...prev,
+					initial_fen: fen,
+					tree: root,
+					tags: { ...prev.tags, custom_tags: customTags },
+				};
+			});
 		});
-		setCurrentPath([]);
 	}
 
 	function handleDrawingChange(shapes: DrawShape[]) {
@@ -400,7 +415,11 @@ export function createGameStore(): GameStoreValue {
 			if (!prev) return prev;
 			const next = structuredClone(prev);
 			if (path.length === 0) next.initial_tags = nextTags;
-			else getNodeAt(next.tree, path).tags = nextTags;
+			else {
+				const node = getNodeAt(next.tree, path);
+				if (!node) return prev;
+				node.tags = nextTags;
+			}
 			return next;
 		});
 	}
@@ -413,14 +432,17 @@ export function createGameStore(): GameStoreValue {
 		const parentPath = path.slice(0, -1);
 		const index = path[path.length - 1];
 		pushHistory();
+		let applied = false;
 		setGameData((prev) => {
 			if (!prev) return prev;
 			const newTree = structuredClone(prev.tree);
 			const parent = getNodeAt(newTree, parentPath);
+			if (!parent) return prev;
 			mutate(parent, index);
+			applied = true;
 			return { ...prev, tree: newTree };
 		});
-		setCurrentPath(nextPath(parentPath, index));
+		if (applied) setCurrentPath(nextPath(parentPath, index));
 	}
 
 	function deleteVariation(path: number[]) {
@@ -461,7 +483,9 @@ export function createGameStore(): GameStoreValue {
 		setGameData((prev) => {
 			if (!prev) return prev;
 			const newTree = structuredClone(prev.tree);
-			mutate(getNodeAt(newTree, path));
+			const node = getNodeAt(newTree, path);
+			if (!node) return prev;
+			mutate(node);
 			return { ...prev, tree: newTree };
 		});
 	}
