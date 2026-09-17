@@ -96,6 +96,31 @@ function shortGame(): GameViewData {
 	return data;
 }
 
+function gameWithNestedVariation(): GameViewData {
+	const data = draft();
+	data.tree = {
+		...emptyTree(INITIAL_FEN),
+		children: [
+			moveNode("e4", "e2e4", [moveNode("e5", "e7e5")]),
+			// Top-level variation 1.d4; its d5 continuation carries a nested
+			// sub-variation 2.Nf3 (path [1, 0, 1]).
+			moveNode("d4", "d2d4", [
+				moveNode("d5", "d7d5", [
+					moveNode("c4", "c2c4"),
+					moveNode("Nf3", "g1f3"),
+				]),
+			]),
+		],
+	};
+	return data;
+}
+
+function assertWellFormed(node: GameTreeNode): void {
+	expect(node).toBeDefined();
+	expect(Array.isArray(node.children)).toBe(true);
+	for (const child of node.children) assertWellFormed(child);
+}
+
 describe("setInitialPosition Variant tag", () => {
 	it("adds an editable Variant Chess960 tag for a 960 start", () => {
 		createRoot((dispose) => {
@@ -210,6 +235,118 @@ describe("stale path after game switch", () => {
 				store.setGameData(shortGame());
 			});
 			expect(store.currentNode()?.fen).toBe(INITIAL_FEN);
+			dispose();
+		});
+	});
+});
+
+describe("delete/promote variation", () => {
+	it("deletes only the innermost branch for a nested variation", () => {
+		createRoot((dispose) => {
+			const store = createGameStore();
+			store.setGameData(gameWithNestedVariation());
+			store.setCurrentPath([1, 0, 1]);
+			store.deleteVariation([1, 0, 1]);
+
+			const tree = store.gameData()!.tree;
+			assertWellFormed(tree);
+			// The outer 1.d4 line survives with only 2.c4 under 1...d5.
+			expect(tree.children.length).toBe(2);
+			expect(tree.children[0].san).toBe("e4");
+			expect(tree.children[1].san).toBe("d4");
+			expect(tree.children[1].children[0].children.map((n) => n.san)).toEqual([
+				"c4",
+			]);
+			expect(store.currentPath()).toEqual([1, 0]);
+			expect(store.canUndo()).toBe(true);
+			dispose();
+		});
+	});
+
+	it("deletes the innermost branch when invoked deeper inside it", () => {
+		createRoot((dispose) => {
+			const store = createGameStore();
+			const game = gameWithNestedVariation();
+			// Extend the nested branch so the click lands past the branch start.
+			game.tree.children[1].children[0].children[1].children = [
+				moveNode("Nc6", "b8c6"),
+			];
+			store.setGameData(game);
+			store.deleteVariation([1, 0, 1, 0]);
+
+			const tree = store.gameData()!.tree;
+			assertWellFormed(tree);
+			expect(tree.children.length).toBe(2);
+			expect(tree.children[1].children[0].children.map((n) => n.san)).toEqual([
+				"c4",
+			]);
+			expect(store.currentPath()).toEqual([1, 0]);
+			dispose();
+		});
+	});
+
+	it("promotes only the innermost branch for a nested variation", () => {
+		createRoot((dispose) => {
+			const store = createGameStore();
+			store.setGameData(gameWithNestedVariation());
+			store.promoteVariation([1, 0, 1]);
+
+			const tree = store.gameData()!.tree;
+			assertWellFormed(tree);
+			// Root order untouched; only the 1...d5 children are swapped.
+			expect(tree.children.map((n) => n.san)).toEqual(["e4", "d4"]);
+			expect(tree.children[1].children[0].children.map((n) => n.san)).toEqual([
+				"Nf3",
+				"c4",
+			]);
+			expect(store.currentPath()).toEqual([1, 0, 0]);
+			dispose();
+		});
+	});
+
+	it("ignores out-of-bounds promote without poisoning the tree", () => {
+		createRoot((dispose) => {
+			const store = createGameStore();
+			store.setGameData(shortGame());
+			store.setCurrentPath([]);
+			store.promoteVariation([5]);
+
+			const tree = store.gameData()!.tree;
+			assertWellFormed(tree);
+			expect(tree.children.map((n) => n.san)).toEqual(["e4"]);
+			expect(store.currentPath()).toEqual([]);
+			expect(store.canUndo()).toBe(false);
+			dispose();
+		});
+	});
+
+	it("ignores out-of-bounds delete without touching history or path", () => {
+		createRoot((dispose) => {
+			const store = createGameStore();
+			store.setGameData(shortGame());
+			store.setCurrentPath([]);
+			store.deleteVariation([5]);
+
+			const tree = store.gameData()!.tree;
+			assertWellFormed(tree);
+			expect(tree.children.map((n) => n.san)).toEqual(["e4"]);
+			expect(store.currentPath()).toEqual([]);
+			expect(store.canUndo()).toBe(false);
+			dispose();
+		});
+	});
+
+	it("ignores delete-from-here with an empty path", () => {
+		createRoot((dispose) => {
+			const store = createGameStore();
+			store.setGameData(shortGame());
+			store.setCurrentPath([]);
+			store.deleteFromHere([]);
+
+			const tree = store.gameData()!.tree;
+			assertWellFormed(tree);
+			expect(tree.children.map((n) => n.san)).toEqual(["e4"]);
+			expect(store.canUndo()).toBe(false);
 			dispose();
 		});
 	});

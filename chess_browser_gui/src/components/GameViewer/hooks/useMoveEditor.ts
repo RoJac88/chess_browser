@@ -109,6 +109,17 @@ export function useMoveEditor(
 		return (ctx as MoveEntry | undefined) ?? menus.contextMenu()?.entry;
 	}
 
+	/** Entry whose path still resolves in the live tree. The menu snapshot
+	 * can lag the tree (e.g. an engine eval write or another edit landed
+	 * while it was open); acting on a stale path must be a no-op. */
+	function liveEntry(ctx: unknown): MoveEntry | undefined {
+		const entry = menuEntry(ctx);
+		if (!entry) return undefined;
+		const data = gameStore.gameData();
+		if (!data || !gameStore.getNodeAt(data.tree, entry.path)) return undefined;
+		return entry;
+	}
+
 	useAction({
 		id: "game.edit-comment",
 		run: (ctx) => {
@@ -148,8 +159,11 @@ export function useMoveEditor(
 	useAction({
 		id: "game.delete-variation",
 		run: (ctx) => {
-			const entry = menuEntry(ctx);
-			if (!entry) return;
+			const entry = liveEntry(ctx);
+			if (!entry) {
+				menus.closeContextMenu();
+				return;
+			}
 			gameStore.deleteVariation(entry.path);
 			menus.closeContextMenu();
 		},
@@ -157,8 +171,11 @@ export function useMoveEditor(
 	useAction({
 		id: "game.promote-variation",
 		run: (ctx) => {
-			const entry = menuEntry(ctx);
-			if (!entry) return;
+			const entry = liveEntry(ctx);
+			if (!entry) {
+				menus.closeContextMenu();
+				return;
+			}
 			gameStore.promoteVariation(entry.path);
 			menus.closeContextMenu();
 		},
@@ -166,8 +183,11 @@ export function useMoveEditor(
 	useAction({
 		id: "game.delete-from-here",
 		run: (ctx) => {
-			const entry = menuEntry(ctx);
-			if (!entry) return;
+			const entry = liveEntry(ctx);
+			if (!entry) {
+				menus.closeContextMenu();
+				return;
+			}
 			gameStore.deleteFromHere(entry.path);
 			menus.closeContextMenu();
 		},

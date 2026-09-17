@@ -122,7 +122,9 @@ function getNodeAt(tree: GameTreeNode, path: number[]): GameTreeNode | null {
 function variationBranch(
 	path: number[],
 ): { parentPath: number[]; branchIndex: number } | null {
-	for (let i = 0; i < path.length; i++) {
+	// Deepest branch first: acting on a move inside a nested variation must
+	// affect only the innermost branch containing it, not an outer one.
+	for (let i = path.length - 1; i >= 0; i--) {
 		if (path[i] > 0) {
 			return { parentPath: path.slice(0, i), branchIndex: path[i] };
 		}
@@ -429,20 +431,42 @@ export function createGameStore(): GameStoreValue {
 		mutate: (parent: GameTreeNode, index: number) => void,
 		nextPath: (parentPath: number[], index: number) => number[],
 	) {
+		if (path.length === 0) return;
 		const parentPath = path.slice(0, -1);
 		const index = path[path.length - 1];
+		// Validate against the live tree before recording history so a
+		// stale or out-of-bounds path leaves history, tree and path
+		// untouched.
+		const live = gameData();
+		const liveParent = live ? getNodeAt(live.tree, parentPath) : null;
+		if (
+			!liveParent ||
+			!Number.isInteger(index) ||
+			index < 0 ||
+			index >= liveParent.children.length
+		) {
+			return;
+		}
 		pushHistory();
 		let applied = false;
 		setGameData((prev) => {
 			if (!prev) return prev;
 			const newTree = structuredClone(prev.tree);
 			const parent = getNodeAt(newTree, parentPath);
-			if (!parent) return prev;
+			if (
+				!parent ||
+				!Number.isInteger(index) ||
+				index < 0 ||
+				index >= parent.children.length
+			) {
+				return prev;
+			}
 			mutate(parent, index);
 			applied = true;
 			return { ...prev, tree: newTree };
 		});
 		if (applied) setCurrentPath(nextPath(parentPath, index));
+		else setUndoStack((prev) => prev.slice(0, -1));
 	}
 
 	function deleteVariation(path: number[]) {
@@ -462,6 +486,9 @@ export function createGameStore(): GameStoreValue {
 			[...branch.parentPath, branch.branchIndex],
 			(parent, index) => {
 				const [promoted] = parent.children.splice(index, 1);
+				// Bounds-checked by mutateParent; never insert undefined into
+				// the tree (that poisoned move cycling until reopen).
+				if (promoted === undefined) return;
 				parent.children.unshift(promoted);
 			},
 			(parentPath) => [...parentPath, 0],
@@ -479,6 +506,10 @@ export function createGameStore(): GameStoreValue {
 	/** Mutates the tree node at `path` inside a fresh tree clone. Records undo
 	 * history; the current path is left untouched unless the caller changes it. */
 	function mutateNode(path: number[], mutate: (node: GameTreeNode) => void) {
+		// Validate before recording history so a stale path (e.g. a menu
+		// entry captured before the tree changed) is a clean no-op.
+		const live = gameData();
+		if (!live || !getNodeAt(live.tree, path)) return;
 		pushHistory();
 		setGameData((prev) => {
 			if (!prev) return prev;
