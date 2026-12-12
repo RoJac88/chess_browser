@@ -1,4 +1,4 @@
-import { useAction, useDispatch } from "../../actions";
+import { useAction } from "../../actions";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 
 interface UnsavedChangesDialogProps {
@@ -10,7 +10,6 @@ interface UnsavedChangesDialogProps {
 }
 
 export function UnsavedChangesDialog(props: UnsavedChangesDialogProps) {
-	const dispatch = useDispatch();
 	useAction({
 		id: "dialog.confirm",
 		when: () => !props.busy,
@@ -42,9 +41,9 @@ export function UnsavedChangesDialog(props: UnsavedChangesDialogProps) {
 					: "Discarding changes and closing the game window."
 			}
 			registerActions={false}
-			onConfirm={() => dispatch("dialog.confirm")}
-			onSecondary={() => dispatch("dialog.discard")}
-			onCancel={() => dispatch("dialog.cancel")}
+			onConfirm={() => props.onSaveAndQuit()}
+			onSecondary={() => props.onDiscard()}
+			onCancel={() => props.onCancel()}
 		/>
 	);
 }

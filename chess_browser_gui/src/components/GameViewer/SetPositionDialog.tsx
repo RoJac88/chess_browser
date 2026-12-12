@@ -62,9 +62,9 @@ export function SetPositionDialog(props: SetPositionDialogProps) {
 		run: () => void handleConfirm(),
 		allowInEditable: true,
 	});
-	// The warning ConfirmDialog owns dialog.cancel while it is open; this
-	// registration stays inert in that state so Escape does not close both
-	// dialogs (the dispatcher runs every matching registration).
+	// The warning ConfirmDialog owns dialog.cancel while it is open (the
+	// topmost eligible dialog handles dialog.* keys); this registration also
+	// stays inert in that state.
 	useAction({
 		id: "dialog.cancel",
 		when: () => !pending(),
@@ -74,7 +74,7 @@ export function SetPositionDialog(props: SetPositionDialogProps) {
 	return (
 		<>
 			<Modal
-				onClose={() => dispatch("dialog.cancel")}
+				onClose={() => props.onCancel()}
 				busy={validating()}
 				wide
 				class="set-position-dialog"
@@ -99,7 +99,7 @@ export function SetPositionDialog(props: SetPositionDialogProps) {
 				<DialogFooter>
 					<Button
 						variant="cancel"
-						onClick={() => dispatch("dialog.cancel")}
+						onClick={() => props.onCancel()}
 						disabled={validating()}
 					>
 						Cancel

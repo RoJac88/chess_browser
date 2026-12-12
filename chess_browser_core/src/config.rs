@@ -836,8 +836,8 @@ pub fn default_keybindings() -> HashMap<String, Vec<String>> {
     bind!("move.advance" => ["ArrowRight", "J"]);
     bind!("move.advance-mainline" => ["Shift+ArrowRight"]);
     bind!("move.back" => ["ArrowLeft", "K"]);
-    bind!("move.first" => ["ArrowUp"]);
-    bind!("move.last" => ["ArrowDown"]);
+    bind!("move.first" => ["ArrowUp", "Home"]);
+    bind!("move.last" => ["ArrowDown", "End"]);
     bind!("game.next" => ["Ctrl+PageDown"]);
     bind!("game.previous" => ["Ctrl+PageUp"]);
     bind!("move.insert" => []);
@@ -1706,6 +1706,8 @@ pub fn merge_default_keybindings(config: &mut Config) -> bool {
 const STALE_KEYBINDING_DEFAULT_UPGRADES: &[(&str, &[&str], &[&str])] = &[
     ("explorer.select-next", &["ArrowDown"], &["ArrowDown", "J"]),
     ("explorer.select-previous", &["ArrowUp"], &["ArrowUp", "K"]),
+    ("move.first", &["ArrowUp"], &["ArrowUp", "Home"]),
+    ("move.last", &["ArrowDown"], &["ArrowDown", "End"]),
 ];
 
 pub fn load_config_from_path(path: &Path, announce: bool) -> ConfigLoadResult {
@@ -2840,6 +2842,19 @@ mod tests {
             config.keybindings["explorer.select-previous"],
             ["ArrowUp", "K"]
         );
+    }
+
+    #[test]
+    fn stale_move_navigation_keybindings_gain_home_and_end() {
+        let (config, _, keybindings_changed) = parse_config(
+            "[keybindings]\n\"move.first\" = [\"ArrowUp\"]\n\"move.last\" = [\"ArrowDown\", \"X\"]\n",
+        )
+        .expect("parse stale keybindings");
+
+        assert!(keybindings_changed);
+        assert_eq!(config.keybindings["move.first"], ["ArrowUp", "Home"]);
+        // Customized bindings are left alone.
+        assert_eq!(config.keybindings["move.last"], ["ArrowDown", "X"]);
     }
 
     #[test]

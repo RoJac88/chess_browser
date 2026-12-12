@@ -92,6 +92,16 @@ function flattenTree(
 	return entries;
 }
 
+function mainlineEndPath(root: GameTreeNode): number[] {
+	const path: number[] = [];
+	let node = root;
+	while (node.children.length > 0) {
+		path.push(0);
+		node = node.children[0];
+	}
+	return path;
+}
+
 function hasDrawingAnnotations(node: GameTreeNode): boolean {
 	return node.tags.some(
 		(tag) => (tag.key === "%csl" || tag.key === "%cal") && tag.value.trim(),
@@ -247,7 +257,13 @@ export function MoveList(props: MoveListProps) {
 			</For>
 			<span
 				class="move-entry move-entry__result"
-				onClick={() => dispatch("move.last")}
+				// The result belongs to the main line, so it jumps to the main
+				// line's end even while a variation is being viewed.
+				onClick={() =>
+					dispatch("move.jump-to-ply", {
+						path: mainlineEndPath(store.gameData()!.tree),
+					})
+				}
 			>
 				{store.gameData()!.tags.result}
 			</span>

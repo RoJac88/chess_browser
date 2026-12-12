@@ -1,5 +1,5 @@
 import { createSignal, For, onMount, Show } from "solid-js";
-import { useAction, useDispatch } from "../actions";
+import { useAction } from "../actions";
 import { events } from "../bindings";
 import type { DeepChecks, FileProperties, FileSizeEntry } from "../commands";
 import {
@@ -37,7 +37,6 @@ interface PropertiesDialogProps {
 }
 
 export function PropertiesDialog(props: PropertiesDialogProps) {
-	const dispatch = useDispatch();
 	useAction({ id: "dialog.cancel", run: props.onClose });
 	const tasks = useTasks();
 	const [data, setData] = createSignal<FileProperties | null>(null);
@@ -218,7 +217,7 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 
 	return (
 		<Modal
-			onClose={() => dispatch("dialog.cancel")}
+			onClose={() => props.onClose()}
 			ariaLabel="Properties"
 			wide
 			class="properties-dialog"
@@ -354,7 +353,7 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 				</Show>
 			</div>
 			<DialogFooter>
-				<Button variant="cancel" onClick={() => dispatch("dialog.cancel")}>
+				<Button variant="cancel" onClick={() => props.onClose()}>
 					Close
 				</Button>
 			</DialogFooter>

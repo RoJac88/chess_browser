@@ -1,6 +1,6 @@
 import type { JSX } from "solid-js";
 import { Show } from "solid-js";
-import { useAction, useDispatch } from "../../actions";
+import { useAction } from "../../actions";
 import { Button } from "./Button";
 import { DialogFooter } from "./DialogFooter";
 import { Modal } from "./Modal";
@@ -24,7 +24,6 @@ interface ConfirmDialogProps {
 }
 
 export function ConfirmDialog(props: ConfirmDialogProps) {
-	const dispatch = useDispatch();
 	const registerActions = () => props.registerActions !== false;
 
 	if (registerActions()) {
@@ -41,11 +40,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
 	}
 
 	return (
-		<Modal
-			onClose={() => dispatch("dialog.cancel")}
-			busy={props.busy}
-			closeOnEscape={false}
-		>
+		<Modal onClose={() => props.onCancel()} busy={props.busy}>
 			<Show when={props.busy}>
 				<div class="dialog__body">
 					<h2 class="dialog__title">{props.busyTitle ?? props.title}</h2>
@@ -69,20 +64,17 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
 					{props.children}
 				</div>
 				<DialogFooter>
-					<Button variant="cancel" onClick={() => dispatch("dialog.cancel")}>
+					<Button variant="cancel" onClick={() => props.onCancel()}>
 						Cancel
 					</Button>
 					<Show when={props.secondaryLabel && props.onSecondary}>
-						<Button
-							variant="primary"
-							onClick={() => dispatch("dialog.discard")}
-						>
+						<Button variant="primary" onClick={() => props.onSecondary?.()}>
 							{props.secondaryLabel}
 						</Button>
 					</Show>
 					<Button
 						variant={props.danger ? "danger" : "primary"}
-						onClick={() => dispatch("dialog.confirm")}
+						onClick={() => props.onConfirm()}
 					>
 						{props.confirmLabel}
 					</Button>

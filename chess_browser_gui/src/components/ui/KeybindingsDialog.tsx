@@ -3,7 +3,6 @@ import {
 	type ActionId,
 	actionRegistry,
 	useAction,
-	useDispatch,
 	useRegisteredActions,
 } from "../../actions";
 import { useConfig } from "../../stores/configStore";
@@ -73,7 +72,6 @@ function keyParts(binding: string): string[] {
 }
 
 export function KeybindingsDialog() {
-	const dispatch = useDispatch();
 	const registeredActions = useRegisteredActions();
 	const configStore = useConfig();
 	const [open, setOpen] = createSignal(false);
@@ -118,7 +116,7 @@ export function KeybindingsDialog() {
 	return (
 		<Show when={open()}>
 			<Modal
-				onClose={() => dispatch("dialog.cancel")}
+				onClose={() => close()}
 				ariaLabel={title()}
 				class="keybindings-dialog"
 			>
@@ -199,7 +197,7 @@ export function KeybindingsDialog() {
 					</Show>
 				</p>
 				<DialogFooter>
-					<Button variant="cancel" onClick={() => dispatch("dialog.cancel")}>
+					<Button variant="cancel" onClick={() => close()}>
 						Close
 					</Button>
 				</DialogFooter>

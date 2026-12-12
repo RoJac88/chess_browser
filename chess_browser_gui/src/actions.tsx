@@ -396,12 +396,6 @@ export const actionRegistry = {
 	"dialog.discard": { id: "dialog.discard", label: "Discard changes" },
 } as const satisfies Record<string, ActionDef>;
 
-export const confirmMessages: Partial<Record<ActionId, string>> = {
-	"game.paste": "Paste from clipboard?",
-	"table.delete": "Delete selected rows?",
-	"table.paste": "Paste rows from clipboard?",
-};
-
 export interface SelectionContext {
 	key: string | number;
 	index: number;
@@ -441,22 +435,17 @@ interface Registration {
 	allowInEditable?: boolean;
 }
 
-export interface ConfirmRequest {
-	actionId: ActionId;
-	message: string;
-	onConfirm: () => void;
-}
-
 interface Actions {
 	register: (registration: Registration) => () => void;
 	dispatchAction: (id: ActionId, context?: unknown, event?: Event) => void;
 	registeredActions: Accessor<ActionId[]>;
-	pendingConfirm: Accessor<ConfirmRequest | null>;
-	confirm: () => void;
-	cancel: () => void;
 }
 
 const ActionsContext = createContext<Actions>();
+
+function isExclusiveAction(id: ActionId): boolean {
+	return id.startsWith("dialog.");
+}
 
 function normalizedKey(key: string): string {
 	if (key === "Plus") return "+";
@@ -508,8 +497,6 @@ export function ActionProvider(props: {
 }) {
 	const registrations = new Set<Registration>();
 	let triggerMap = new Map<string, ActionId[]>();
-	const [pendingConfirm, setPendingConfirm] =
-		createSignal<ConfirmRequest | null>(null);
 	const [registrationVersion, setRegistrationVersion] = createSignal(0);
 
 	createEffect(() => {
@@ -542,38 +529,31 @@ export function ActionProvider(props: {
 		);
 	};
 
-	const dispatchAction = (id: ActionId, context?: unknown, event?: Event) => {
-		const message = confirmMessages[id];
-		if (message) {
-			setPendingConfirm({
-				actionId: id,
-				message,
-				onConfirm: () => {
-					for (const reg of registrations) {
-						if (reg.id !== id) continue;
-						if (event && reg.when && !reg.when(event)) continue;
-						reg.run(context);
-					}
-				},
-			});
-			return;
+	/**
+	 * Registrations that should handle `id`, in registration order.
+	 * `dialog.*` actions belong to the topmost dialog only: dialogs mount in
+	 * stacking order, so the last eligible registration wins and a nested
+	 * dialog never also confirms or cancels the dialog beneath it.
+	 */
+	const handlersFor = (
+		id: ActionId,
+		eligible: (registration: Registration) => boolean,
+	): Registration[] => {
+		const matches: Registration[] = [];
+		for (const registration of registrations) {
+			if (registration.id === id && eligible(registration))
+				matches.push(registration);
 		}
-		for (const reg of registrations) {
-			if (reg.id !== id) continue;
-			if (event && reg.when && !reg.when(event)) continue;
+		return isExclusiveAction(id) ? matches.slice(-1) : matches;
+	};
+
+	const dispatchAction = (id: ActionId, context?: unknown, event?: Event) => {
+		for (const reg of handlersFor(
+			id,
+			(r) => !(event && r.when && !r.when(event)),
+		)) {
 			reg.run(context);
 		}
-	};
-
-	const confirm = () => {
-		const pending = pendingConfirm();
-		if (!pending) return;
-		pending.onConfirm();
-		setPendingConfirm(null);
-	};
-
-	const cancel = () => {
-		setPendingConfirm(null);
 	};
 
 	onMount(() => {
@@ -583,23 +563,12 @@ export function ActionProvider(props: {
 			const editable = isEditableTarget(event.target);
 			let handled = false;
 			for (const id of triggerMap.get(trigger) ?? []) {
-				for (const registration of registrations) {
-					if (
-						registration.id !== id ||
-						(editable && !registration.allowInEditable) ||
-						(registration.when && !registration.when(event))
-					)
-						continue;
-					const message = confirmMessages[id];
-					if (message) {
-						setPendingConfirm({
-							actionId: id,
-							message,
-							onConfirm: () => registration.run(),
-						});
-					} else {
-						registration.run();
-					}
+				for (const registration of handlersFor(
+					id,
+					(r) =>
+						!(editable && !r.allowInEditable) && !(r.when && !r.when(event)),
+				)) {
+					registration.run();
 					handled ||= registration.preventDefault ?? true;
 				}
 			}
@@ -615,9 +584,6 @@ export function ActionProvider(props: {
 				register,
 				dispatchAction,
 				registeredActions,
-				pendingConfirm,
-				confirm,
-				cancel,
 			}}
 		>
 			{props.children}
@@ -650,19 +616,4 @@ export function useDispatch(): (
 	if (!actions)
 		throw new Error("useDispatch must be used within an ActionProvider");
 	return actions.dispatchAction;
-}
-
-export function useConfirmDialog(): {
-	pendingConfirm: Accessor<ConfirmRequest | null>;
-	confirm: () => void;
-	cancel: () => void;
-} {
-	const actions = useContext(ActionsContext);
-	if (!actions)
-		throw new Error("useConfirmDialog must be used within an ActionProvider");
-	return {
-		pendingConfirm: actions.pendingConfirm,
-		confirm: actions.confirm,
-		cancel: actions.cancel,
-	};
 }

@@ -144,7 +144,7 @@ export function EditMoveDialog(props: EditMoveDialogProps) {
 
 	return (
 		<Modal
-			onClose={() => dispatch("dialog.cancel")}
+			onClose={() => props.onCancel()}
 			class="edit-move-dialog"
 			ariaLabel={`Edit move ${props.moveLabel}`}
 		>
@@ -225,7 +225,7 @@ export function EditMoveDialog(props: EditMoveDialogProps) {
 				</div>
 			</div>
 			<div class="edit-move-dialog__actions">
-				<Button variant="cancel" onClick={() => dispatch("dialog.cancel")}>
+				<Button variant="cancel" onClick={() => props.onCancel()}>
 					Cancel
 				</Button>
 				<Button variant="primary" onClick={() => dispatch("move-edit.save")}>
