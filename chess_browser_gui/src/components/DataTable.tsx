@@ -1,7 +1,13 @@
 import { Button } from "@kobalte/core/button";
 import { createVirtualizer } from "@tanstack/solid-virtual";
 import type { JSX } from "solid-js";
-import { createEffect, createMemo, createSignal, For } from "solid-js";
+import {
+	createEffect,
+	createMemo,
+	createSignal,
+	createUniqueId,
+	For,
+} from "solid-js";
 import { type SelectionContext, useAction, useDispatch } from "../actions";
 import type { SortState } from "../lib/composables";
 import { EmptyState } from "./ui/EmptyState";
@@ -59,6 +65,8 @@ interface DataTableProps<T, K extends string | number> {
 	onColumnResize?: (key: string, width: number) => void;
 	onColumnReorder?: (newOrder: string[]) => void;
 	emptyMessage?: string;
+	/** Accessible name of the grid ("Games", "players"). */
+	ariaLabel?: string;
 	footer?: JSX.Element;
 	getCellClass?: (row: T, column: DataTableColumn<T>) => string;
 	getRowClass?: (row: T) => string;
@@ -79,6 +87,20 @@ export function DataTable<T, K extends string | number>(
 	props: DataTableProps<T, K>,
 ) {
 	let containerRef: HTMLDivElement | undefined;
+	// Ids for grid semantics: the focusable scroll area is the grid, adopts
+	// the header row via aria-owns and points aria-activedescendant at the
+	// keyboard cursor row so row changes are announced.
+	const gridId = createUniqueId();
+	const headerRowId = `${gridId}-header`;
+	const rowId = (index: number) => `${gridId}-row-${index}`;
+	const isRowSelected = (key: K) =>
+		props.selectAllActive
+			? !props.selectedKeys.has(key)
+			: props.selectedKeys.has(key);
+	const activeDescendant = () => {
+		const index = props.lastClickedIndex;
+		return index != null && index < count() ? rowId(index) : undefined;
+	};
 
 	const [scrollTick, setScrollTick] = createSignal(0);
 	const [draggingColKey, setDraggingColKey] = createSignal<string | null>(null);
@@ -570,10 +592,22 @@ export function DataTable<T, K extends string | number>(
 
 	return (
 		<div class="data-table">
-			<div class="data-table__header">
+			{/* biome-ignore lint/a11y/useFocusableInteractive: focus stays on the grid (aria-activedescendant); focusable rows would drop focus when virtualized rows unmount */}
+			{/* biome-ignore lint/a11y/useSemanticElements: virtualized grid with absolutely positioned rows; native table layout cannot host it */}
+			<div class="data-table__header" id={headerRowId} role="row">
 				<For each={headerCols()}>
 					{(h) => (
+						// biome-ignore lint/a11y/useFocusableInteractive: focus stays on the grid (aria-activedescendant); focusable rows would drop focus when virtualized rows unmount
+						// biome-ignore lint/a11y/useSemanticElements: header cell of the virtualized ARIA grid (see header row)
 						<div
+							role="columnheader"
+							aria-sort={
+								h.isSorted
+									? props.sortState?.direction === "asc"
+										? "ascending"
+										: "descending"
+									: undefined
+							}
 							class="data-table__header-cell"
 							classList={{
 								"data-table__header-cell--right": h.col.align === "right",
@@ -616,10 +650,17 @@ export function DataTable<T, K extends string | number>(
 					)}
 				</For>
 			</div>
+			{/* biome-ignore lint/a11y/useSemanticElements: virtualized grid with absolutely positioned rows; native table layout cannot host it */}
 			<div
 				class="data-table__scroll"
 				ref={containerRef}
-				// biome-ignore lint/a11y/noNoninteractiveTabindex: focusable virtualized scroll region for keyboard scrolling
+				role="grid"
+				aria-label={props.ariaLabel}
+				aria-owns={headerRowId}
+				aria-rowcount={count() + 1}
+				aria-colcount={props.columns.length}
+				aria-multiselectable={props.multiSelect ?? false}
+				aria-activedescendant={activeDescendant()}
 				tabIndex={0}
 				onClick={handleContainerClick}
 				onDragOver={props.onDragOver}
@@ -641,6 +682,7 @@ export function DataTable<T, K extends string | number>(
 								if (!data) {
 									return (
 										<div
+											aria-hidden="true"
 											class="data-table__row data-table__row--placeholder"
 											style={`position: absolute; top: ${row.item.start}px; width: 100%;`}
 										>
@@ -663,15 +705,19 @@ export function DataTable<T, K extends string | number>(
 								// would freeze the indicator until the next
 								// scroll-triggered row re-render.
 								return (
+									// biome-ignore lint/a11y/useFocusableInteractive: focus stays on the grid (aria-activedescendant); focusable rows would drop focus when virtualized rows unmount
+									// biome-ignore lint/a11y/useSemanticElements: row of the virtualized ARIA grid (see grid)
 									<div
+										id={rowId(row.index)}
+										role="row"
+										aria-rowindex={row.index + 2}
+										aria-selected={isRowSelected(key)}
 										class="data-table__row"
 										data-active={
 											(props.activeKeys?.has(key) ?? false) ? "true" : undefined
 										}
 										classList={{
-											"data-table__row--selected": props.selectAllActive
-												? !props.selectedKeys.has(key)
-												: props.selectedKeys.has(key),
+											"data-table__row--selected": isRowSelected(key),
 											"data-table__row--active":
 												props.activeKeys?.has(key) ?? false,
 											[rowClass]: rowClass !== "",
@@ -691,7 +737,10 @@ export function DataTable<T, K extends string | number>(
 														);
 												const extra = props.getCellClass?.(data, col) ?? "";
 												return (
+													// biome-ignore lint/a11y/useFocusableInteractive: focus stays on the grid (aria-activedescendant); focusable rows would drop focus when virtualized rows unmount
+													// biome-ignore lint/a11y/useSemanticElements: cell of the virtualized ARIA grid (see grid)
 													<div
+														role="gridcell"
 														class="data-table__cell"
 														classList={{
 															"data-table__cell--right": col.align === "right",

@@ -278,3 +278,13 @@ export function categoryMembers(
 export function optionsForCategory(category: NagCategory): NagOption[] {
 	return category.options.filter((option) => hasNagSymbol(option.nag));
 }
+
+/** Spoken name of a NAG ("good move", "White is winning"); falls back to
+ * its symbol, then to the raw `$n` form, for NAGs outside the categories. */
+export function nagLabel(nag: number): string {
+	for (const category of NAG_CATEGORIES) {
+		const option = category.options.find((o) => o.nag === nag);
+		if (option) return option.label;
+	}
+	return hasNagSymbol(nag) ? nagSymbolStr(nag) : `$${nag}`;
+}

@@ -2,6 +2,7 @@ import { createEffect, createMemo, For, Show } from "solid-js";
 import { useDispatch } from "../../actions";
 import type { GameTreeNode, MoveEntry } from "../../commands";
 import {
+	nagLabel,
 	nagQuality,
 	nagSymbolStr,
 	primaryNagQuality,
@@ -108,6 +109,24 @@ function hasDrawingAnnotations(node: GameTreeNode): boolean {
 	);
 }
 
+/** DOM id of a move entry; the list's aria-activedescendant points at it. */
+function moveEntryId(path: number[]): string {
+	return `move-entry-${path.join("-")}`;
+}
+
+/** Screen-reader name of a move: number, SAN, annotations, and whether it
+ * sits in a variation or carries a comment or drawings. */
+function moveAccessibleLabel(entry: MoveEntry, san: string): string {
+	const parts = [
+		`${entry.move_number}${entry.is_white ? "." : "..."} ${san}`,
+		...entry.nags.map(nagLabel),
+	];
+	if (entry.is_variation) parts.push("variation");
+	if (entry.has_drawings) parts.push("has drawings");
+	if (entry.comment) parts.push(`comment: ${entry.comment}`);
+	return parts.join(", ");
+}
+
 export function MoveList(props: MoveListProps) {
 	const dispatch = useDispatch();
 	const store = useGameStore();
@@ -133,8 +152,19 @@ export function MoveList(props: MoveListProps) {
 		});
 	});
 
+	const activeDescendant = () => {
+		const path = store.currentPath();
+		return path.length > 0 ? moveEntryId(path) : undefined;
+	};
+
 	return (
-		<div class="move-list">
+		<div
+			class="move-list"
+			role="listbox"
+			aria-label="Moves"
+			aria-activedescendant={activeDescendant()}
+			tabIndex={0}
+		>
 			<For each={moveEntries()}>
 				{(entry, index) => {
 					const showMoveNumber =
@@ -157,6 +187,11 @@ export function MoveList(props: MoveListProps) {
 						);
 					})();
 
+					const san = formatSan(
+						sanWithSuffix(entry.san, entry.is_check, entry.is_checkmate),
+						gvConfig.notationStyle(),
+					);
+
 					const sanQuality =
 						entry.nags.length > 0
 							? (primaryNagQuality(entry.nags) ?? "other")
@@ -165,7 +200,12 @@ export function MoveList(props: MoveListProps) {
 					return (
 						<>
 							{breakBefore && <br />}
+							{/* biome-ignore lint/a11y/useFocusableInteractive: focus stays on the listbox (aria-activedescendant); entries re-render on every edit and would drop focus */}
 							<span
+								id={moveEntryId(entry.path)}
+								role="option"
+								aria-selected={isCurrentMove(entry)}
+								aria-label={moveAccessibleLabel(entry, san)}
 								class="move-entry"
 								classList={{
 									"move-entry--variation": entry.is_variation,
@@ -204,14 +244,7 @@ export function MoveList(props: MoveListProps) {
 										"move-entry__san--current": isCurrentMove(entry),
 									}}
 								>
-									{formatSan(
-										sanWithSuffix(
-											entry.san,
-											entry.is_check,
-											entry.is_checkmate,
-										),
-										gvConfig.notationStyle(),
-									)}
+									{san}
 								</span>
 								<Show when={entry.nags.length > 0}>
 									<span
@@ -230,14 +263,13 @@ export function MoveList(props: MoveListProps) {
 									</span>
 								</Show>
 								<Show when={entry.has_drawings}>
-									<button
-										type="button"
+									<span
+										aria-hidden="true"
 										class="move-entry__drawings"
 										classList={{
 											"move-entry__drawings--current": isCurrentMove(entry),
 										}}
 										title="Drawings on this position"
-										aria-label="Drawings on this position"
 										onContextMenu={(e) => {
 											e.preventDefault();
 											e.stopPropagation();
@@ -245,7 +277,7 @@ export function MoveList(props: MoveListProps) {
 										}}
 									>
 										<DrawingIcon size={12} />
-									</button>
+									</span>
 								</Show>
 								<Show when={entry.comment}>
 									<span class="move-entry__comment">{` ${entry.comment}`}</span>
@@ -255,7 +287,12 @@ export function MoveList(props: MoveListProps) {
 					);
 				}}
 			</For>
+			{/* biome-ignore lint/a11y/useFocusableInteractive: option of the listbox above; focus stays on the listbox */}
 			<span
+				role="option"
+				aria-selected={false}
+				aria-label={`Result ${store.gameData()!.tags.result}, go to end of main line`}
+				title="Go to the end of the main line"
 				class="move-entry move-entry__result"
 				// The result belongs to the main line, so it jumps to the main
 				// line's end even while a variation is being viewed.
