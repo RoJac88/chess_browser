@@ -196,6 +196,7 @@ export function EntityList(props: EntityListProps) {
 				rows={sortedEntries()}
 				getKey={(e) => e.name}
 				columns={columns()}
+				ariaLabel={props.countLabel}
 				selectedKeys={selection()}
 				lastClickedIndex={lastClickedIndex()}
 				onSelectionChange={(keys, last) => {

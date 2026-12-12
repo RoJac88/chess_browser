@@ -86,6 +86,7 @@ export function GamesTable(props: GamesTableProps) {
 			getRowAt={props.getGameAt}
 			getKey={(g) => g.id}
 			columns={columns()}
+			ariaLabel="Games"
 			multiSelect
 			selectedKeys={props.selection ?? EMPTY_SELECTION}
 			selectAllActive={props.selectAllActive}

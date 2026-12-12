@@ -362,14 +362,29 @@ export function GameViewer(props: GameViewerProps) {
 		);
 	});
 
+	function hasTextSelection(): boolean {
+		const selection = window.getSelection();
+		return (
+			selection !== null &&
+			!selection.isCollapsed &&
+			selection.toString().trim() !== ""
+		);
+	}
+
 	async function handleCopyGame() {
 		const data = gameStore.gameData();
 		if (!data) return;
-		const annotations = await treeToAnnotations(
-			data.initial_comment,
-			data.initial_tags,
-			data.tree,
-		);
+		let annotations: Awaited<ReturnType<typeof treeToAnnotations>>;
+		try {
+			annotations = await treeToAnnotations(
+				data.initial_comment,
+				data.initial_tags,
+				data.tree,
+			);
+		} catch {
+			// The command layer already reported the error.
+			return;
+		}
 		const isPgn = props.format === "pgn";
 		const isClipboard = props.format === "clipboard";
 		const newGame = props.mode === "new" && gameStore.createdId() === null;
@@ -610,7 +625,9 @@ export function GameViewer(props: GameViewerProps) {
 	});
 	useAction({
 		id: "game.copy",
-		when: shortcutsAllowed,
+		// With text selected (a comment, the game header), Ctrl+C keeps its
+		// native meaning and copies that text instead of the whole game.
+		when: () => shortcutsAllowed() && !hasTextSelection(),
 		run: () => void handleCopyGame(),
 	});
 	useAction({ id: "game.undo", when: shortcutsAllowed, run: gameStore.undo });
