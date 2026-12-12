@@ -40,7 +40,7 @@ export function NameInputDialog(props: NameInputDialogProps) {
 	useAction({ id: "dialog.cancel", run: props.onClose });
 
 	return (
-		<Modal onClose={() => dispatch("dialog.cancel")} busy={creating()}>
+		<Modal onClose={() => props.onClose()} busy={creating()}>
 			<div class="dialog__body">
 				<h2 class="dialog__title">{props.title}</h2>
 				<Show when={props.path}>
@@ -64,7 +64,7 @@ export function NameInputDialog(props: NameInputDialogProps) {
 			<DialogFooter>
 				<Button
 					variant="cancel"
-					onClick={() => dispatch("dialog.cancel")}
+					onClick={() => props.onClose()}
 					disabled={creating()}
 				>
 					Cancel

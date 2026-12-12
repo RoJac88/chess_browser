@@ -70,13 +70,15 @@ export function useGameNavigation(
 		gameStore.setCurrentPath([]);
 	}
 
+	/** End of the line being viewed: inside a variation this stays in the
+	 * variation (follows its first children) instead of jumping to the end
+	 * of the main line. */
 	function goToEnd() {
 		stopPlay();
-		const data = gameStore.gameData();
-		if (!data) return;
+		let node = gameStore.currentNode();
+		if (!node) return;
 
-		const path: number[] = [];
-		let node = data.tree;
+		const path = [...gameStore.currentPath()];
 		while (node.children.length > 0) {
 			path.push(0);
 			node = node.children[0];

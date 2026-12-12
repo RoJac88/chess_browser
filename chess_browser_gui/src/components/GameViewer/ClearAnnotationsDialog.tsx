@@ -1,5 +1,5 @@
 import { createSignal, For } from "solid-js";
-import { useAction, useDispatch } from "../../actions";
+import { useAction } from "../../actions";
 import type { CommentSelections } from "../../stores/gameStore";
 import { CheckboxRow } from "../ui/CheckboxRow";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
@@ -24,7 +24,6 @@ const COMMENT_OPTIONS: { key: keyof CommentSelections; label: string }[] = [
 ];
 
 export function ClearAnnotationsDialog(props: ClearAnnotationsDialogProps) {
-	const dispatch = useDispatch();
 	const [nags, setNags] = createSignal(false);
 	const [variations, setVariations] = createSignal(false);
 	const [comments, setComments] = createSignal<CommentSelections>({
@@ -72,8 +71,8 @@ export function ClearAnnotationsDialog(props: ClearAnnotationsDialogProps) {
 			confirmLabel="Clear"
 			danger
 			registerActions={false}
-			onConfirm={() => dispatch("dialog.confirm")}
-			onCancel={() => dispatch("dialog.cancel")}
+			onConfirm={() => collectAndConfirm()}
+			onCancel={() => props.onCancel()}
 		>
 			<div class="clear-annotations-dialog__list">
 				<CheckboxRow

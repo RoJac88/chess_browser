@@ -167,7 +167,7 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
 
 	return (
 		<Modal
-			onClose={() => dispatch("dialog.cancel")}
+			onClose={() => props.onCancel()}
 			busy={saving()}
 			wide
 			class="save-game"
@@ -411,7 +411,7 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
 			<DialogFooter>
 				<Button
 					variant="cancel"
-					onClick={() => dispatch("dialog.cancel")}
+					onClick={() => props.onCancel()}
 					disabled={saving()}
 				>
 					Cancel

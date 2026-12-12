@@ -20,7 +20,6 @@ import {
 import { TasksPane } from "./components/TasksPane/TasksPane";
 import { Button } from "./components/ui/Button";
 import { ConfirmDialog } from "./components/ui/ConfirmDialog";
-import { GlobalConfirmDialog } from "./components/ui/GlobalConfirmDialog";
 import { KeybindingsDialog } from "./components/ui/KeybindingsDialog";
 import { SectionSwitcher } from "./components/ui/SectionSwitcher";
 import { useTauriEvent } from "./lib/composables";
@@ -87,7 +86,6 @@ function AppToasts() {
 function WindowChrome(props: { children?: JSX.Element }) {
 	return (
 		<>
-			<GlobalConfirmDialog />
 			<KeybindingsDialog />
 			{props.children}
 			<AppToasts />

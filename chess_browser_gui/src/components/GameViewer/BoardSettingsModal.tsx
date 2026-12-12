@@ -1,5 +1,5 @@
 import { createSignal, onMount, Show } from "solid-js";
-import { useAction, useDispatch } from "../../actions";
+import { useAction } from "../../actions";
 import type { StyleCatalog } from "../../commands";
 import { extractError, getStyleCatalog } from "../../commands";
 import { useConfig } from "../../stores/configStore";
@@ -15,7 +15,6 @@ interface BoardSettingsModalProps {
 }
 
 export function BoardSettingsModal(props: BoardSettingsModalProps) {
-	const dispatch = useDispatch();
 	useAction({ id: "dialog.cancel", run: props.onClose });
 	const configStore = useConfig();
 	const [catalog, setCatalog] = createSignal<StyleCatalog>({
@@ -38,7 +37,7 @@ export function BoardSettingsModal(props: BoardSettingsModalProps) {
 
 	return (
 		<Modal
-			onClose={() => dispatch("dialog.cancel")}
+			onClose={() => props.onClose()}
 			wide
 			class="settings-modal"
 			ariaLabel="Board and pieces settings"

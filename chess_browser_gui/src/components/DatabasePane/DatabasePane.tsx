@@ -957,6 +957,20 @@ export function DatabasePane(props: DatabasePaneProps) {
 			.catch((e) => showError("Operation failed", extractError(e).message));
 	};
 
+	/** Delete key: only ever deletes. The toolbar button turns into an
+	 * explicit Restore when the selection is already deleted; a key named
+	 * Delete must not silently do the opposite. */
+	const handleDeleteKey = () => {
+		if (restoreMode()) {
+			showInfo(
+				"Already deleted",
+				"The selected games are already deleted. Use Restore in the toolbar to bring them back.",
+			);
+			return;
+		}
+		void handleDelete();
+	};
+
 	const handleConfirmDelete = async () => {
 		const ids = deleteTarget();
 		if (!ids || ids.length === 0) return;
@@ -1694,7 +1708,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 								onColumnResize={handleColumnResize}
 								onColumnReorder={handleColumnReorder}
 								onActivate={handleActivate}
-								onDeleteKey={handleDelete}
+								onDeleteKey={handleDeleteKey}
 								onCopyKey={handleCopy}
 								onPasteKey={handlePaste}
 								transfer={transferSource()}

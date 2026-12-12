@@ -39,7 +39,7 @@ export function EditInitialCommentDialog(props: EditInitialCommentDialogProps) {
 
 	return (
 		<Modal
-			onClose={() => dispatch("dialog.cancel")}
+			onClose={() => props.onCancel()}
 			class="edit-initial-comment-dialog"
 			ariaLabel="Edit initial comment"
 		>
@@ -63,7 +63,7 @@ export function EditInitialCommentDialog(props: EditInitialCommentDialogProps) {
 				/>
 			</div>
 			<div class="edit-initial-comment-dialog__actions">
-				<Button variant="cancel" onClick={() => dispatch("dialog.cancel")}>
+				<Button variant="cancel" onClick={() => props.onCancel()}>
 					Cancel
 				</Button>
 				<Button variant="primary" onClick={() => dispatch("move-edit.save")}>
