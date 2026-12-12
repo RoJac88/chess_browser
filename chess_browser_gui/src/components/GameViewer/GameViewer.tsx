@@ -38,6 +38,7 @@ import {
 	removePlaylist,
 } from "../../lib/playlist";
 import { createPaneResize } from "../../lib/usePaneResize";
+import { createWheelStepper } from "../../lib/wheelStepper";
 import { showError, showSuccess } from "../../notify";
 import { useConfig } from "../../stores/configStore";
 import { createGameStore, GameStoreProvider } from "../../stores/gameStore";
@@ -624,6 +625,10 @@ export function GameViewer(props: GameViewerProps) {
 		preventDefault: false,
 	});
 
+	// Trackpads send many small wheel events per swipe; step per distance
+	// travelled instead of per event.
+	const wheelStep = createWheelStepper();
+
 	function handleWheel(e: WheelEvent) {
 		if (!e.shiftKey) {
 			const target = e.target as HTMLElement | null;
@@ -645,11 +650,12 @@ export function GameViewer(props: GameViewerProps) {
 			}
 		}
 		e.preventDefault();
-		if (e.deltaY > 0) {
+		const step = wheelStep(e);
+		if (step > 0) {
 			const mode = configStore.mouseWheelMode();
 			if (mode === "none") return;
 			dispatch(mode === "mainline" ? "move.advance-mainline" : "move.advance");
-		} else if (e.deltaY < 0) {
+		} else if (step < 0) {
 			dispatch("move.back");
 		}
 	}
