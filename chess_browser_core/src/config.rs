@@ -824,6 +824,8 @@ pub fn default_keybindings() -> HashMap<String, Vec<String>> {
     bind!("game.play-pause" => ["P"]);
     bind!("game.edit-metadata" => ["F2"]);
     bind!("game.clear-annotations" => []);
+    bind!("game.analyze" => ["Primary+Shift+A"]);
+    bind!("game.cancel-analysis" => []);
     bind!("game.paste-as-mainline" => []);
     bind!("game.paste-as-variation" => []);
     bind!("game.cancel-paste" => []);
@@ -953,6 +955,7 @@ pub fn default_keybindings() -> HashMap<String, Vec<String>> {
     bind!("db.clear-filter" => []);
     bind!("db.append-to-app-clipboard" => []);
     bind!("db.delete-games" => []);
+    bind!("db.analyze-games" => []);
     bind!("clipboard.move-games" => []);
     bind!("clipboard.clear-app-clipboard" => []);
     bind!("clipboard.delete-games" => []);

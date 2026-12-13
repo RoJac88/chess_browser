@@ -6,6 +6,7 @@ pub mod database;
 pub mod db_traits;
 pub mod error;
 pub mod filesystem;
+pub mod game_analysis;
 pub mod game_view;
 pub mod import_pipeline;
 pub mod maintenance;

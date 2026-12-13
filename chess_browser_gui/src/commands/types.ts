@@ -26,6 +26,7 @@ export type { CommandError };
 // These are verbatim backend shapes; the wire JSON is unchanged, so reads
 // behave exactly as before.
 
+// Engine game analysis (background task) shapes.
 export type {
 	AnnotatedMove as AnnotatedMoveDto,
 	AssociationDto as TrackerAssociation,
@@ -62,6 +63,8 @@ export type {
 	FilterCoverageDto as FilterCoverage,
 	FsEntry,
 	FsEntryType,
+	GameAnalysis,
+	GameAnalysisReadyDto as GameAnalysisReady,
 	GameFiltersDto_Deserialize as TrackerFiltersInput,
 	GameFiltersDto_Serialize as TrackerFilters,
 	GameIdsPageDto,
@@ -74,17 +77,22 @@ export type {
 	IngestReportDto as IngestReport,
 	IntegrityProblemDto as IntegrityProblem,
 	MoveIntel,
+	MoveJudgement,
 	MoveResult as MoveResultDto,
+	OpeningReport,
 	PasteOutcomeDto as PasteOutcome,
 	PasteResolveDto as PasteResolveResult,
 	PasteSourceDto as PasteSourceCount,
 	PasteSourcesDto as PasteSources,
 	PgnErrorDto as PgnParseError,
+	PlyAnalysis,
 	PositionInfo as PositionInfoDto,
 	ProviderDto as TrackerProvider,
+	ReferenceGame,
 	ReplyMoves,
 	ResourceTypeDto as TrackerResourceType,
 	SelectionStatsDto as SelectionStats,
+	SideSummary,
 	SourcePresenceDto as SourcePresence,
 	StorageEntryDto as StorageEntry,
 	StorageEntryDto as FileSizeEntry,

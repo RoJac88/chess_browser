@@ -39,7 +39,10 @@ export function usePositionSetup(
 
 	useAction({
 		id: "game.set-position",
-		when: () => options.shortcutsAllowed() && !!gameStore.gameData(),
+		when: () =>
+			options.shortcutsAllowed() &&
+			!!gameStore.gameData() &&
+			!gameStore.locked(),
 		run: () => setShowSetPositionDialog(true),
 	});
 

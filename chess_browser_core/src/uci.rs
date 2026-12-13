@@ -28,6 +28,8 @@ const READYOK_TIMEOUT: Duration = Duration::from_secs(5);
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 /// Minimum interval between analysis snapshots emitted without a new depth.
 const INFO_EMIT_INTERVAL: Duration = Duration::from_millis(300);
+/// How often a bounded [`UciEngine::search`] checks its cancel flag.
+const SEARCH_CANCEL_POLL: Duration = Duration::from_millis(50);
 
 // ---------------------------------------------------------------------------
 // Engine process plumbing
@@ -50,7 +52,10 @@ impl EngineProcess {
         let mut cmd = Command::new(path);
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::null())
+            // Never leak an engine: dropping the last handle (e.g. a
+            // panicking analysis task) kills the process.
+            .kill_on_drop(true);
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
         let mut child = cmd
@@ -374,6 +379,45 @@ pub struct UciLine {
     pub score_mate: Option<i32>,
 }
 
+/// Final state of one bounded [`UciEngine::search`].
+#[derive(Clone, Debug)]
+pub struct SearchResult {
+    /// Deepest completed depth the engine reported.
+    pub depth: u32,
+    /// Lines sorted by multipv index (best first), white-positive scores.
+    pub lines: Vec<UciLine>,
+}
+
+/// Why a bounded search did not produce a result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SearchError {
+    /// The caller's cancel flag was raised; the engine was stopped.
+    Cancelled,
+    /// The engine failed (exited, unreadable output, write error).
+    Failed(String),
+}
+
+impl std::fmt::Display for SearchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SearchError::Cancelled => f.write_str("The search was cancelled."),
+            SearchError::Failed(message) => f.write_str(message),
+        }
+    }
+}
+
+/// True for `info` lines whose score is only a search bound (aspiration
+/// window fail-high/fail-low): their score is not the line's value.
+fn is_bound_info(attrs: &[UciInfoAttribute]) -> bool {
+    attrs.iter().any(|attr| {
+        matches!(
+            attr,
+            UciInfoAttribute::Score { lower_bound: Some(true), .. }
+                | UciInfoAttribute::Score { upper_bound: Some(true), .. }
+        )
+    })
+}
+
 /// Lifecycle of the analysis session, mirrored verbatim in UI status strings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AnalysisStatus {
@@ -642,6 +686,107 @@ impl UciEngine {
     /// Sends `quit`, kills the process and reaps it.
     pub async fn quit(&mut self) {
         self.process.quit().await;
+    }
+
+    /// Sends one `setoption` message.
+    pub async fn set_option(&mut self, name: &str, value: &str) -> Result<(), String> {
+        self.process
+            .send(&UciMessage::SetOption {
+                name: name.to_string(),
+                value: Some(value.to_string()),
+            })
+            .await
+    }
+
+    /// Starts a fresh game (`ucinewgame`) and waits for `readyok`, so the
+    /// next search does not reuse hash entries from an unrelated game.
+    pub async fn new_game(&mut self) -> Result<(), String> {
+        self.process.send(&UciMessage::UciNewGame).await?;
+        self.process.send(&UciMessage::IsReady).await?;
+        tokio::time::timeout(READYOK_TIMEOUT, self.process.wait_until_ready())
+            .await
+            .map_err(|_| "The engine did not become ready.".to_string())?
+    }
+
+    /// Runs one bounded `go depth N` search on `fen` and returns the final
+    /// multipv lines (white-positive scores, SAN and UCI pv), sorted by
+    /// multipv index. Bound-only (`lowerbound`/`upperbound`) infos are
+    /// ignored so the reported scores are exact.
+    ///
+    /// `cancel` is polled every [`SEARCH_CANCEL_POLL`]; once set, the search
+    /// is stopped (`stop` + bounded wait for `bestmove`) and
+    /// [`SearchError::Cancelled`] is returned, leaving the engine idle and
+    /// reusable. Reads go through a cancel-safe line stream, so polling
+    /// never drops a partially read engine line.
+    pub async fn search(
+        &mut self,
+        fen: &str,
+        depth: u32,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<SearchResult, SearchError> {
+        use std::sync::atomic::Ordering;
+
+        let depth = depth.clamp(1, u32::from(u8::MAX));
+        self.send_position(fen).await.map_err(SearchError::Failed)?;
+        self.process
+            .send(&UciMessage::Go {
+                time_control: None,
+                search_control: Some(vampirc_uci::uci::UciSearchControl::depth(depth as u8)),
+            })
+            .await
+            .map_err(SearchError::Failed)?;
+
+        let mut lines: HashMap<u16, LineAggregate> = HashMap::new();
+        let mut best_depth = 0u32;
+        let mut nps = 0u64;
+        let EngineProcess { stdin, stdout, .. } = &mut self.process;
+        let mut stream = (&mut *stdout).lines();
+        let mut poll = tokio::time::interval(SEARCH_CANCEL_POLL);
+        poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                line = stream.next_line() => {
+                    let raw = match line {
+                        Ok(Some(raw)) => raw,
+                        Ok(None) => {
+                            return Err(SearchError::Failed(
+                                "The engine exited during the search.".into(),
+                            ))
+                        }
+                        Err(e) => {
+                            return Err(SearchError::Failed(format!(
+                                "Failed to read from engine: {e}"
+                            )))
+                        }
+                    };
+                    match parse_one(raw.trim_end()) {
+                        UciMessage::BestMove { .. } => break,
+                        UciMessage::Info(attrs) if !is_bound_info(&attrs) => {
+                            handle_info(&mut lines, &mut best_depth, &mut nps, &attrs);
+                        }
+                        _ => {}
+                    }
+                }
+                _ = poll.tick() => {
+                    if cancel.load(Ordering::Relaxed) {
+                        let _ = send_raw(stdin, &UciMessage::Stop).await;
+                        let _ = tokio::time::timeout(STOP_TIMEOUT, async {
+                            while let Ok(Some(raw)) = stream.next_line().await {
+                                if matches!(parse_one(raw.trim_end()), UciMessage::BestMove { .. }) {
+                                    break;
+                                }
+                            }
+                        })
+                        .await;
+                        return Err(SearchError::Cancelled);
+                    }
+                }
+            }
+        }
+        Ok(SearchResult {
+            depth: best_depth,
+            lines: build_lines(&lines, fen),
+        })
     }
 
     /// Drives a long-lived analysis session: pumps engine output into

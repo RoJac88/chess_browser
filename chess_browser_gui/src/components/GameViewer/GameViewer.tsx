@@ -51,6 +51,7 @@ import { openNewGameWindow, setCurrentWindowTitle } from "../../webview";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { LoadingState } from "../ui/LoadingState";
 import { StatusMessage } from "../ui/StatusMessage";
+import { AnalysisBanner } from "./AnalysisBanner";
 import { BoardSettingsModal } from "./BoardSettingsModal";
 import { BoardViewToolbar } from "./BoardViewToolbar";
 import { BookTab } from "./BookTab";
@@ -65,6 +66,7 @@ import { EvalPane } from "./EvalPane";
 import { GamesTab, type GamesTabNotice } from "./GamesTab";
 import { GameToolbar } from "./GameToolbar";
 import { useEvalWriter } from "./hooks/useEvalWriter";
+import { useGameAnalysis } from "./hooks/useGameAnalysis";
 import { useGameNavigation } from "./hooks/useGameNavigation";
 import { useGamePersistence } from "./hooks/useGamePersistence";
 import { useMoveEditor } from "./hooks/useMoveEditor";
@@ -233,6 +235,10 @@ export function GameViewer(props: GameViewerProps) {
 		},
 	);
 	const lifecycle = useWindowLifecycle(gameStore);
+	const analysis = useGameAnalysis(props, gameStore, configStore, {
+		windowLabel: lifecycle.windowLabel,
+		shortcutsAllowed,
+	});
 	const editor = useMoveEditor(gameStore, configStore, menus);
 	useEnginePaneActions(configStore);
 	useDisplayActions(configStore, {
@@ -493,6 +499,13 @@ export function GameViewer(props: GameViewerProps) {
 	 * window-close guard). Refused while any modal owns the keyboard. */
 	function requestSwitchGame(id: number) {
 		if (!shortcutsAllowed()) return;
+		if (gameStore.locked()) {
+			showError(
+				"Analysis in progress",
+				"Wait for the engine analysis to finish (or cancel it) before switching games.",
+			);
+			return;
+		}
 		if (id === currentGameId() || switchingGame()) return;
 		if (playlist()?.games.find((g) => g.id === id)?.deleted) {
 			showError(
@@ -718,13 +731,25 @@ export function GameViewer(props: GameViewerProps) {
 			<GameViewerConfigProvider store={configStore}>
 				<div
 					class="game-viewer"
-					classList={{ "game-viewer--resizing": isResizing() }}
+					classList={{
+						"game-viewer--resizing": isResizing(),
+						"game-viewer--locked": analysis.busy(),
+					}}
 				>
+					<Show when={analysis.busy()}>
+						<AnalysisBanner
+							task={analysis.activeTask()}
+							applying={analysis.applying()}
+							onCancel={analysis.cancelAnalysis}
+						/>
+					</Show>
 					<div class="game-viewer__header">
 						<GameToolbar
 							dispatch={dispatch}
 							isSaving={persistence.isSaving()}
 							isReadOnly={props.format === "chessbase"}
+							isAnalyzing={analysis.busy()}
+							noEngine={!configStore.selectedEngine()}
 						/>
 						<Show when={gameStore.gameData() && !gameStore.loading()}>
 							<div
@@ -763,7 +788,9 @@ export function GameViewer(props: GameViewerProps) {
 										turnColor={gameStore.currentTurnColor()}
 										isCheck={gameStore.currentIsCheck()}
 										lastMove={gameStore.currentLastMove()}
-										legalMoves={gameStore.currentLegalMoves()}
+										legalMoves={
+											gameStore.locked() ? {} : gameStore.currentLegalMoves()
+										}
 										drawingShapes={gameStore.currentDrawingShapes()}
 										showDrawingShapes={configStore.showDrawingShapes()}
 										overlayShapes={overlayShapes()}

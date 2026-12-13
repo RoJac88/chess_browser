@@ -59,6 +59,10 @@ export interface GameStoreValue {
 	setCreatedId: Setter<number | null>;
 	maxHistory: Accessor<number>;
 	setMaxHistory: Setter<number>;
+	/** True while the game is read-only (e.g. under engine analysis): every
+	 * editing operation below is a no-op. Navigation stays available. */
+	locked: Accessor<boolean>;
+	setLocked: Setter<boolean>;
 
 	currentNode: Accessor<GameTreeNode | null>;
 	currentFen: Accessor<string>;
@@ -183,6 +187,13 @@ export function createGameStore(): GameStoreValue {
 	const [error, setError] = createSignal<string | null>(null);
 	const [createdId, setCreatedId] = createSignal<number | null>(null);
 	const [maxHistory, setMaxHistory] = createSignal(100);
+	const [locked, setLocked] = createSignal(false);
+	/** Wraps an editing operation so it does nothing while locked. */
+	const editing =
+		<A extends unknown[]>(fn: (...args: A) => void) =>
+		(...args: A) => {
+			if (!locked()) fn(...args);
+		};
 	const [undoStack, setUndoStack] = createSignal<HistoryEntry[]>([]);
 	const [redoStack, setRedoStack] = createSignal<HistoryEntry[]>([]);
 
@@ -605,6 +616,8 @@ export function createGameStore(): GameStoreValue {
 		setCreatedId,
 		maxHistory,
 		setMaxHistory,
+		locked,
+		setLocked,
 		currentNode,
 		currentFen,
 		currentTurnColor,
@@ -622,22 +635,22 @@ export function createGameStore(): GameStoreValue {
 		canRedo,
 		editableGameSnapshot,
 		pushHistory,
-		undo,
-		redo,
+		undo: editing(undo),
+		redo: editing(redo),
 		clearHistory,
 		getNodeAt,
-		insertMoveAsMainline,
-		insertMoveAsVariation,
-		setInitialPosition,
-		handleDrawingChange,
-		deleteVariation,
-		promoteVariation,
-		deleteFromHere,
-		removeComment,
-		removeDrawings,
-		editInitialComment,
-		saveEdit,
-		handleClearAnnotations,
+		insertMoveAsMainline: editing(insertMoveAsMainline),
+		insertMoveAsVariation: editing(insertMoveAsVariation),
+		setInitialPosition: editing(setInitialPosition),
+		handleDrawingChange: editing(handleDrawingChange),
+		deleteVariation: editing(deleteVariation),
+		promoteVariation: editing(promoteVariation),
+		deleteFromHere: editing(deleteFromHere),
+		removeComment: editing(removeComment),
+		removeDrawings: editing(removeDrawings),
+		editInitialComment: editing(editInitialComment),
+		saveEdit: editing(saveEdit),
+		handleClearAnnotations: editing(handleClearAnnotations),
 	};
 }
 

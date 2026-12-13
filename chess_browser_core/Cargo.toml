@@ -35,6 +35,8 @@ memmap2.workspace = true
 ureq = { workspace = true, optional = true }
 
 [dev-dependencies]
+# Current-thread runtime to drive the async analysis pipeline in unit tests.
+tokio = { version = "1", features = ["rt"] }
 criterion = { version = "0.5", features = ["html_reports"] }
 tempfile = "3"
 

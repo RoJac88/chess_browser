@@ -18,6 +18,7 @@ mod session_cache;
 mod config;
 mod db_settings;
 mod dto;
+mod analysis;
 mod engine;
 mod entity_cache;
 mod error;
@@ -51,6 +52,9 @@ pub struct AppState {
     pub board_states: Mutex<HashMap<String, board_state::BoardStateEntry>>,
     pub pgn_clipboard: Mutex<Option<clipboard::PgnClipboardSlot>>,
     pub engine_tasks: EngineTasks,
+    /// Engine processes of running analysis tasks, keyed by task id, so app
+    /// exit can kill them (their tasks never get to shut them down).
+    pub analysis_engines: Mutex<HashMap<u64, Arc<tokio::sync::Mutex<tokio::process::Child>>>>,
     /// Bounds how many game-page queries may hit SQLite concurrently.
     pub page_permits: Arc<tokio::sync::Semaphore>,
     /// Active index-rebuild cancel flags keyed by database path (lazy
@@ -195,6 +199,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         engine::engine_set_position,
         engine::engine_continue,
         engine::engine_stop,
+        analysis::create_game_analysis_task,
+        analysis::apply_game_analysis_to_buffer,
         tracker::list_trackers,
         tracker::list_database_trackers,
         tracker::create_tracker,
@@ -220,6 +226,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         events::DatabasesChanged,
         events::OpenSettings,
         events::DatabaseOpenFailed,
+        analysis::GameAnalysisReady,
     ])
 }
 
@@ -249,6 +256,10 @@ pub fn run() {
                             .unwrap()
                             .remove(label);
                         engine::kill_engine(&app.state::<AppState>().engine_tasks, label);
+                        // Nobody is left to receive a window analysis.
+                        for task in app.state::<AppState>().tasks.cancel_window_analyses(label) {
+                            let _ = events::TaskUpdated(task).emit(app);
+                        }
                         let _ = events::BoardStatesChanged(()).emit(app);
                     }
                 }
@@ -270,6 +281,7 @@ pub fn run() {
             board_states: Mutex::new(HashMap::new()),
             pgn_clipboard: Mutex::new(None),
             engine_tasks: Arc::new(Mutex::new(HashMap::new())),
+            analysis_engines: Mutex::new(HashMap::new()),
             page_permits: Arc::new(tokio::sync::Semaphore::new(8)),
             rebuild_cancels: Mutex::new(HashMap::new()),
             book_cancels: Arc::new(Mutex::new(HashMap::new())),
@@ -286,7 +298,13 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
-            engine::kill_all_engines(&app_handle.state::<AppState>().engine_tasks);
+            let state = app_handle.state::<AppState>();
+            engine::kill_all_engines(&state.engine_tasks);
+            for (_, child) in state.analysis_engines.lock().unwrap().drain() {
+                if let Ok(mut child) = child.try_lock() {
+                    let _ = child.start_kill();
+                }
+            }
         }
     });
 }

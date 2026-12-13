@@ -1,0 +1,53 @@
+.analysis-banner {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-md);
+	padding: var(--spacing-xs) var(--spacing-md);
+	background: var(--color-bg-info);
+	color: var(--color-text-info);
+	border-bottom: 1px solid var(--color-border);
+	border-left: 3px solid var(--color-info);
+	font-size: var(--font-size-sm);
+}
+
+.analysis-banner__icon {
+	flex: none;
+}
+
+.analysis-banner__text {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	flex: 1 1 auto;
+}
+
+.analysis-banner__title {
+	font-weight: 600;
+}
+
+.analysis-banner__detail {
+	color: var(--color-text-secondary);
+	font-size: var(--font-size-xs);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.analysis-banner__progress {
+	flex: 0 0 160px;
+}
+
+/* Read-only while analysed: the board and notation stay navigable but are
+ * visibly inert for editing. */
+.game-viewer--locked .game-viewer__moves-area,
+.game-viewer--locked .game-viewer__board-wrap {
+	opacity: 0.85;
+}
+
+.game-viewer--locked .game-viewer__tab-panels {
+	background-image: repeating-linear-gradient(
+		-45deg,
+		transparent 0 10px,
+		var(--color-accent-soft) 10px 11px
+	);
+}

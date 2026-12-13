@@ -65,7 +65,8 @@ export function useEvalWriter(
 		if (value == null) return;
 
 		const data = gameStore.gameData();
-		if (!data || suppressAutoEvalWrites) return;
+		// Read-only while an engine analysis runs: it writes the evals itself.
+		if (!data || suppressAutoEvalWrites || gameStore.locked()) return;
 		const path = gameStore.currentPath();
 		// The path may be stale (e.g. an engine tick racing a game switch);
 		// skip the write instead of throwing on a missing node.

@@ -120,6 +120,9 @@ export function usePasteHandling(
 			return;
 		}
 
+		// The game may have been locked (engine analysis) while the paste
+		// round-tripped through the backend.
+		if (gameStore.locked()) return;
 		if (outcome.kind === "applied") {
 			gameStore.pushHistory();
 			gameStore.setGameData(structuredClone(outcome.data));

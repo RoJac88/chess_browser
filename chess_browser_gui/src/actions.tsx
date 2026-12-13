@@ -33,6 +33,14 @@ export const actionRegistry = {
 		id: "game.clear-annotations",
 		label: "Clear annotations",
 	},
+	"game.analyze": {
+		id: "game.analyze",
+		label: "Analyze game with engine",
+	},
+	"game.cancel-analysis": {
+		id: "game.cancel-analysis",
+		label: "Cancel engine analysis",
+	},
 	"move.advance": { id: "move.advance", label: "Next move" },
 	"move.advance-mainline": {
 		id: "move.advance-mainline",
@@ -370,6 +378,10 @@ export const actionRegistry = {
 		label: "Append to app clipboard",
 	},
 	"db.delete-games": { id: "db.delete-games", label: "Delete selected games" },
+	"db.analyze-games": {
+		id: "db.analyze-games",
+		label: "Analyze selected games with engine",
+	},
 	"db.import": { id: "db.import", label: "Import databases" },
 	"db.export-selection": {
 		id: "db.export-selection",

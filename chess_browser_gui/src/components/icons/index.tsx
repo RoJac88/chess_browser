@@ -37,6 +37,7 @@ import {
 	FaSolidListCheck,
 	FaSolidLock,
 	FaSolidMagnifyingGlass,
+	FaSolidMagnifyingGlassChart,
 	FaSolidMicrochip,
 	FaSolidPalette,
 	FaSolidPaste,
@@ -318,6 +319,10 @@ export function WrenchIcon(props: IconProps) {
 
 export function MoveIcon(props: IconProps) {
 	return <FaSolidArrowRightArrowLeft {...props} />;
+}
+
+export function AnalyzeIcon(props: IconProps) {
+	return <FaSolidMagnifyingGlassChart {...props} />;
 }
 
 export function EngineIcon(props: IconProps) {

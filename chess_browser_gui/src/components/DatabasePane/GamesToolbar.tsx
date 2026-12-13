@@ -2,6 +2,7 @@ import { Show } from "solid-js";
 import type { ActionId } from "../../actions";
 import { toolbarIconSize } from "../../uiPreferences";
 import {
+	AnalyzeIcon,
 	ClearFilterIcon,
 	ClipboardPlusIcon,
 	CopyIcon,
@@ -32,6 +33,8 @@ interface GamesToolbarProps {
 	showFilter?: boolean;
 	showCreateGame?: boolean;
 	showDelete?: boolean;
+	showAnalyze?: boolean;
+	analyzeDisabled?: boolean;
 	// App clipboard extensions — keep defaults compatible with existing callers
 	showCopy?: boolean;
 	showAppend?: boolean;
@@ -153,6 +156,15 @@ export function GamesToolbar(props: GamesToolbarProps) {
 						icon={EraserIcon}
 						title="Clear app clipboard"
 						disabled={(props.totalCount ?? 0) === 0 || !!props.clearing}
+					/>
+				</Show>
+				<Show when={props.showAnalyze}>
+					<ToolbarButton
+						dispatch={props.dispatch}
+						action="db.analyze-games"
+						icon={AnalyzeIcon}
+						title="Analyze selected games with engine"
+						disabled={!!props.analyzeDisabled}
 					/>
 				</Show>
 				<Show when={props.showDelete !== false}>

@@ -106,6 +106,65 @@ pub struct BookPositionStats {
     pub moves: Vec<BookMoveStats>,
 }
 
+/// A reference-database game cited by the engine analysis (e.g. a notable
+/// game in the analysed opening).
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+pub struct ReferenceGame {
+    pub game_id: u32,
+    pub white: String,
+    pub black: String,
+    pub white_elo: Option<u16>,
+    pub black_elo: Option<u16>,
+    pub event: Option<String>,
+    pub year: Option<u16>,
+    /// PGN result token (`1-0`, `0-1`, `1/2-1/2`, `*`).
+    pub result: String,
+    /// The game's moves (UCI) from the queried position to its end.
+    pub continuation: Vec<String>,
+}
+
+impl ReferenceGame {
+    pub(crate) fn from_tags(game_id: u32, tags: &GameTags, continuation: Vec<String>) -> Self {
+        Self {
+            game_id,
+            white: tags.white.clone().unwrap_or_else(|| "?".into()),
+            black: tags.black.clone().unwrap_or_else(|| "?".into()),
+            white_elo: tags.white_elo,
+            black_elo: tags.black_elo,
+            event: tags.event.clone().filter(|e| !e.trim().is_empty() && e != "?"),
+            year: tags.date.and_then(|d| d.year),
+            result: tags
+                .result
+                .map(|r| r.as_pgn_str().to_string())
+                .unwrap_or_else(|| "*".into()),
+            continuation,
+        }
+    }
+
+    /// One-line citation: `White (2780) – Black (2750), Event 2014, 1-0`.
+    pub fn citation(&self) -> String {
+        let player = |name: &str, elo: Option<u16>| match elo {
+            Some(elo) => format!("{name} ({elo})"),
+            None => name.to_string(),
+        };
+        let mut out = format!(
+            "{} – {}",
+            player(&self.white, self.white_elo),
+            player(&self.black, self.black_elo)
+        );
+        match (&self.event, self.year) {
+            (Some(event), Some(year)) => out.push_str(&format!(", {event} {year}")),
+            (Some(event), None) => out.push_str(&format!(", {event}")),
+            (None, Some(year)) => out.push_str(&format!(", {year}")),
+            (None, None) => {}
+        }
+        out.push_str(&format!(", {}", self.result));
+        out
+    }
+}
+
 /// On-disk usability of the position index for book queries. Reported
 /// without opening a rebuild path, so the caller decides whether to browse
 /// stale data or ask for a rebuild first.
@@ -389,6 +448,72 @@ impl Database {
             .collect();
         self.metadata_db.update_book_start_batch(&entries)?;
         tx.commit()
+    }
+
+    /// Distinct game ids the exact position index lists for `fen`
+    /// (tombstone-filtered, deduplicated, soft-deleted games *included*:
+    /// callers filter with [`Self::deleted_game_ids`] when it matters).
+    /// Index-only and lenient like every book query: never rebuilds, so a
+    /// stale index may still list a game whose mainline changed.
+    pub fn position_game_ids(&self, fen: &str, cancel: Option<&AtomicBool>) -> Result<Vec<u32>> {
+        let hash = BoardState::new(Some(fen))?.hash();
+        self.collect_book_postings_with_cancel(hash, cancel)
+    }
+
+    /// Ids of every soft-deleted game.
+    pub fn deleted_game_ids(&self) -> Result<std::collections::HashSet<u32>> {
+        self.metadata_db.deleted_ids()
+    }
+
+    /// The `limit` strongest games among `candidates` that really reach
+    /// `fen` (replay-verified, so stale postings are skipped), ranked by the
+    /// weaker player's rating, then the stronger one's. Soft-deleted and
+    /// unrated-on-both-sides games rank last; deleted games are skipped.
+    pub fn notable_games(
+        &self,
+        fen: &str,
+        candidates: &[u32],
+        limit: usize,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<ReferenceGame>> {
+        if limit == 0 || candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        let hash = BoardState::new(Some(fen))?.hash();
+        let mut sorted: Vec<u32> = candidates.to_vec();
+        sorted.sort_unstable();
+        check_cancelled(cancel)?;
+        let meta = self.metadata_db.book_rows(&sorted)?;
+        let mut ranked: Vec<(u16, u16, u32)> = meta
+            .iter()
+            .filter(|(_, m)| !m.deleted)
+            .map(|(&id, m)| {
+                let (w, b) = (m.white_elo.unwrap_or(0), m.black_elo.unwrap_or(0));
+                (w.min(b), w.max(b), id)
+            })
+            .collect();
+        // Strongest first; ties by id for determinism.
+        ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
+
+        let mut out = Vec::with_capacity(limit);
+        for (index, (_, _, id)) in ranked.into_iter().enumerate() {
+            if out.len() >= limit {
+                break;
+            }
+            if index % 64 == 0 {
+                check_cancelled(cancel)?;
+            }
+            let Some(game) = self.storage.read_game(CbdbGameId(id))? else {
+                continue;
+            };
+            let Some(ply) = first_match_ply(&game.initial_fen, &game.moves, hash) else {
+                continue;
+            };
+            let tags = self.metadata_db.get_by_id(id)?.unwrap_or_default();
+            let continuation = game.moves[ply as usize..].to_vec();
+            out.push(ReferenceGame::from_tags(id, &tags, continuation));
+        }
+        Ok(out)
     }
 
     /// Streams the exact-index game ids for `hash` with tombstone filtering
@@ -1313,6 +1438,53 @@ mod tests {
         assert!(db.book_index_status().unwrap().book_start_ready);
         let stats = db.book_position_stats(START_FEN, 10).unwrap();
         assert_eq!(stats.total_games, 2);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    #[test]
+    fn opening_report_over_a_real_reference_database() {
+        use crate::game_analysis::{DatabaseReference, opening_report};
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let games = [
+            ("A", 2700, 2650, "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 1-0"),
+            ("B", 2500, 2400, "1. e4 e5 2. Nf3 d6 1-0"),
+            ("C", 2200, 2100, "1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 0-1"),
+        ];
+        for (name, w, b, moves) in games {
+            let result = moves.rsplit(' ').next().unwrap();
+            ingest(&mut db, &db_path, &format!("{name}.pgn"), &game_pgn(name, Some(w), Some(b), result, moves));
+        }
+        let analysed: Vec<String> = ["e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "a7a6"]
+            .iter()
+            .map(|m| m.to_string())
+            .collect();
+
+        let mut reference = DatabaseReference::new(&db, None, None).unwrap();
+        let report = opening_report(START_FEN, &analysed, &mut reference).unwrap().unwrap();
+        assert_eq!(report.last_book_ply, Some(3));
+        assert_eq!(report.book_games, Some(2));
+        assert_eq!(report.novelty_ply, Some(4));
+        assert_eq!(report.known_moves.len(), 1);
+        assert_eq!(report.known_moves[0].san, "Bc4");
+        assert_eq!(report.known_moves[0].games, 2);
+        let cited: Vec<&str> = report.notable_games.iter().map(|g| g.white.as_str()).collect();
+        assert_eq!(cited, vec!["W", "W"]);
+        assert_eq!(report.notable_games[0].white_elo, Some(2700));
+        assert_eq!(report.notable_games[1].white_elo, Some(2200));
+        assert_eq!(report.notable_games[0].citation(), "W (2700) – B (2650), A, 1-0");
+        // Continuations start at the queried position (after 2...Nc6).
+        assert_eq!(report.notable_games[0].continuation, vec!["f1c4", "f8c5"]);
+        assert_eq!(report.notable_games[1].continuation, vec!["f1c4", "g8f6"]);
+
+        // The analysed game itself (id 0 here) is excluded from the counts.
+        let mut reference = DatabaseReference::new(&db, Some(0), None).unwrap();
+        let report = opening_report(START_FEN, &analysed, &mut reference).unwrap().unwrap();
+        assert_eq!(report.book_games, Some(1));
+        assert_eq!(report.notable_games.len(), 1);
+        assert_eq!(report.notable_games[0].white_elo, Some(2200));
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
