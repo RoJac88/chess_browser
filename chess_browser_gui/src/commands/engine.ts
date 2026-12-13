@@ -1,8 +1,22 @@
 import { Channel } from "@tauri-apps/api/core";
-import type { EngineInfoDto } from "../bindings";
+import type {
+	AnalysisTargetDto,
+	EngineInfoDto,
+	GameAnalysis,
+} from "../bindings";
 import { commands as gen } from "../bindings";
 import { fromResult } from "./error";
-import type { EngineConfig, EngineHandshake, EngineInfo } from "./types";
+import { toSelectorDto } from "./mappings";
+import type {
+	AnnotatedMoveDto,
+	CommentTag,
+	EngineConfig,
+	EngineHandshake,
+	EngineInfo,
+	GameSelector,
+	GameViewData,
+	Task,
+} from "./types";
 
 export function engineHandshake(path: string): Promise<EngineHandshake> {
 	return fromResult(gen.engineHandshake(path), { silent: true });
@@ -65,4 +79,54 @@ export function enginePause(label: string): Promise<void> {
 
 export function engineStop(label: string): Promise<void> {
 	return fromResult(gen.engineStop(label), { silent: true }).then(() => {});
+}
+
+// ---------------------------------------------------------------------------
+// Game analysis (background task)
+// ---------------------------------------------------------------------------
+
+/** What an analysis task works on: a game window's buffer, or stored games
+ * picked in a database pane. */
+export type GameAnalysisTarget =
+	| {
+			kind: "window";
+			label: string;
+			title: string;
+			initialFen: string;
+			moves: string[];
+			dbPath: string | null;
+			gameId: number | null;
+	  }
+	| {
+			kind: "stored";
+			dbPath: string;
+			dbName: string;
+			selector: GameSelector;
+	  };
+
+/** Queues an engine analysis task (one analysis runs at a time). */
+export function createGameAnalysisTask(
+	engine: EngineConfig,
+	depth: number,
+	target: GameAnalysisTarget,
+): Promise<Task> {
+	const wire: AnalysisTargetDto =
+		target.kind === "stored"
+			? { ...target, selector: toSelectorDto(target.selector) }
+			: target;
+	return fromResult(gen.createGameAnalysisTask(engine, depth, wire), {
+		silent: true,
+	});
+}
+
+/** Merges a finished analysis into a game window's buffer; returns the
+ * rebuilt tree and initial comment/tags (header tags are not touched). */
+export function applyGameAnalysisToBuffer(req: {
+	initialFen: string;
+	initialComment: string | null;
+	initialTags: CommentTag[];
+	annotations: AnnotatedMoveDto[];
+	analysis: GameAnalysis;
+}): Promise<GameViewData> {
+	return fromResult(gen.applyGameAnalysisToBuffer(req), { silent: true });
 }

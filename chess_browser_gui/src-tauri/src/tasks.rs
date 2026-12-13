@@ -61,6 +61,9 @@ pub(crate) struct TaskShared {
     kind: String,
     title: String,
     target_path: Option<String>,
+    /// Serialization lane: tasks sharing a lane run one at a time. Defaults
+    /// to the target database path; engine analysis uses a global lane.
+    lane: String,
     target_name: String,
     cancellable: bool,
     created_at: u64,
@@ -174,7 +177,7 @@ fn report_from_static(
 /// The operation a task runs once confirmed/started. Kept out of the
 /// serialized snapshot; only the display payload crosses IPC.
 #[derive(Clone)]
-enum TaskJob {
+pub(crate) enum TaskJob {
     ImportPgn {
         db_path: String,
         pgn_paths: Vec<String>,
@@ -185,6 +188,7 @@ enum TaskJob {
         tracker_id: i64,
         db_path: String,
     },
+    GameAnalysis(Box<crate::analysis::GameAnalysisJob>),
 }
 
 #[derive(Clone)]
@@ -304,6 +308,11 @@ impl TaskContext {
         self.app.clone()
     }
 
+    /// Id of the task this worker runs.
+    pub fn task_id(&self) -> u64 {
+        self.shared.id
+    }
+
     /// Snapshot record clone for `'static` observer closures.
     pub(crate) fn shared(&self) -> Arc<TaskShared> {
         Arc::clone(&self.shared)
@@ -372,12 +381,44 @@ impl TaskManager {
         auto_confirm_deadline: Option<u64>,
         status: TaskStatusDto,
     ) -> Arc<TaskShared> {
+        let lane = lane_key(&target_path);
+        self.register_in_lane(
+            job,
+            kind,
+            title,
+            target_path,
+            lane,
+            target_name,
+            cancellable,
+            payload,
+            auto_confirm_deadline,
+            status,
+        )
+    }
+
+    /// [`Self::register`] with an explicit serialization lane.
+    // Same positional display metadata as `register`, plus the lane.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn register_in_lane(
+        &self,
+        job: TaskJob,
+        kind: &str,
+        title: &str,
+        target_path: Option<String>,
+        lane: String,
+        target_name: String,
+        cancellable: bool,
+        payload: Option<TaskPayloadDto>,
+        auto_confirm_deadline: Option<u64>,
+        status: TaskStatusDto,
+    ) -> Arc<TaskShared> {
         let id = self.inner.seq.fetch_add(1, Ordering::Relaxed);
         let shared = Arc::new(TaskShared {
             id,
             kind: kind.to_string(),
             title: title.to_string(),
-            target_path: target_path.clone(),
+            target_path,
+            lane: lane.clone(),
             target_name,
             cancellable,
             created_at: now_ms(),
@@ -395,7 +436,6 @@ impl TaskManager {
         });
         let mut st = self.lock();
         if status == TaskStatusDto::Queued {
-            let lane = lane_key(&target_path);
             st.lanes.entry(lane).or_default().push_back(id);
         }
         st.tasks.insert(id, Arc::clone(&shared));
@@ -416,8 +456,7 @@ impl TaskManager {
             return Err("This task has already been started".to_string());
         }
         shared.set_status(TaskStatusDto::Queued);
-        let lane = lane_key(&shared.target_path);
-        st.lanes.entry(lane).or_default().push_back(id);
+        st.lanes.entry(shared.lane.clone()).or_default().push_back(id);
         Ok(shared)
     }
 
@@ -444,6 +483,30 @@ impl TaskManager {
             _ => {}
         }
         Ok(shared)
+    }
+
+    /// Cancels every non-terminal engine analysis targeting the game window
+    /// `label` (the window closed: nobody is left to receive the result).
+    /// Returns the snapshots to broadcast.
+    pub fn cancel_window_analyses(&self, label: &str) -> Vec<TaskDto> {
+        let ids: Vec<u64> = {
+            let st = self.lock();
+            st.tasks
+                .values()
+                .filter(|t| {
+                    !t.status().is_terminal()
+                        && matches!(
+                            &t.payload,
+                            Some(TaskPayloadDto::GameAnalysis { window_label: Some(l), .. }) if l == label
+                        )
+                })
+                .map(|t| t.id)
+                .collect()
+        };
+        ids.into_iter()
+            .filter_map(|id| self.cancel(id).ok())
+            .map(|shared| snapshot(&shared))
+            .collect()
     }
 
     fn remove(&self, id: u64) -> Result<TaskDto, String> {
@@ -516,7 +579,7 @@ impl TaskManager {
                     }
                 }
                 let busy = st.tasks.values().any(|t| {
-                    t.target_path.as_deref() == Some(path.as_str())
+                    t.lane == path
                         && matches!(
                             t.status(),
                             TaskStatusDto::Running | TaskStatusDto::Cancelling
@@ -659,6 +722,7 @@ fn build_worker(job: TaskJob) -> Worker {
             tracker_id,
             db_path,
         } => Box::new(move |ctx| run_tracker_job(tracker_id, &db_path, ctx)),
+        TaskJob::GameAnalysis(job) => Box::new(move |ctx| crate::analysis::run_game_analysis(*job, ctx)),
     }
 }
 
@@ -1141,6 +1205,39 @@ fn register_and_start(
     // the task even when its lane is busy and it cannot start yet.
     let dto = snapshot(&shared);
     let _ = crate::events::TaskUpdated(dto.clone()).emit(app);
+    manager.pump(app);
+    snapshot(&shared)
+}
+
+/// Registers a cancellable task in an explicit lane and starts it right away
+/// (it queues behind anything else in that lane). Used by engine analysis,
+/// whose tasks share one global lane so only one engine runs at a time.
+// Display metadata is positional, like `TaskManager::register`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn register_and_start_in_lane(
+    manager: &TaskManager,
+    app: &AppHandle,
+    job: TaskJob,
+    kind: &str,
+    title: &str,
+    target_path: Option<String>,
+    lane: &str,
+    target_name: String,
+    payload: TaskPayloadDto,
+) -> TaskDto {
+    let shared = manager.register_in_lane(
+        job,
+        kind,
+        title,
+        target_path,
+        lane.to_string(),
+        target_name,
+        true,
+        Some(payload),
+        None,
+        TaskStatusDto::Queued,
+    );
+    let _ = crate::events::TaskUpdated(snapshot(&shared)).emit(app);
     manager.pump(app);
     snapshot(&shared)
 }

@@ -35,7 +35,7 @@ export function useMoveEditor(
 
 	function openMoveEditor(entry: MoveEntry, activePane: EditMovePane) {
 		const data = gameStore.gameData();
-		if (!data) return;
+		if (!data || gameStore.locked()) return;
 		const node = gameStore.getNodeAt(data.tree, entry.path);
 		if (!node) return;
 		setEditTarget({
@@ -73,6 +73,7 @@ export function useMoveEditor(
 
 	function openInitialCommentEditor() {
 		menus.closeInitialCommentMenu();
+		if (gameStore.locked()) return;
 		setShowInitialCommentDialog(true);
 	}
 
@@ -194,7 +195,9 @@ export function useMoveEditor(
 	});
 	useAction({
 		id: "game.clear-annotations",
-		run: () => setShowClearDialog(true),
+		run: () => {
+			if (!gameStore.locked()) setShowClearDialog(true);
+		},
 	});
 
 	return {

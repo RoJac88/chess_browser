@@ -1209,6 +1209,17 @@ pub enum TaskPayloadDto {
         tracker_id: i64,
         tracker_name: String,
     },
+    /// Engine analysis of one game window's buffer (`window_label`) or of
+    /// stored games (`db_path` + `game_ids`). Windows showing a targeted
+    /// game stay read-only while the task is active.
+    #[serde(rename_all = "camelCase")]
+    GameAnalysis {
+        engine_name: String,
+        depth: u32,
+        window_label: Option<String>,
+        db_path: Option<String>,
+        game_ids: Vec<u32>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, specta::Type)]

@@ -65,6 +65,7 @@ export function useGamePersistence(
 			: props.dbPath;
 
 	function openSaveDialog() {
+		if (gameStore.locked()) return;
 		evalWriter.setSuppressAutoEvalWrites(true);
 		setShowSaveDialog(true);
 	}
@@ -204,6 +205,9 @@ export function useGamePersistence(
 	}
 
 	function handleToolbarSave() {
+		// Read-only while an engine analysis runs (a database batch may be
+		// writing this very game).
+		if (gameStore.locked()) return;
 		if (isPersistedGame()) {
 			void handleDirectSave();
 		} else {

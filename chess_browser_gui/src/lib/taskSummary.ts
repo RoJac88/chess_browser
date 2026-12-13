@@ -96,9 +96,35 @@ export function summarizeTaskResult(task: Task): string | undefined {
 			}
 			return undefined;
 		}
+		case "engine-analysis":
+			return summarizeAnalysisResult(result as AnalysisTaskResult);
 		default:
 			return undefined;
 	}
+}
+
+/** Result JSON of an `engine-analysis` task. */
+export interface AnalysisTaskResult {
+	analyzed: number;
+	skipped: number;
+	failed: string[];
+	/** Per-side accuracy/error line; single-game runs only. */
+	summary: string | null;
+	/** Why opening notes are missing (no reference index, ...). */
+	referenceNote: string | null;
+}
+
+export function summarizeAnalysisResult(r: AnalysisTaskResult): string {
+	const parts: string[] = [];
+	if (r.summary && r.analyzed === 1) parts.push(r.summary);
+	else
+		parts.push(
+			`${formatCount(r.analyzed)} game${r.analyzed === 1 ? "" : "s"} annotated`,
+		);
+	if (r.skipped > 0) parts.push(`${formatCount(r.skipped)} skipped`);
+	if (r.failed?.length > 0)
+		parts.push(`${formatCount(r.failed.length)} failed`);
+	return parts.join(" · ");
 }
 
 /** Formats an elapsed duration like "2h 5min 3s". */

@@ -1,7 +1,12 @@
 import { createEffect, createSignal, Show } from "solid-js";
 import { useAction, useDispatch } from "../../actions";
 import type { EntityEntry, GameFilter, OpenDatabase } from "../../commands";
-import { cancelIndexRebuild } from "../../commands";
+import {
+	cancelIndexRebuild,
+	createGameAnalysisTask,
+	type EngineConfig,
+	extractError,
+} from "../../commands";
 import {
 	applyColumnOrder,
 	useColumnDefaults,
@@ -16,6 +21,7 @@ import {
 } from "../../lib/playlist";
 import { showError } from "../../notify";
 import { useConfig } from "../../stores/configStore";
+import { useTasks } from "../../stores/tasksStore";
 import {
 	applyColumnDefaults,
 	loadActiveTab,
@@ -31,6 +37,7 @@ import { SettingsModal } from "../SettingsModal";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { LoadingState } from "../ui/LoadingState";
 import { StatusBar } from "../ui/StatusBar";
+import { AnalyzeGamesDialog } from "./AnalyzeGamesDialog";
 import { ClipboardSourceDialog } from "./ClipboardSourceDialog";
 import type { DatabaseTab } from "./DatabaseTabs";
 import { DatabaseTrackersDialog } from "./DatabaseTrackersDialog";
@@ -97,6 +104,44 @@ export function DatabasePane(props: DatabasePaneProps) {
 		},
 	});
 	const deletion = useGameDeletion(props, selection, query.refreshGames);
+
+	// Engine analysis of the selected games (background task; the backend
+	// saves each annotated game back into this database).
+	const tasks = useTasks();
+	const globalConfig = useConfig();
+	const [analyzeOpen, setAnalyzeOpen] = createSignal(false);
+	const [analyzeBusy, setAnalyzeBusy] = createSignal(false);
+	const [analyzeError, setAnalyzeError] = createSignal<string | null>(null);
+	const canAnalyze = () =>
+		!isChessbase() &&
+		!selection.restoreMode() &&
+		selection.selectedCount() > 0 &&
+		!!selection.currentSelector();
+	function openAnalyze() {
+		if (!canAnalyze()) return;
+		setAnalyzeError(null);
+		setAnalyzeOpen(true);
+	}
+	async function startAnalysis(engine: EngineConfig, depth: number) {
+		const selector = selection.currentSelector();
+		if (!selector) return;
+		setAnalyzeBusy(true);
+		setAnalyzeError(null);
+		try {
+			const task = await createGameAnalysisTask(engine, depth, {
+				kind: "stored",
+				dbPath: props.database.path,
+				dbName: props.database.name,
+				selector,
+			});
+			tasks.upsert(task);
+			setAnalyzeOpen(false);
+		} catch (e) {
+			setAnalyzeError(extractError(e).message);
+		} finally {
+			setAnalyzeBusy(false);
+		}
+	}
 	const clipboard = useClipboardActions(props, selection, {
 		totalCount: query.totalCount,
 		closeDeleteDialog: deletion.closeDeleteDialog,
@@ -224,6 +269,11 @@ export function DatabasePane(props: DatabasePaneProps) {
 		run: deletion.handleDelete,
 	});
 	useAction({
+		id: "db.analyze-games",
+		when: canAnalyze,
+		run: openAnalyze,
+	});
+	useAction({
 		id: "db.import",
 		when: () => !isChessbase(),
 		run: transfers.openImportPicker,
@@ -289,6 +339,8 @@ export function DatabasePane(props: DatabasePaneProps) {
 						showFilter={true}
 						showCreateGame={!isChessbase()}
 						showDelete={!isChessbase()}
+						showAnalyze={!isChessbase()}
+						analyzeDisabled={!canAnalyze()}
 						showCopy={!props.isAppClipboard}
 						showAppend={!props.isAppClipboard}
 						showPaste={!isChessbase() && !props.isAppClipboard}
@@ -429,6 +481,17 @@ export function DatabasePane(props: DatabasePaneProps) {
 									onClose={() => setEmptyContextMenu(null)}
 								/>
 							)}
+						</Show>
+						<Show when={analyzeOpen()}>
+							<AnalyzeGamesDialog
+								engines={globalConfig.config()?.engines ?? []}
+								defaultDepth={globalConfig.config()?.maxDepth || 18}
+								gameCount={selection.selectedCount()}
+								busy={analyzeBusy()}
+								error={analyzeError()}
+								onConfirm={(engine, depth) => void startAnalysis(engine, depth)}
+								onCancel={() => setAnalyzeOpen(false)}
+							/>
 						</Show>
 						<Show when={propertiesOpen()}>
 							<PropertiesDialog

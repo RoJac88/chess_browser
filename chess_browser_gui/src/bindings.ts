@@ -206,6 +206,18 @@ export const commands = {
 	engineSetPosition: (label: string, fen: string) => typedError<null, CommandError>(__TAURI_INVOKE("engine_set_position", { label, fen })),
 	engineContinue: (label: string) => typedError<null, CommandError>(__TAURI_INVOKE("engine_continue", { label })),
 	engineStop: (label: string) => typedError<null, CommandError>(__TAURI_INVOKE("engine_stop", { label })),
+	/**
+	 *  Queues an engine analysis. It starts as soon as no other analysis is
+	 *  running (one engine at a time); progress, cancellation and the result go
+	 *  through the task system.
+	 */
+	createGameAnalysisTask: (engine: EngineConfig_Deserialize, depth: number, target: AnalysisTargetDto) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("create_game_analysis_task", { engine, depth, target })),
+	/**
+	 *  Merges a finished analysis into a game window's buffer and returns the
+	 *  rebuilt view (tree, initial comment/tags; header tags are untouched by
+	 *  the caller).
+	 */
+	applyGameAnalysisToBuffer: (req: ApplyAnalysisRequest) => typedError<GameViewData, CommandError>(__TAURI_INVOKE("apply_game_analysis_to_buffer", { req })),
 	listTrackers: () => typedError<TrackerDto_Serialize[], CommandError>(__TAURI_INVOKE("list_trackers")),
 	/**
 	 *  Trackers associated with one database, with due state, for the database
@@ -245,6 +257,7 @@ export const events = {
 	databaseOpenFailed: makeEvent<DatabaseOpenFailed>("database-open-failed"),
 	databasesChanged: makeEvent<DatabasesChanged>("databases-changed"),
 	dbCacheCleared: makeEvent<DbCacheCleared>("db-cache-cleared"),
+	gameAnalysisReady: makeEvent<GameAnalysisReady>("game-analysis-ready"),
 	gamesChanged: makeEvent<GamesChanged>("games-changed"),
 	indexRebuildFinished: makeEvent<IndexRebuildFinished>("index-rebuild-finished"),
 	indexRebuildProgress: makeEvent<IndexRebuildProgress>("index-rebuild-progress"),
@@ -253,6 +266,22 @@ export const events = {
 };
 
 /* Types */
+/**  What to analyse. */
+export type AnalysisTargetDto = 
+/**  A game window's current buffer. */
+{ kind: "window"; label: string; 
+/**  Shown as the task target ("Carlsen – Anand"). */
+title: string; initialFen: string; 
+/**  Mainline UCI moves. */
+moves: string[]; 
+/**
+ *  Source of the window's game, when it is a stored game: excludes
+ *  the game itself when the source is also the reference database.
+ */
+dbPath: string | null; gameId: number | null } | 
+/**  Games stored in a chess_browser or PGN database. */
+{ kind: "stored"; dbPath: string; dbName: string; selector: GameSelectorDto };
+
 export type AnnotatedMove = {
 	san: string,
 	uci: string,
@@ -267,6 +296,15 @@ export type AnnotatedMove = {
  *  * window may now close. Payload carries no data — JSON `null`. 
  */
 export type AppCloseRequested = null;
+
+/**  Merge request from a game window: its current buffer plus the analysis. */
+export type ApplyAnalysisRequest = {
+	initialFen: string,
+	initialComment: string | null,
+	initialTags?: CommentTag[],
+	annotations: AnnotatedMove[],
+	analysis: GameAnalysis,
+};
 
 export type AssociationDto = {
 	databasePath: string,
@@ -832,6 +870,12 @@ export type EntryOperationReport = {
 	failed: EntryOperationFailure[],
 };
 
+/**  Engine evaluation, white-positive. */
+export type EvalScore = {
+	cp: number | null,
+	mate: number | null,
+};
+
 export type EventEntry = {
 	name: string,
 	games: number,
@@ -935,6 +979,33 @@ export type FsEntry = {
 };
 
 export type FsEntryType = "directory" | "pgn_file" | "database" | "chessbase" | "executable";
+
+/**  Complete analysis of one game's mainline. */
+export type GameAnalysis = {
+	initialFen: string,
+	engine: string,
+	depth: number,
+	plies: PlyAnalysis[],
+	white: SideSummary,
+	black: SideSummary,
+	opening: OpeningReport | null,
+};
+
+export type GameAnalysisReady = GameAnalysisReadyDto;
+
+/**
+ *  One finished game analysis, broadcast to every window. Windows apply it
+ *  when `window_label` is theirs, or when `db_path`/`game_id` is the game
+ *  they show (`saved`: the database already holds the merged result).
+ */
+export type GameAnalysisReadyDto = {
+	taskId: number,
+	windowLabel: string | null,
+	dbPath: string | null,
+	gameId: number | null,
+	saved: boolean,
+	analysis: GameAnalysis,
+};
 
 export type GameFiltersDto = GameFiltersDto_Serialize | GameFiltersDto_Deserialize;
 
@@ -1146,12 +1217,22 @@ export type IntegrityProblemDto = {
  */
 export type JsonScalar = string | number | boolean;
 
+/**  A move previously played in a reference position. */
+export type KnownMove = {
+	uci: string,
+	san: string,
+	games: number,
+};
+
 /**  Engine intel for one root move. */
 export type MoveIntel = {
 	gives_check: boolean,
 	threat_after: number,
 	replies: { [key in string]: string[] },
 };
+
+/**  Judgement attached to a mainline move. */
+export type MoveJudgement = "brilliant" | "good" | "inaccuracy" | "mistake" | "blunder";
 
 export type MoveResult = {
 	fen: string,
@@ -1167,6 +1248,23 @@ export type MoveResult = {
  *  * prompting for a reference database). Payload carries no data — JSON `null`. 
  */
 export type OpenSettings = null;
+
+/**  What the reference database knows about the analysed opening. */
+export type OpeningReport = {
+	/**
+	 *  Mainline index (0-based ply) of the last move whose resulting
+	 *  position occurs in the reference database.
+	 */
+	lastBookPly: number | null,
+	/**  Games in the reference reaching the position after the last book move. */
+	bookGames: number | null,
+	/**  Mainline index of the first move leaving the reference database. */
+	noveltyPly: number | null,
+	/**  Moves previously played in the novelty's position. */
+	knownMoves: KnownMove[],
+	/**  Strongest games that reached the last book position. */
+	notableGames: ReferenceGame[],
+};
 
 export type PasteGameRequest = {
 	gameId: number,
@@ -1237,6 +1335,38 @@ export type PlayerEntry = {
 	games: number,
 };
 
+/**  Analysis of one mainline move. */
+export type PlyAnalysis = {
+	/**  The analysed move (guards merges against a changed mainline). */
+	uci: string,
+	/**
+	 *  Evaluation of the position after the move, `None` once the game is
+	 *  over (mate / stalemate) or when the engine reported no score.
+	 */
+	eval: EvalScore | null,
+	depth: number,
+	judgement: MoveJudgement | null,
+	/**  Theoretical novelty (NAG 146). */
+	novelty: boolean,
+	/**  Text to append to the move's comment. */
+	comment: string | null,
+	/**
+	 *  Engine line (UCI, from the position *before* the move) to add as a
+	 *  variation: set for inaccuracies, mistakes and blunders.
+	 */
+	bestLine: string[],
+	/**
+	 *  Rest of a notable reference game (UCI, from the position *before*
+	 *  the move) to add as a variation: set at the novelty.
+	 */
+	referenceLine?: string[],
+	/**
+	 *  Credit of `reference_line` (`White – Black, Event Year, 1-0`),
+	 *  commented on its last move.
+	 */
+	referenceCredit?: string | null,
+};
+
 /**
  *  Static description of a position (no move applied): canonical FEN, side
  *  to move, check flag and legal-move map for the tree root of an edited
@@ -1253,6 +1383,24 @@ export type PositionInfo = {
 };
 
 export type ProviderDto = "lichess" | "chess_com";
+
+/**
+ *  A reference-database game cited by the engine analysis (e.g. a notable
+ *  game in the analysed opening).
+ */
+export type ReferenceGame = {
+	game_id: number,
+	white: string,
+	black: string,
+	white_elo: number | null,
+	black_elo: number | null,
+	event: string | null,
+	year: number | null,
+	/**  PGN result token (`1-0`, `0-1`, `1/2-1/2`, `*`). */
+	result: string,
+	/**  The game's moves (UCI) from the queried position to its end. */
+	continuation: string[],
+};
 
 /**  One companion-file rename of a ChessBase database.  */
 export type RenamedPathDto = {
@@ -1308,6 +1456,17 @@ export type SelectionStatsDto = {
 	total: number,
 	deletable: number,
 	restorable: number,
+};
+
+/**  Per-side totals of an analysis. */
+export type SideSummary = {
+	inaccuracies: number,
+	mistakes: number,
+	blunders: number,
+	good: number,
+	brilliant: number,
+	/**  Lichess-style accuracy in percent; `None` without moves. */
+	accuracy: number | null,
 };
 
 /**
@@ -1377,7 +1536,13 @@ export type TaskDto = {
  *  Structured content shown while a task awaits confirmation, so the Tasks
  *  pane can render the same summary the old dialogs did.
  */
-export type TaskPayloadDto = { type: "importPgn"; files: string[] } | { type: "gameTransfer"; sources: TaskTransferSourceDto[]; destinationName: string; destinationKind: string } | { type: "trackerRun"; trackerId: number; trackerName: string };
+export type TaskPayloadDto = { type: "importPgn"; files: string[] } | { type: "gameTransfer"; sources: TaskTransferSourceDto[]; destinationName: string; destinationKind: string } | { type: "trackerRun"; trackerId: number; trackerName: string } | 
+/**
+ *  Engine analysis of one game window's buffer (`window_label`) or of
+ *  stored games (`db_path` + `game_ids`). Windows showing a targeted
+ *  game stay read-only while the task is active.
+ */
+{ type: "gameAnalysis"; engineName: string; depth: number; windowLabel: string | null; dbPath: string | null; gameIds: number[] };
 
 /**
  *  Snapshot of a task's progress. `total` is `None` when the operation

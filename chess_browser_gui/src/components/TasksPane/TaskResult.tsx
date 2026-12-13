@@ -6,6 +6,10 @@ import type {
 	VerifyReport,
 } from "../../commands";
 import { formatBytes } from "../../lib/format";
+import {
+	type AnalysisTaskResult,
+	summarizeAnalysisResult,
+} from "../../lib/taskSummary";
 import { ImportResult } from "../ImportResult";
 import { StatusMessage } from "../ui/StatusMessage";
 import "./TasksPane.css";
@@ -175,7 +179,30 @@ export function TaskResult(props: TaskResultProps): JSX.Element {
 			<Show when={props.task.kind === "tracker-run"}>
 				<TrackerRunResultView report={result() as TrackerRunReport} />
 			</Show>
+			<Show when={props.task.kind === "engine-analysis"}>
+				<AnalysisResultView result={result() as AnalysisTaskResult} />
+			</Show>
 		</Show>
+	);
+}
+
+function AnalysisResultView(props: { result: AnalysisTaskResult }) {
+	return (
+		<div class="task-result">
+			<CountView text={summarizeAnalysisResult(props.result)} />
+			<Show when={props.result.referenceNote}>
+				<StatusMessage variant="info" class="status-message--inline">
+					{props.result.referenceNote}
+				</StatusMessage>
+			</Show>
+			<For each={props.result.failed ?? []}>
+				{(line) => (
+					<StatusMessage variant="danger" class="status-message--inline">
+						{line}
+					</StatusMessage>
+				)}
+			</For>
+		</div>
 	);
 }
 

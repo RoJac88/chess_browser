@@ -129,6 +129,8 @@ export function TaskRow(props: TaskRowProps) {
 			return sourceSummaryText(payload.sources.map((source) => source.name));
 		}
 		if (payload.type === "trackerRun") return null;
+		if (payload.type === "gameAnalysis")
+			return `${payload.engineName} · depth ${payload.depth}`;
 		return sourceSummaryText(payload.files);
 	};
 
