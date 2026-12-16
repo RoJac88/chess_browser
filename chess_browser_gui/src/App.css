@@ -38,7 +38,7 @@ body {
 	cursor: col-resize;
 	background: var(--color-separator);
 	flex-shrink: 0;
-	transition: background 0.15s;
+	transition: background var(--duration-normal);
 }
 
 .app-layout__divider:hover {
@@ -100,7 +100,7 @@ body {
 }
 
 .app-layout__welcome-icon {
-	font-size: 48px;
+	display: inline-flex;
 }
 
 .app-layout__welcome-button {

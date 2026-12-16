@@ -66,7 +66,7 @@
 	border: 1px solid var(--color-border);
 	border-radius: var(--border-radius);
 	background: var(--color-bg-secondary);
-	transition: border-color 120ms ease;
+	transition: border-color var(--duration-fast) ease;
 }
 
 .tracker-dialog__association:hover {

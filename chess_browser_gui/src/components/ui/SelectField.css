@@ -28,9 +28,9 @@
 	-webkit-user-select: none;
 	user-select: none;
 	transition:
-		background 0.12s ease,
-		border-color 0.12s ease,
-		box-shadow 0.12s ease;
+		background var(--duration-fast) ease,
+		border-color var(--duration-fast) ease,
+		box-shadow var(--duration-fast) ease;
 }
 
 .select-field__trigger:hover {
@@ -66,7 +66,7 @@
 	display: flex;
 	align-items: center;
 	color: var(--color-text-secondary);
-	transition: transform 0.15s ease;
+	transition: transform var(--duration-normal) ease;
 }
 
 .select-field[data-expanded] .select-field__icon {

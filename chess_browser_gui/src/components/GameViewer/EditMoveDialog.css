@@ -8,7 +8,7 @@
 .edit-move-dialog__title {
 	margin: 0 0 var(--spacing-md);
 	font-size: var(--font-size-lg);
-	font-family: monospace;
+	font-family: var(--font-family-mono);
 }
 
 .edit-move-dialog__body {

@@ -3,7 +3,7 @@
 	min-height: 0;
 	overflow-y: auto;
 	padding: var(--spacing-md) var(--spacing-md);
-	font-family: "Menlo", "Consolas", "Monaco", monospace;
+	font-family: var(--font-family-mono);
 	font-size: var(--font-size-base);
 	line-height: 1.6;
 }

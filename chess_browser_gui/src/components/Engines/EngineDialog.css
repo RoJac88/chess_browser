@@ -36,8 +36,8 @@
 	white-space: nowrap;
 	overflow: hidden;
 	transition:
-		border-color 0.15s,
-		background 0.15s;
+		border-color var(--duration-normal),
+		background var(--duration-normal);
 }
 
 .engine-dialog__path-input:hover {
@@ -113,7 +113,7 @@
 	display: inline-block;
 	font-size: var(--font-size-sm);
 	color: var(--color-text-secondary);
-	transition: transform 0.15s;
+	transition: transform var(--duration-normal);
 }
 
 .engine-dialog__advanced-chevron.is-open {

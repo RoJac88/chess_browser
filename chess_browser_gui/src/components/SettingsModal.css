@@ -40,8 +40,8 @@
 	text-align: left;
 	cursor: pointer;
 	transition:
-		background 0.15s,
-		color 0.15s;
+		background var(--duration-normal),
+		color var(--duration-normal);
 }
 
 .settings-modal__tab:hover {
@@ -106,8 +106,8 @@
 	text-align: left;
 	cursor: pointer;
 	transition:
-		border-color 0.15s,
-		background 0.15s;
+		border-color var(--duration-normal),
+		background var(--duration-normal);
 }
 
 .settings-databases__input:hover {

@@ -77,9 +77,9 @@
 	cursor: pointer;
 	font-family: inherit;
 	transition:
-		background-color 120ms ease,
-		border-color 120ms ease,
-		color 120ms ease;
+		background-color var(--duration-fast) ease,
+		border-color var(--duration-fast) ease,
+		color var(--duration-fast) ease;
 }
 
 .nag-group__option:hover {
@@ -113,7 +113,7 @@
 
 .nag-group__symbol {
 	font-weight: var(--font-weight-bold);
-	font-family: monospace;
+	font-family: var(--font-family-mono);
 	font-size: var(--font-size-lg);
 }
 

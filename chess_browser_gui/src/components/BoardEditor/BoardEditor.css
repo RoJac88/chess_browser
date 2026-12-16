@@ -70,8 +70,8 @@
 	cursor: pointer;
 	padding: 0;
 	transition:
-		background 0.1s,
-		border-color 0.1s;
+		background var(--duration-fast),
+		border-color var(--duration-fast);
 	outline: none;
 }
 
@@ -113,7 +113,7 @@
 .board-editor__fen-input {
 	flex: 1;
 	min-width: 0;
-	font-family: monospace;
+	font-family: var(--font-family-mono);
 }
 
 .board-editor__fen-input--invalid {
@@ -167,8 +167,8 @@
 	cursor: pointer;
 	text-align: center;
 	transition:
-		background 0.1s,
-		color 0.1s;
+		background var(--duration-fast),
+		color var(--duration-fast);
 }
 
 .board-editor__turn-btn + .board-editor__turn-btn {

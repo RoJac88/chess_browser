@@ -106,28 +106,29 @@ Short, role-based, and enforced in the primitives so individual dialogs don't ne
 
 ### 3.1 Typography
 
-Define **roles**, not sizes, and size them so neighbouring steps are clearly different (a ratio of about 1.15–1.2). Values are at 100% scale with a 14px base:
+Define **roles**, not sizes, with steps far enough apart to read as different levels. Values are at a 14px base; the tokens are ratios of the user-controlled base, so the setting scales them all. Implemented in `theme.css`:
 
-| Role token | Size / weight / line-height | Use |
+| Role token | Size at 14px base / weight | Use |
 |---|---|---|
-| `--text-caption` | 12 / 400 / 1.35 | hints, metadata, badges, table secondary |
-| `--text-label` | 13 / 500 / 1.3 | form labels, column headers, small-caps section labels |
-| `--text-body` | 14 / 400 / 1.45 | body, **input values**, select values, checkbox labels, list rows, menu items, **button labels (600)** |
-| `--text-heading` | 15 / 600 / 1.3 | section titles inside dialogs and panes |
-| `--text-title` | 18 / 600 / 1.25 | dialog and page titles |
-| `--text-display` | 22 / 600 / 1.2 | rare: empty states, the "hero" field (§4) |
+| `--text-caption` | 12 / 400 | hints, metadata, badges, table secondary text, overlines (uppercase group labels, 600 + `--letter-spacing-overline`) |
+| `--text-body` | 14 / 400 | body, **input values**, select values, checkbox labels, list rows, menu items, **button labels (600)**, **form labels (500, secondary color)** |
+| `--text-heading` | 16 / 600 | section titles inside dialogs and panes |
+| `--text-title` | 18 / 600 | dialog and page titles |
+| `--text-display` | 24 / 600 | rare: empty states |
 
-Rules: inputs and buttons use `--text-body`, never smaller. Labels are never smaller than 13. Retire `2xs` (11.2px is below comfortable reading size on desktop). Keep the old token names as aliases during migration.
+Line heights: `--leading-tight` (1.25) for headings and titles, `--leading-normal` (1.45) for body and captions.
+
+Rules: inputs, buttons and form labels use `--text-body`, never smaller. Labels stand apart from values through weight and color, not a third near-identical size. (An earlier draft of this table had a 13px label step, which would have repeated the 1px-apart problem from §2.1.) Retire `2xs` (11.2px is below comfortable reading size on desktop). The old `--font-size-*` tokens stay, marked deprecated, until every rule has moved to a role.
 
 **Font:** consider bundling **Inter** (variable, OFL) as the UI face, with `font-feature-settings: "cv11", "tnum"` on numeric columns. It gives identical metrics on all three OSes, which matters for a data-dense app, and it is the de facto "professional desktop app" face. The fallback stays `system-ui`. Add `--font-family-mono: ui-monospace, "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace` and replace all 13 mono declarations with it.
 
 ### 3.2 Controls
 
-One height scale, shared by inputs, selects, number fields and buttons:
+One height scale, shared by inputs, selects, number fields and buttons (`--control-height-*` and `--control-padding-x-*` in `theme.css`; heights are ratios of the base font size):
 
 | Size | Height | Font | Padding-x | Use |
 |---|---|---|---|---|
-| `sm` | 26px | `--text-label` | 8px | toolbars, dense table filters |
+| `sm` | 26px | `--text-caption` | 8px | toolbars, dense table filters |
 | `md` (default) | 32px | `--text-body` | 10px | all dialog forms |
 | `lg` | 40px | 16px | 12px | the one hero input in a dialog |
 
@@ -208,7 +209,7 @@ Proposed:
 Ordered so each step is small, reviewable and visible:
 
 1. **Bugs B1–B6.** Mostly one-liners. B1 needs a migration of stored `fontSize` values (or a new `ui_scale` key) so existing users don't see a jump.
-2. **Tokens.** Add the role tokens (§3.1), control heights (§3.2), `--font-family-mono` and duration tokens. Alias the old `--font-size-*` names to the new roles.
+2. **Tokens.** Add the role tokens (§3.1), control sizes (§3.2), `--font-family-mono` and duration tokens, and move every monospace stack and transition timing onto them. The old `--font-size-*` names stay as deprecated tokens with their current values, so this step changes nothing visually by itself; steps 3–4 move each rule to a role on purpose, instead of a blanket alias shifting ~180 rules at once.
 3. **Primitives.** Rework `.btn`, `.text-input`, `SelectField`, `NumberInput` and `CheckboxRow` to the shared heights, fonts and focus style. Merge `Field`/`FormField` into one `FormField`. Add `size`/`initialFocus`/`title`/`footer` to `Modal`. Most dialogs improve at this step without being edited.
 4. **Dialog migration.** Move the pattern B and C dialogs onto the shell (Confirm/Choice first: one change fixes about 15 dialogs). Then Filter, Edit move, Edit initial comment, Properties, Promotion and Variation selector. Delete the local overrides this makes redundant (`SaveGameDialog.css:35`, `field__action-button`, `filter-dialog__clear-btn`, `&nbsp;` labels).
 5. **Tracker dialog redesign** (§4), as the showcase.

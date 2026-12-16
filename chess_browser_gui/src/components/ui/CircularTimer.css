@@ -23,6 +23,8 @@
 
 .circular-timer__text {
 	position: absolute;
+	/* Fixed: the text sits inside a fixed-size SVG ring and must not outgrow it
+	   when the UI font size changes. */
 	font-size: 12px;
 	font-weight: var(--font-weight-semibold);
 	color: var(--color-text-secondary);

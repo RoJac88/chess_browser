@@ -2,7 +2,7 @@
 	flex: 1;
 	overflow-y: auto;
 	padding: var(--spacing-sm) var(--spacing-md);
-	font-family: "Menlo", "Consolas", "Monaco", monospace;
+	font-family: var(--font-family-mono);
 	font-size: var(--font-size-base);
 	line-height: 1.6;
 }
@@ -17,7 +17,7 @@
 	cursor: pointer;
 	border-radius: 2px;
 	padding: 1px 2px;
-	transition: background 0.1s;
+	transition: background var(--duration-fast);
 }
 
 .move-entry:hover {

@@ -119,9 +119,9 @@
 	white-space: nowrap;
 	cursor: pointer;
 	transition:
-		background 0.15s,
-		color 0.15s,
-		border-color 0.15s;
+		background var(--duration-normal),
+		color var(--duration-normal),
+		border-color var(--duration-normal);
 }
 
 .btn:hover:not(:disabled) {
@@ -224,9 +224,9 @@
 	cursor: pointer;
 	flex-shrink: 0;
 	transition:
-		background 0.1s,
-		color 0.1s,
-		border-color 0.1s;
+		background var(--duration-fast),
+		color var(--duration-fast),
+		border-color var(--duration-fast);
 }
 
 .icon-button--sm {

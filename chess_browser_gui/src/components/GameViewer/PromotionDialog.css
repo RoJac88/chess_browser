@@ -22,8 +22,8 @@
 	background: var(--color-bg-secondary);
 	cursor: pointer;
 	transition:
-		border-color 0.15s,
-		background 0.15s;
+		border-color var(--duration-normal),
+		background var(--duration-normal);
 }
 
 .promotion-dialog__piece:hover {

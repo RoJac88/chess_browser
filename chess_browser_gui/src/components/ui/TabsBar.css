@@ -17,8 +17,8 @@
 	cursor: pointer;
 	border-bottom: 2px solid transparent;
 	transition:
-		color 0.15s,
-		border-color 0.15s;
+		color var(--duration-normal),
+		border-color var(--duration-normal);
 	outline: none;
 }
 

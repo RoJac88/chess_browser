@@ -291,8 +291,7 @@
 	flex: 1 1 auto;
 	min-width: 0;
 	color: var(--color-text-primary);
-	font-family:
-		ui-monospace, "Cascadia Mono", "Source Code Pro", Menlo, Consolas, monospace;
+	font-family: var(--font-family-mono);
 	font-size: var(--font-size-sm);
 	white-space: nowrap;
 	overflow: hidden;

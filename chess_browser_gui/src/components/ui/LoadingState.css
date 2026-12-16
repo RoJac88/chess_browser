@@ -9,5 +9,5 @@
 }
 
 .loading-state--text {
-	font-size: 1.1rem;
+	font-size: var(--text-heading);
 }

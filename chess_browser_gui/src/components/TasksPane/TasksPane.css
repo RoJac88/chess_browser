@@ -99,7 +99,7 @@
 }
 
 .task-row__expand svg {
-	transition: transform 120ms ease;
+	transition: transform var(--duration-fast) ease;
 }
 
 .task-row__expand svg.task-row__chevron--open {

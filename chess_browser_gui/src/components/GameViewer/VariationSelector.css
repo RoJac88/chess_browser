@@ -17,7 +17,7 @@
 	padding: var(--spacing-xs) var(--spacing-lg);
 	cursor: pointer;
 	font-size: var(--font-size-base);
-	transition: background 0.1s;
+	transition: background var(--duration-fast);
 }
 
 .variation-selector__option:hover {
@@ -36,7 +36,7 @@
 }
 
 .variation-selector__move {
-	font-family: monospace;
+	font-family: var(--font-family-mono);
 }
 
 .variation-selector__number {

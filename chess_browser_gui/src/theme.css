@@ -12,11 +12,61 @@
 
 	/* --- Theme design tokens --- */
 	--font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-	/* Non-base font sizes are relative to the user-controlled base so the whole scale tracks it. */
+	/* Notation, FEN, paths, raw PGN. Not for titles or numbers in tables
+	   (use font-variant-numeric: tabular-nums for those). */
+	--font-family-mono:
+		"JetBrains Mono", "Cascadia Mono", "SF Mono", Menlo, Consolas,
+		"DejaVu Sans Mono", monospace;
+
+	/*
+	  Type roles. Choose by role, never by size:
+	    --text-caption  hints, metadata, badges, table secondary text,
+	                    overlines (uppercase pane/group labels)
+	    --text-body     body copy, input and select values, button labels,
+	                    form labels (500 weight, secondary color), checkbox
+	                    labels, list rows, menu items
+	    --text-heading  section titles in dialogs and panes
+	    --text-title    dialog and page titles
+	    --text-display  empty states and other rare, large text
+	  Values are ratios of the user-controlled base (the body size), so the
+	  whole scale follows the font-size setting. At a 14px base the steps are
+	  12 / 14 / 16 / 18 / 24px: far enough apart to read as distinct levels.
+	*/
+	--text-caption: calc(var(--font-size-base) * 0.8571);
+	--text-body: var(--font-size-base);
+	--text-heading: calc(var(--font-size-base) * 1.1429);
+	--text-title: calc(var(--font-size-base) * 1.2857);
+	--text-display: calc(var(--font-size-base) * 1.7143);
+
+	--leading-tight: 1.25;
+	--leading-normal: 1.45;
+
+	--letter-spacing-overline: 0.04em;
+
+	/* Deprecated size tokens, kept for existing rules and custom themes.
+	   New and touched CSS uses the role tokens above. */
 	--font-size-2xs: calc(var(--font-size-base) * 0.7778);
 	--font-size-xs: calc(var(--font-size-base) * 0.8333);
 	--font-size-sm: calc(var(--font-size-base) * 0.8889);
 	--font-size-lg: calc(var(--font-size-base) * 1.1111);
+
+	/*
+	  Control sizes, shared by text inputs, selects, number fields and
+	  buttons so controls in one row always line up. md is the default for
+	  forms, sm is for toolbars and dense filters, lg is for the single most
+	  important input in a dialog. Heights scale with the base font size
+	  (26 / 32 / 40px at a 14px base).
+	*/
+	--control-height-sm: calc(var(--font-size-base) * 1.8571);
+	--control-height-md: calc(var(--font-size-base) * 2.2857);
+	--control-height-lg: calc(var(--font-size-base) * 2.8571);
+	--control-padding-x-sm: var(--spacing-sm);
+	--control-padding-x-md: 10px;
+	--control-padding-x-lg: var(--spacing-md);
+
+	--duration-fast: 100ms;
+	--duration-normal: 150ms;
+	--duration-slow: 200ms;
 
 	--font-weight-normal: 400;
 	--font-weight-medium: 500;

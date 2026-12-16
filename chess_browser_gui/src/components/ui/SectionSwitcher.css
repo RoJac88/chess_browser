@@ -17,7 +17,7 @@
 	z-index: 0;
 	background: var(--color-accent);
 	border-radius: calc(var(--border-radius-lg) - 3px);
-	transition: transform 0.15s ease;
+	transition: transform var(--duration-normal) ease;
 }
 
 .section-switcher__item {
@@ -44,8 +44,8 @@
 	user-select: none;
 	outline: none;
 	transition:
-		color 0.15s,
-		background-color 0.15s;
+		color var(--duration-normal),
+		background-color var(--duration-normal);
 }
 
 .section-switcher__item-control:hover {

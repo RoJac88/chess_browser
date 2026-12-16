@@ -33,7 +33,7 @@
 }
 
 .eval-pane__eval {
-	font-family: "Menlo", "Consolas", "Monaco", monospace;
+	font-family: var(--font-family-mono);
 	font-size: calc(var(--font-size-base) * 1.5);
 	font-weight: var(--font-weight-bold);
 	color: var(--color-text-primary);
@@ -90,7 +90,7 @@
 	flex-direction: column;
 	gap: 2px;
 	list-style: decimal;
-	font-family: "Menlo", "Consolas", "Monaco", monospace;
+	font-family: var(--font-family-mono);
 	font-size: var(--font-size-xs);
 	color: var(--color-text-secondary);
 }

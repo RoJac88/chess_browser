@@ -61,7 +61,7 @@
 	flex: 0 0 2px;
 	cursor: col-resize;
 	background: var(--color-separator);
-	transition: background 0.15s;
+	transition: background var(--duration-normal);
 	position: relative;
 	z-index: 10;
 }
