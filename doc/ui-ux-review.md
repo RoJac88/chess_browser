@@ -238,3 +238,15 @@ Branch `fix/ui-review-bugs`:
   - Filter games: title and subtitle, no `&nbsp;` spacer labels; "Rating difference" is a normal field; date clearing is an icon button.
   - Edit move, Edit initial comment and Insert move: normal-font titles, with the move shown as a monospace `.code-chip`.
   - Removed dead CSS (old toggles, path row, per-dialog title/action rules, `.dialog--wide`).
+- **Step 5 (tracker dialog redesign): done**, following §4.
+  - Source is one segmented control with only the three valid choices, which replaces `changeProvider`/`changeResource`. The player username (with a `lichess.org/@/` or `chess.com/member/` prefix) or the broadcast id is the large, autofocused main field.
+  - The name is optional and defaults to "user · Provider", or to the name of a broadcast chosen in the picker. That picker now returns the name too.
+  - Refresh uses presets plus Custom… (hours).
+  - Rated and Color are small segmented controls; time controls and variants are toggle chips.
+  - With no database, the dialog shows an empty state with an inline "Add database…" button (verified: with no database, nothing is imported); otherwise that button sits in the section header.
+  - The primary button reads "Create tracker".
+  - New shared primitives:
+    - `SegmentedControl` (Kobalte, radio semantics)
+    - `ToggleChips` (`aria-pressed` buttons)
+    - `TextInput leading=` (fixed prefix inside the field)
+    - `Button size="lg"`

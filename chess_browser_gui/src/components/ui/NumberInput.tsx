@@ -15,7 +15,8 @@ interface NumberInputProps {
 	class?: string;
 	size?: "default" | "numeric" | "date";
 	placeholder?: string;
-	ariaLabel: string;
+	/** Needed only outside a FormField, which supplies the name. */
+	ariaLabel?: string;
 	disabled?: boolean;
 }
 

@@ -19,26 +19,70 @@ import { FilePickerDialog } from "../FilePickerDialog";
 import { DatabaseIcon, DeleteIcon } from "../icons";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
-import { CheckboxRow } from "../ui/CheckboxRow";
 import { Disclosure } from "../ui/Disclosure";
 import { FormField } from "../ui/FormField";
 import { IconButton } from "../ui/IconButton";
-import { LabeledTextField } from "../ui/LabeledTextField";
 import { Modal } from "../ui/Modal";
 import { NumberInput } from "../ui/NumberInput";
 import { Section } from "../ui/Section";
+import { SegmentedControl, type SegmentOption } from "../ui/SegmentedControl";
 import { SelectField } from "../ui/SelectField";
 import { StatusMessage } from "../ui/StatusMessage";
 import { TextInput } from "../ui/TextInput";
+import { ToggleChips } from "../ui/ToggleChips";
 import { BroadcastPickerDialog } from "./BroadcastPickerDialog";
 import "./TrackerDialog.css";
 
-const PROVIDER_OPTIONS = ["lichess", "chess_com"] as const;
-const RESOURCE_OPTIONS_LICHESS: TrackerResourceType[] = [
-	"player_games",
-	"broadcast_games",
+/** The valid provider × resource pairs, offered as one choice. */
+type TrackerSource = "lichess_player" | "lichess_broadcast" | "chesscom_player";
+
+const SOURCE_OPTIONS: SegmentOption<TrackerSource>[] = [
+	{ value: "lichess_player", label: "Lichess player" },
+	{ value: "lichess_broadcast", label: "Lichess broadcast" },
+	{ value: "chesscom_player", label: "Chess.com player" },
 ];
-const RESOURCE_OPTIONS_CHESSCOM: TrackerResourceType[] = ["player_games"];
+
+const SOURCE_SPEC: Record<
+	TrackerSource,
+	{ provider: "lichess" | "chess_com"; resource: TrackerResourceType }
+> = {
+	lichess_player: { provider: "lichess", resource: "player_games" },
+	lichess_broadcast: { provider: "lichess", resource: "broadcast_games" },
+	chesscom_player: { provider: "chess_com", resource: "player_games" },
+};
+
+/** Profile URL prefix shown inside the username field. */
+const PROFILE_PREFIX: Record<"lichess" | "chess_com", string> = {
+	lichess: "lichess.org/@/",
+	chess_com: "chess.com/member/",
+};
+
+const PROVIDER_LABEL: Record<"lichess" | "chess_com", string> = {
+	lichess: "Lichess",
+	chess_com: "Chess.com",
+};
+
+/** Refresh presets in hours; anything else is "custom". */
+const REFRESH_PRESETS = [
+	{ value: "1", label: "Every hour" },
+	{ value: "6", label: "Every 6 hours" },
+	{ value: "24", label: "Every day" },
+	{ value: "168", label: "Every week" },
+	{ value: "custom", label: "Custom…" },
+] as const;
+type RefreshPreset = (typeof REFRESH_PRESETS)[number]["value"];
+
+const RATED_OPTIONS: SegmentOption<"any" | "rated" | "casual">[] = [
+	{ value: "any", label: "Any" },
+	{ value: "rated", label: "Rated" },
+	{ value: "casual", label: "Casual" },
+];
+
+const COLOR_OPTIONS: SegmentOption<"any" | "white" | "black">[] = [
+	{ value: "any", label: "Any" },
+	{ value: "white", label: "White" },
+	{ value: "black", label: "Black" },
+];
 
 const TIME_CONTROL_LABELS: Record<TrackerTimeControl, string> = {
 	ultra_bullet: "UltraBullet",
@@ -102,6 +146,26 @@ export function TrackerDialog(props: {
 	const [broadcast, setBroadcast] = createSignal(
 		props.tracker?.spec.broadcast ?? "",
 	);
+	// Display name of a broadcast chosen in the picker; dropped when the id
+	// is edited by hand, since it may no longer match.
+	const [broadcastName, setBroadcastName] = createSignal<string | null>(null);
+
+	const source = (): TrackerSource =>
+		resource() === "broadcast_games"
+			? "lichess_broadcast"
+			: provider() === "chess_com"
+				? "chesscom_player"
+				: "lichess_player";
+
+	/** Name used when the Name field is left empty. */
+	const defaultName = () => {
+		if (resource() === "broadcast_games") {
+			const id = broadcast().trim();
+			return broadcastName() ?? (id ? `Broadcast ${id}` : "");
+		}
+		const user = username().trim();
+		return user ? `${user} · ${PROVIDER_LABEL[provider()]}` : "";
+	};
 
 	const [since, setSince] = createSignal(
 		msToDate(initialFilters?.since ?? null),
@@ -139,6 +203,10 @@ export function TrackerDialog(props: {
 				? Math.max(1, Math.round(props.tracker.staleAfterSecs / 3600))
 				: 24,
 		),
+	);
+	const [refreshPreset, setRefreshPreset] = createSignal<RefreshPreset>(
+		REFRESH_PRESETS.find((preset) => preset.value === staleHours())?.value ??
+			"custom",
 	);
 
 	const initialAssociations = props.tracker?.associations ?? [];
@@ -181,21 +249,10 @@ export function TrackerDialog(props: {
 		setOpponent("");
 	};
 
-	const changeProvider = (value: string | null) => {
-		const next = value === "chess_com" ? "chess_com" : "lichess";
-		if (next === provider()) return;
-		setProvider(next);
-		if (next === "chess_com" && resource() === "broadcast_games") {
-			setResource("player_games");
-		}
-		resetCapabilityFilters();
-	};
-
-	const changeResource = (value: string | null) => {
-		const next: TrackerResourceType =
-			value === "broadcast_games" ? "broadcast_games" : "player_games";
-		if (next === resource()) return;
-		setResource(next);
+	const changeSource = (next: TrackerSource) => {
+		if (next === source()) return;
+		setProvider(SOURCE_SPEC[next].provider);
+		setResource(SOURCE_SPEC[next].resource);
 		resetCapabilityFilters();
 	};
 
@@ -251,11 +308,6 @@ export function TrackerDialog(props: {
 
 	const save = async () => {
 		setError(null);
-		const trimmedName = name().trim();
-		if (!trimmedName) {
-			setError("A tracker name is required.");
-			return;
-		}
 		if (resource() === "player_games" && !username().trim()) {
 			setError("A player username is required.");
 			return;
@@ -264,10 +316,10 @@ export function TrackerDialog(props: {
 			setError("A broadcast id or URL is required.");
 			return;
 		}
-		const staleAfterSecs =
-			Math.max(1, Math.round(Number(staleHours()) || 24)) * 3600;
+		const hours = refreshPreset() === "custom" ? staleHours() : refreshPreset();
+		const staleAfterSecs = Math.max(1, Math.round(Number(hours) || 24)) * 3600;
 		const input = {
-			name: trimmedName,
+			name: name().trim() || defaultName(),
 			provider: provider(),
 			spec: {
 				resourceType: resource(),
@@ -317,8 +369,8 @@ export function TrackerDialog(props: {
 			title={isEdit ? "Edit tracker" : "New tracker"}
 			subtitle={
 				isEdit
-					? "Provider and resource type cannot be changed."
-					: "Follow a player or a Lichess broadcast."
+					? "The source cannot be changed after creation."
+					: "Import new games from a player or broadcast automatically."
 			}
 			footer={
 				<>
@@ -330,7 +382,7 @@ export function TrackerDialog(props: {
 						onClick={() => void save()}
 						disabled={saving()}
 					>
-						{isEdit ? "Save" : "Create"}
+						{isEdit ? "Save" : "Create tracker"}
 					</Button>
 				</>
 			}
@@ -346,199 +398,173 @@ export function TrackerDialog(props: {
 					</StatusMessage>
 				</Show>
 
-				<Section title="Configuration">
-					<div class="tracker-dialog__config">
-						<FormField label="Name">
-							<LabeledTextField
-								value={name()}
-								onChange={setName}
-								placeholder="e.g. Hikaru's rated games"
-								ariaLabel="Tracker name"
+				<div class="tracker-dialog__source">
+					<FormField label="Source">
+						<SegmentedControl
+							options={SOURCE_OPTIONS}
+							value={source()}
+							onChange={changeSource}
+							disabled={isEdit}
+							stretch
+						/>
+					</FormField>
+
+					<Show
+						when={resource() === "player_games"}
+						fallback={
+							<FormField
+								label="Broadcast"
+								hint="A Lichess broadcast id (8 characters) or its URL."
+								action={
+									<Button
+										size="lg"
+										onClick={() => setBroadcastPickerOpen(true)}
+									>
+										Browse…
+									</Button>
+								}
+							>
+								<TextInput
+									size="lg"
+									value={broadcast()}
+									onInput={(event) => {
+										setBroadcast(event.currentTarget.value);
+										setBroadcastName(null);
+									}}
+									placeholder="AbCd1234 or lichess.org/broadcast/…"
+									autofocus
+								/>
+							</FormField>
+						}
+					>
+						<FormField label="Player username">
+							<TextInput
+								size="lg"
+								leading={PROFILE_PREFIX[provider()]}
+								value={username()}
+								onInput={(event) => setUsername(event.currentTarget.value)}
+								placeholder="DrNykterstein"
+								autocomplete="off"
+								spellcheck={false}
 								autofocus
 							/>
 						</FormField>
-						<div class="tracker-dialog__row">
-							<FormField label="Provider">
-								<SelectField<string>
-									options={[...PROVIDER_OPTIONS]}
-									optionValue={(value) => value}
-									optionLabel={(value) =>
-										value === "lichess" ? "Lichess" : "Chess.com"
-									}
-									value={provider()}
-									onChange={changeProvider}
-									disabled={isEdit}
-									ariaLabel="Provider"
-								/>
-							</FormField>
-							<FormField label="Resource">
-								<SelectField<string>
-									options={
-										provider() === "lichess"
-											? RESOURCE_OPTIONS_LICHESS
-											: RESOURCE_OPTIONS_CHESSCOM
-									}
-									optionValue={(value) => value}
-									optionLabel={(value) =>
-										value === "broadcast_games" ? "Broadcast" : "Player games"
-									}
-									value={resource()}
-									onChange={changeResource}
-									disabled={isEdit}
-									ariaLabel="Resource type"
-								/>
-							</FormField>
-						</div>
-						<Show
-							when={resource() === "player_games"}
-							fallback={
-								<FormField
-									label="Broadcast"
-									hint="A Lichess broadcast id (8 characters) or its URL. Use Browse to pick an event."
-								>
-									<div class="tracker-dialog__broadcast-row">
-										<LabeledTextField
-											value={broadcast()}
-											onChange={setBroadcast}
-											placeholder="AbCd1234 or https://lichess.org/broadcast/…"
-											ariaLabel="Broadcast id or URL"
-										/>
-										<Button
-											size="sm"
-											onClick={() => setBroadcastPickerOpen(true)}
-										>
-											Browse…
-										</Button>
-									</div>
-								</FormField>
+					</Show>
+
+					<div class="tracker-dialog__meta">
+						<FormField
+							label="Name"
+							hint="Optional. Shown in the trackers list."
+						>
+							<TextInput
+								value={name()}
+								onInput={(event) => setName(event.currentTarget.value)}
+								placeholder={
+									defaultName() ||
+									(resource() === "broadcast_games"
+										? "Defaults to the broadcast name"
+										: "Defaults to the player's name")
+								}
+							/>
+						</FormField>
+						<FormField
+							label="Refresh"
+							action={
+								<Show when={refreshPreset() === "custom"}>
+									<NumberInput
+										defaultValue={staleHours()}
+										value={staleHours()}
+										min={1}
+										max={8760}
+										onInput={setStaleHours}
+										ariaLabel="Refresh interval in hours"
+									/>
+									<span class="tracker-dialog__unit">hours</span>
+								</Show>
 							}
 						>
-							<FormField label="Player username">
-								<LabeledTextField
-									value={username()}
-									onChange={setUsername}
-									placeholder="e.g. DrNykterstein"
-									ariaLabel="Player username"
-								/>
-							</FormField>
-						</Show>
-						<FormField
-							label="Refresh interval (hours)"
-							hint="How long a successful run stays fresh before it is due again."
-						>
-							<NumberInput
-								defaultValue={staleHours()}
-								value={staleHours()}
-								min={1}
-								max={8760}
-								onInput={setStaleHours}
-								ariaLabel="Freshness window in hours"
+							<SelectField<RefreshPreset>
+								options={REFRESH_PRESETS.map((preset) => preset.value)}
+								optionValue={(value) => value}
+								optionLabel={(value) =>
+									REFRESH_PRESETS.find((preset) => preset.value === value)
+										?.label ?? value
+								}
+								value={refreshPreset()}
+								onChange={(value) => {
+									if (value) setRefreshPreset(value);
+								}}
 							/>
 						</FormField>
 					</div>
-				</Section>
+				</div>
 
 				<Section
 					title="Filters"
 					description="Leave empty to include everything."
 				>
 					<div class="tracker-dialog__filters">
-						<div class="tracker-dialog__row">
-							<Show when={capabilities()?.supportsRated}>
-								<FormField label="Rated">
-									<SelectField<string>
-										options={["any", "rated", "casual"]}
-										optionValue={(value) => value}
-										optionLabel={(value) =>
-											value === "any"
-												? "Any"
-												: value === "rated"
-													? "Rated"
-													: "Casual"
-										}
-										value={rated()}
-										onChange={(value) =>
-											setRated(
-												value === "rated"
-													? "rated"
-													: value === "casual"
-														? "casual"
-														: "any",
-											)
-										}
-										ariaLabel="Rated"
-									/>
-								</FormField>
-							</Show>
-							<Show when={capabilities()?.playerScoped}>
-								<FormField label="Color">
-									<SelectField<string>
-										options={["any", "white", "black"]}
-										optionValue={(value) => value}
-										optionLabel={(value) =>
-											value === "any"
-												? "Any"
-												: value === "white"
-													? "White"
-													: "Black"
-										}
-										value={color()}
-										onChange={(value) =>
-											setColor(
-												value === "white"
-													? "white"
-													: value === "black"
-														? "black"
-														: "any",
-											)
-										}
-										ariaLabel="Color"
-									/>
-								</FormField>
-							</Show>
-							<Show when={capabilities()?.playerScoped}>
-								<FormField label="Opponent">
-									<LabeledTextField
-										value={opponent()}
-										onChange={setOpponent}
-										placeholder="Any opponent"
-										ariaLabel="Opponent"
-									/>
-								</FormField>
-							</Show>
-						</div>
+						<Show
+							when={
+								capabilities()?.supportsRated || capabilities()?.playerScoped
+							}
+						>
+							<div class="tracker-dialog__filter-row">
+								<Show when={capabilities()?.supportsRated}>
+									<FormField label="Rated">
+										<SegmentedControl
+											size="sm"
+											options={RATED_OPTIONS}
+											value={rated()}
+											onChange={setRated}
+										/>
+									</FormField>
+								</Show>
+								<Show when={capabilities()?.playerScoped}>
+									<FormField label="Color">
+										<SegmentedControl
+											size="sm"
+											options={COLOR_OPTIONS}
+											value={color()}
+											onChange={setColor}
+										/>
+									</FormField>
+									<FormField label="Opponent" class="tracker-dialog__opponent">
+										<TextInput
+											size="sm"
+											value={opponent()}
+											onInput={(event) =>
+												setOpponent(event.currentTarget.value)
+											}
+											placeholder="Any opponent"
+										/>
+									</FormField>
+								</Show>
+							</div>
+						</Show>
 
 						<Show when={(capabilities()?.timeControls.length ?? 0) > 0}>
 							<FormField label="Time controls">
-								<div class="tracker-dialog__checks">
-									<For each={capabilities()?.timeControls ?? []}>
-										{(value) => (
-											<CheckboxRow
-												checked={timeControls().has(value)}
-												onChange={(checked) =>
-													toggleTimeControl(value, checked)
-												}
-												label={TIME_CONTROL_LABELS[value]}
-											/>
-										)}
-									</For>
-								</div>
+								<ToggleChips
+									options={(capabilities()?.timeControls ?? []).map(
+										(value) => ({ value, label: TIME_CONTROL_LABELS[value] }),
+									)}
+									selected={timeControls()}
+									onToggle={toggleTimeControl}
+								/>
 							</FormField>
 						</Show>
 
 						<Show when={(capabilities()?.variants.length ?? 0) > 0}>
 							<FormField label="Variants">
-								<div class="tracker-dialog__checks">
-									<For each={capabilities()?.variants ?? []}>
-										{(value) => (
-											<CheckboxRow
-												checked={variants().has(value)}
-												onChange={(checked) => toggleVariant(value, checked)}
-												label={VARIANT_LABELS[value]}
-											/>
-										)}
-									</For>
-								</div>
+								<ToggleChips
+									options={(capabilities()?.variants ?? []).map((value) => ({
+										value,
+										label: VARIANT_LABELS[value],
+									}))}
+									selected={variants()}
+									onToggle={toggleVariant}
+								/>
 							</FormField>
 						</Show>
 					</div>
@@ -550,7 +576,6 @@ export function TrackerDialog(props: {
 									type="date"
 									value={since()}
 									onInput={(event) => setSince(event.currentTarget.value)}
-									aria-label="Since date"
 								/>
 							</FormField>
 							<FormField label="Until">
@@ -558,12 +583,11 @@ export function TrackerDialog(props: {
 									type="date"
 									value={until()}
 									onInput={(event) => setUntil(event.currentTarget.value)}
-									aria-label="Until date"
 								/>
 							</FormField>
 							<FormField
 								label="Max games per run"
-								hint="Run budget; leave empty for the default."
+								hint="Leave empty for the default."
 							>
 								<NumberInput
 									defaultValue={maxGames()}
@@ -571,7 +595,6 @@ export function TrackerDialog(props: {
 									min={1}
 									onInput={setMaxGames}
 									placeholder="10000"
-									ariaLabel="Max games per run"
 								/>
 							</FormField>
 						</div>
@@ -581,12 +604,13 @@ export function TrackerDialog(props: {
 								const value = () => extras().get(option.key);
 								return (
 									<FormField label={option.key} hint={option.description}>
-										<SelectField<string>
-											options={["default", "yes", "no"]}
-											optionValue={(v) => v}
-											optionLabel={(v) =>
-												v === "default" ? "Default" : v === "yes" ? "Yes" : "No"
-											}
+										<SegmentedControl
+											size="sm"
+											options={[
+												{ value: "default", label: "Default" },
+												{ value: "yes", label: "Yes" },
+												{ value: "no", label: "No" },
+											]}
 											value={
 												value() === true
 													? "yes"
@@ -600,7 +624,6 @@ export function TrackerDialog(props: {
 													v === "yes" ? true : v === "no" ? false : undefined,
 												)
 											}
-											ariaLabel={option.key}
 										/>
 									</FormField>
 								);
@@ -623,7 +646,6 @@ export function TrackerDialog(props: {
 													v.trim() === "" ? undefined : Number(v),
 												)
 											}
-											ariaLabel={option.key}
 										/>
 									</FormField>
 								);
@@ -638,12 +660,12 @@ export function TrackerDialog(props: {
 								};
 								return (
 									<FormField label={option.key} hint={option.description}>
-										<LabeledTextField
+										<TextInput
 											value={text()}
-											onChange={(v) =>
-												setExtra(option.key, v.trim() === "" ? undefined : v)
-											}
-											ariaLabel={option.key}
+											onInput={(event) => {
+												const v = event.currentTarget.value;
+												setExtra(option.key, v.trim() === "" ? undefined : v);
+											}}
 										/>
 									</FormField>
 								);
@@ -654,75 +676,91 @@ export function TrackerDialog(props: {
 
 				<Section
 					title="Databases"
-					description="Chess Browser databases this tracker imports into."
-				>
-					<div class="tracker-dialog__associations">
-						<For each={stagedAssociations().existing}>
-							{(association) => (
-								<div class="tracker-dialog__association">
-									<div class="tracker-dialog__association-text">
-										<span
-											class="tracker-dialog__association-path"
-											title={association.databasePath}
-										>
-											{association.databasePath}
-										</span>
-										<span class="tracker-dialog__association-meta">
-											{associationMeta(association)}
-										</span>
-									</div>
-									<IconButton
-										size="sm"
-										variant="danger"
-										aria-label={`Remove ${association.databasePath}`}
-										title="Remove"
-										onClick={() => removePath(association.databasePath)}
-									>
-										<DeleteIcon size={12} />
-									</IconButton>
-								</div>
-							)}
-						</For>
-						<For each={stagedAssociations().added}>
-							{(path) => (
-								<div class="tracker-dialog__association">
-									<div class="tracker-dialog__association-text">
-										<span class="tracker-dialog__association-path" title={path}>
-											{path}
-										</span>
-										<span class="tracker-dialog__association-meta">
-											<Badge variant="success">new</Badge>
-										</span>
-									</div>
-									<IconButton
-										size="sm"
-										variant="danger"
-										aria-label={`Remove ${path}`}
-										title="Remove"
-										onClick={() => removePath(path)}
-									>
-										<DeleteIcon size={12} />
-									</IconButton>
-								</div>
-							)}
-						</For>
+					description="New games are imported into these databases."
+					action={
 						<Show
 							when={
-								stagedAssociations().existing.length === 0 &&
-								stagedAssociations().added.length === 0
+								stagedAssociations().existing.length > 0 ||
+								stagedAssociations().added.length > 0
 							}
 						>
-							<p class="tracker-dialog__empty">
-								Not associated with any database yet.
-							</p>
+							<Button size="sm" onClick={() => setPickerOpen(true)}>
+								<DatabaseIcon size={13} />
+								Add database…
+							</Button>
 						</Show>
-					</div>
-					<div class="tracker-dialog__associations-toolbar">
-						<Button size="sm" onClick={() => setPickerOpen(true)}>
-							<DatabaseIcon size={13} />
-							Add database…
-						</Button>
-					</div>
+					}
+				>
+					<Show
+						when={
+							stagedAssociations().existing.length > 0 ||
+							stagedAssociations().added.length > 0
+						}
+						fallback={
+							<div class="tracker-dialog__empty">
+								<span>Add a database to start importing games.</span>
+								<Button onClick={() => setPickerOpen(true)}>
+									<DatabaseIcon size={13} />
+									Add database…
+								</Button>
+							</div>
+						}
+					>
+						<div class="tracker-dialog__associations">
+							<For each={stagedAssociations().existing}>
+								{(association) => (
+									<div class="tracker-dialog__association">
+										<div class="tracker-dialog__association-text">
+											<span
+												class="tracker-dialog__association-path"
+												title={association.databasePath}
+											>
+												{association.databasePath}
+											</span>
+											<span class="tracker-dialog__association-meta">
+												{associationMeta(association)}
+											</span>
+										</div>
+										<IconButton
+											size="sm"
+											variant="danger"
+											aria-label={`Remove ${association.databasePath}`}
+											title="Remove"
+											onClick={() => removePath(association.databasePath)}
+										>
+											<DeleteIcon size={12} />
+										</IconButton>
+									</div>
+								)}
+							</For>
+							<For each={stagedAssociations().added}>
+								{(path) => (
+									<div class="tracker-dialog__association">
+										<div class="tracker-dialog__association-text">
+											<span
+												class="tracker-dialog__association-path"
+												title={path}
+											>
+												{path}
+											</span>
+											<span class="tracker-dialog__association-meta">
+												<Badge variant="success">new</Badge>
+											</span>
+										</div>
+										<IconButton
+											size="sm"
+											variant="danger"
+											aria-label={`Remove ${path}`}
+											title="Remove"
+											onClick={() => removePath(path)}
+										>
+											<DeleteIcon size={12} />
+										</IconButton>
+									</div>
+								)}
+							</For>
+						</div>
+					</Show>
 				</Section>
 			</div>
 
@@ -739,8 +777,9 @@ export function TrackerDialog(props: {
 			<Show when={broadcastPickerOpen()}>
 				<BroadcastPickerDialog
 					initialQuery={name()}
-					onSelect={(id) => {
+					onSelect={(id, broadcastTitle) => {
 						setBroadcast(id);
+						setBroadcastName(broadcastTitle);
 						setBroadcastPickerOpen(false);
 					}}
 					onClose={() => setBroadcastPickerOpen(false)}

@@ -67,7 +67,8 @@ function roundsProgress(entry: BroadcastSummary): number | null {
 
 export function BroadcastPickerDialog(props: {
 	initialQuery?: string;
-	onSelect: (id: string) => void;
+	/** The chosen broadcast's id and display name. */
+	onSelect: (id: string, name: string) => void;
 	onClose: () => void;
 }) {
 	const [tab, setTab] = createSignal<PickerTab>("live");
@@ -163,8 +164,8 @@ export function BroadcastPickerDialog(props: {
 						variant="primary"
 						disabled={selectedId() == null}
 						onClick={() => {
-							const id = selectedId();
-							if (id) props.onSelect(id);
+							const entry = selected();
+							if (entry) props.onSelect(entry.id, entry.name);
 						}}
 					>
 						Select broadcast
@@ -253,7 +254,7 @@ export function BroadcastPickerDialog(props: {
 											aria-pressed={isSelected()}
 											aria-label={`Select ${entry.name}`}
 											onClick={() => setSelectedId(entry.id)}
-											onDblClick={() => props.onSelect(entry.id)}
+											onDblClick={() => props.onSelect(entry.id, entry.name)}
 										>
 											<span class="broadcast-picker__title" title={entry.name}>
 												{entry.name}
