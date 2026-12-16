@@ -1,5 +1,6 @@
 import { NumberField } from "@kobalte/core/number-field";
 import { createSignal } from "solid-js";
+import { useFormFieldControl } from "./FormField";
 import "./NumberInput.css";
 
 interface NumberInputProps {
@@ -25,6 +26,8 @@ export function NumberInput(props: NumberInputProps) {
 	const [uncontrolledText, setUncontrolledText] = createSignal(
 		props.defaultValue,
 	);
+	// Kobalte owns the input's id, so link to a FormField label by reference.
+	const field = useFormFieldControl("labelledby");
 	const text = () =>
 		props.value !== undefined ? props.value : uncontrolledText();
 
@@ -45,6 +48,7 @@ export function NumberInput(props: NumberInputProps) {
 				ref={props.ref}
 				placeholder={props.placeholder}
 				inputMode="numeric"
+				aria-labelledby={props.ariaLabel ? undefined : field?.labelId}
 				// undefined falls through to Kobalte's own value.
 				value={text() === "" ? "" : undefined}
 				onInput={(event) => {

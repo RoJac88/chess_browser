@@ -20,7 +20,6 @@ import { AppearanceTab } from "./SettingsModal/AppearanceTab";
 import { DatabasesTab } from "./SettingsModal/DatabasesTab";
 import { GameViewerTab } from "./SettingsModal/GameViewerTab";
 import { TrackersTab } from "./SettingsModal/TrackersTab";
-import { DialogHeader } from "./ui/DialogHeader";
 import { Modal } from "./ui/Modal";
 import "./SettingsModal.css";
 
@@ -297,9 +296,9 @@ export function SettingsModal(props: SettingsModalProps) {
 	return (
 		<Modal
 			onClose={() => props.onClose()}
-			wide
+			size="lg"
 			class="settings-modal"
-			ariaLabel="Settings"
+			title="Settings"
 		>
 			<Show when={loading()}>
 				<div class="dialog__body">
@@ -307,8 +306,6 @@ export function SettingsModal(props: SettingsModalProps) {
 				</div>
 			</Show>
 			<Show when={!loading()}>
-				<DialogHeader title="Settings" close={props.onClose} />
-
 				<div class="settings-modal__body">
 					<div
 						class="settings-modal__nav"

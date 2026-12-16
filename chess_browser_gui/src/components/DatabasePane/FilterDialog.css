@@ -1,42 +1,28 @@
+/* Same height on both tabs, so switching does not resize the dialog. */
 .filter-dialog {
-	min-height: 620px;
+	min-height: min(620px, 80vh);
 }
 
-.filter-dialog__player-row {
+/* Names take the free width; rating ranges keep their natural width, so
+   the three ranges line up in one column. */
+.filter-dialog__players {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: var(--spacing-md) var(--spacing-lg);
+	align-items: end;
+}
+
+.filter-dialog__ignore-colors {
 	display: flex;
-	gap: var(--spacing-lg);
-	align-items: flex-end;
-	margin-bottom: var(--spacing-sm);
+	align-items: center;
+	min-height: var(--control-height-md);
 }
 
-.filter-dialog__player-row:last-of-type {
-	margin-bottom: 0;
-}
-
-.filter-dialog__player-row .filter-dialog__field--player-name {
-	flex: 1;
-	min-width: 0;
-}
-
-.filter-dialog__player-row .filter-dialog__field--player-rating {
-	flex: 0 0 auto;
-	min-width: 0;
-}
-
-.filter-dialog__row {
-	display: flex;
-	gap: var(--spacing-md);
-	align-items: flex-end;
-	margin-bottom: var(--spacing-xs);
-}
-
-.filter-dialog__row:last-child {
-	margin-bottom: 0;
-}
-
-.filter-dialog__clear-btn {
-	height: var(--input-height);
-	box-sizing: border-box;
+.filter-dialog__date-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+	gap: var(--spacing-md) var(--spacing-lg);
+	align-items: end;
 }
 
 .board-filter {
@@ -50,10 +36,10 @@
 }
 
 .board-filter__mode-indicator {
-	font-size: var(--font-size-sm);
+	font-size: var(--text-caption);
 	font-weight: var(--font-weight-semibold);
 	text-transform: uppercase;
-	letter-spacing: 0.5px;
+	letter-spacing: var(--letter-spacing-overline);
 	padding: 3px 10px;
 	border-radius: var(--border-radius);
 	text-align: center;

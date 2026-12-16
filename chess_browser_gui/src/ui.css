@@ -49,6 +49,12 @@
 	--dialog-width: 880px;
 }
 
+/* Focused on open when the dialog has no autofocus target; the dialog
+   itself needs no ring. */
+.dialog:focus {
+	outline: none;
+}
+
 .dialog__body {
 	padding: var(--dialog-padding);
 	overflow-y: auto;
@@ -63,6 +69,27 @@
 	font-weight: var(--font-weight-semibold);
 	line-height: var(--leading-tight);
 	color: var(--color-text-primary);
+}
+
+/* Busy state of a confirm/choice dialog: message and spinner. */
+.dialog__busy {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--spacing-md);
+	text-align: center;
+}
+
+/* Inline monospace token: a move, FEN fragment or path inside prose. */
+.code-chip {
+	padding: 1px 6px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--border-radius);
+	background: var(--color-bg-primary);
+	color: var(--color-text-primary);
+	font-family: var(--font-family-mono);
+	font-size: 0.92em;
+	white-space: nowrap;
 }
 
 .dialog__progress-layout {
@@ -87,7 +114,6 @@
 }
 
 .dialog__path {
-	margin: 0 0 var(--spacing-md);
 	font-size: var(--text-caption);
 	color: var(--color-text-secondary);
 	word-break: break-all;
@@ -335,6 +361,10 @@
 	margin: 0 auto;
 }
 
+.dialog__busy > .spinner {
+	margin: 0;
+}
+
 @keyframes cb-spin {
 	to {
 		transform: rotate(360deg);
@@ -342,21 +372,7 @@
 }
 
 /* --- Form --- */
-.form-field {
-	display: flex;
-	flex-direction: column;
-	gap: var(--spacing-xs);
-}
-
-/* Labels match the value size and stand apart by weight and color. Shared
-   by FormField, Field and LabeledTextField. */
-.form-field__label,
-.field__label {
-	font-size: var(--text-body);
-	font-weight: var(--font-weight-medium);
-	line-height: var(--leading-tight);
-	color: var(--color-text-secondary);
-}
+/* Labelled fields: see components/ui/FormField. */
 
 /* One control style for text inputs, select triggers and number fields:
    same height scale, type, padding and focus treatment. */
@@ -426,13 +442,12 @@
 .form-range {
 	display: flex;
 	gap: var(--spacing-xs);
-	align-items: flex-end;
+	align-items: center;
 }
 
 .form-range__separator {
 	font-size: var(--text-body);
 	color: var(--color-text-secondary);
-	padding-bottom: var(--spacing-xs);
 }
 
 /* --- Toolbar --- */

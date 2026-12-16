@@ -1,22 +1,15 @@
-.variation-selector {
-	padding: var(--spacing-md) 0;
-}
-
-.variation-selector__title {
-	padding: var(--spacing-xs) var(--spacing-lg) var(--spacing-sm);
-	font-size: var(--font-size-base);
-	color: var(--color-text-secondary);
-	border-bottom: 1px solid var(--color-border);
-	margin-bottom: var(--spacing-xs);
+.variation-selector__list {
+	padding: 0 0 var(--spacing-md);
+	overflow-y: auto;
 }
 
 .variation-selector__option {
 	display: flex;
 	align-items: center;
 	gap: var(--spacing-sm);
-	padding: var(--spacing-xs) var(--spacing-lg);
+	padding: var(--spacing-xs) var(--dialog-padding);
 	cursor: pointer;
-	font-size: var(--font-size-base);
+	font-size: var(--text-body);
 	transition: background var(--duration-fast);
 }
 
@@ -29,7 +22,7 @@
 }
 
 .variation-selector__marker {
-	font-size: var(--font-size-xs);
+	font-size: var(--text-caption);
 	color: var(--color-accent);
 	width: 16px;
 	text-align: center;
@@ -113,12 +106,12 @@
 
 .variation-selector__label {
 	color: var(--color-text-secondary);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-caption);
 }
 
 .variation-selector__comment {
 	color: var(--color-text-muted);
 	font-style: italic;
-	font-size: var(--font-size-sm);
+	font-size: var(--text-caption);
 	margin-left: var(--spacing-xs);
 }

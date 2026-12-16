@@ -19,7 +19,9 @@ export function MinMaxField(props: MinMaxFieldProps) {
 				onInput={props.onMinChange}
 				ariaLabel="Minimum"
 			/>
-			<span class="form-range__separator">-</span>
+			<span class="form-range__separator" aria-hidden="true">
+				–
+			</span>
 			<NumberInput
 				defaultValue={props.max}
 				value={props.max}

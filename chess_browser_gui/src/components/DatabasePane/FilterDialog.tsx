@@ -1,15 +1,17 @@
 import { createEffect, createSignal, Show } from "solid-js";
 import type { GameFilter } from "../../commands";
 import { GAME_RESULTS } from "../../commands";
+import { ClearFilterIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { CheckboxRow } from "../ui/CheckboxRow";
-import { DialogFooter } from "../ui/DialogFooter";
 import { FormField } from "../ui/FormField";
+import { IconButton } from "../ui/IconButton";
 import { LabeledTextField } from "../ui/LabeledTextField";
 import { MinMaxField } from "../ui/MinMaxField";
 import { Modal } from "../ui/Modal";
 import { Section } from "../ui/Section";
 import { TabsBar } from "../ui/TabsBar";
+import { TextInput } from "../ui/TextInput";
 import type { BoardFilterOutput } from "./BoardFilter";
 import { BoardFilter } from "./BoardFilter";
 import "./FilterDialog.css";
@@ -188,37 +190,49 @@ export function FilterDialog(props: FilterDialogProps) {
 	return (
 		<Modal
 			onClose={props.onClose}
-			wide
+			size="lg"
 			class="filter-dialog"
-			ariaLabel="Filter games"
+			title="Filter games"
+			subtitle="Show only games matching every field you fill in."
+			footer={
+				<>
+					<Button variant="cancel" onClick={props.onClose}>
+						Cancel
+					</Button>
+					<Button
+						variant="primary"
+						onClick={() => {
+							props.onApply(buildFilter(s(), boardOutput()));
+							props.onClose();
+						}}
+					>
+						Apply
+					</Button>
+				</>
+			}
 		>
-			<TabsBar
-				value={activeTab()}
-				onChange={setActiveTab}
-				tabs={
-					props.showBoard === false
-						? [{ id: "metadata", label: "Metadata" }]
-						: [
-								{ id: "metadata", label: "Metadata" },
-								{ id: "board", label: "Board" },
-							]
-				}
-			/>
+			<Show when={props.showBoard !== false}>
+				<TabsBar
+					value={activeTab()}
+					onChange={setActiveTab}
+					tabs={[
+						{ id: "metadata", label: "Game details" },
+						{ id: "board", label: "Position" },
+					]}
+				/>
+			</Show>
 			<Show when={activeTab() === "metadata"}>
 				<div class="dialog__body">
-					<Section variant="divider" title="Player">
-						<div class="filter-dialog__player-row">
+					<Section title="Players">
+						<div class="filter-dialog__players">
 							<LabeledTextField
 								label="White"
 								value={s().white}
 								onChange={(v) => patch({ white: v })}
-								placeholder="Any"
-								class="filter-dialog__field--player-name"
+								placeholder="Any player"
+								autofocus
 							/>
-							<FormField
-								label="White Rating"
-								class="filter-dialog__field--player-rating"
-							>
+							<FormField label="White rating">
 								<MinMaxField
 									min={s().whiteMinElo}
 									max={s().whiteMaxElo}
@@ -228,19 +242,13 @@ export function FilterDialog(props: FilterDialogProps) {
 									onMaxChange={(v) => patch({ whiteMaxElo: filterNum(v) })}
 								/>
 							</FormField>
-						</div>
-						<div class="filter-dialog__player-row">
 							<LabeledTextField
 								label="Black"
 								value={s().black}
 								onChange={(v) => patch({ black: v })}
-								placeholder="Any"
-								class="filter-dialog__field--player-name"
+								placeholder="Any player"
 							/>
-							<FormField
-								label="Black Rating"
-								class="filter-dialog__field--player-rating"
-							>
+							<FormField label="Black rating">
 								<MinMaxField
 									min={s().blackMinElo}
 									max={s().blackMaxElo}
@@ -250,23 +258,14 @@ export function FilterDialog(props: FilterDialogProps) {
 									onMaxChange={(v) => patch({ blackMaxElo: filterNum(v) })}
 								/>
 							</FormField>
-						</div>
-						<div class="filter-dialog__row">
-							<CheckboxRow
-								checked={s().ignoreColors}
-								onChange={(checked) => patch({ ignoreColors: checked })}
-								label="Ignore colors"
-							/>
-						</div>
-						<div class="filter-dialog__player-row">
-							<FormField
-								label="Rating Diff"
-								class="filter-dialog__field--player-name"
-							/>
-							<FormField
-								label="&nbsp;"
-								class="filter-dialog__field--player-rating"
-							>
+							<div class="filter-dialog__ignore-colors">
+								<CheckboxRow
+									checked={s().ignoreColors}
+									onChange={(checked) => patch({ ignoreColors: checked })}
+									label="Match names on either color"
+								/>
+							</div>
+							<FormField label="Rating difference">
 								<MinMaxField
 									min={s().minRatingDiff}
 									max={s().maxRatingDiff}
@@ -279,7 +278,7 @@ export function FilterDialog(props: FilterDialogProps) {
 						</div>
 					</Section>
 
-					<Section variant="divider" title="Event">
+					<Section title="Event">
 						<div class="form-row">
 							<LabeledTextField
 								label="Event"
@@ -302,37 +301,48 @@ export function FilterDialog(props: FilterDialogProps) {
 						</div>
 					</Section>
 
-					<Section variant="divider" title="Date">
-						<div class="form-row">
+					<Section title="Date and length">
+						<div class="filter-dialog__date-row">
 							<FormField label="From">
-								<input
-									class="text-input"
+								<TextInput
 									type="date"
 									value={s().dateFrom}
 									onChange={(e) => patch({ dateFrom: e.currentTarget.value })}
 								/>
 							</FormField>
-							<FormField label="To">
-								<input
-									class="text-input"
+							<FormField
+								label="To"
+								action={
+									<IconButton
+										title="Clear dates"
+										aria-label="Clear dates"
+										disabled={!s().dateFrom && !s().dateTo}
+										onClick={() => patch({ dateFrom: "", dateTo: "" })}
+									>
+										<ClearFilterIcon size={14} />
+									</IconButton>
+								}
+							>
+								<TextInput
 									type="date"
 									value={s().dateTo}
 									onChange={(e) => patch({ dateTo: e.currentTarget.value })}
 								/>
 							</FormField>
-							<div class="form-field form-field--fixed">
-								<span class="form-field__label">&nbsp;</span>
-								<Button
-									class="filter-dialog__clear-btn"
-									onClick={() => patch({ dateFrom: "", dateTo: "" })}
-								>
-									Clear
-								</Button>
-							</div>
+							<FormField label="Moves">
+								<MinMaxField
+									min={s().minMoves}
+									max={s().maxMoves}
+									minPlaceholder="Min"
+									maxPlaceholder="Max"
+									onMinChange={(v) => patch({ minMoves: filterNum(v) })}
+									onMaxChange={(v) => patch({ maxMoves: filterNum(v) })}
+								/>
+							</FormField>
 						</div>
 					</Section>
 
-					<Section variant="divider" title="Result">
+					<Section title="Result">
 						<div class="checkbox-list checkbox-list--inline">
 							<CheckboxRow
 								checked={s().result10}
@@ -356,21 +366,6 @@ export function FilterDialog(props: FilterDialogProps) {
 							/>
 						</div>
 					</Section>
-
-					<Section variant="divider" title="Game Length">
-						<div class="form-row">
-							<FormField label="Moves">
-								<MinMaxField
-									min={s().minMoves}
-									max={s().maxMoves}
-									minPlaceholder="Min"
-									maxPlaceholder="Max"
-									onMinChange={(v) => patch({ minMoves: filterNum(v) })}
-									onMaxChange={(v) => patch({ maxMoves: filterNum(v) })}
-								/>
-							</FormField>
-						</div>
-					</Section>
 				</div>
 			</Show>
 			<Show when={activeTab() === "board"}>
@@ -379,20 +374,6 @@ export function FilterDialog(props: FilterDialogProps) {
 					onChange={setBoardOutput}
 				/>
 			</Show>
-			<DialogFooter>
-				<Button variant="cancel" onClick={props.onClose}>
-					Cancel
-				</Button>
-				<Button
-					variant="primary"
-					onClick={() => {
-						props.onApply(buildFilter(s(), boardOutput()));
-						props.onClose();
-					}}
-				>
-					Apply
-				</Button>
-			</DialogFooter>
 		</Modal>
 	);
 }

@@ -23,9 +23,12 @@ export function InsertMoveDialog(props: InsertMoveDialogProps) {
 
 	return (
 		<ChoiceDialog
-			class="choice-dialog--mono-title"
-			title={`Insert move: ${moveLabel}`}
-			ariaLabel="Insert move"
+			title="Insert move"
+			subtitle={
+				<>
+					Where should <span class="code-chip">{moveLabel}</span> go?
+				</>
+			}
 			onClose={() => dispatch("move.cancel-insert")}
 			options={[
 				{

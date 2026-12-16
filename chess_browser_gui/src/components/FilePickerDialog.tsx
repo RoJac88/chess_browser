@@ -14,8 +14,6 @@ import { ExplorerHeader } from "./FileExplorer/ExplorerHeader";
 import { ExplorerSortMenu } from "./FileExplorer/ExplorerSortMenu";
 import { Button } from "./ui/Button";
 import { ContextMenu } from "./ui/ContextMenu";
-import { DialogFooter } from "./ui/DialogFooter";
-import { DialogHeader } from "./ui/DialogHeader";
 import { EmptyState } from "./ui/EmptyState";
 import { LoadingState } from "./ui/LoadingState";
 import { Modal } from "./ui/Modal";
@@ -299,10 +297,24 @@ export function FilePickerDialog(rawProps: FilePickerDialogProps) {
 	return (
 		<Modal
 			onClose={props.onClose}
-			ariaLabel={props.title}
+			size="lg"
 			class="database-picker"
+			title={props.title}
+			footer={
+				<>
+					<Button variant="cancel" onClick={props.onClose}>
+						Cancel
+					</Button>
+					<Button
+						variant="primary"
+						disabled={!canSelect()}
+						onClick={handleConfirm}
+					>
+						Select
+					</Button>
+				</>
+			}
 		>
-			<DialogHeader title={props.title} close={props.onClose} />
 			<div class="database-picker__body">
 				<AddressBar
 					path={currentPath()}
@@ -399,18 +411,6 @@ export function FilePickerDialog(rawProps: FilePickerDialogProps) {
 					</div>
 				</Show>
 			</div>
-			<DialogFooter>
-				<Button variant="cancel" onClick={props.onClose}>
-					Cancel
-				</Button>
-				<Button
-					variant="primary"
-					disabled={!canSelect()}
-					onClick={handleConfirm}
-				>
-					Select
-				</Button>
-			</DialogFooter>
 		</Modal>
 	);
 }

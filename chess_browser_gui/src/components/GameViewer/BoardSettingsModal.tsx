@@ -4,7 +4,6 @@ import type { StyleCatalog } from "../../commands";
 import { extractError, getStyleCatalog } from "../../commands";
 import { useConfig } from "../../stores/configStore";
 import { BoardStylesSection } from "../BoardStylesSection";
-import { DialogHeader } from "../ui/DialogHeader";
 import { LoadingState } from "../ui/LoadingState";
 import { Modal } from "../ui/Modal";
 import { StatusMessage } from "../ui/StatusMessage";
@@ -38,11 +37,10 @@ export function BoardSettingsModal(props: BoardSettingsModalProps) {
 	return (
 		<Modal
 			onClose={() => props.onClose()}
-			wide
+			size="lg"
 			class="settings-modal"
-			ariaLabel="Board and pieces settings"
+			title="Board & Pieces"
 		>
-			<DialogHeader title="Board & Pieces" close={props.onClose} />
 			<Show when={loading()}>
 				<LoadingState label="Loading board settings..." />
 			</Show>

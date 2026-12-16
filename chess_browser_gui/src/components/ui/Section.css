@@ -26,6 +26,27 @@
 	color: var(--color-text-secondary);
 }
 
+.section__header {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--spacing-md);
+	margin-bottom: var(--spacing-md);
+}
+
+.section__header-text {
+	min-width: 0;
+}
+
+.section__header .section__title:last-child,
+.section__header .section__description {
+	margin-bottom: 0;
+}
+
+.section__action {
+	flex-shrink: 0;
+}
+
 .section--stacked {
 	margin-top: var(--spacing-lg);
 	margin-bottom: 0;

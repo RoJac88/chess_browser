@@ -228,3 +228,13 @@ Branch `fix/ui-review-bugs`:
 - **Step 2 (tokens): done.** Deviation from §3.1 as first drafted: no separate 13px label size (see §3.1).
 - **Found while doing step 3:** `index.tsx` imported `App` (and with it every component stylesheet) before the global `ui.css`. So at equal specificity the shared primitives silently beat components' own rules, for example capping Add engine at 500px and dropping the explorer's row gap. The globals now load first, and a computed-style diff showed only restorations.
 - **Step 3 (primitives): done.** One control height, type and focus ring for inputs, selects, number fields and buttons; filled primary buttons; one label style; fixed dialog widths (`Modal size`); a stacked dialog header. Default dark theme text-on-accent changed to dark (7.6:1) for the filled buttons. Not done yet: merging `Field`/`FormField`/`LabeledTextField` into one component and giving `Modal` built-in header and footer props. Both are structural refactors, deferred to step 4 alongside the dialog migration.
+- **Step 4 (dialog migration): done.**
+  - `Modal` now takes `title`, `subtitle`, `icon`, `headerContent` and `footer`, and renders the standard header (Kobalte `Title`, so the dialog is named by its title) and footer. Every dialog in the app uses it. No dialog builds its own header or action bar any more, and `ariaLabel` is only needed for a dialog without a title.
+  - `Modal` focuses `[data-autofocus]` on open, or else the dialog itself, never the ✕. Confirm dialogs autofocus Cancel, so pressing Enter right after a dialog opens never confirms.
+  - `Field` merged into `FormField` (label, hint, error, trailing `action`). `FormField` links its label to the control: `for`/`id` for `TextInput` and `aria-labelledby` for selects and number fields. `LabeledTextField` is a thin wrapper over `FormField` + `TextInput`.
+  - New `Disclosure` (chevron toggle, optional count badge) replaces the two hand-made "Advanced" toggles in Add engine and New tracker.
+  - `Section` has an `action` slot. Settings › Engines uses it in place of a custom header.
+  - Every dialog width now comes from the size scale (sm 400 / md 520 / lg 680 / xl 880). Settings and Board settings keep their 720px, fixed-height layout via `--dialog-width`.
+  - Filter games: title and subtitle, no `&nbsp;` spacer labels; "Rating difference" is a normal field; date clearing is an icon button.
+  - Edit move, Edit initial comment and Insert move: normal-font titles, with the move shown as a monospace `.code-chip`.
+  - Removed dead CSS (old toggles, path row, per-dialog title/action rules, `.dialog--wide`).

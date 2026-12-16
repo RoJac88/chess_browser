@@ -6,7 +6,7 @@ import { Button } from "../ui/Button";
 import { CheckboxRow } from "../ui/CheckboxRow";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { EmptyState } from "../ui/EmptyState";
-import { Field } from "../ui/Field";
+import { FormField } from "../ui/FormField";
 import { NumberInput } from "../ui/NumberInput";
 import { Section } from "../ui/Section";
 import { SelectField } from "../ui/SelectField";
@@ -127,97 +127,94 @@ export function EnginesSection(props: EnginesSectionProps) {
 
 	return (
 		<div class="engines-section">
-			<div class="engines-section__header">
-				<div>
-					<h3 class="engines-section__title">Engines</h3>
-					<p class="engines-section__description">
-						Manage UCI engines used for analysis.
-					</p>
-				</div>
-				<Button
-					variant="primary"
-					onClick={openAdd}
-					title="Add a new UCI engine"
-				>
-					<NewGameIcon size={14} />
-					Add UCI engine
-				</Button>
-			</div>
-
-			<div class="engines-section__list">
-				<Show
-					when={uiEngines().length > 0}
-					fallback={
-						<EmptyState
-							variant="padded"
-							class="empty-state--muted"
-							message="No engines configured yet."
-						/>
-					}
-				>
-					<For each={uiEngines()}>
-						{(engine) => (
-							<button
-								type="button"
-								class="list-row"
-								classList={{
-									"list-row--selected": engine.id === selectedId(),
-									"list-row--primary": engine.id === 0,
-									"list-row--dragging": engine.id === draggingId(),
-									"list-row--drag-over":
-										engine.id === dragOverId() && engine.id !== draggingId(),
-								}}
-								onClick={() => setSelectedId(engine.id)}
-								draggable={true}
-								onDragStart={(e: DragEvent) => handleDragStart(engine, e)}
-								onDragOver={(e: DragEvent) => handleDragOver(engine, e)}
-								onDragLeave={(e: DragEvent) => {
-									const target = e.currentTarget as Element | null;
-									if (
-										target &&
-										(!e.relatedTarget ||
-											!target.contains(e.relatedTarget as Node)) &&
-										dragOverId() === engine.id
-									) {
-										setDragOverId(null);
-									}
-								}}
-								onDrop={(e: DragEvent) => handleDrop(engine, e)}
-								onDragEnd={handleDragEnd}
-							>
-								<span class="list-row__icon">
-									<EngineIcon size={16} />
-								</span>
-								<span class="list-row__name">{engine.name}</span>
-								<Show when={engine.id === 0}>
-									<span class="engines-section__primary" title="Primary engine">
-										<StarIcon size={12} />
-										Primary
+			<Section
+				title="Engines"
+				description="UCI engines used for analysis. Drag to reorder; the first is the primary engine."
+				action={
+					<Button onClick={openAdd} title="Add a new UCI engine">
+						<NewGameIcon size={14} />
+						Add engine…
+					</Button>
+				}
+			>
+				<div class="engines-section__list">
+					<Show
+						when={uiEngines().length > 0}
+						fallback={
+							<EmptyState
+								variant="padded"
+								class="empty-state--muted"
+								message="No engines configured yet."
+							/>
+						}
+					>
+						<For each={uiEngines()}>
+							{(engine) => (
+								<button
+									type="button"
+									class="list-row"
+									classList={{
+										"list-row--selected": engine.id === selectedId(),
+										"list-row--primary": engine.id === 0,
+										"list-row--dragging": engine.id === draggingId(),
+										"list-row--drag-over":
+											engine.id === dragOverId() && engine.id !== draggingId(),
+									}}
+									onClick={() => setSelectedId(engine.id)}
+									draggable={true}
+									onDragStart={(e: DragEvent) => handleDragStart(engine, e)}
+									onDragOver={(e: DragEvent) => handleDragOver(engine, e)}
+									onDragLeave={(e: DragEvent) => {
+										const target = e.currentTarget as Element | null;
+										if (
+											target &&
+											(!e.relatedTarget ||
+												!target.contains(e.relatedTarget as Node)) &&
+											dragOverId() === engine.id
+										) {
+											setDragOverId(null);
+										}
+									}}
+									onDrop={(e: DragEvent) => handleDrop(engine, e)}
+									onDragEnd={handleDragEnd}
+								>
+									<span class="list-row__icon">
+										<EngineIcon size={16} />
 									</span>
-								</Show>
-							</button>
-						)}
-					</For>
-				</Show>
-			</div>
+									<span class="list-row__name">{engine.name}</span>
+									<Show when={engine.id === 0}>
+										<span
+											class="engines-section__primary"
+											title="Primary engine"
+										>
+											<StarIcon size={12} />
+											Primary
+										</span>
+									</Show>
+								</button>
+							)}
+						</For>
+					</Show>
+				</div>
 
-			<div class="engines-section__actions">
-				<Button
-					onClick={openConfig}
-					disabled={!selectedEngine()}
-					title="Configure the selected engine"
-				>
-					Config
-				</Button>
-				<Button
-					variant="danger"
-					onClick={() => setDeleteTarget(selectedEngine())}
-					disabled={!selectedEngine()}
-					title="Remove the selected engine"
-				>
-					Delete
-				</Button>
-			</div>
+				<div class="engines-section__actions">
+					<Button
+						onClick={openConfig}
+						disabled={!selectedEngine()}
+						title="Configure the selected engine"
+					>
+						Config
+					</Button>
+					<Button
+						variant="danger"
+						onClick={() => setDeleteTarget(selectedEngine())}
+						disabled={!selectedEngine()}
+						title="Remove the selected engine"
+					>
+						Delete
+					</Button>
+				</div>
+			</Section>
 
 			<Section
 				title="Discovery"
@@ -233,7 +230,7 @@ export function EnginesSection(props: EnginesSectionProps) {
 			</Section>
 
 			<Section title="Common" description="Settings shared by all engines.">
-				<Field label="Max depth">
+				<FormField label="Max depth">
 					<NumberInput
 						defaultValue={String(props.maxDepth ?? 0)}
 						value={maxDepthPreview() ?? String(props.maxDepth ?? 0)}
@@ -250,9 +247,9 @@ export function EnginesSection(props: EnginesSectionProps) {
 						}}
 						ariaLabel="Max depth"
 					/>
-				</Field>
+				</FormField>
 
-				<Field
+				<FormField
 					label="Write eval policy"
 					hint="Controls whether the engine evaluation is written to the move comments once the analysis reaches the max depth."
 				>
@@ -270,7 +267,7 @@ export function EnginesSection(props: EnginesSectionProps) {
 						}
 						ariaLabel="Write eval policy"
 					/>
-				</Field>
+				</FormField>
 			</Section>
 
 			<Show when={dialog()}>

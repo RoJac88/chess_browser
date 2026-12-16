@@ -2,7 +2,6 @@ import { createSignal, Show } from "solid-js";
 import { useAction, useDispatch } from "../actions";
 import { extractError } from "../commands";
 import { Button } from "./ui/Button";
-import { DialogFooter } from "./ui/DialogFooter";
 import { LabeledTextField } from "./ui/LabeledTextField";
 import { Modal } from "./ui/Modal";
 import { StatusMessage } from "./ui/StatusMessage";
@@ -40,12 +39,36 @@ export function NameInputDialog(props: NameInputDialogProps) {
 	useAction({ id: "dialog.cancel", run: props.onClose });
 
 	return (
-		<Modal size="sm" onClose={() => props.onClose()} busy={creating()}>
+		<Modal
+			size="sm"
+			title={props.title}
+			subtitle={
+				props.path ? (
+					<span class="dialog__path">In {props.path}</span>
+				) : undefined
+			}
+			onClose={() => props.onClose()}
+			busy={creating()}
+			footer={
+				<>
+					<Button
+						variant="cancel"
+						onClick={() => props.onClose()}
+						disabled={creating()}
+					>
+						Cancel
+					</Button>
+					<Button
+						variant="primary"
+						onClick={() => dispatch("name-dialog.submit")}
+						disabled={creating() || !name().trim()}
+					>
+						{creating() ? props.submittingLabel : props.submitLabel}
+					</Button>
+				</>
+			}
+		>
 			<div class="dialog__body">
-				<h2 class="dialog__title">{props.title}</h2>
-				<Show when={props.path}>
-					<p class="dialog__path">Create in: {props.path}</p>
-				</Show>
 				<LabeledTextField
 					label="Name"
 					value={name()}
@@ -61,22 +84,6 @@ export function NameInputDialog(props: NameInputDialogProps) {
 					</StatusMessage>
 				</Show>
 			</div>
-			<DialogFooter>
-				<Button
-					variant="cancel"
-					onClick={() => props.onClose()}
-					disabled={creating()}
-				>
-					Cancel
-				</Button>
-				<Button
-					variant="primary"
-					onClick={() => dispatch("name-dialog.submit")}
-					disabled={creating() || !name().trim()}
-				>
-					{creating() ? props.submittingLabel : props.submitLabel}
-				</Button>
-			</DialogFooter>
 		</Modal>
 	);
 }

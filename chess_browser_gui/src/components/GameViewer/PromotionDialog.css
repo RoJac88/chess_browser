@@ -1,7 +1,3 @@
-.promotion-dialog .dialog__title {
-	text-align: center;
-}
-
 .promotion-dialog__grid {
 	display: grid;
 	grid-template-columns: repeat(4, 1fr);

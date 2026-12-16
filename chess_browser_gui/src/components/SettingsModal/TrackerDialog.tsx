@@ -16,13 +16,12 @@ import {
 } from "../../commands";
 import { loadLastOpenedDir } from "../../utils";
 import { FilePickerDialog } from "../FilePickerDialog";
-import { ChevronDownIcon, DatabaseIcon, DeleteIcon } from "../icons";
+import { DatabaseIcon, DeleteIcon } from "../icons";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { CheckboxRow } from "../ui/CheckboxRow";
-import { DialogFooter } from "../ui/DialogFooter";
-import { DialogHeader } from "../ui/DialogHeader";
-import { Field } from "../ui/Field";
+import { Disclosure } from "../ui/Disclosure";
+import { FormField } from "../ui/FormField";
 import { IconButton } from "../ui/IconButton";
 import { LabeledTextField } from "../ui/LabeledTextField";
 import { Modal } from "../ui/Modal";
@@ -30,6 +29,7 @@ import { NumberInput } from "../ui/NumberInput";
 import { Section } from "../ui/Section";
 import { SelectField } from "../ui/SelectField";
 import { StatusMessage } from "../ui/StatusMessage";
+import { TextInput } from "../ui/TextInput";
 import { BroadcastPickerDialog } from "./BroadcastPickerDialog";
 import "./TrackerDialog.css";
 
@@ -132,7 +132,6 @@ export function TrackerDialog(props: {
 	const [extras, setExtras] = createSignal<Map<string, JsonScalar>>(
 		new Map(Object.entries(initialFilters?.extra ?? {})),
 	);
-	const [showAdvanced, setShowAdvanced] = createSignal(false);
 
 	const [staleHours, setStaleHours] = createSignal(
 		String(
@@ -312,20 +311,30 @@ export function TrackerDialog(props: {
 
 	return (
 		<Modal
-			wide
+			size="lg"
 			busy={saving()}
 			onClose={props.onClose}
-			ariaLabel={isEdit ? "Edit tracker" : "New tracker"}
+			title={isEdit ? "Edit tracker" : "New tracker"}
+			subtitle={
+				isEdit
+					? "Provider and resource type cannot be changed."
+					: "Follow a player or a Lichess broadcast."
+			}
+			footer={
+				<>
+					<Button variant="cancel" onClick={props.onClose} disabled={saving()}>
+						Cancel
+					</Button>
+					<Button
+						variant="primary"
+						onClick={() => void save()}
+						disabled={saving()}
+					>
+						{isEdit ? "Save" : "Create"}
+					</Button>
+				</>
+			}
 		>
-			<DialogHeader
-				title={isEdit ? "Edit tracker" : "New tracker"}
-				subtitle={
-					isEdit
-						? "Provider and resource type cannot be changed."
-						: "Follow a player or a Lichess broadcast."
-				}
-				close={props.onClose}
-			/>
 			<div class="dialog__body tracker-dialog__body">
 				<Show when={error()}>
 					<StatusMessage
@@ -339,7 +348,7 @@ export function TrackerDialog(props: {
 
 				<Section title="Configuration">
 					<div class="tracker-dialog__config">
-						<Field label="Name">
+						<FormField label="Name">
 							<LabeledTextField
 								value={name()}
 								onChange={setName}
@@ -347,9 +356,9 @@ export function TrackerDialog(props: {
 								ariaLabel="Tracker name"
 								autofocus
 							/>
-						</Field>
+						</FormField>
 						<div class="tracker-dialog__row">
-							<Field label="Provider">
+							<FormField label="Provider">
 								<SelectField<string>
 									options={[...PROVIDER_OPTIONS]}
 									optionValue={(value) => value}
@@ -361,8 +370,8 @@ export function TrackerDialog(props: {
 									disabled={isEdit}
 									ariaLabel="Provider"
 								/>
-							</Field>
-							<Field label="Resource">
+							</FormField>
+							<FormField label="Resource">
 								<SelectField<string>
 									options={
 										provider() === "lichess"
@@ -378,12 +387,12 @@ export function TrackerDialog(props: {
 									disabled={isEdit}
 									ariaLabel="Resource type"
 								/>
-							</Field>
+							</FormField>
 						</div>
 						<Show
 							when={resource() === "player_games"}
 							fallback={
-								<Field
+								<FormField
 									label="Broadcast"
 									hint="A Lichess broadcast id (8 characters) or its URL. Use Browse to pick an event."
 								>
@@ -401,19 +410,19 @@ export function TrackerDialog(props: {
 											Browse…
 										</Button>
 									</div>
-								</Field>
+								</FormField>
 							}
 						>
-							<Field label="Player username">
+							<FormField label="Player username">
 								<LabeledTextField
 									value={username()}
 									onChange={setUsername}
 									placeholder="e.g. DrNykterstein"
 									ariaLabel="Player username"
 								/>
-							</Field>
+							</FormField>
 						</Show>
-						<Field
+						<FormField
 							label="Refresh interval (hours)"
 							hint="How long a successful run stays fresh before it is due again."
 						>
@@ -425,7 +434,7 @@ export function TrackerDialog(props: {
 								onInput={setStaleHours}
 								ariaLabel="Freshness window in hours"
 							/>
-						</Field>
+						</FormField>
 					</div>
 				</Section>
 
@@ -436,7 +445,7 @@ export function TrackerDialog(props: {
 					<div class="tracker-dialog__filters">
 						<div class="tracker-dialog__row">
 							<Show when={capabilities()?.supportsRated}>
-								<Field label="Rated">
+								<FormField label="Rated">
 									<SelectField<string>
 										options={["any", "rated", "casual"]}
 										optionValue={(value) => value}
@@ -459,10 +468,10 @@ export function TrackerDialog(props: {
 										}
 										ariaLabel="Rated"
 									/>
-								</Field>
+								</FormField>
 							</Show>
 							<Show when={capabilities()?.playerScoped}>
-								<Field label="Color">
+								<FormField label="Color">
 									<SelectField<string>
 										options={["any", "white", "black"]}
 										optionValue={(value) => value}
@@ -485,22 +494,22 @@ export function TrackerDialog(props: {
 										}
 										ariaLabel="Color"
 									/>
-								</Field>
+								</FormField>
 							</Show>
 							<Show when={capabilities()?.playerScoped}>
-								<Field label="Opponent">
+								<FormField label="Opponent">
 									<LabeledTextField
 										value={opponent()}
 										onChange={setOpponent}
 										placeholder="Any opponent"
 										ariaLabel="Opponent"
 									/>
-								</Field>
+								</FormField>
 							</Show>
 						</div>
 
 						<Show when={(capabilities()?.timeControls.length ?? 0) > 0}>
-							<Field label="Time controls">
+							<FormField label="Time controls">
 								<div class="tracker-dialog__checks">
 									<For each={capabilities()?.timeControls ?? []}>
 										{(value) => (
@@ -514,11 +523,11 @@ export function TrackerDialog(props: {
 										)}
 									</For>
 								</div>
-							</Field>
+							</FormField>
 						</Show>
 
 						<Show when={(capabilities()?.variants.length ?? 0) > 0}>
-							<Field label="Variants">
+							<FormField label="Variants">
 								<div class="tracker-dialog__checks">
 									<For each={capabilities()?.variants ?? []}>
 										{(value) => (
@@ -530,140 +539,117 @@ export function TrackerDialog(props: {
 										)}
 									</For>
 								</div>
-							</Field>
+							</FormField>
 						</Show>
 					</div>
 
-					<Button
-						variant="ghost"
-						size="sm"
-						class="tracker-dialog__advanced-toggle"
-						onClick={() => setShowAdvanced((value) => !value)}
-					>
-						<ChevronDownIcon
-							size={12}
-							class={showAdvanced() ? "tracker-dialog__chevron--open" : ""}
-						/>
-						Advanced
-					</Button>
-
-					<Show when={showAdvanced()}>
-						<div class="tracker-dialog__advanced">
-							<div class="tracker-dialog__row">
-								<Field label="Since">
-									<input
-										type="date"
-										class="text-input"
-										value={since()}
-										onInput={(event) => setSince(event.currentTarget.value)}
-										aria-label="Since date"
-									/>
-								</Field>
-								<Field label="Until">
-									<input
-										type="date"
-										class="text-input"
-										value={until()}
-										onInput={(event) => setUntil(event.currentTarget.value)}
-										aria-label="Until date"
-									/>
-								</Field>
-								<Field
-									label="Max games per run"
-									hint="Run budget; leave empty for the default."
-								>
-									<NumberInput
-										defaultValue={maxGames()}
-										value={maxGames()}
-										min={1}
-										onInput={setMaxGames}
-										placeholder="10000"
-										ariaLabel="Max games per run"
-									/>
-								</Field>
-							</div>
-
-							<For each={flagExtras()}>
-								{(option) => {
-									const value = () => extras().get(option.key);
-									return (
-										<Field label={option.key} hint={option.description}>
-											<SelectField<string>
-												options={["default", "yes", "no"]}
-												optionValue={(v) => v}
-												optionLabel={(v) =>
-													v === "default"
-														? "Default"
-														: v === "yes"
-															? "Yes"
-															: "No"
-												}
-												value={
-													value() === true
-														? "yes"
-														: value() === false
-															? "no"
-															: "default"
-												}
-												onChange={(v) =>
-													setExtra(
-														option.key,
-														v === "yes" ? true : v === "no" ? false : undefined,
-													)
-												}
-												ariaLabel={option.key}
-											/>
-										</Field>
-									);
-								}}
-							</For>
-
-							<For each={numberExtras()}>
-								{(option) => {
-									const value = () => extras().get(option.key);
-									return (
-										<Field label={option.key} hint={option.description}>
-											<NumberInput
-												defaultValue={
-													typeof value() === "number" ? String(value()) : ""
-												}
-												value={
-													typeof value() === "number" ? String(value()) : ""
-												}
-												onInput={(v) =>
-													setExtra(
-														option.key,
-														v.trim() === "" ? undefined : Number(v),
-													)
-												}
-												ariaLabel={option.key}
-											/>
-										</Field>
-									);
-								}}
-							</For>
-
-							<For each={textExtras()}>
-								{(option) => {
-									const text = () => {
-										const value = extras().get(option.key);
-										return typeof value === "string" ? value : "";
-									};
-									return (
-										<Field label={option.key} hint={option.description}>
-											<LabeledTextField
-												value={text()}
-												onChange={(v) =>
-													setExtra(option.key, v.trim() === "" ? undefined : v)
-												}
-												ariaLabel={option.key}
-											/>
-										</Field>
-									);
-								}}
-							</For>
+					<Disclosure label="Advanced" class="tracker-dialog__advanced">
+						<div class="tracker-dialog__row">
+							<FormField label="Since">
+								<TextInput
+									type="date"
+									value={since()}
+									onInput={(event) => setSince(event.currentTarget.value)}
+									aria-label="Since date"
+								/>
+							</FormField>
+							<FormField label="Until">
+								<TextInput
+									type="date"
+									value={until()}
+									onInput={(event) => setUntil(event.currentTarget.value)}
+									aria-label="Until date"
+								/>
+							</FormField>
+							<FormField
+								label="Max games per run"
+								hint="Run budget; leave empty for the default."
+							>
+								<NumberInput
+									defaultValue={maxGames()}
+									value={maxGames()}
+									min={1}
+									onInput={setMaxGames}
+									placeholder="10000"
+									ariaLabel="Max games per run"
+								/>
+							</FormField>
 						</div>
-					</Show>
+
+						<For each={flagExtras()}>
+							{(option) => {
+								const value = () => extras().get(option.key);
+								return (
+									<FormField label={option.key} hint={option.description}>
+										<SelectField<string>
+											options={["default", "yes", "no"]}
+											optionValue={(v) => v}
+											optionLabel={(v) =>
+												v === "default" ? "Default" : v === "yes" ? "Yes" : "No"
+											}
+											value={
+												value() === true
+													? "yes"
+													: value() === false
+														? "no"
+														: "default"
+											}
+											onChange={(v) =>
+												setExtra(
+													option.key,
+													v === "yes" ? true : v === "no" ? false : undefined,
+												)
+											}
+											ariaLabel={option.key}
+										/>
+									</FormField>
+								);
+							}}
+						</For>
+
+						<For each={numberExtras()}>
+							{(option) => {
+								const value = () => extras().get(option.key);
+								return (
+									<FormField label={option.key} hint={option.description}>
+										<NumberInput
+											defaultValue={
+												typeof value() === "number" ? String(value()) : ""
+											}
+											value={typeof value() === "number" ? String(value()) : ""}
+											onInput={(v) =>
+												setExtra(
+													option.key,
+													v.trim() === "" ? undefined : Number(v),
+												)
+											}
+											ariaLabel={option.key}
+										/>
+									</FormField>
+								);
+							}}
+						</For>
+
+						<For each={textExtras()}>
+							{(option) => {
+								const text = () => {
+									const value = extras().get(option.key);
+									return typeof value === "string" ? value : "";
+								};
+								return (
+									<FormField label={option.key} hint={option.description}>
+										<LabeledTextField
+											value={text()}
+											onChange={(v) =>
+												setExtra(option.key, v.trim() === "" ? undefined : v)
+											}
+											ariaLabel={option.key}
+										/>
+									</FormField>
+								);
+							}}
+						</For>
+					</Disclosure>
 				</Section>
 
 				<Section
@@ -739,18 +725,6 @@ export function TrackerDialog(props: {
 					</div>
 				</Section>
 			</div>
-			<DialogFooter>
-				<Button variant="cancel" onClick={props.onClose} disabled={saving()}>
-					Cancel
-				</Button>
-				<Button
-					variant="primary"
-					onClick={() => void save()}
-					disabled={saving()}
-				>
-					{isEdit ? "Save" : "Create"}
-				</Button>
-			</DialogFooter>
 
 			<Show when={pickerOpen()}>
 				<FilePickerDialog

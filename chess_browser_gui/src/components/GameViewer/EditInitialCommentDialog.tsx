@@ -41,10 +41,20 @@ export function EditInitialCommentDialog(props: EditInitialCommentDialogProps) {
 		<Modal
 			onClose={() => props.onCancel()}
 			class="edit-initial-comment-dialog"
-			ariaLabel="Edit initial comment"
+			title="Edit initial comment"
+			subtitle="Shown before the first move."
+			footer={
+				<>
+					<Button variant="cancel" onClick={() => props.onCancel()}>
+						Cancel
+					</Button>
+					<Button variant="primary" onClick={() => dispatch("move-edit.save")}>
+						Save
+					</Button>
+				</>
+			}
 		>
-			<h2 class="edit-initial-comment-dialog__title">Edit initial comment</h2>
-			<div class="edit-initial-comment-dialog__body">
+			<div class="dialog__body edit-initial-comment-dialog__body">
 				<CommentEditorPanel
 					text={editor.text}
 					setText={editor.setText}
@@ -61,14 +71,6 @@ export function EditInitialCommentDialog(props: EditInitialCommentDialogProps) {
 					initialComment={props.initialComment}
 					initialTagsLength={props.initialTags.length}
 				/>
-			</div>
-			<div class="edit-initial-comment-dialog__actions">
-				<Button variant="cancel" onClick={() => props.onCancel()}>
-					Cancel
-				</Button>
-				<Button variant="primary" onClick={() => dispatch("move-edit.save")}>
-					Save
-				</Button>
 			</div>
 		</Modal>
 	);

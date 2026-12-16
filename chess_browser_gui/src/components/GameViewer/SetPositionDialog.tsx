@@ -5,8 +5,6 @@ import { extractError, positionInfo } from "../../commands";
 import { BoardEditor, type BoardEditorApi } from "../BoardEditor/BoardEditor";
 import { Button } from "../ui/Button";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
-import { DialogFooter } from "../ui/DialogFooter";
-import { DialogHeader } from "../ui/DialogHeader";
 import { Modal } from "../ui/Modal";
 import { StatusMessage } from "../ui/StatusMessage";
 import "./SetPositionDialog.css";
@@ -76,11 +74,28 @@ export function SetPositionDialog(props: SetPositionDialogProps) {
 			<Modal
 				onClose={() => props.onCancel()}
 				busy={validating()}
-				wide
+				size="lg"
 				class="set-position-dialog"
-				ariaLabel="Set up position"
+				title="Set up position"
+				footer={
+					<>
+						<Button
+							variant="cancel"
+							onClick={() => props.onCancel()}
+							disabled={validating()}
+						>
+							Cancel
+						</Button>
+						<Button
+							variant="primary"
+							onClick={() => dispatch("game.set-position-confirm")}
+							disabled={validating()}
+						>
+							{validating() ? "Validating..." : "Set Position"}
+						</Button>
+					</>
+				}
 			>
-				<DialogHeader title="Set up position" />
 				<div class="dialog__body">
 					<p class="set-position-dialog__hint">
 						Edit the starting position of this game. Confirming replaces the
@@ -96,22 +111,6 @@ export function SetPositionDialog(props: SetPositionDialogProps) {
 						</StatusMessage>
 					</Show>
 				</div>
-				<DialogFooter>
-					<Button
-						variant="cancel"
-						onClick={() => props.onCancel()}
-						disabled={validating()}
-					>
-						Cancel
-					</Button>
-					<Button
-						variant="primary"
-						onClick={() => dispatch("game.set-position-confirm")}
-						disabled={validating()}
-					>
-						{validating() ? "Validating..." : "Set Position"}
-					</Button>
-				</DialogFooter>
 			</Modal>
 			<Show when={pending()}>
 				<ConfirmDialog

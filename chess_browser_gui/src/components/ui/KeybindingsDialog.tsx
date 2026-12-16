@@ -8,8 +8,6 @@ import {
 import { useConfig } from "../../stores/configStore";
 import { getWindowKind, type WindowKind } from "../../windowKind";
 import { Button } from "./Button";
-import { DialogFooter } from "./DialogFooter";
-import { DialogHeader } from "./DialogHeader";
 import { Modal } from "./Modal";
 import "./KeybindingsDialog.css";
 
@@ -117,14 +115,18 @@ export function KeybindingsDialog() {
 		<Show when={open()}>
 			<Modal
 				onClose={() => close()}
-				ariaLabel={title()}
 				class="keybindings-dialog"
+				title={title()}
+				subtitle="Read-only list of the actions available in this window"
+				footer={
+					<>
+						{" "}
+						<Button variant="cancel" onClick={() => close()}>
+							Close
+						</Button>
+					</>
+				}
 			>
-				<DialogHeader
-					title={title()}
-					subtitle="Read-only list of the actions available in this window"
-					close={close}
-				/>
 				<div class="dialog__body keybindings-dialog__body">
 					<For each={groups()}>
 						{(group) => (
@@ -196,11 +198,6 @@ export function KeybindingsDialog() {
 						)}
 					</Show>
 				</p>
-				<DialogFooter>
-					<Button variant="cancel" onClick={() => close()}>
-						Close
-					</Button>
-				</DialogFooter>
 			</Modal>
 		</Show>
 	);

@@ -2,7 +2,6 @@ import type { JSX } from "solid-js";
 import { Show } from "solid-js";
 import { useAction } from "../../actions";
 import { Button } from "./Button";
-import { DialogFooter } from "./DialogFooter";
 import { Modal } from "./Modal";
 import { StatusMessage } from "./StatusMessage";
 
@@ -40,35 +39,23 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
 	}
 
 	return (
-		<Modal size="sm" onClose={() => props.onCancel()} busy={props.busy}>
-			<Show when={props.busy}>
-				<div class="dialog__body">
-					<h2 class="dialog__title">{props.busyTitle ?? props.title}</h2>
-					<Show when={props.busyMessage}>
-						<p class="dialog__text">{props.busyMessage}</p>
-					</Show>
-					<div class="spinner" />
-				</div>
-			</Show>
-			<Show when={!props.busy}>
-				<div class="dialog__body">
-					<h2 class="dialog__title">{props.title}</h2>
-					<Show when={props.message}>
-						<p class="dialog__text">{props.message}</p>
-					</Show>
-					<Show when={props.error}>
-						<StatusMessage variant="danger" class="status-message--inline">
-							{props.error}
-						</StatusMessage>
-					</Show>
-					{props.children}
-				</div>
-				<DialogFooter>
-					<Button variant="cancel" onClick={() => props.onCancel()}>
+		<Modal
+			size="sm"
+			title={props.busy ? (props.busyTitle ?? props.title) : props.title}
+			onClose={() => props.onCancel()}
+			busy={props.busy}
+			footer={
+				<Show when={!props.busy}>
+					{/* Cancel takes initial focus: Enter on open never confirms. */}
+					<Button
+						variant="cancel"
+						data-autofocus=""
+						onClick={() => props.onCancel()}
+					>
 						Cancel
 					</Button>
 					<Show when={props.secondaryLabel && props.onSecondary}>
-						<Button variant="primary" onClick={() => props.onSecondary?.()}>
+						<Button onClick={() => props.onSecondary?.()}>
 							{props.secondaryLabel}
 						</Button>
 					</Show>
@@ -78,8 +65,32 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
 					>
 						{props.confirmLabel}
 					</Button>
-				</DialogFooter>
-			</Show>
+				</Show>
+			}
+		>
+			<div class="dialog__body">
+				<Show
+					when={!props.busy}
+					fallback={
+						<div class="dialog__busy">
+							<Show when={props.busyMessage}>
+								<p class="dialog__text">{props.busyMessage}</p>
+							</Show>
+							<div class="spinner" />
+						</div>
+					}
+				>
+					<Show when={props.message}>
+						<p class="dialog__text">{props.message}</p>
+					</Show>
+					<Show when={props.error}>
+						<StatusMessage variant="danger" class="status-message--inline">
+							{props.error}
+						</StatusMessage>
+					</Show>
+					{props.children}
+				</Show>
+			</div>
 		</Modal>
 	);
 }
