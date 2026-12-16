@@ -43,6 +43,8 @@
 	--leading-normal: 1.45;
 
 	--letter-spacing-overline: 0.04em;
+	/* Slight tracking for tiny text in pills and badges. */
+	--letter-spacing-caption: 0.02em;
 
 	/* Deprecated size tokens, kept for existing rules and custom themes.
 	   New and touched CSS uses the role tokens above. */

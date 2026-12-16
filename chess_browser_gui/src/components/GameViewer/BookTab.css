@@ -41,7 +41,7 @@
 	font-weight: var(--font-weight-medium);
 	color: var(--color-text-muted);
 	text-transform: uppercase;
-	letter-spacing: 0.04em;
+	letter-spacing: var(--letter-spacing-overline);
 }
 
 .book-tab__ref-header {
@@ -83,7 +83,7 @@
 	padding: 0;
 	text-align: left;
 	text-transform: uppercase;
-	letter-spacing: 0.04em;
+	letter-spacing: var(--letter-spacing-overline);
 }
 
 .book-tab__header-btn.book-tab__numeric {

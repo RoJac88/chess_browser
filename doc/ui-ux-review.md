@@ -256,3 +256,13 @@ Branch `fix/ui-review-bugs`:
   - **Ellipses:**
     - Every progress string and placeholder uses `…`. Chess move numbers (`12...Nf3`) keep three dots, as notation.
     - So do the menu items that open a dialog asking for more input: New database…, New PGN database…, New folder…, Rename…, Edit comment…. Confirmations and Properties don't, following the usual menu convention.
+- **Step 7 (guardrails): done.**
+  - `pnpm check` now also runs `scripts/check-design-tokens.mjs`, a dependency-free Node script. In every stylesheet except `theme.css`, it fails on:
+    - a raw `font-size` (it must use a role or legacy font-size token)
+    - a raw `font-family` or `letter-spacing`
+    - raw `transition` durations
+  - Exceptions need an own-line `/* design-tokens-ignore: reason */`. Four exist: board coordinates, the timer ring's text and its per-frame transition, and the code chip's relative size.
+  - The deprecated `--font-size-2xs/xs/sm/lg` tokens are capped at their current 110 uses. The script reports when the cap can be lowered.
+  - Raw letter-spacing values were replaced by `--letter-spacing-overline` and a new `--letter-spacing-caption` (0.02em, for pills).
+  - AGENTS.md has a "Design rules" section covering tokens, controls, forms, dialogs, copy and exceptions.
+- **Still open:** the 110 legacy `--font-size-*` uses on the main surfaces (explorer, games table, move list, panes, properties). They were left alone because those surfaces weren't rendered in this review. Migrating them, with a visual check of each, is the natural follow-up.

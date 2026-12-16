@@ -11,7 +11,8 @@
 		"tauri": "tauri",
 		"typecheck": "tsc --noEmit",
 		"lint": "biome check .",
-		"check": "pnpm run typecheck && pnpm run lint",
+		"lint:tokens": "node scripts/check-design-tokens.mjs",
+		"check": "pnpm run typecheck && pnpm run lint && pnpm run lint:tokens",
 		"test": "vitest run"
 	},
 	"license": "MIT",

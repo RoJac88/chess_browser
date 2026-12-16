@@ -67,7 +67,7 @@
 	font-size: var(--font-size-2xs);
 	color: var(--color-text-muted);
 	text-transform: uppercase;
-	letter-spacing: 0.05em;
+	letter-spacing: var(--letter-spacing-overline);
 }
 
 .storage-breakdown__legend {
@@ -131,7 +131,7 @@
 	font-size: var(--font-size-2xs);
 	font-weight: var(--font-weight-semibold);
 	text-transform: uppercase;
-	letter-spacing: 0.05em;
+	letter-spacing: var(--letter-spacing-overline);
 	color: var(--color-text-secondary);
 }
 

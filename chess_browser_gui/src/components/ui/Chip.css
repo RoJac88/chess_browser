@@ -21,7 +21,7 @@
 	color: var(--color-text-muted);
 	font-size: var(--font-size-2xs);
 	font-weight: var(--font-weight-bold);
-	letter-spacing: 0.04em;
+	letter-spacing: var(--letter-spacing-overline);
 	line-height: 1;
 	text-transform: uppercase;
 }

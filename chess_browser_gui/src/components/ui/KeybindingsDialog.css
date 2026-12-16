@@ -9,7 +9,7 @@
 	font-size: var(--font-size-base);
 	color: var(--color-text-secondary);
 	text-transform: uppercase;
-	letter-spacing: 0.04em;
+	letter-spacing: var(--letter-spacing-overline);
 }
 
 .keybindings-dialog__rows {

@@ -14,7 +14,7 @@
 .nag-group__title {
 	font-size: var(--font-size-xs);
 	font-weight: var(--font-weight-semibold);
-	letter-spacing: 0.04em;
+	letter-spacing: var(--letter-spacing-overline);
 	text-transform: uppercase;
 	color: var(--color-text-secondary);
 }

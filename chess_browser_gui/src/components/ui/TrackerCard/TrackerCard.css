@@ -80,7 +80,7 @@
 	color: var(--color-text-secondary);
 	font-size: var(--font-size-2xs);
 	font-weight: var(--font-weight-medium);
-	letter-spacing: 0.02em;
+	letter-spacing: var(--letter-spacing-caption);
 	line-height: 1.4;
 	white-space: nowrap;
 }
@@ -94,7 +94,7 @@
 	border-radius: 999px;
 	font-size: var(--font-size-2xs);
 	font-weight: var(--font-weight-semibold);
-	letter-spacing: 0.02em;
+	letter-spacing: var(--letter-spacing-caption);
 	line-height: 1.4;
 	white-space: nowrap;
 	background: var(--tcard-status-bg, var(--color-bg-secondary));
@@ -178,7 +178,7 @@
 	color: var(--color-text-muted);
 	font-size: var(--font-size-2xs);
 	font-weight: var(--font-weight-semibold);
-	letter-spacing: 0.05em;
+	letter-spacing: var(--letter-spacing-overline);
 	line-height: 1;
 	text-transform: uppercase;
 }
