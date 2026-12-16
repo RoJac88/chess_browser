@@ -18,20 +18,16 @@
 	min-width: 0;
 }
 
+/* Type and color are shared with .form-field__label (ui.css). */
 .field__label {
 	display: block;
-	font-size: var(--font-size-xs);
-	font-weight: var(--font-weight-medium);
-	color: var(--color-text-secondary);
 	white-space: nowrap;
 }
 
+/* Secondary, not muted: muted text is below readable contrast in the light
+   themes, and hints carry real information. */
 .field__hint {
-	font-size: var(--font-size-xs);
-	color: var(--color-text-muted);
-}
-
-.field__action-button {
-	height: 36px;
-	margin-bottom: 2px;
+	font-size: var(--text-caption);
+	line-height: var(--leading-normal);
+	color: var(--color-text-secondary);
 }

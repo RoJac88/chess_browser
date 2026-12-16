@@ -123,7 +123,6 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 						label="Loaded engine"
 						action={
 							<Button
-								class="field__action-button"
 								onClick={() => setShowConfigDialog(true)}
 								disabled={!selectedEngine()}
 								title="Configure the loaded engine"

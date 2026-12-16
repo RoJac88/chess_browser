@@ -41,9 +41,7 @@ export function AppearanceTab(props: {
 					label="Theme Mode"
 					action={
 						props.canResetTheme && (
-							<Button class="field__action-button" onClick={props.onResetTheme}>
-								Reset
-							</Button>
+							<Button onClick={props.onResetTheme}>Reset</Button>
 						)
 					}
 				>
@@ -91,12 +89,7 @@ export function AppearanceTab(props: {
 					label="Font Size"
 					action={
 						props.canResetFontSize && (
-							<Button
-								class="field__action-button"
-								onClick={props.onResetFontSize}
-							>
-								Reset
-							</Button>
+							<Button onClick={props.onResetFontSize}>Reset</Button>
 						)
 					}
 				>
@@ -120,12 +113,7 @@ export function AppearanceTab(props: {
 					label="Icon Size"
 					action={
 						props.canResetIconSize && (
-							<Button
-								class="field__action-button"
-								onClick={props.onResetIconSize}
-							>
-								Reset
-							</Button>
+							<Button onClick={props.onResetIconSize}>Reset</Button>
 						)
 					}
 				>

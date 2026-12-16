@@ -1,7 +1,9 @@
 .ui-number-input {
 	min-width: 0;
 	line-height: 0;
-	width: 3.25rem;
+	/* em of the body size: about five digits, and it scales with the font. */
+	font-size: var(--text-body);
+	width: 4.5em;
 	flex: 0 0 auto;
 	height: fit-content;
 	align-self: center;
@@ -20,21 +22,26 @@
 	display: block;
 	width: 100%;
 	min-width: 0;
-	padding: 4px 2px;
+	height: var(--control-height-md);
+	padding: 0 var(--spacing-xs);
 	border: 1px solid var(--color-border);
 	border-radius: var(--border-radius);
 	background: var(--color-bg-primary);
 	color: var(--color-text-primary);
 	font: inherit;
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
+	font-variant-numeric: tabular-nums;
 	text-align: center;
 	box-sizing: border-box;
+	outline: none;
+	transition:
+		border-color var(--duration-fast),
+		box-shadow var(--duration-fast);
 }
 
 .ui-number-input input:focus {
-	outline: 2px solid color-mix(in srgb, var(--color-accent) 65%, transparent);
-	outline-offset: 1px;
 	border-color: var(--color-accent);
+	box-shadow: var(--focus-ring-field);
 }
 
 .ui-number-input[data-disabled] input,

@@ -13,13 +13,19 @@
 	border: none;
 	background: transparent;
 	color: var(--color-text-secondary);
-	font-size: var(--font-size-base);
+	font-size: var(--text-body);
+	font-weight: var(--font-weight-medium);
 	cursor: pointer;
 	border-bottom: 2px solid transparent;
 	transition:
 		color var(--duration-normal),
 		border-color var(--duration-normal);
 	outline: none;
+}
+
+.tabs-bar__trigger:focus-visible {
+	box-shadow: inset 0 0 0 2px var(--color-accent);
+	border-radius: var(--border-radius) var(--border-radius) 0 0;
 }
 
 .tabs-bar__trigger:hover {

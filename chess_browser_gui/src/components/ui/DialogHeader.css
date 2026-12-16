@@ -1,33 +1,43 @@
 .dialog-header {
 	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--spacing-sm);
-	padding: var(--spacing-md) var(--spacing-lg);
+	align-items: flex-start;
+	gap: var(--spacing-md);
+	padding: var(--spacing-lg) var(--dialog-padding, var(--spacing-lg))
+		var(--spacing-md);
 	border-bottom: 1px solid var(--color-border);
 	flex-shrink: 0;
+}
+
+.dialog-header__text {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-xs);
+	flex: 1;
+	min-width: 0;
 }
 
 .dialog-header .dialog__title {
 	margin: 0;
 }
 
-.dialog-header--stacked {
-	flex-direction: column;
-	align-items: stretch;
-}
-
 .dialog-header__subtitle {
 	margin: 0;
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
+	line-height: var(--leading-normal);
 	color: var(--color-text-secondary);
+}
+
+/* Pulled up and right so the button's box, not its glyph, sits in the
+   corner and the glyph lines up with the title. */
+.dialog-header__close {
+	margin: -4px -8px 0 0;
 }
 
 .dialog-header__info {
 	display: flex;
 	flex-direction: column;
 	gap: 2px;
-	font-size: var(--font-size-sm);
+	font-size: var(--text-caption);
 	color: var(--color-text-secondary);
 }
 

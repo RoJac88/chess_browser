@@ -64,6 +64,7 @@ export function VariationSelector(props: VariationSelectorProps) {
 
 	return (
 		<Modal
+			size="sm"
 			onClose={() => dispatch("variation.cancel")}
 			class="variation-selector"
 			ariaLabel="Select continuation"

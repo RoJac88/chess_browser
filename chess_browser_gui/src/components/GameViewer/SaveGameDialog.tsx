@@ -173,7 +173,7 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
 			class="save-game"
 			ariaLabel="Save game"
 		>
-			<DialogHeader title="Save game" stacked>
+			<DialogHeader title="Save game">
 				<div class="save-game__target">
 					<span class="save-game__target-icon">{formatIcon(props.format)}</span>
 					<div class="dialog-header__info">

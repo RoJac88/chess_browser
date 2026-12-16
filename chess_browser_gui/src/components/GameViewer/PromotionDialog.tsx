@@ -26,6 +26,7 @@ export function PromotionDialog(props: PromotionDialogProps) {
 	const squareLabel = `${props.destSquare[0].toUpperCase()}${props.destSquare[1]}`;
 	return (
 		<Modal
+			size="sm"
 			onClose={() => dispatch("move.cancel-promotion")}
 			class="promotion-dialog"
 			ariaLabel="Promote pawn"

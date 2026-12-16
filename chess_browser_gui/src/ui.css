@@ -13,34 +13,44 @@
 }
 
 .dialog {
+	/* Shared inset for header, body and footer so their edges line up. */
+	--dialog-padding: 20px;
 	position: fixed;
 	top: 50%;
 	left: 50%;
 	transform: translate(-50%, -50%);
 	z-index: calc(var(--z-overlay) + 1);
+	width: var(--dialog-width, 520px);
+	max-width: calc(100vw - 2 * var(--spacing-lg));
+	max-height: 80vh;
 	background: var(--color-bg-secondary);
 	border: 1px solid var(--color-border);
 	border-radius: var(--border-radius-lg);
 	box-shadow: var(--shadow-lg);
-	min-width: 320px;
-	max-width: 500px;
-	max-height: 80vh;
 	display: flex;
 	flex-direction: column;
 }
 
-.dialog--wide {
-	min-width: 480px;
-	max-width: 640px;
+/* Fixed widths (Modal's `size`), so a dialog no longer resizes with its
+   content. A dialog's own class can still set `width` directly. */
+.dialog--sm {
+	--dialog-width: 400px;
 }
 
-.dialog--import-flow {
-	width: min(500px, calc(100vw - 2 * var(--spacing-lg)));
-	min-width: 0;
+.dialog--md {
+	--dialog-width: 520px;
+}
+
+.dialog--lg {
+	--dialog-width: 680px;
+}
+
+.dialog--xl {
+	--dialog-width: 880px;
 }
 
 .dialog__body {
-	padding: var(--spacing-lg);
+	padding: var(--dialog-padding);
 	overflow-y: auto;
 	scrollbar-gutter: stable;
 	flex: 1;
@@ -49,7 +59,9 @@
 
 .dialog__title {
 	margin: 0 0 var(--spacing-sm);
-	font-size: var(--font-size-lg);
+	font-size: var(--text-title);
+	font-weight: var(--font-weight-semibold);
+	line-height: var(--leading-tight);
 	color: var(--color-text-primary);
 }
 
@@ -76,16 +88,16 @@
 
 .dialog__path {
 	margin: 0 0 var(--spacing-md);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-caption);
 	color: var(--color-text-secondary);
 	word-break: break-all;
 }
 
 .dialog__text {
 	margin: 0;
-	font-size: var(--font-size-base);
+	font-size: var(--text-body);
 	color: var(--color-text-secondary);
-	line-height: 1.4;
+	line-height: var(--leading-normal);
 	overflow-wrap: anywhere;
 }
 
@@ -93,29 +105,33 @@
 	display: flex;
 	justify-content: flex-end;
 	gap: var(--spacing-sm);
-	padding: var(--spacing-md) var(--spacing-lg);
+	padding: var(--spacing-md) var(--dialog-padding);
 	border-top: 1px solid var(--color-border);
 }
 
 /* --- Buttons --- */
 /*
-  Buttons are outlined by default: a solid border whose color matches the
-  bold label inside. Hovering adds a subtle tinted fill.
+  Hierarchy: one filled `primary` per dialog for the action that completes
+  it; neutral default (`cancel` is an alias) for everything else; `ghost`
+  for tertiary, text-only actions. `danger` stays tinted rather than filled
+  because white text on the error color is unreadable in several themes.
+  Heights come from the shared control scale so buttons line up with the
+  inputs next to them.
 */
 .btn {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	gap: var(--spacing-xs);
-	padding: 6px var(--spacing-lg);
-	min-height: 30px;
-	border: 1px solid var(--color-text-primary);
+	min-height: var(--control-height-md);
+	padding: 2px var(--spacing-lg);
+	border: 1px solid var(--color-border);
 	border-radius: var(--border-radius);
-	background: transparent;
+	background: var(--color-bg-surface);
 	color: var(--color-text-primary);
-	font-size: var(--font-size-lg);
+	font-size: var(--text-body);
 	font-weight: var(--font-weight-semibold);
-	line-height: 1.2;
+	line-height: var(--leading-tight);
 	white-space: nowrap;
 	cursor: pointer;
 	transition:
@@ -126,6 +142,7 @@
 
 .btn:hover:not(:disabled) {
 	background: var(--color-bg-hover);
+	border-color: var(--color-separator);
 }
 
 .btn:focus-visible {
@@ -133,79 +150,85 @@
 	box-shadow: var(--focus-ring);
 }
 
-/* Disabled reads as neutral and inert in every variant. Fading the variant's
-   own color (opacity) left accent buttons nearly invisible on dark surfaces. */
-.btn:disabled {
-	border-color: var(--color-border);
-	color: var(--color-text-muted);
-	cursor: not-allowed;
-}
-
-.btn--cancel {
-	border-color: var(--color-text-secondary);
-	color: var(--color-text-secondary);
-}
-
-.btn--cancel:hover:not(:disabled) {
-	background: var(--color-bg-hover);
-	color: var(--color-text-primary);
-	border-color: var(--color-text-primary);
-}
-
 .btn--primary {
+	background: var(--color-accent);
 	border-color: var(--color-accent);
-	color: var(--color-accent);
+	color: var(--color-text-on-accent);
 }
 
 .btn--primary:hover:not(:disabled) {
-	background: var(--color-accent-soft);
+	background: var(--color-accent-hover);
 	border-color: var(--color-accent-hover);
-	color: var(--color-accent-hover);
+}
+
+.btn--primary:focus-visible {
+	box-shadow:
+		0 0 0 2px var(--color-bg-secondary),
+		0 0 0 4px var(--color-accent);
 }
 
 .btn--danger {
+	background: color-mix(in srgb, var(--color-error) 12%, transparent);
 	border-color: var(--color-error);
 	color: var(--color-error);
 }
 
 .btn--danger:hover:not(:disabled) {
-	background: color-mix(in srgb, var(--color-error) 12%, transparent);
+	background: color-mix(in srgb, var(--color-error) 22%, transparent);
+	border-color: var(--color-error);
 }
 
 .btn--success {
+	background: transparent;
 	border-color: var(--color-success);
 	color: var(--color-success);
 }
 
 .btn--success:hover:not(:disabled) {
 	background: color-mix(in srgb, var(--color-success) 12%, transparent);
+	border-color: var(--color-success);
 }
 
 .btn--warning {
+	background: transparent;
 	border-color: var(--color-warning);
 	color: var(--color-warning);
 }
 
 .btn--warning:hover:not(:disabled) {
 	background: color-mix(in srgb, var(--color-warning) 12%, transparent);
+	border-color: var(--color-warning);
 }
 
 .btn--ghost {
+	background: transparent;
 	border-color: transparent;
 	color: var(--color-text-secondary);
-	font-size: var(--font-size-sm);
 }
 
 .btn--ghost:hover:not(:disabled) {
-	background: transparent;
+	background: var(--color-bg-hover);
+	border-color: transparent;
 	color: var(--color-text-primary);
+}
+
+/* Disabled reads as neutral and inert in every variant. Fading the variant's
+   own color (opacity) left accent buttons nearly invisible on dark surfaces. */
+.btn:disabled {
+	background: transparent;
+	border-color: var(--color-border);
+	color: var(--color-text-muted);
+	cursor: not-allowed;
+}
+
+.btn--ghost:disabled {
 	border-color: transparent;
 }
 
 .btn--sm {
-	min-height: 22px;
-	padding: 2px var(--spacing-md);
-	font-size: var(--font-size-sm);
+	min-height: var(--control-height-sm);
+	padding: 1px var(--spacing-md);
+	font-size: var(--text-caption);
 }
 
 /* Icon-only buttons used in toolbars. */
@@ -277,6 +300,18 @@
 	border-color: var(--color-success);
 }
 
+/* --- Overline --- */
+/* Small uppercase group label (pane sections, sidebar groups). The only
+   uppercase text style; dialog sections use Section titles instead. */
+.overline {
+	font-size: var(--text-caption);
+	font-weight: var(--font-weight-semibold);
+	line-height: var(--leading-tight);
+	color: var(--color-text-secondary);
+	text-transform: uppercase;
+	letter-spacing: var(--letter-spacing-overline);
+}
+
 /* --- Spinner --- */
 .spinner {
 	width: 32px;
@@ -313,27 +348,59 @@
 	gap: var(--spacing-xs);
 }
 
-.form-field__label {
-	font-size: var(--font-size-sm);
+/* Labels match the value size and stand apart by weight and color. Shared
+   by FormField, Field and LabeledTextField. */
+.form-field__label,
+.field__label {
+	font-size: var(--text-body);
+	font-weight: var(--font-weight-medium);
+	line-height: var(--leading-tight);
 	color: var(--color-text-secondary);
 }
 
+/* One control style for text inputs, select triggers and number fields:
+   same height scale, type, padding and focus treatment. */
 .text-input {
-	padding: 4px var(--spacing-xs);
+	height: var(--control-height-md);
+	padding: 0 var(--control-padding-x-md);
 	border: 1px solid var(--color-border);
 	border-radius: var(--border-radius);
 	background: var(--color-bg-primary);
 	color: var(--color-text-primary);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	outline: none;
 	width: 100%;
 	box-sizing: border-box;
-	height: var(--input-height);
+	transition:
+		border-color var(--duration-fast),
+		box-shadow var(--duration-fast);
+}
+
+.text-input::placeholder {
+	color: var(--color-text-muted);
 }
 
 .text-input:focus {
 	border-color: var(--color-accent);
-	box-shadow: var(--focus-ring);
+	box-shadow: var(--focus-ring-field);
+}
+
+.text-input:disabled {
+	background: var(--color-bg-secondary);
+	color: var(--color-text-muted);
+	cursor: not-allowed;
+}
+
+.text-input--sm {
+	height: var(--control-height-sm);
+	padding: 0 var(--control-padding-x-sm);
+	font-size: var(--text-caption);
+}
+
+.text-input--lg {
+	height: var(--control-height-lg);
+	padding: 0 var(--control-padding-x-lg);
+	font-size: var(--text-heading);
 }
 
 .form-row {
@@ -363,7 +430,7 @@
 }
 
 .form-range__separator {
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	color: var(--color-text-secondary);
 	padding-bottom: var(--spacing-xs);
 }
@@ -394,7 +461,7 @@
 	border-radius: 0;
 	background: transparent;
 	color: var(--color-text-primary);
-	font-size: var(--font-size-base);
+	font-size: var(--text-body);
 	text-align: left;
 	cursor: pointer;
 	-webkit-user-select: none;
@@ -421,7 +488,7 @@
 	flex-shrink: 0;
 	width: var(--icon-size);
 	text-align: center;
-	font-size: var(--font-size-lg);
+	font-size: var(--text-heading);
 }
 
 .list-row__name {
@@ -438,7 +505,7 @@
 	gap: var(--spacing-md);
 	margin-left: var(--spacing-sm);
 	flex-shrink: 0;
-	font-size: var(--font-size-xs);
+	font-size: var(--text-caption);
 	color: var(--color-text-muted);
 }
 
@@ -486,7 +553,7 @@
 .context-menu__item {
 	padding: var(--spacing-xs) var(--spacing-md);
 	cursor: pointer;
-	font-size: var(--font-size-base);
+	font-size: var(--text-body);
 	color: var(--color-text-secondary);
 	width: 100%;
 	border: none;

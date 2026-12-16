@@ -2,7 +2,8 @@
 	/* --- Internal/base design tokens (not part of the theme API) --- */
 	/* --font-size-base is user-controlled and set at runtime; the value here is only the fallback. */
 	--font-size-base: 0.95rem;
-	--input-height: 26px;
+	/* Legacy alias; new rules use --control-height-*. */
+	--input-height: var(--control-height-md);
 	--icon-size: 24px;
 
 	/* Stacking hierarchy (internal; not themeable via the documented API). */
@@ -88,6 +89,8 @@
 	--shadow-dropdown: 0 6px 20px rgba(0, 0, 0, 0.55);
 
 	--focus-ring: 0 0 0 2px var(--color-accent);
+	/* Softer ring for text fields, where the accent border already marks focus. */
+	--focus-ring-field: 0 0 0 3px var(--color-accent-focus);
 
 	/* Shared brush palette — board skin is independent of theme,
    so arrow colors stay constant across light/dark and are tuned
@@ -184,7 +187,9 @@
 	--color-accent-hover: #3fc0ff;
 	--color-accent-focus: rgba(16, 177, 254, 0.25);
 	--color-accent-soft: rgba(16, 177, 254, 0.15);
-	--color-text-on-accent: #ffffff;
+	/* Dark text: white on the bright accent was 2.4:1, too low for the filled
+	   primary button. */
+	--color-text-on-accent: #0b1620;
 
 	--color-error: #ff6480;
 	--color-text-error: #ff6480;

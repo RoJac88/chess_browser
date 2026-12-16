@@ -4,7 +4,7 @@
 .ui-switch {
 	display: flex;
 	align-items: center;
-	gap: var(--spacing-xs);
+	gap: var(--spacing-sm);
 	cursor: pointer;
 	-webkit-user-select: none;
 	user-select: none;
@@ -63,6 +63,6 @@
 }
 
 .ui-switch__label {
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	color: var(--color-text-primary);
 }

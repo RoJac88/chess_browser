@@ -7,15 +7,22 @@
 }
 
 .section__title {
-	margin: 0 0 var(--spacing-xs);
-	font-size: var(--font-size-base);
+	margin: 0 0 var(--spacing-md);
+	font-size: var(--text-heading);
 	font-weight: var(--font-weight-semibold);
+	line-height: var(--leading-tight);
 	color: var(--color-text-primary);
+}
+
+/* Title and description read as one unit; the gap to the fields is larger. */
+.section__title:has(+ .section__description) {
+	margin-bottom: var(--spacing-xs);
 }
 
 .section__description {
 	margin: 0 0 var(--spacing-md);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
+	line-height: var(--leading-normal);
 	color: var(--color-text-secondary);
 }
 
@@ -36,13 +43,14 @@
 	border-bottom: none;
 }
 
+/* Same treatment as .overline (ui.css). */
 .section--divider .section__title {
 	margin-bottom: var(--spacing-sm);
-	font-size: var(--font-size-sm);
-	font-weight: var(--font-weight-medium);
+	font-size: var(--text-caption);
+	font-weight: var(--font-weight-semibold);
 	color: var(--color-text-secondary);
 	text-transform: uppercase;
-	letter-spacing: 0.5px;
+	letter-spacing: var(--letter-spacing-overline);
 }
 
 .section > .field + .field {

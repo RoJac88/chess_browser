@@ -12,6 +12,8 @@ interface LabeledTextFieldProps {
 	autofocus?: boolean;
 	onEnter?: () => void;
 	disabled?: boolean;
+	/** Control size; "lg" is for the single most important input of a dialog. */
+	size?: "sm" | "md" | "lg";
 	class?: string;
 	classList?: Record<string, boolean>;
 }
@@ -27,6 +29,7 @@ export function LabeledTextField(props: LabeledTextFieldProps) {
 		"autofocus",
 		"onEnter",
 		"disabled",
+		"size",
 		"class",
 		"classList",
 	]);
@@ -53,7 +56,7 @@ export function LabeledTextField(props: LabeledTextFieldProps) {
 				</TextField.Label>
 			</Show>
 			<TextField.Input
-				class="text-input"
+				class={`text-input ${local.size && local.size !== "md" ? `text-input--${local.size}` : ""}`.trim()}
 				placeholder={local.placeholder}
 				aria-label={local.ariaLabel}
 				data-autofocus={local.autofocus ? "" : undefined}
