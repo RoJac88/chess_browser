@@ -72,7 +72,7 @@ export function AddressBar(props: AddressBarProps) {
 				<TextField.Input
 					ref={inputRef}
 					class="address-bar__input"
-					placeholder="Enter a path..."
+					placeholder="Enter a path…"
 				/>
 			</TextField>
 			<Show when={props.onRefresh}>

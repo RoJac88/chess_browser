@@ -38,11 +38,11 @@ export type SettingsTab =
 
 const SETTINGS_TABS = [
 	{ id: "appearance", label: "Appearance", Icon: PaletteIcon },
-	{ id: "board", label: "Board & Pieces", Icon: ChessIcon },
+	{ id: "board", label: "Board & pieces", Icon: ChessIcon },
 	{ id: "databases", label: "Databases", Icon: DatabaseIcon },
 	{ id: "trackers", label: "Trackers", Icon: TrackersIcon },
 	{ id: "engines", label: "Engines", Icon: EngineIcon },
-	{ id: "gameViewer", label: "Game Viewer", Icon: WrenchIcon },
+	{ id: "gameViewer", label: "Game viewer", Icon: WrenchIcon },
 ] as const;
 
 export function SettingsModal(props: SettingsModalProps) {

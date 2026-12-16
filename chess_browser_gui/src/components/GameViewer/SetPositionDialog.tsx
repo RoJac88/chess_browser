@@ -91,7 +91,7 @@ export function SetPositionDialog(props: SetPositionDialogProps) {
 							onClick={() => dispatch("game.set-position-confirm")}
 							disabled={validating()}
 						>
-							{validating() ? "Validating..." : "Set Position"}
+							{validating() ? "Validating…" : "Set position"}
 						</Button>
 					</>
 				}

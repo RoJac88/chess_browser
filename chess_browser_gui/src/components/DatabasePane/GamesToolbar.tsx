@@ -178,7 +178,7 @@ export function GamesToolbar(props: GamesToolbarProps) {
 							props.restoreMode
 								? "Restore selected games"
 								: props.deleting
-									? "Deleting..."
+									? "Deleting…"
 									: "Delete selected games"
 						}
 						aria-label={

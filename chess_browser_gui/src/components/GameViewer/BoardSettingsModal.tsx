@@ -39,10 +39,10 @@ export function BoardSettingsModal(props: BoardSettingsModalProps) {
 			onClose={() => props.onClose()}
 			size="lg"
 			class="settings-modal"
-			title="Board & Pieces"
+			title="Board & pieces"
 		>
 			<Show when={loading()}>
-				<LoadingState label="Loading board settings..." />
+				<LoadingState label="Loading board settings…" />
 			</Show>
 			<Show when={error()}>
 				<StatusMessage variant="danger">{error()}</StatusMessage>

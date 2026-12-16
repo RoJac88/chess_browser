@@ -38,7 +38,7 @@ export function AppearanceTab(props: {
 				description="Choose whether to follow the system color scheme and which themes to use in light and dark mode. Changes apply immediately."
 			>
 				<FormField
-					label="Theme Mode"
+					label="Mode"
 					action={
 						props.canResetTheme && (
 							<Button onClick={props.onResetTheme}>Reset</Button>
@@ -56,7 +56,7 @@ export function AppearanceTab(props: {
 					/>
 				</FormField>
 
-				<FormField label="Light Theme">
+				<FormField label="Light theme">
 					<SelectField
 						options={props.lightThemeOptions}
 						optionValue={(opt: string) => opt}
@@ -68,7 +68,7 @@ export function AppearanceTab(props: {
 					/>
 				</FormField>
 
-				<FormField label="Dark Theme">
+				<FormField label="Dark theme">
 					<SelectField
 						options={props.darkThemeOptions}
 						optionValue={(opt: string) => opt}
@@ -81,12 +81,9 @@ export function AppearanceTab(props: {
 				</FormField>
 			</Section>
 
-			<Section
-				title="Font Size"
-				description="Base font size for the application."
-			>
+			<Section title="Text" description="Base font size for the application.">
 				<FormField
-					label="Font Size"
+					label="Font size"
 					action={
 						props.canResetFontSize && (
 							<Button onClick={props.onResetFontSize}>Reset</Button>
@@ -106,11 +103,11 @@ export function AppearanceTab(props: {
 			</Section>
 
 			<Section
-				title="Toolbar Icons"
+				title="Toolbar icons"
 				description="Size of the icons in toolbars across the application."
 			>
 				<FormField
-					label="Icon Size"
+					label="Icon size"
 					action={
 						props.canResetIconSize && (
 							<Button onClick={props.onResetIconSize}>Reset</Button>

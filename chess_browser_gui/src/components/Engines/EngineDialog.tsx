@@ -325,7 +325,7 @@ export function EngineDialog(props: EngineDialogProps) {
 						</Show>
 						<Show when={handshake() === "checking"}>
 							<StatusMessage variant="info" class="status-message--inline">
-								Contacting engine...
+								Contacting engine…
 							</StatusMessage>
 						</Show>
 						<Show when={handshake() === "idle"}>

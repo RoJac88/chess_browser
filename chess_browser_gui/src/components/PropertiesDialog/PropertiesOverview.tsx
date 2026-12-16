@@ -10,8 +10,8 @@ function formatDate(unixSecs: number): string {
 export function PropertiesOverview(props: { p: FileProperties }) {
 	const typeLabel = () => {
 		const t = props.p.entryType;
-		if (t === "database") return "Chess Browser Database";
-		if (t === "chessbase") return "Chessbase cbh Database";
+		if (t === "database") return "Chess Browser database";
+		if (t === "chessbase") return "ChessBase database (CBH)";
 		return "PGN file";
 	};
 	const createdAtLabel = () => {

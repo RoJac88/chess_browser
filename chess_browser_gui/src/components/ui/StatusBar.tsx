@@ -20,7 +20,7 @@ export function StatusBar(props: StatusBarProps) {
 			<Show
 				when={!props.loading && !props.filterLoading}
 				fallback={
-					<span>{props.filterLoading ? "Filtering..." : "Loading..."}</span>
+					<span>{props.filterLoading ? "Filtering…" : "Loading…"}</span>
 				}
 			>
 				<Show

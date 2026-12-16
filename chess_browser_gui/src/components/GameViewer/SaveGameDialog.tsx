@@ -199,7 +199,7 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
 						onClick={() => dispatch("game.save-confirm")}
 						disabled={saving()}
 					>
-						{saving() ? "Saving..." : "Save"}
+						{saving() ? "Saving…" : "Save"}
 					</Button>
 				</>
 			}

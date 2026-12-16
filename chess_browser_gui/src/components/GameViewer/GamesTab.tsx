@@ -100,7 +100,7 @@ export function GamesTab(props: GamesTabProps) {
 									disabled={props.refreshing}
 									onClick={props.onRefresh}
 								>
-									{props.refreshing ? "Refreshing..." : "Refresh list"}
+									{props.refreshing ? "Refreshing…" : "Refresh list"}
 								</Button>
 							}
 						>
@@ -110,7 +110,7 @@ export function GamesTab(props: GamesTabProps) {
 				)}
 			</Show>
 			<Show when={props.refreshing}>
-				<LoadingState label="Refreshing list..." />
+				<LoadingState label="Refreshing list…" />
 			</Show>
 			<div class="games-tab__table-area">
 				<GamesTable

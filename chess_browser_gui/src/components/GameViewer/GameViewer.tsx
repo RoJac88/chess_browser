@@ -765,7 +765,7 @@ export function GameViewer(props: GameViewerProps) {
 						</Show>
 					</div>
 					<Show when={gameStore.loading()}>
-						<LoadingState class="loading-state--text" label="Loading game..." />
+						<LoadingState class="loading-state--text" label="Loading game…" />
 					</Show>
 					<Show when={gameStore.error()}>
 						<StatusMessage variant="danger" class="game-viewer__error">
@@ -1025,8 +1025,8 @@ export function GameViewer(props: GameViewerProps) {
 								dispatch={dispatch}
 								initialCommentLabel={
 									gameStore.gameData()!.initial_comment
-										? "Edit initial comment..."
-										: "Add initial comment..."
+										? "Edit initial comment…"
+										: "Add initial comment…"
 								}
 								isFirstWhiteMove={editor.isFirstWhiteMove}
 								onClose={menus.closeContextMenu}

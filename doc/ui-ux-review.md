@@ -250,3 +250,9 @@ Branch `fix/ui-review-bugs`:
     - `ToggleChips` (`aria-pressed` buttons)
     - `TextInput leading=` (fixed prefix inside the field)
     - `Button size="lg"`
+- **Step 6 (copy pass): done.**
+  - **Sentence case** for the remaining Title Case labels, titles, tabs and buttons ("Board & pieces", "Game viewer", "Piece set", "Set position", "Clear board", "View games", …). Proper names stay capitalized: variant names, UCI option names, Elo, Chess Browser.
+  - **Appearance** no longer repeats "Font Size" as section and field: the section is "Text" and the field "Font size".
+  - **Ellipses:**
+    - Every progress string and placeholder uses `…`. Chess move numbers (`12...Nf3`) keep three dots, as notation.
+    - So do the menu items that open a dialog asking for more input: New database…, New PGN database…, New folder…, Rename…, Edit comment…. Confirmations and Properties don't, following the usual menu convention.

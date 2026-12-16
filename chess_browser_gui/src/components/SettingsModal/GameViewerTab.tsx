@@ -35,7 +35,7 @@ export function GameViewerTab(props: {
 		return opt === "always"
 			? "Always"
 			: opt === "when_available"
-				? "When Available"
+				? "When available"
 				: "Never";
 	}
 
@@ -72,7 +72,7 @@ export function GameViewerTab(props: {
 								? "White"
 								: opt === "black"
 									? "Black"
-									: "Last Used"
+									: "Last used"
 						}
 						placeholder="Select orientation"
 						value={props.config.boardOrientation}

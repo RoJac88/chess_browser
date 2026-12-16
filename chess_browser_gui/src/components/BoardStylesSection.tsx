@@ -111,7 +111,7 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 	return (
 		<div class="board-styles-section">
 			<Section
-				title="Board & Pieces"
+				title="Board & pieces"
 				description="Choose the board and piece set used throughout the application. Changes apply immediately."
 			>
 				<div class="board-styles-section__layout">
@@ -122,7 +122,7 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 					</div>
 
 					<div class="board-styles-section__controls">
-						<FormField label="Board Style">
+						<FormField label="Board style">
 							<SelectField
 								options={boardOptions()}
 								optionValue={(option) => option}
@@ -136,7 +136,7 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 							/>
 						</FormField>
 
-						<FormField label="Piece Set">
+						<FormField label="Piece set">
 							<SelectField
 								options={pieceOptions()}
 								optionValue={(option) => option}
@@ -160,7 +160,7 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 			</Section>
 
 			<Section
-				title="Board Behavior"
+				title="Board behavior"
 				description="Control how the board displays and accepts move input."
 			>
 				<div class="board-styles-section__checkbox-list">

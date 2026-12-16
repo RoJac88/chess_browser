@@ -332,7 +332,7 @@ export function BookTab(props: BookTabProps) {
 					message:
 						"Pick a chess browser database as the source for the opening explorer.",
 				} as NoticeView,
-				actionLabel: "Open Settings",
+				actionLabel: "Open settings",
 				onAction: openSettings,
 			};
 		}
@@ -343,7 +343,7 @@ export function BookTab(props: BookTabProps) {
 					title: "Reference database unavailable",
 					message: statusError() ?? undefined,
 				} as NoticeView,
-				actionLabel: "Open Settings",
+				actionLabel: "Open settings",
 				onAction: openSettings,
 			};
 		}
@@ -439,7 +439,7 @@ export function BookTab(props: BookTabProps) {
 								: `View games for this position in ${referenceName() ?? "reference database"}`
 						}
 					>
-						View Games
+						View games
 					</Button>
 				</div>
 			</Show>

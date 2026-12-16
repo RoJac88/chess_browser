@@ -59,7 +59,7 @@ export function FileExplorerDialogs(props: FileExplorerDialogsProps) {
 				<NameInputDialog
 					title="New database"
 					submitLabel="Create"
-					submittingLabel="Creating..."
+					submittingLabel="Creating…"
 					placeholder="database name"
 					path={props.currentPath}
 					onCreate={props.onCreateDatabase}
@@ -70,7 +70,7 @@ export function FileExplorerDialogs(props: FileExplorerDialogsProps) {
 				<NameInputDialog
 					title="New PGN database"
 					submitLabel="Create"
-					submittingLabel="Creating..."
+					submittingLabel="Creating…"
 					placeholder="pgn file name"
 					path={props.currentPath}
 					onCreate={props.onCreatePgnDatabase}
@@ -81,7 +81,7 @@ export function FileExplorerDialogs(props: FileExplorerDialogsProps) {
 				<NameInputDialog
 					title="New folder"
 					submitLabel="Create"
-					submittingLabel="Creating..."
+					submittingLabel="Creating…"
 					placeholder="folder name"
 					path={props.currentPath}
 					onCreate={props.onCreateFolder}
@@ -93,7 +93,7 @@ export function FileExplorerDialogs(props: FileExplorerDialogsProps) {
 					<NameInputDialog
 						title="Rename"
 						submitLabel="Rename"
-						submittingLabel="Renaming..."
+						submittingLabel="Renaming…"
 						placeholder="new name"
 						initialValue={target().name}
 						onCreate={props.onRenameSubmit}
@@ -114,7 +114,7 @@ export function FileExplorerDialogs(props: FileExplorerDialogsProps) {
 						}
 						confirmLabel="Delete permanently"
 						busy={props.deleting}
-						busyTitle="Deleting..."
+						busyTitle="Deleting…"
 						danger
 						onConfirm={props.onConfirmPermanentDelete}
 						onCancel={props.onDeleteCancel}
