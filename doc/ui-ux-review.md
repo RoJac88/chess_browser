@@ -217,3 +217,14 @@ Ordered so each step is small, reviewable and visible:
 7. **Guardrails.** Add a Biome/stylelint-style check, or a tiny script in `pnpm check`, that rejects raw `font-size:`/`font-family:` values and `letter-spacing` outside `theme.css`/`ui.css`. Add a short "Design rules" section to `AGENTS.md`: which tokens to use for which role, and always use `Modal`'s shell and `FormField`. Several models working on the project is what caused the drift; a written rule plus a lint is what stops it coming back.
 
 Main app surfaces (file explorer, games table, move list, panes) were only surveyed via CSS here, not rendered. They mostly use `base`/`sm`/`xs` reasonably. Steps 2–3 will shift them slightly, so they deserve a visual pass after step 3.
+
+---
+
+## Progress
+
+Branch `fix/ui-review-bugs`:
+
+- **Step 1 (bugs B1–B6): done.** Also fixed: select values were centered once triggers stretched.
+- **Step 2 (tokens): done.** Deviation from §3.1 as first drafted: no separate 13px label size (see §3.1).
+- **Found while doing step 3:** `index.tsx` imported `App` (and with it every component stylesheet) before the global `ui.css`. So at equal specificity the shared primitives silently beat components' own rules, for example capping Add engine at 500px and dropping the explorer's row gap. The globals now load first, and a computed-style diff showed only restorations.
+- **Step 3 (primitives): done.** One control height, type and focus ring for inputs, selects, number fields and buttons; filled primary buttons; one label style; fixed dialog widths (`Modal size`); a stacked dialog header. Default dark theme text-on-accent changed to dark (7.6:1) for the filled buttons. Not done yet: merging `Field`/`FormField`/`LabeledTextField` into one component and giving `Modal` built-in header and footer props. Both are structural refactors, deferred to step 4 alongside the dialog migration.
