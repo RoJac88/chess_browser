@@ -56,6 +56,7 @@ export function LabeledTextField(props: LabeledTextFieldProps) {
 				class="text-input"
 				placeholder={local.placeholder}
 				aria-label={local.ariaLabel}
+				data-autofocus={local.autofocus ? "" : undefined}
 				ref={(el: HTMLInputElement) => {
 					input = el;
 					if (local.autofocus) el?.focus();

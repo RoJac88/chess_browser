@@ -11,7 +11,24 @@ interface ModalProps {
 	children?: JSX.Element;
 }
 
+/** Inside a dialog, opt-in autofocus targets: `data-autofocus` (set by
+ * LabeledTextField) or the native `autofocus` attribute. */
+const AUTOFOCUS_SELECTOR = "[data-autofocus], [autofocus]";
+
 export function Modal(props: ModalProps) {
+	let content: HTMLDivElement | undefined;
+
+	// Kobalte focuses the first tabbable element on open, which is the header's
+	// close button whenever there is one. Honor an explicit autofocus target.
+	const focusInitial = (event: Event) => {
+		const target = Array.from(
+			content?.querySelectorAll<HTMLElement>(AUTOFOCUS_SELECTOR) ?? [],
+		).find((el) => el.getClientRects().length > 0);
+		if (!target) return;
+		event.preventDefault();
+		target.focus();
+	};
+
 	return (
 		<Root
 			open
@@ -25,6 +42,8 @@ export function Modal(props: ModalProps) {
 				<Content
 					class={`dialog ${props.wide ? "dialog--wide" : ""} ${props.class ?? ""}`.trim()}
 					aria-label={props.ariaLabel}
+					ref={content}
+					onOpenAutoFocus={focusInitial}
 				>
 					{props.children}
 				</Content>

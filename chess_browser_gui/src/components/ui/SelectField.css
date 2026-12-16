@@ -18,6 +18,9 @@
 	color: var(--color-text-primary);
 	font-size: var(--font-size-sm);
 	font-family: inherit;
+	/* The trigger is a <button>: without this the value is centered once the
+	   trigger is wider than its text. */
+	text-align: left;
 	outline: none;
 	min-height: 30px;
 	box-sizing: border-box;

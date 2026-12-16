@@ -133,8 +133,11 @@
 	box-shadow: var(--focus-ring);
 }
 
+/* Disabled reads as neutral and inert in every variant. Fading the variant's
+   own color (opacity) left accent buttons nearly invisible on dark surfaces. */
 .btn:disabled {
-	opacity: 0.4;
+	border-color: var(--color-border);
+	color: var(--color-text-muted);
 	cursor: not-allowed;
 }
 

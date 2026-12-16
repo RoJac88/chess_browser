@@ -168,6 +168,6 @@
 	--color-result-win-b: #ff6480;
 	--color-result-draw: #828997;
 
-	--color-overlay: rgba(#e283fc, 0.5);
+	--color-overlay: rgba(0, 0, 0, 0.55);
 	--color-selection-bg-soft: rgba(16, 177, 254, 0.25);
 }

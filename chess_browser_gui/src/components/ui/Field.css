@@ -10,6 +10,14 @@
 	gap: var(--spacing-sm);
 }
 
+/* The control fills the row; without this, text inputs and selects shrink to
+   their intrinsic width (~200px) and checkbox grids collapse to one column.
+   Number inputs are compact by design and keep their own width. */
+.field__row > :first-child:not(.ui-number-input) {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
 .field__label {
 	display: block;
 	font-size: var(--font-size-xs);
