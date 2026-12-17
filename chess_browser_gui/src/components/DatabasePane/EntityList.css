@@ -13,7 +13,7 @@
 	flex: 1;
 	min-width: 0;
 	height: 26px;
-	padding: 4px var(--spacing-xs);
+	padding: var(--spacing-xs);
 	border: 1px solid var(--color-border);
 	border-radius: var(--border-radius);
 	background: var(--color-bg-primary);

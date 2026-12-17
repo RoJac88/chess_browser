@@ -52,7 +52,7 @@
 .tabs-bar__badge {
 	min-width: 1.6em;
 	padding: 0 var(--spacing-xs);
-	border-radius: 999px;
+	border-radius: var(--border-radius-full);
 	background: var(--color-accent-soft);
 	color: var(--color-accent);
 	font-size: var(--text-caption);

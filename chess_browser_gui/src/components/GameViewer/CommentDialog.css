@@ -1,16 +1,3 @@
-.comment-dialog {
-	width: min(560px, calc(100vw - 32px));
-	height: min(520px, calc(100vh - 32px));
-	padding: var(--spacing-lg) 20px;
-	box-sizing: border-box;
-}
-
-.comment-dialog__title {
-	font-size: var(--text-heading);
-	margin-bottom: var(--spacing-md);
-	font-family: var(--font-family-mono);
-}
-
 .comment-dialog__content {
 	display: flex;
 	flex: 1;
@@ -81,7 +68,7 @@
 }
 
 .comment-dialog__annotation-chip--eval {
-	padding: 12px 11px 13px;
+	padding: var(--spacing-md);
 }
 
 .comment-dialog__annotation-chip--eval .ui-chip__value {
@@ -90,8 +77,8 @@
 }
 
 .comment-dialog__annotation-chip--clock {
-	gap: 8px;
-	padding: 10px 11px 8px;
+	gap: var(--spacing-sm);
+	padding: var(--spacing-sm) var(--spacing-md);
 }
 
 .comment-dialog__annotation-chip--clock .ui-chip__value {
@@ -113,7 +100,7 @@
 
 .comment-dialog__clock-fields {
 	display: flex;
-	gap: 4px;
+	gap: var(--spacing-xs);
 	min-width: 0;
 	flex: 1;
 }
@@ -135,13 +122,14 @@
 }
 
 .comment-dialog__annotation-chip--clock .ui-number-input input {
-	padding-top: 2px;
-	padding-bottom: 2px;
+	padding-top: var(--spacing-2xs);
+	padding-bottom: var(--spacing-2xs);
 }
 
 .comment-dialog__tag-remove {
 	align-self: flex-end;
-	margin: -4px -5px -4px 4px;
+	margin: calc(-1 * var(--spacing-xs)) calc(-1 * var(--spacing-xs))
+		calc(-1 * var(--spacing-xs)) var(--spacing-xs);
 }
 
 .comment-dialog__add-clock {

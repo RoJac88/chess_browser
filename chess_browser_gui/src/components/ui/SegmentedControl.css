@@ -1,7 +1,7 @@
 .segmented {
 	display: inline-flex;
-	gap: 2px;
-	padding: 2px;
+	gap: var(--spacing-2xs);
+	padding: var(--spacing-2xs);
 	border: 1px solid var(--color-border);
 	border-radius: var(--border-radius);
 	background: var(--color-bg-primary);
@@ -32,7 +32,7 @@
 	/* Inner height = control height minus the group's border and padding. */
 	min-height: calc(var(--control-height-md) - 6px);
 	padding: 0 var(--spacing-md);
-	border-radius: calc(var(--border-radius) - 1px);
+	border-radius: var(--border-radius-sm);
 	color: var(--color-text-secondary);
 	font-size: var(--text-body);
 	font-weight: var(--font-weight-medium);

@@ -2,8 +2,8 @@
 	display: flex;
 	flex-direction: column;
 	flex: 0 0 auto;
-	gap: 2px;
-	padding: 3px;
+	gap: var(--spacing-2xs);
+	padding: var(--spacing-2xs);
 	border: 1px solid color-mix(in srgb, var(--color-border) 75%, transparent);
 	border-radius: var(--border-radius);
 	background: color-mix(in srgb, var(--color-bg-secondary) 88%, transparent);

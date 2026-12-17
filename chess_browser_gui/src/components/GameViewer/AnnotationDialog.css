@@ -1,8 +1,3 @@
-.annotation-dialog {
-	padding: var(--spacing-lg) 20px;
-	gap: var(--spacing-md);
-}
-
 .annotation-dialog__body {
 	display: flex;
 	flex-direction: column;
@@ -13,8 +8,4 @@
 .annotation-dialog__hint {
 	font-size: var(--text-caption);
 	color: var(--color-text-secondary);
-}
-
-.annotation-dialog__spacer {
-	flex: 1;
 }

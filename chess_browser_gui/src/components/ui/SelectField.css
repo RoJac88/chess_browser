@@ -109,7 +109,7 @@
 	align-items: center;
 	justify-content: flex-start;
 	gap: var(--spacing-sm);
-	padding: 6px var(--spacing-sm);
+	padding: var(--spacing-xs) var(--spacing-sm);
 	border-radius: var(--border-radius);
 	cursor: pointer;
 	font-size: var(--text-body);

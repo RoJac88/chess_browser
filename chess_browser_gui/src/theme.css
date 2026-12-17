@@ -69,14 +69,18 @@
 	--font-weight-semibold: 600;
 	--font-weight-bold: 700;
 
+	--spacing-2xs: 2px;
 	--spacing-xs: 4px;
 	--spacing-sm: 8px;
 	--spacing-md: 12px;
 	--spacing-lg: 16px;
 	--spacing-xl: 24px;
 
+	--border-radius-sm: 2px;
 	--border-radius: 4px;
 	--border-radius-lg: 8px;
+	/* Pills and round switches. */
+	--border-radius-full: 999px;
 
 	--shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.4);
 	--shadow-md: 0 8px 24px rgba(0, 0, 0, 0.5);

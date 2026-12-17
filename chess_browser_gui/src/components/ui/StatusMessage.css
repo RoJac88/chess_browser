@@ -18,7 +18,7 @@
 .status-message__title {
 	display: block;
 	font-weight: var(--font-weight-semibold);
-	margin-bottom: 2px;
+	margin-bottom: var(--spacing-2xs);
 }
 
 .status-message__dismiss {

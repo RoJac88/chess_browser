@@ -281,3 +281,9 @@ Branch `fix/ui-review-bugs`:
   - The engine footer with no engine says "No engine" and offers "Add engine…".
   - The empty Databases pane has a title, a pointer to the explorer and "New database…" / "New game" actions.
   - All 110 legacy `--font-size-*` uses moved to role tokens. The old tokens are deleted, and the check rejects any direct `--font-size-*` use.
+- **Round 3 (spacing and radius): done.**
+  - There are new tokens `--spacing-2xs` (2px), `--border-radius-sm` (2px) and `--border-radius-full` (pills).
+  - All 94 raw spacing and radius values were moved onto the scale. Off-scale values snapped to the nearest step.
+  - The game viewer's side panels now use the same inline padding as the move list (12px rather than 14px), so their left edges line up.
+  - Four dead rules from the pre-`Modal` comment and annotation dialogs were removed.
+  - The token check now covers padding, margin, gap and border-radius. Two geometric offsets carry `design-tokens-ignore` comments: the list row's active bar and the slider thumb.

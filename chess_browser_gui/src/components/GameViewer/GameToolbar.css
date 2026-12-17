@@ -1,4 +1,4 @@
 .game-toolbar {
-	padding-inline: 10px;
+	padding-inline: var(--spacing-md);
 	flex: 0 0 auto;
 }

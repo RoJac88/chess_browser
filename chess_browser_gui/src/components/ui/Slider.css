@@ -4,7 +4,7 @@
 	gap: var(--spacing-sm);
 	flex: 1;
 	min-width: 0;
-	padding: 5px 0;
+	padding: var(--spacing-xs) 0;
 	touch-action: none;
 	user-select: none;
 }
@@ -16,7 +16,7 @@
 	/* Shared standard with Meter: var(--color-border) stays distinguishable
      from every dialog background, so the unfilled portion never blends in. */
 	background: var(--color-border);
-	border-radius: 2px;
+	border-radius: var(--border-radius-sm);
 }
 
 .ui-slider__fill {
@@ -25,13 +25,14 @@
 	left: 0;
 	height: 100%;
 	background: var(--color-accent);
-	border-radius: 2px;
+	border-radius: var(--border-radius-sm);
 }
 
 .ui-slider__thumb {
 	display: block;
 	width: 12px;
 	height: 12px;
+	/* design-tokens-ignore: centres the 12px thumb on the 4px track */
 	margin-top: -4px;
 	border-radius: 50%;
 	background: var(--color-accent);
