@@ -21,6 +21,9 @@ export type FormFieldLink = "for" | "labelledby";
 interface FormFieldContextValue {
 	id: string;
 	labelId: string;
+	/** Id of the error message; only rendered while `invalid()` is true. */
+	errorId: string;
+	invalid: () => boolean;
 	link: (kind: FormFieldLink) => void;
 }
 
@@ -71,6 +74,8 @@ export function FormField(props: FormFieldProps) {
 	]);
 	const id = createUniqueId();
 	const labelId = `${id}-label`;
+	const errorId = `${id}-error`;
+	const invalid = () => !!local.error;
 	const [link, setLink] = createSignal<FormFieldLink | null>(null);
 	// Unlinked content (checkbox group, custom widget) becomes a group named
 	// by the label. Spread as one object: role and name always go together.
@@ -79,11 +84,11 @@ export function FormField(props: FormFieldProps) {
 
 	return (
 		<FormFieldContext.Provider
-			value={{ id, labelId, link: (kind) => setLink(kind) }}
+			value={{ id, labelId, errorId, invalid, link: (kind) => setLink(kind) }}
 		>
 			<div
 				class={`form-field ${local.class ?? ""}`.trim()}
-				classList={local.classList}
+				classList={{ ...local.classList, "form-field--invalid": invalid() }}
 				{...others}
 			>
 				<label
@@ -105,7 +110,7 @@ export function FormField(props: FormFieldProps) {
 						</Show>
 					}
 				>
-					<div class="form-field__error" role="alert">
+					<div class="form-field__error" id={errorId} role="alert">
 						{local.error}
 					</div>
 				</Show>

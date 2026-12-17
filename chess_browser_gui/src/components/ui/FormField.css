@@ -28,6 +28,12 @@
 	min-width: 0;
 }
 
+/* A segmented control sizes to its segments unless it asks to stretch;
+   filling the row would widen its frame but not its segments. */
+.form-field__row > .segmented:not(.segmented--stretch) {
+	flex: 0 0 auto;
+}
+
 /* Secondary, not muted: muted text is below readable contrast in the light
    themes, and hints carry real information. */
 .form-field__hint {
@@ -48,4 +54,11 @@
 	> :is(.form-field, .checkbox-row)
 	+ :is(.form-field, .checkbox-row) {
 	margin-top: var(--spacing-md);
+}
+
+/* A field with an error outlines its text input in the error colour, also
+   while focused. (Row-scoped so it outranks the inputs' own focus rules.) */
+.form-field--invalid .form-field__row .text-input:not(.text-input-group *),
+.form-field--invalid .form-field__row .text-input-group {
+	border-color: var(--color-error);
 }
