@@ -30,7 +30,7 @@ export function InitialCommentContextMenu(
 				<span class="game-viewer__context-menu-icon">
 					<EditIcon size={14} />
 				</span>
-				Edit initial comment...
+				Edit initial comment…
 			</div>
 		</ContextMenu>
 	);

@@ -364,7 +364,7 @@ export function ClipboardPane() {
 			<Show when={activePane() === "app"}>
 				<Show
 					when={appClipboardPath()}
-					fallback={<LoadingState label="Loading app clipboard..." />}
+					fallback={<LoadingState label="Loading app clipboard…" />}
 				>
 					{(path) => (
 						<DatabasePane
@@ -438,7 +438,7 @@ export function ClipboardPane() {
 					</Show>
 					<div class="clipboard-pane__table-area">
 						<Show when={loading()}>
-							<LoadingState label="Loading clipboard..." />
+							<LoadingState label="Loading clipboard…" />
 						</Show>
 						<Show when={!loading()}>
 							<GamesTable
@@ -477,12 +477,12 @@ export function ClipboardPane() {
 								}
 								confirmLabel="Delete"
 								busy={deleting()}
-								busyTitle="Deleting..."
+								busyTitle="Deleting…"
 								busyMessage={
 									<>
 										Removing <strong>{deleteTarget()!.length}</strong> game
 										{deleteTarget()!.length !== 1 ? "s" : ""} from{" "}
-										<strong>{CLIPBOARD_PANE_LABELS[activePane()]}</strong>...
+										<strong>{CLIPBOARD_PANE_LABELS[activePane()]}</strong>…
 									</>
 								}
 								danger

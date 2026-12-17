@@ -1,7 +1,7 @@
 .checkbox-row {
 	display: flex;
 	align-items: center;
-	gap: var(--spacing-xs);
+	gap: var(--spacing-sm);
 	cursor: pointer;
 	-webkit-user-select: none;
 	user-select: none;
@@ -35,13 +35,13 @@
 
 .checkbox-row__indicator {
 	color: var(--color-text-on-accent);
-	font-size: var(--font-size-xs);
+	font-size: var(--text-caption);
 	font-weight: var(--font-weight-bold);
 	line-height: 1;
 }
 
 .checkbox-row__label {
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	color: var(--color-text-primary);
 }
 

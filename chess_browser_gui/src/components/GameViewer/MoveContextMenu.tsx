@@ -55,7 +55,7 @@ export function MoveContextMenu(props: MoveContextMenuProps) {
 					<span class="game-viewer__context-menu-icon">
 						<EditIcon size={14} />
 					</span>
-					Edit comment...
+					Edit comment…
 				</div>
 				<Show when={props.isFirstWhiteMove(entry())}>
 					<div
@@ -101,7 +101,7 @@ export function MoveContextMenu(props: MoveContextMenuProps) {
 					<span class="game-viewer__context-menu-icon">
 						<EditIcon size={14} />
 					</span>
-					Edit annotations...
+					Edit annotations…
 				</div>
 				<div
 					class="game-viewer__context-menu-item"

@@ -11,23 +11,26 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--spacing-sm);
-	padding: 5px var(--spacing-sm);
+	height: var(--control-height-md);
+	padding: 0 var(--control-padding-x-md);
 	border: 1px solid var(--color-border);
 	border-radius: var(--border-radius);
 	background: var(--color-bg-primary);
 	color: var(--color-text-primary);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	font-family: inherit;
+	/* The trigger is a <button>: without this the value is centered once the
+	   trigger is wider than its text. */
+	text-align: left;
 	outline: none;
-	min-height: 30px;
 	box-sizing: border-box;
 	cursor: pointer;
 	-webkit-user-select: none;
 	user-select: none;
 	transition:
-		background 0.12s ease,
-		border-color 0.12s ease,
-		box-shadow 0.12s ease;
+		background var(--duration-fast) ease,
+		border-color var(--duration-fast) ease,
+		box-shadow var(--duration-fast) ease;
 }
 
 .select-field__trigger:hover {
@@ -36,14 +39,14 @@
 }
 
 .select-field__trigger:focus-visible {
-	box-shadow: var(--focus-ring);
+	box-shadow: var(--focus-ring-field);
 	border-color: var(--color-accent);
 }
 
 .select-field[data-expanded] .select-field__trigger {
 	background: var(--color-bg-hover);
 	border-color: var(--color-accent);
-	box-shadow: 0 0 0 2px var(--color-accent-focus);
+	box-shadow: var(--focus-ring-field);
 }
 
 .select-field__value {
@@ -63,7 +66,7 @@
 	display: flex;
 	align-items: center;
 	color: var(--color-text-secondary);
-	transition: transform 0.15s ease;
+	transition: transform var(--duration-normal) ease;
 }
 
 .select-field[data-expanded] .select-field__icon {
@@ -109,7 +112,7 @@
 	padding: 6px var(--spacing-sm);
 	border-radius: var(--border-radius);
 	cursor: pointer;
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	color: var(--color-text-primary);
 	outline: none;
 	box-sizing: border-box;
@@ -140,5 +143,5 @@
 	flex-shrink: 0;
 	color: var(--color-accent);
 	font-weight: var(--font-weight-bold);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 }

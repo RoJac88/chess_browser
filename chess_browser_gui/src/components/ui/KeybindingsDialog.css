@@ -1,7 +1,3 @@
-.keybindings-dialog {
-	width: min(520px, calc(100vw - 2 * var(--spacing-lg)));
-}
-
 .keybindings-dialog__body {
 	display: flex;
 	flex-direction: column;
@@ -13,7 +9,7 @@
 	font-size: var(--font-size-base);
 	color: var(--color-text-secondary);
 	text-transform: uppercase;
-	letter-spacing: 0.04em;
+	letter-spacing: var(--letter-spacing-overline);
 }
 
 .keybindings-dialog__rows {

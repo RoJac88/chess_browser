@@ -6,5 +6,7 @@
 .chessboard .scg-coords span,
 .chessboard .scg-coords span.dark {
 	color: var(--color-text-secondary);
+	/* design-tokens-ignore: coordinates belong to the board skin, not the UI
+	   type scale. */
 	font-size: 10px;
 }

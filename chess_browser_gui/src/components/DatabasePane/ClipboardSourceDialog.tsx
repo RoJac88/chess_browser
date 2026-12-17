@@ -22,7 +22,6 @@ export function ClipboardSourceDialog(props: ClipboardSourceDialogProps) {
 			wide
 			title="Choose a paste source"
 			description="The system clipboard and the app clipboard each hold different games. Which would you like to paste?"
-			ariaLabel="Choose a paste source"
 			onClose={props.onClose}
 			options={[
 				{

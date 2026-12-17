@@ -22,7 +22,7 @@ export function ExplorerEmptyContextMenu(props: {
 				<span class="context-menu__item-icon">
 					<DatabaseIcon size={14} />
 				</span>
-				<span class="context-menu__item-label">New database</span>
+				<span class="context-menu__item-label">New database…</span>
 			</button>
 			<button
 				type="button"
@@ -32,7 +32,7 @@ export function ExplorerEmptyContextMenu(props: {
 				<span class="context-menu__item-icon">
 					<PgnFileIcon size={14} />
 				</span>
-				<span class="context-menu__item-label">New PGN database</span>
+				<span class="context-menu__item-label">New PGN database…</span>
 			</button>
 			<button
 				type="button"
@@ -42,7 +42,7 @@ export function ExplorerEmptyContextMenu(props: {
 				<span class="context-menu__item-icon">
 					<DirectoryIcon size={14} />
 				</span>
-				<span class="context-menu__item-label">New folder</span>
+				<span class="context-menu__item-label">New folder…</span>
 			</button>
 			<div class="context-menu__separator" />
 			<ExplorerSortMenu

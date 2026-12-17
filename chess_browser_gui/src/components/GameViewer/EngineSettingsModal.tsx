@@ -10,9 +10,7 @@ import type { Engine } from "../Engines/types";
 import { GearIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { CheckboxRow } from "../ui/CheckboxRow";
-import { DialogFooter } from "../ui/DialogFooter";
-import { DialogHeader } from "../ui/DialogHeader";
-import { Field } from "../ui/Field";
+import { FormField } from "../ui/FormField";
 import { Modal } from "../ui/Modal";
 import { NumberInput } from "../ui/NumberInput";
 import { Section } from "../ui/Section";
@@ -110,20 +108,27 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 		<Modal
 			onClose={() => props.onClose()}
 			class="engine-settings-modal"
-			ariaLabel="Engine settings"
+			title="Engine settings"
+			footer={
+				<>
+					<Button variant="cancel" onClick={() => props.onClose()}>
+						Cancel
+					</Button>
+					<Button variant="primary" onClick={handleSave}>
+						Save
+					</Button>
+				</>
+			}
 		>
-			<DialogHeader title="Engine settings" close={props.onClose} />
-
 			<div class="dialog__body">
 				<Section
 					title="Engine"
 					description="Choose which engine this window loads."
 				>
-					<Field
+					<FormField
 						label="Loaded engine"
 						action={
 							<Button
-								class="field__action-button"
 								onClick={() => setShowConfigDialog(true)}
 								disabled={!selectedEngine()}
 								title="Configure the loaded engine"
@@ -150,7 +155,7 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 							}}
 							ariaLabel="Loaded engine"
 						/>
-					</Field>
+					</FormField>
 					<p class="engine-settings-modal__tip">
 						Engine configuration is shared with the settings page and saved
 						globally.
@@ -161,24 +166,24 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 					title="Analysis"
 					description="Analysis behavior for this window only."
 				>
-					<Field label="Max depth">
+					<FormField label="Max depth">
 						<NumberInput
 							defaultValue={maxDepthText()}
 							min={1}
 							onInput={setMaxDepthText}
 							ariaLabel="Max depth"
 						/>
-					</Field>
+					</FormField>
 
-					<Field label="Stop at max depth">
+					<FormField label="Stop at max depth">
 						<CheckboxRow
 							checked={stopAtMaxDepthDraft()}
 							onChange={setStopAtMaxDepthDraft}
 							label="Stop analyzing once the max depth is reached"
 						/>
-					</Field>
+					</FormField>
 
-					<Field label="Lines">
+					<FormField label="Lines">
 						<NumberInput
 							defaultValue={linesText()}
 							min={1}
@@ -186,7 +191,7 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 							onInput={setLinesText}
 							ariaLabel="Number of lines"
 						/>
-					</Field>
+					</FormField>
 					<p class="engine-settings-modal__tip">
 						Number of lines to show. Overrides the MultiPV value of the loaded
 						engine.
@@ -197,7 +202,7 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 					title="Eval comments"
 					description="How evaluations are written to the move comments."
 				>
-					<Field label="Write eval policy">
+					<FormField label="Write eval policy">
 						<SelectField
 							options={[...WRITE_EVAL_POLICIES]}
 							optionValue={(policy) => policy.value}
@@ -212,18 +217,9 @@ export function EngineSettingsModal(props: EngineSettingsModalProps) {
 							}
 							ariaLabel="Write eval policy"
 						/>
-					</Field>
+					</FormField>
 				</Section>
 			</div>
-
-			<DialogFooter>
-				<Button variant="cancel" onClick={() => props.onClose()}>
-					Cancel
-				</Button>
-				<Button variant="primary" onClick={handleSave}>
-					Save
-				</Button>
-			</DialogFooter>
 
 			<Show when={showConfigDialog() && selectedEngine()}>
 				<EngineDialog

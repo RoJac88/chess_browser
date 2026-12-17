@@ -11,7 +11,7 @@ import {
 import { capitalize, unique } from "../utils";
 import { SettingsBoardPreview } from "./SettingsBoardPreview";
 import { CheckboxRow } from "./ui/CheckboxRow";
-import { Field } from "./ui/Field";
+import { FormField } from "./ui/FormField";
 import { NumberInput } from "./ui/NumberInput";
 import { Section } from "./ui/Section";
 import { SelectField } from "./ui/SelectField";
@@ -111,7 +111,7 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 	return (
 		<div class="board-styles-section">
 			<Section
-				title="Board & Pieces"
+				title="Board & pieces"
 				description="Choose the board and piece set used throughout the application. Changes apply immediately."
 			>
 				<div class="board-styles-section__layout">
@@ -122,7 +122,7 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 					</div>
 
 					<div class="board-styles-section__controls">
-						<Field label="Board Style">
+						<FormField label="Board style">
 							<SelectField
 								options={boardOptions()}
 								optionValue={(option) => option}
@@ -134,9 +134,9 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 								ariaLabel="Board style"
 								disabled={busy()}
 							/>
-						</Field>
+						</FormField>
 
-						<Field label="Piece Set">
+						<FormField label="Piece set">
 							<SelectField
 								options={pieceOptions()}
 								optionValue={(option) => option}
@@ -148,7 +148,7 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 								ariaLabel="Piece set"
 								disabled={busy()}
 							/>
-						</Field>
+						</FormField>
 
 						<Show when={diagnostics().length > 0}>
 							<div class="board-styles-section__diagnostic" role="alert">
@@ -160,7 +160,7 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 			</Section>
 
 			<Section
-				title="Board Behavior"
+				title="Board behavior"
 				description="Control how the board displays and accepts move input."
 			>
 				<div class="board-styles-section__checkbox-list">
@@ -202,7 +202,7 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 				</div>
 
 				<div class="board-styles-section__behavior-options">
-					<Field
+					<FormField
 						label="Previous move highlight"
 						hint="How the move leading to the current position is marked"
 					>
@@ -218,11 +218,11 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 							}
 							ariaLabel="Previous move highlight style"
 						/>
-					</Field>
+					</FormField>
 				</div>
 
 				<div class="board-styles-section__animation">
-					<Field
+					<FormField
 						label="Animation duration"
 						hint="Values below 70ms disable board animations"
 					>
@@ -264,7 +264,7 @@ export function BoardStylesSection(props: BoardStylesSectionProps) {
 								ariaLabel="Animation duration in milliseconds"
 							/>
 						</div>
-					</Field>
+					</FormField>
 				</div>
 			</Section>
 		</div>

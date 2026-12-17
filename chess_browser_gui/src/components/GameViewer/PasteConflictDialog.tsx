@@ -36,7 +36,6 @@ export function PasteConflictDialog(props: PasteConflictDialogProps) {
 	return (
 		<ChoiceDialog
 			title="The pasted game diverges here"
-			ariaLabel="The pasted game diverges here"
 			onClose={() => dispatch("game.cancel-paste")}
 			children={
 				<div class="paste-conflict__moves">

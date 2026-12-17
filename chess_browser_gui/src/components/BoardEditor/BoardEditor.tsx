@@ -490,10 +490,10 @@ export function BoardEditor(props: BoardEditorProps) {
 
 			<div class="board-editor__actions">
 				<Button variant="default" onClick={clearBoard}>
-					Clear Board
+					Clear board
 				</Button>
 				<Button variant="default" onClick={initialPosition}>
-					Initial Position
+					Initial position
 				</Button>
 			</div>
 		</div>

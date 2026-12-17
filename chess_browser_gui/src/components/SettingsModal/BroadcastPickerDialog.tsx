@@ -7,8 +7,6 @@ import {
 } from "../../commands";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
-import { DialogFooter } from "../ui/DialogFooter";
-import { DialogHeader } from "../ui/DialogHeader";
 import { EmptyState } from "../ui/EmptyState";
 import { LabeledTextField } from "../ui/LabeledTextField";
 import { LoadingState } from "../ui/LoadingState";
@@ -69,7 +67,8 @@ function roundsProgress(entry: BroadcastSummary): number | null {
 
 export function BroadcastPickerDialog(props: {
 	initialQuery?: string;
-	onSelect: (id: string) => void;
+	/** The chosen broadcast's id and display name. */
+	onSelect: (id: string, name: string) => void;
 	onClose: () => void;
 }) {
 	const [tab, setTab] = createSignal<PickerTab>("live");
@@ -151,12 +150,29 @@ export function BroadcastPickerDialog(props: {
 	};
 
 	return (
-		<Modal wide onClose={props.onClose} ariaLabel="Choose a Lichess broadcast">
-			<DialogHeader
-				title="Choose a broadcast"
-				subtitle="Pick a Lichess relay event instead of pasting its URL."
-				close={props.onClose}
-			/>
+		<Modal
+			size="lg"
+			onClose={props.onClose}
+			title="Choose a broadcast"
+			subtitle="Pick a Lichess relay event instead of pasting its URL."
+			footer={
+				<>
+					<Button variant="cancel" onClick={props.onClose}>
+						Cancel
+					</Button>
+					<Button
+						variant="primary"
+						disabled={selectedId() == null}
+						onClick={() => {
+							const entry = selected();
+							if (entry) props.onSelect(entry.id, entry.name);
+						}}
+					>
+						Select broadcast
+					</Button>
+				</>
+			}
+		>
 			<div class="dialog__body broadcast-picker__body">
 				<Show when={error()}>
 					<StatusMessage variant="danger" title="Could not load broadcasts">
@@ -238,7 +254,7 @@ export function BroadcastPickerDialog(props: {
 											aria-pressed={isSelected()}
 											aria-label={`Select ${entry.name}`}
 											onClick={() => setSelectedId(entry.id)}
-											onDblClick={() => props.onSelect(entry.id)}
+											onDblClick={() => props.onSelect(entry.id, entry.name)}
 										>
 											<span class="broadcast-picker__title" title={entry.name}>
 												{entry.name}
@@ -314,21 +330,6 @@ export function BroadcastPickerDialog(props: {
 					)}
 				</Show>
 			</div>
-			<DialogFooter>
-				<Button variant="cancel" onClick={props.onClose}>
-					Cancel
-				</Button>
-				<Button
-					variant="primary"
-					disabled={selectedId() == null}
-					onClick={() => {
-						const id = selectedId();
-						if (id) props.onSelect(id);
-					}}
-				>
-					Select broadcast
-				</Button>
-			</DialogFooter>
 		</Modal>
 	);
 }

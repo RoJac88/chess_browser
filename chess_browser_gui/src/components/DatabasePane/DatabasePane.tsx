@@ -369,10 +369,10 @@ export function DatabasePane(props: DatabasePaneProps) {
 						onContextMenu={handleEmptyContextMenu}
 					>
 						<Show when={query.loading()}>
-							<LoadingState label="Loading games..." />
+							<LoadingState label="Loading games…" />
 						</Show>
 						<Show when={!query.loading() && query.filterLoading()}>
-							<LoadingState label="Filtering games..." />
+							<LoadingState label="Filtering games…" />
 						</Show>
 						<Show when={!query.loading() && !query.filterLoading()}>
 							<GamesTable
@@ -434,7 +434,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 									}
 									confirmLabel="Delete"
 									busy={deletion.deleting()}
-									busyTitle="Deleting..."
+									busyTitle="Deleting…"
 									busyMessage={
 										<>
 											Removing <strong>{target().length}</strong> game
@@ -454,8 +454,8 @@ export function DatabasePane(props: DatabasePaneProps) {
 								message="This will permanently remove all games from the app clipboard. This cannot be undone."
 								confirmLabel="Clear"
 								busy={clipboard.clearing()}
-								busyTitle="Clearing..."
-								busyMessage="Emptying the app clipboard..."
+								busyTitle="Clearing…"
+								busyMessage="Emptying the app clipboard…"
 								danger
 								onConfirm={clipboard.handleConfirmClearAppClipboard}
 								onCancel={clipboard.closeAppClearDialog}
@@ -526,7 +526,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 					onActivate={handleOpenPlayer}
 					emptyMessage="No players found"
 					countLabel="players"
-					loadingLabel="Loading players..."
+					loadingLabel="Loading players…"
 				/>
 				<DbEntityTab
 					active={activeTab() === "events"}
@@ -536,7 +536,7 @@ export function DatabasePane(props: DatabasePaneProps) {
 					emptyMessage="No events found"
 					showYears
 					countLabel="events"
-					loadingLabel="Loading events..."
+					loadingLabel="Loading events…"
 				/>
 			</Show>
 			<Show when={trackersOpen()}>

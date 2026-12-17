@@ -1,6 +1,6 @@
 import type { GameViewerConfig } from "../../commands";
 import { CheckboxRow } from "../ui/CheckboxRow";
-import { Field } from "../ui/Field";
+import { FormField } from "../ui/FormField";
 import { NumberInput } from "../ui/NumberInput";
 import { Section } from "../ui/Section";
 import { SelectField } from "../ui/SelectField";
@@ -35,7 +35,7 @@ export function GameViewerTab(props: {
 		return opt === "always"
 			? "Always"
 			: opt === "when_available"
-				? "When Available"
+				? "When available"
 				: "Never";
 	}
 
@@ -45,7 +45,7 @@ export function GameViewerTab(props: {
 				title="Navigation"
 				description="Control how the board navigates through moves."
 			>
-				<Field label="Mouse wheel">
+				<FormField label="Mouse wheel">
 					<SelectField
 						options={mouseWheelOptions}
 						optionValue={(opt) => opt}
@@ -61,9 +61,9 @@ export function GameViewerTab(props: {
 						onChange={(v) => v && props.onChange({ mouseWheel: v })}
 						ariaLabel="Select mouse wheel behavior"
 					/>
-				</Field>
+				</FormField>
 
-				<Field label="Board orientation">
+				<FormField label="Board orientation">
 					<SelectField
 						options={boardOrientationOptions}
 						optionValue={(opt) => opt}
@@ -72,29 +72,29 @@ export function GameViewerTab(props: {
 								? "White"
 								: opt === "black"
 									? "Black"
-									: "Last Used"
+									: "Last used"
 						}
 						placeholder="Select orientation"
 						value={props.config.boardOrientation}
 						onChange={(v) => v && props.onChange({ boardOrientation: v })}
 						ariaLabel="Select board orientation"
 					/>
-				</Field>
+				</FormField>
 
-				<Field label="Navigation buttons">
+				<FormField label="Navigation buttons">
 					<CheckboxRow
 						checked={props.config.showNavigationButtons}
 						onChange={(v) => props.onChange({ showNavigationButtons: v })}
 						label="Show navigation buttons below the board"
 					/>
-				</Field>
+				</FormField>
 			</Section>
 
 			<Section
 				title="Move input"
 				description="How moves are entered on the board."
 			>
-				<Field
+				<FormField
 					label="Move input"
 					hint="Right-click draws arrows and circles in both modes."
 				>
@@ -109,14 +109,14 @@ export function GameViewerTab(props: {
 						onChange={(v) => v && props.onChange({ moveInput: v })}
 						ariaLabel="Select move input mode"
 					/>
-				</Field>
+				</FormField>
 			</Section>
 
 			<Section
 				title="Move list"
 				description="How chess moves are written in the move list."
 			>
-				<Field label="Notation style">
+				<FormField label="Notation style">
 					<SelectField
 						options={notationStyleOptions}
 						optionValue={(opt) => opt}
@@ -128,14 +128,14 @@ export function GameViewerTab(props: {
 						onChange={(v) => v && props.onChange({ notationStyle: v })}
 						ariaLabel="Select notation style"
 					/>
-				</Field>
+				</FormField>
 			</Section>
 
 			<Section
 				title="Panels"
 				description="Control when side panels are displayed."
 			>
-				<Field label="Clock pane">
+				<FormField label="Clock pane">
 					<SelectField
 						options={paneOptions}
 						optionValue={(opt) => opt}
@@ -145,9 +145,9 @@ export function GameViewerTab(props: {
 						onChange={(v) => v && props.onChange({ clockPane: v })}
 						ariaLabel="Select clock pane visibility"
 					/>
-				</Field>
+				</FormField>
 
-				<Field label="Engine pane">
+				<FormField label="Engine pane">
 					<SelectField
 						options={paneOptions}
 						optionValue={(opt) => opt}
@@ -157,14 +157,14 @@ export function GameViewerTab(props: {
 						onChange={(v) => v && props.onChange({ enginePane: v })}
 						ariaLabel="Select engine pane visibility"
 					/>
-				</Field>
+				</FormField>
 			</Section>
 
 			<Section
 				title="Autoplay"
 				description="Interval between moves when using the play button."
 			>
-				<Field label="Interval (ms)">
+				<FormField label="Interval (ms)">
 					<div class="ui-slider-row">
 						<NumberInput
 							defaultValue={String(props.config.autoplayIntervalMs)}
@@ -198,7 +198,7 @@ export function GameViewerTab(props: {
 							ariaLabel="Autoplay interval in milliseconds"
 						/>
 					</div>
-				</Field>
+				</FormField>
 			</Section>
 		</div>
 	);

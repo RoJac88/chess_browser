@@ -3,6 +3,7 @@ import {
 	type SelectRootItemComponentProps,
 } from "@kobalte/core/select";
 import { splitProps } from "solid-js";
+import { useFormFieldControl } from "./FormField";
 import "./SelectField.css";
 
 export interface SelectFieldProps<T> {
@@ -36,6 +37,9 @@ export function SelectField<T>(props: SelectFieldProps<T>) {
 		"class",
 	]);
 
+	// Kobalte owns the trigger's id, so link to a FormField label by reference.
+	const field = useFormFieldControl("labelledby");
+
 	const itemComponent = (itemProps: SelectRootItemComponentProps<T>) => (
 		<Select.Item item={itemProps.item} class="select-field__item">
 			<Select.ItemLabel class="select-field__item-label">
@@ -64,6 +68,7 @@ export function SelectField<T>(props: SelectFieldProps<T>) {
 			<Select.Trigger
 				class="select-field__trigger"
 				aria-label={local.ariaLabel}
+				aria-labelledby={local.ariaLabel ? undefined : field?.labelId}
 			>
 				<Select.Value<T> class="select-field__value">
 					{(state) =>

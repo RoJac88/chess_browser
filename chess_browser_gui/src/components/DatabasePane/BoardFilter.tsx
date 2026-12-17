@@ -143,7 +143,7 @@ export function BoardFilter(props: BoardFilterProps) {
 					"board-filter__mode-indicator--mask": mode() !== "exact",
 				}}
 			>
-				{mode() === "exact" ? "Exact Position Search" : "Mask Search"}
+				{mode() === "exact" ? "Exact position search" : "Mask search"}
 			</div>
 
 			<BoardEditor
@@ -168,7 +168,7 @@ export function BoardFilter(props: BoardFilterProps) {
 					disabled={!selectedWindow()}
 					onClick={handleCopyBoard}
 				>
-					Copy Board
+					Copy board
 				</Button>
 			</div>
 		</div>

@@ -13,8 +13,6 @@ import { isActiveStatus, useTasks } from "../../stores/tasksStore";
 import { DeleteIcon, NewGameIcon, PlayIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { CheckboxRow } from "../ui/CheckboxRow";
-import { DialogFooter } from "../ui/DialogFooter";
-import { DialogHeader } from "../ui/DialogHeader";
 import { IconButton } from "../ui/IconButton";
 import { Modal } from "../ui/Modal";
 import { Section } from "../ui/Section";
@@ -192,16 +190,17 @@ export function DatabaseTrackersDialog(props: {
 
 	return (
 		<Modal
-			wide
+			size="lg"
 			busy={busy()}
 			onClose={props.onClose}
-			ariaLabel="Database trackers"
+			title="Trackers"
+			subtitle={props.name}
+			footer={
+				<Button variant="cancel" onClick={props.onClose}>
+					Close
+				</Button>
+			}
 		>
-			<DialogHeader
-				title="Trackers"
-				subtitle={props.name}
-				close={props.onClose}
-			/>
 			<div class="dialog__body database-trackers__body">
 				<Show when={error()}>
 					<StatusMessage
@@ -378,11 +377,6 @@ export function DatabaseTrackersDialog(props: {
 					</Button>
 				</Section>
 			</div>
-			<DialogFooter>
-				<Button variant="cancel" onClick={props.onClose}>
-					Close
-				</Button>
-			</DialogFooter>
 		</Modal>
 	);
 }

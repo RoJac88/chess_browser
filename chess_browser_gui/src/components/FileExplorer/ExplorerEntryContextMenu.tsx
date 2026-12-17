@@ -148,7 +148,7 @@ export function ExplorerEntryContextMenu(props: {
 					<span class="context-menu__item-icon">
 						<EditIcon size={14} />
 					</span>
-					<span class="context-menu__item-label">Rename</span>
+					<span class="context-menu__item-label">Rename…</span>
 				</button>
 			</Show>
 			<button

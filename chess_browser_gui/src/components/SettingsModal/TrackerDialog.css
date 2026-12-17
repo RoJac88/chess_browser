@@ -1,14 +1,31 @@
 .tracker-dialog__body {
 	display: flex;
 	flex-direction: column;
+	gap: var(--spacing-xl);
+}
+
+/* The body's gap spaces the sections; drop their own bottom margin. */
+.tracker-dialog__body > .section {
+	margin-bottom: 0;
+}
+
+/* What to follow: source, the hero field, then name and refresh. */
+.tracker-dialog__source {
+	display: flex;
+	flex-direction: column;
 	gap: var(--spacing-lg);
 }
 
-/* Two-column config grid: fields flow side by side where they fit */
-.tracker-dialog__config {
-	display: flex;
-	flex-direction: column;
-	gap: var(--spacing-md);
+.tracker-dialog__meta {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	gap: var(--spacing-lg);
+	align-items: start;
+}
+
+.tracker-dialog__unit {
+	color: var(--color-text-secondary);
+	font-size: var(--text-body);
 }
 
 .tracker-dialog__row {
@@ -21,41 +38,30 @@
 .tracker-dialog__filters {
 	display: flex;
 	flex-direction: column;
-	gap: var(--spacing-md);
+	gap: var(--spacing-lg);
 }
 
-.tracker-dialog__checks {
-	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-	gap: var(--spacing-xs);
+/* Rated and Color keep their natural width; Opponent takes the rest. */
+.tracker-dialog__filter-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	gap: var(--spacing-md) var(--spacing-lg);
 }
 
-.tracker-dialog__advanced-toggle {
-	align-self: flex-start;
-	display: inline-flex;
-	align-items: center;
-	gap: var(--spacing-xs);
-	padding-left: 0;
+.tracker-dialog__opponent {
+	flex: 1 1 160px;
+	min-width: 0;
 }
 
 .tracker-dialog__advanced {
-	display: flex;
-	flex-direction: column;
-	gap: var(--spacing-md);
-	margin-top: var(--spacing-sm);
-	padding-top: var(--spacing-md);
-	border-top: 1px solid var(--color-separator);
-}
-
-.tracker-dialog__chevron--open {
-	transform: rotate(180deg);
+	margin-top: var(--spacing-lg);
 }
 
 .tracker-dialog__associations {
 	display: flex;
 	flex-direction: column;
 	gap: var(--spacing-xs);
-	margin-bottom: var(--spacing-sm);
 }
 
 .tracker-dialog__association {
@@ -66,11 +72,10 @@
 	border: 1px solid var(--color-border);
 	border-radius: var(--border-radius);
 	background: var(--color-bg-secondary);
-	transition: border-color 120ms ease;
+	transition: background var(--duration-fast) ease;
 }
 
 .tracker-dialog__association:hover {
-	border-color: var(--color-border);
 	background: var(--color-bg-hover);
 }
 
@@ -83,7 +88,7 @@
 
 .tracker-dialog__association-path {
 	color: var(--color-text-primary);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -94,28 +99,22 @@
 	align-items: center;
 	gap: var(--spacing-xs);
 	color: var(--color-text-muted);
-	font-size: var(--font-size-xs);
+	font-size: var(--text-caption);
 }
 
+/* Empty state: the call to action sits with the explanation. */
 .tracker-dialog__empty {
-	margin: 0;
-	color: var(--color-text-muted);
-	font-size: var(--font-size-sm);
-}
-
-.tracker-dialog__associations-toolbar {
 	display: flex;
 	align-items: center;
-	justify-content: flex-end;
+	justify-content: space-between;
+	gap: var(--spacing-md);
+	padding: var(--spacing-md);
+	border: 1px dashed var(--color-border);
+	border-radius: var(--border-radius);
+	color: var(--color-text-secondary);
+	font-size: var(--text-body);
 }
 
-.tracker-dialog__broadcast-row {
-	display: flex;
-	align-items: flex-start;
-	gap: var(--spacing-sm);
-}
-
-.tracker-dialog__broadcast-row > :first-child {
-	flex: 1;
-	min-width: 0;
+.tracker-dialog__empty .btn {
+	flex-shrink: 0;
 }

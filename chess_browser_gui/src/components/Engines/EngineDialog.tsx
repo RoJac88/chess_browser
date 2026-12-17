@@ -6,8 +6,7 @@ import { FilePickerDialog } from "../FilePickerDialog";
 import { RefreshIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { CheckboxRow } from "../ui/CheckboxRow";
-import { DialogFooter } from "../ui/DialogFooter";
-import { DialogHeader } from "../ui/DialogHeader";
+import { Disclosure } from "../ui/Disclosure";
 import { FormField } from "../ui/FormField";
 import { IconButton } from "../ui/IconButton";
 import { LabeledTextField } from "../ui/LabeledTextField";
@@ -58,7 +57,6 @@ export function EngineDialog(props: EngineDialogProps) {
 	const [handshakeError, setHandshakeError] = createSignal("");
 	const [identifiedName, setIdentifiedName] = createSignal("");
 	const [detectedOptions, setDetectedOptions] = createSignal<UciOption[]>([]);
-	const [showAdvanced, setShowAdvanced] = createSignal(false);
 	const [pickerOpen, setPickerOpen] = createSignal(false);
 	const [advanced, setAdvanced] = createSignal<
 		Record<string, AdvancedOptionValue>
@@ -257,12 +255,19 @@ export function EngineDialog(props: EngineDialogProps) {
 		<Modal
 			onClose={props.onClose}
 			class="engine-dialog"
-			ariaLabel={props.mode === "edit" ? "Configure engine" : "Add engine"}
+			title={props.mode === "edit" ? "Configure engine" : "Add engine"}
+			subtitle="Point to a UCI-compatible executable to configure it."
+			footer={
+				<>
+					<Button variant="cancel" onClick={props.onClose}>
+						Cancel
+					</Button>
+					<Button variant="primary" onClick={save} disabled={!canSave()}>
+						Save
+					</Button>
+				</>
+			}
 		>
-			<DialogHeader
-				title={props.mode === "edit" ? "Configure engine" : "Add engine"}
-				subtitle="Point to a UCI-compatible executable to configure it."
-			/>
 			<div class="dialog__body">
 				<div class="engine-dialog__fields">
 					<LabeledTextField
@@ -272,34 +277,35 @@ export function EngineDialog(props: EngineDialogProps) {
 						placeholder="e.g. Stockfish 17"
 						autofocus
 					/>
-					<div class="form-field">
-						<span class="form-field__label">Executable path</span>
-						<div class="engine-dialog__path-row">
-							<button
-								type="button"
-								class="engine-dialog__path-input"
-								title={path() || "Click Browse to locate engine"}
-								aria-label="Executable path, click to browse"
-								onClick={() => setPickerOpen(true)}
-							>
-								<Show
-									when={path()}
-									fallback={
-										<span class="engine-dialog__path-placeholder">
-											Not set — click Browse to locate engine
-										</span>
-									}
-								>
-									{(p) => (
-										<span class="engine-dialog__path-text" title={p()}>
-											{p()}
-										</span>
-									)}
-								</Show>
-							</button>
+					<FormField
+						label="Executable path"
+						action={
 							<Button onClick={() => setPickerOpen(true)}>Browse…</Button>
-						</div>
-					</div>
+						}
+					>
+						<button
+							type="button"
+							class="engine-dialog__path-input"
+							title={path() || "Click Browse to locate engine"}
+							aria-label="Executable path, click to browse"
+							onClick={() => setPickerOpen(true)}
+						>
+							<Show
+								when={path()}
+								fallback={
+									<span class="engine-dialog__path-placeholder">
+										Not set — click Browse to locate engine
+									</span>
+								}
+							>
+								{(p) => (
+									<span class="engine-dialog__path-text" title={p()}>
+										{p()}
+									</span>
+								)}
+							</Show>
+						</button>
+					</FormField>
 				</div>
 
 				<div class="engine-dialog__status">
@@ -319,7 +325,7 @@ export function EngineDialog(props: EngineDialogProps) {
 						</Show>
 						<Show when={handshake() === "checking"}>
 							<StatusMessage variant="info" class="status-message--inline">
-								Contacting engine...
+								Contacting engine…
 							</StatusMessage>
 						</Show>
 						<Show when={handshake() === "idle"}>
@@ -424,68 +430,45 @@ export function EngineDialog(props: EngineDialogProps) {
 					</div>
 				</Section>
 
-				<Section class="section--stacked">
-					<Button
-						variant="default"
-						class="engine-dialog__advanced-toggle"
-						aria-expanded={showAdvanced()}
-						onClick={() => setShowAdvanced((visible) => !visible)}
-					>
-						<span
-							class="engine-dialog__advanced-chevron"
-							classList={{ "is-open": showAdvanced() }}
+				<Disclosure
+					class="section--stacked"
+					label="Advanced settings"
+					badge={
+						advancedOverrideCount() > 0 ? advancedOverrideCount() : undefined
+					}
+				>
+					<div class="engine-dialog__advanced-section">
+						<Show
+							when={handshake() === "success" && advancedOptions().length > 0}
+							fallback={
+								<p class="engine-dialog__advanced-empty">
+									{handshake() === "success"
+										? "This engine does not provide any additional options."
+										: "Run a successful handshake to load the engine options."}
+								</p>
+							}
 						>
-							▸
-						</span>
-						<span>Advanced settings</span>
-						<Show when={advancedOverrideCount() > 0}>
-							<span class="engine-dialog__advanced-count">
-								{advancedOverrideCount()}
-							</span>
-						</Show>
-					</Button>
-					<Show when={showAdvanced()}>
-						<div class="engine-dialog__advanced-section">
-							<Show
-								when={handshake() === "success" && advancedOptions().length > 0}
-								fallback={
-									<p class="engine-dialog__advanced-empty">
-										{handshake() === "success"
-											? "This engine does not provide any additional options."
-											: "Run a successful handshake to load the engine options."}
-									</p>
-								}
-							>
-								<div class="engine-dialog__advanced-list">
-									<For each={advancedOptions()}>
-										{(option) => (
-											<div class="engine-dialog__advanced-row">
-												<span
-													class="engine-dialog__advanced-name"
-													title={option.name}
-												>
-													{option.name}
-												</span>
-												<div class="engine-dialog__advanced-control">
-													{renderAdvancedControl(option)}
-												</div>
+							<div class="engine-dialog__advanced-list">
+								<For each={advancedOptions()}>
+									{(option) => (
+										<div class="engine-dialog__advanced-row">
+											<span
+												class="engine-dialog__advanced-name"
+												title={option.name}
+											>
+												{option.name}
+											</span>
+											<div class="engine-dialog__advanced-control">
+												{renderAdvancedControl(option)}
 											</div>
-										)}
-									</For>
-								</div>
-							</Show>
-						</div>
-					</Show>
-				</Section>
+										</div>
+									)}
+								</For>
+							</div>
+						</Show>
+					</div>
+				</Disclosure>
 			</div>
-			<DialogFooter>
-				<Button variant="cancel" onClick={props.onClose}>
-					Cancel
-				</Button>
-				<Button variant="primary" onClick={save} disabled={!canSave()}>
-					Save
-				</Button>
-			</DialogFooter>
 			<Show when={pickerOpen()}>
 				<FilePickerDialog
 					mode="executable"

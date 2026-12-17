@@ -33,7 +33,7 @@
 	box-shadow: var(--shadow-sm);
 	color: var(--color-text-primary);
 	font-size: var(--font-size-sm);
-	animation: toast-in 0.15s ease-out;
+	animation: toast-in var(--duration-normal) ease-out;
 }
 
 .toast--error {

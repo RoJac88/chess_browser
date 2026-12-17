@@ -1,7 +1,3 @@
-.promotion-dialog .dialog__title {
-	text-align: center;
-}
-
 .promotion-dialog__grid {
 	display: grid;
 	grid-template-columns: repeat(4, 1fr);
@@ -22,8 +18,8 @@
 	background: var(--color-bg-secondary);
 	cursor: pointer;
 	transition:
-		border-color 0.15s,
-		background 0.15s;
+		border-color var(--duration-normal),
+		background var(--duration-normal);
 }
 
 .promotion-dialog__piece:hover {

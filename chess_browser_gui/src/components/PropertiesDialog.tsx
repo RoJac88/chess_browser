@@ -18,7 +18,6 @@ import { isActiveStatus, openTasksTab, useTasks } from "../stores/tasksStore";
 import { CacheSection } from "./CacheSection";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { Button } from "./ui/Button";
-import { DialogFooter } from "./ui/DialogFooter";
 import { Modal } from "./ui/Modal";
 import { Skeleton, SkeletonText } from "./ui/Skeleton";
 import { StatusMessage } from "./ui/StatusMessage";
@@ -218,34 +217,32 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 	return (
 		<Modal
 			onClose={() => props.onClose()}
-			ariaLabel="Properties"
-			wide
+			size="xl"
 			class="properties-dialog"
+			title="Properties"
+			subtitle={<span class="properties-dialog__subtitle">{headerName()}</span>}
+			icon={
+				<Show
+					when={data()}
+					fallback={<Skeleton class="properties-dialog__icon-skeleton" />}
+				>
+					{(p) => (
+						<span
+							class="properties-dialog__file-icon"
+							data-entry-type={p().entryType}
+						>
+							<FileEntryIcon type={p().entryType} />
+						</span>
+					)}
+				</Show>
+			}
+			footer={
+				<Button variant="cancel" onClick={() => props.onClose()}>
+					Close
+				</Button>
+			}
 		>
 			<div class="dialog__body properties-dialog__body">
-				<div class="properties-dialog__header">
-					<Show
-						when={data()}
-						fallback={
-							<div class="properties-dialog__file-icon">
-								<Skeleton class="properties-dialog__icon-skeleton" />
-							</div>
-						}
-					>
-						{(p) => (
-							<div
-								class="properties-dialog__file-icon"
-								data-entry-type={p().entryType}
-							>
-								<FileEntryIcon type={p().entryType} />
-							</div>
-						)}
-					</Show>
-					<div>
-						<h2 class="dialog__title">Properties</h2>
-						<p class="properties-dialog__subtitle">{headerName()}</p>
-					</div>
-				</div>
 				<Show when={error()}>
 					<StatusMessage variant="danger" class="status-message--inline">
 						{error()}
@@ -352,11 +349,6 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 					</Show>
 				</Show>
 			</div>
-			<DialogFooter>
-				<Button variant="cancel" onClick={() => props.onClose()}>
-					Close
-				</Button>
-			</DialogFooter>
 		</Modal>
 	);
 }

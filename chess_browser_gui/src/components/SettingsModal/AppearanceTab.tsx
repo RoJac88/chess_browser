@@ -1,7 +1,7 @@
 import { formatThemeName } from "../../themes";
 import { capitalize } from "../../utils";
 import { Button } from "../ui/Button";
-import { Field } from "../ui/Field";
+import { FormField } from "../ui/FormField";
 import { Section } from "../ui/Section";
 import { SelectField } from "../ui/SelectField";
 
@@ -37,13 +37,11 @@ export function AppearanceTab(props: {
 				title="Theme"
 				description="Choose whether to follow the system color scheme and which themes to use in light and dark mode. Changes apply immediately."
 			>
-				<Field
-					label="Theme Mode"
+				<FormField
+					label="Mode"
 					action={
 						props.canResetTheme && (
-							<Button class="field__action-button" onClick={props.onResetTheme}>
-								Reset
-							</Button>
+							<Button onClick={props.onResetTheme}>Reset</Button>
 						)
 					}
 				>
@@ -56,9 +54,9 @@ export function AppearanceTab(props: {
 						onChange={props.onThemeModeChange}
 						ariaLabel="Select theme mode"
 					/>
-				</Field>
+				</FormField>
 
-				<Field label="Light Theme">
+				<FormField label="Light theme">
 					<SelectField
 						options={props.lightThemeOptions}
 						optionValue={(opt: string) => opt}
@@ -68,9 +66,9 @@ export function AppearanceTab(props: {
 						onChange={props.onLightThemeChange}
 						ariaLabel="Select light theme"
 					/>
-				</Field>
+				</FormField>
 
-				<Field label="Dark Theme">
+				<FormField label="Dark theme">
 					<SelectField
 						options={props.darkThemeOptions}
 						optionValue={(opt: string) => opt}
@@ -80,23 +78,15 @@ export function AppearanceTab(props: {
 						onChange={props.onDarkThemeChange}
 						ariaLabel="Select dark theme"
 					/>
-				</Field>
+				</FormField>
 			</Section>
 
-			<Section
-				title="Font Size"
-				description="Base font size for the application."
-			>
-				<Field
-					label="Font Size"
+			<Section title="Text" description="Base font size for the application.">
+				<FormField
+					label="Font size"
 					action={
 						props.canResetFontSize && (
-							<Button
-								class="field__action-button"
-								onClick={props.onResetFontSize}
-							>
-								Reset
-							</Button>
+							<Button onClick={props.onResetFontSize}>Reset</Button>
 						)
 					}
 				>
@@ -109,23 +99,18 @@ export function AppearanceTab(props: {
 						onChange={props.onFontSizeChange}
 						ariaLabel="Select font size"
 					/>
-				</Field>
+				</FormField>
 			</Section>
 
 			<Section
-				title="Toolbar Icons"
+				title="Toolbar icons"
 				description="Size of the icons in toolbars across the application."
 			>
-				<Field
-					label="Icon Size"
+				<FormField
+					label="Icon size"
 					action={
 						props.canResetIconSize && (
-							<Button
-								class="field__action-button"
-								onClick={props.onResetIconSize}
-							>
-								Reset
-							</Button>
+							<Button onClick={props.onResetIconSize}>Reset</Button>
 						)
 					}
 				>
@@ -138,7 +123,7 @@ export function AppearanceTab(props: {
 						onChange={props.onIconSizeChange}
 						ariaLabel="Select icon size"
 					/>
-				</Field>
+				</FormField>
 			</Section>
 		</div>
 	);

@@ -42,7 +42,7 @@ export function GameToolbar(props: GameToolbarProps) {
 						: analyzing()
 							? lockedTitle
 							: props.isSaving
-								? "Saving game..."
+								? "Saving game…"
 								: "Save game (Ctrl+S)"
 				}
 				onClick={() => props.dispatch("game.save")}

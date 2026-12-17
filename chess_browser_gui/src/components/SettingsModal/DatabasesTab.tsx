@@ -3,7 +3,7 @@ import { getFileProperties } from "../../commands";
 import { loadLastOpenedDir } from "../../utils";
 import { FilePickerDialog } from "../FilePickerDialog";
 import { Button } from "../ui/Button";
-import { Field } from "../ui/Field";
+import { FormField } from "../ui/FormField";
 import { Section } from "../ui/Section";
 
 export function DatabasesTab(props: {
@@ -48,7 +48,7 @@ export function DatabasesTab(props: {
 				title="Databases"
 				description="Used for the Book tab (opening explorer)."
 			>
-				<Field label="Reference database">
+				<FormField label="Reference database">
 					<div class="settings-databases__row">
 						<button
 							type="button"
@@ -104,7 +104,7 @@ export function DatabasesTab(props: {
 							</Button>
 						</Show>
 					</div>
-				</Field>
+				</FormField>
 			</Section>
 			<Show when={pickerOpen()}>
 				<FilePickerDialog

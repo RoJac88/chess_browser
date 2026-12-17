@@ -59,7 +59,7 @@
 }
 
 .ui-meter__fill--determinate {
-	transition: width 0.2s ease;
+	transition: width var(--duration-slow) ease;
 }
 
 .ui-meter__fill--indeterminate {

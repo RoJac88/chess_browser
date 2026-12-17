@@ -145,10 +145,21 @@ export function EditMoveDialog(props: EditMoveDialogProps) {
 	return (
 		<Modal
 			onClose={() => props.onCancel()}
+			size="lg"
 			class="edit-move-dialog"
-			ariaLabel={`Edit move ${props.moveLabel}`}
+			title="Edit move"
+			subtitle={<span class="code-chip">{props.moveLabel}</span>}
+			footer={
+				<>
+					<Button variant="cancel" onClick={() => props.onCancel()}>
+						Cancel
+					</Button>
+					<Button variant="primary" onClick={() => dispatch("move-edit.save")}>
+						Save
+					</Button>
+				</>
+			}
 		>
-			<h2 class="edit-move-dialog__title">Edit move - {props.moveLabel}</h2>
 			<TabsBar
 				value={activePane()}
 				onChange={(pane) => setActivePane(pane as EditMovePane)}
@@ -157,7 +168,7 @@ export function EditMoveDialog(props: EditMoveDialogProps) {
 					{ id: "annotations", label: "Annotations" },
 				]}
 			/>
-			<div class="edit-move-dialog__body">
+			<div class="dialog__body edit-move-dialog__body">
 				<div
 					class="edit-move-dialog__panel"
 					classList={{
@@ -223,14 +234,6 @@ export function EditMoveDialog(props: EditMoveDialogProps) {
 						Remove all
 					</Button>
 				</div>
-			</div>
-			<div class="edit-move-dialog__actions">
-				<Button variant="cancel" onClick={() => props.onCancel()}>
-					Cancel
-				</Button>
-				<Button variant="primary" onClick={() => dispatch("move-edit.save")}>
-					Save
-				</Button>
 			</div>
 		</Modal>
 	);

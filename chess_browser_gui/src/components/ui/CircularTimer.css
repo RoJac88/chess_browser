@@ -17,12 +17,16 @@
 
 .circular-timer__fill {
 	stroke: var(--color-accent);
+	/* design-tokens-ignore: smooths the per-frame ring updates of the timer
+	   loop; not a UI transition. */
 	transition: stroke-dashoffset 0.1s linear;
 	stroke-linecap: round;
 }
 
 .circular-timer__text {
 	position: absolute;
+	/* design-tokens-ignore: the text sits inside a fixed-size SVG ring and must
+	   not outgrow it when the UI font size changes. */
 	font-size: 12px;
 	font-weight: var(--font-weight-semibold);
 	color: var(--color-text-secondary);

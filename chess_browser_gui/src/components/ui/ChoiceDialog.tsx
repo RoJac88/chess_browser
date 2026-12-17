@@ -2,7 +2,6 @@ import type { JSX } from "solid-js";
 import { For, Show } from "solid-js";
 import type { ButtonVariant } from "./Button";
 import { Button } from "./Button";
-import { DialogFooter } from "./DialogFooter";
 import { Modal } from "./Modal";
 import "./ChoiceDialog.css";
 
@@ -17,6 +16,8 @@ export interface ChoiceDialogOption {
 
 interface ChoiceDialogProps {
 	title: JSX.Element;
+	/** One line under the title (e.g. the move or game it is about). */
+	subtitle?: JSX.Element;
 	description?: JSX.Element;
 	options: ChoiceDialogOption[];
 	onClose: () => void;
@@ -26,7 +27,6 @@ interface ChoiceDialogProps {
 	busyMessage?: JSX.Element;
 	wide?: boolean;
 	class?: string;
-	ariaLabel?: string;
 }
 
 export function ChoiceDialog(props: ChoiceDialogProps) {
@@ -34,24 +34,30 @@ export function ChoiceDialog(props: ChoiceDialogProps) {
 		<Modal
 			onClose={props.onClose}
 			busy={props.busy}
-			wide={props.wide}
+			size={props.wide ? "lg" : "md"}
 			class={`choice-dialog ${props.class ?? ""}`.trim()}
-			ariaLabel={props.ariaLabel}
+			title={props.busy ? (props.busyTitle ?? props.title) : props.title}
+			subtitle={props.busy ? undefined : props.subtitle}
+			footer={
+				<Show when={!props.busy}>
+					<Button variant="cancel" onClick={props.onClose}>
+						Cancel
+					</Button>
+				</Show>
+			}
 		>
-			<Show
-				when={!props.busy}
-				fallback={
-					<div class="dialog__body">
-						<h2 class="dialog__title">{props.busyTitle ?? props.title}</h2>
-						<Show when={props.busyMessage}>
-							<p class="dialog__text">{props.busyMessage}</p>
-						</Show>
-						<div class="spinner" />
-					</div>
-				}
-			>
-				<div class="dialog__body">
-					<h2 class="dialog__title">{props.title}</h2>
+			<div class="dialog__body">
+				<Show
+					when={!props.busy}
+					fallback={
+						<div class="dialog__busy">
+							<Show when={props.busyMessage}>
+								<p class="dialog__text">{props.busyMessage}</p>
+							</Show>
+							<div class="spinner" />
+						</div>
+					}
+				>
 					<Show when={props.description}>
 						<p class="dialog__text">{props.description}</p>
 					</Show>
@@ -71,13 +77,8 @@ export function ChoiceDialog(props: ChoiceDialogProps) {
 							)}
 						</For>
 					</div>
-				</div>
-				<DialogFooter>
-					<Button variant="cancel" onClick={props.onClose}>
-						Cancel
-					</Button>
-				</DialogFooter>
-			</Show>
+				</Show>
+			</div>
 		</Modal>
 	);
 }

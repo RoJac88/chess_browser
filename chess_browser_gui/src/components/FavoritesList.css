@@ -14,7 +14,7 @@
 	font-size: var(--font-size-sm);
 	color: var(--color-text-secondary);
 	text-transform: uppercase;
-	letter-spacing: 0.5px;
+	letter-spacing: var(--letter-spacing-overline);
 	-webkit-user-select: none;
 	user-select: none;
 }

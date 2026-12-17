@@ -1,21 +1,7 @@
-.engine-dialog {
-	width: 560px;
-	max-width: 560px;
-}
-
 .engine-dialog__fields {
 	display: flex;
 	flex-direction: column;
 	gap: var(--spacing-md);
-	margin-top: var(--spacing-md);
-}
-
-.engine-dialog__path-row {
-	display: flex;
-	align-items: center;
-	gap: var(--spacing-sm);
-	width: 100%;
-	min-width: 0;
 }
 
 .engine-dialog__path-input {
@@ -30,14 +16,14 @@
 	background: var(--color-bg-primary);
 	color: var(--color-text-primary);
 	font-family: inherit;
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	text-align: left;
 	cursor: pointer;
 	white-space: nowrap;
 	overflow: hidden;
 	transition:
-		border-color 0.15s,
-		background 0.15s;
+		border-color var(--duration-normal),
+		background var(--duration-normal);
 }
 
 .engine-dialog__path-input:hover {
@@ -61,7 +47,7 @@
 
 .engine-dialog__path-placeholder {
 	color: var(--color-text-muted);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 }
 
 .engine-dialog__status {
@@ -86,7 +72,7 @@
 }
 
 .engine-dialog__status-placeholder {
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	color: var(--color-text-muted);
 }
 
@@ -104,35 +90,6 @@
 	width: 100%;
 }
 
-.engine-dialog__advanced-toggle {
-	width: 100%;
-	justify-content: flex-start;
-}
-
-.engine-dialog__advanced-chevron {
-	display: inline-block;
-	font-size: var(--font-size-sm);
-	color: var(--color-text-secondary);
-	transition: transform 0.15s;
-}
-
-.engine-dialog__advanced-chevron.is-open {
-	transform: rotate(90deg);
-}
-
-.engine-dialog__advanced-count {
-	margin-left: auto;
-	min-width: 20px;
-	padding: 0 var(--spacing-xs);
-	border-radius: 10px;
-	background: var(--color-accent);
-	color: var(--color-text-on-accent);
-	font-size: var(--font-size-xs);
-	font-weight: var(--font-weight-bold);
-	text-align: center;
-	line-height: 20px;
-}
-
 .engine-dialog__advanced-section {
 	margin-top: var(--spacing-sm);
 	border: 1px solid var(--color-border);
@@ -144,7 +101,7 @@
 .engine-dialog__advanced-empty {
 	margin: 0;
 	padding: var(--spacing-md);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	color: var(--color-text-muted);
 }
 
@@ -171,7 +128,7 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	color: var(--color-text-secondary);
 }
 

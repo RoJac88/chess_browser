@@ -1,0 +1,51 @@
+.form-field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-xs);
+	min-width: 0;
+}
+
+/* Labels match the value size and stand apart by weight and color. */
+.form-field__label {
+	display: block;
+	font-size: var(--text-body);
+	font-weight: var(--font-weight-medium);
+	line-height: var(--leading-tight);
+	color: var(--color-text-secondary);
+}
+
+.form-field__row {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-sm);
+	min-width: 0;
+}
+
+/* The control fills the row; number inputs are compact by design and keep
+   their own width. */
+.form-field__row > :first-child:not(.ui-number-input) {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+/* Secondary, not muted: muted text is below readable contrast in the light
+   themes, and hints carry real information. */
+.form-field__hint {
+	font-size: var(--text-caption);
+	line-height: var(--leading-normal);
+	color: var(--color-text-secondary);
+}
+
+.form-field__error {
+	font-size: var(--text-caption);
+	line-height: var(--leading-normal);
+	color: var(--color-text-error);
+}
+
+/* Fields stacked directly in a section or dialog body get the standard
+   field gap. Grids and rows (.form-row, settings grids) set their own gap. */
+:is(.section, .dialog__body)
+	> :is(.form-field, .checkbox-row)
+	+ :is(.form-field, .checkbox-row) {
+	margin-top: var(--spacing-md);
+}

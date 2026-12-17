@@ -30,8 +30,8 @@
 
 .storage-breakdown__segment {
 	transition:
-		opacity 120ms ease,
-		stroke-width 120ms ease;
+		opacity var(--duration-fast) ease,
+		stroke-width var(--duration-fast) ease;
 }
 
 .storage-breakdown__donut:hover .storage-breakdown__segment {
@@ -67,7 +67,7 @@
 	font-size: var(--font-size-2xs);
 	color: var(--color-text-muted);
 	text-transform: uppercase;
-	letter-spacing: 0.05em;
+	letter-spacing: var(--letter-spacing-overline);
 }
 
 .storage-breakdown__legend {
@@ -96,8 +96,7 @@
 
 .storage-breakdown__name {
 	color: var(--color-text-primary);
-	font-family:
-		ui-monospace, "Cascadia Mono", "Source Code Pro", Menlo, Consolas, monospace;
+	font-family: var(--font-family-mono);
 	font-size: var(--font-size-2xs);
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -132,7 +131,7 @@
 	font-size: var(--font-size-2xs);
 	font-weight: var(--font-weight-semibold);
 	text-transform: uppercase;
-	letter-spacing: 0.05em;
+	letter-spacing: var(--letter-spacing-overline);
 	color: var(--color-text-secondary);
 }
 

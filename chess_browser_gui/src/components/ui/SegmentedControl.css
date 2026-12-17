@@ -1,0 +1,74 @@
+.segmented {
+	display: inline-flex;
+	gap: 2px;
+	padding: 2px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--border-radius);
+	background: var(--color-bg-primary);
+	min-width: 0;
+}
+
+.segmented--stretch {
+	display: flex;
+}
+
+.segmented__item {
+	position: relative;
+	display: flex;
+	min-width: 0;
+}
+
+.segmented--stretch .segmented__item {
+	flex: 1 1 0;
+}
+
+/* Kobalte renders a visually hidden radio input; the label is the target. */
+.segmented__label {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex: 1;
+	min-width: 0;
+	/* Inner height = control height minus the group's border and padding. */
+	min-height: calc(var(--control-height-md) - 6px);
+	padding: 0 var(--spacing-md);
+	border-radius: calc(var(--border-radius) - 1px);
+	color: var(--color-text-secondary);
+	font-size: var(--text-body);
+	font-weight: var(--font-weight-medium);
+	white-space: nowrap;
+	cursor: pointer;
+	user-select: none;
+	transition:
+		background var(--duration-fast),
+		color var(--duration-fast);
+}
+
+.segmented--sm .segmented__label {
+	min-height: calc(var(--control-height-sm) - 6px);
+	padding: 0 var(--spacing-sm);
+	font-size: var(--text-caption);
+}
+
+.segmented__item:hover .segmented__label {
+	color: var(--color-text-primary);
+}
+
+.segmented__item[data-checked] .segmented__label {
+	background: var(--color-bg-surface);
+	color: var(--color-text-primary);
+	box-shadow: 0 0 0 1px var(--color-border);
+}
+
+.segmented__item:has(.segmented__input:focus-visible) .segmented__label {
+	box-shadow: var(--focus-ring);
+}
+
+.segmented__item[data-disabled] .segmented__label {
+	color: var(--color-text-muted);
+	cursor: not-allowed;
+}
+
+.segmented[data-disabled] {
+	opacity: 0.7;
+}

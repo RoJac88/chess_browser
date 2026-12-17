@@ -5,9 +5,15 @@ body,
 	margin: 0;
 	padding: 0;
 	font-family: var(--font-family);
-	font-size: var(--font-size-base);
 	background: var(--color-bg-primary);
 	color: var(--color-text-primary);
+}
+
+/* The font size goes on body only, never on html. The size tokens are in rem,
+   which resolves against html; sizing html from those same tokens would apply
+   the user's font-size setting twice (quadratically). */
+body {
+	font-size: var(--font-size-base);
 }
 
 .app-layout {
@@ -32,7 +38,7 @@ body,
 	cursor: col-resize;
 	background: var(--color-separator);
 	flex-shrink: 0;
-	transition: background 0.15s;
+	transition: background var(--duration-normal);
 }
 
 .app-layout__divider:hover {
@@ -94,7 +100,7 @@ body,
 }
 
 .app-layout__welcome-icon {
-	font-size: 48px;
+	display: inline-flex;
 }
 
 .app-layout__welcome-button {

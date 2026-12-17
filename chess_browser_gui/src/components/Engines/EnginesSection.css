@@ -1,33 +1,5 @@
 .engines-section {
-	display: flex;
-	flex-direction: column;
-	gap: var(--spacing-md);
 	min-height: 100%;
-}
-
-.engines-section__header {
-	display: flex;
-	align-items: flex-start;
-	justify-content: space-between;
-	gap: var(--spacing-md);
-}
-
-.engines-section__title {
-	margin: 0 0 var(--spacing-xs);
-	font-size: var(--font-size-base);
-	font-weight: var(--font-weight-semibold);
-	color: var(--color-text-primary);
-}
-
-.engines-section__description {
-	margin: 0;
-	max-width: 420px;
-	font-size: var(--font-size-sm);
-	color: var(--color-text-secondary);
-}
-
-.engines-section__header .btn {
-	flex-shrink: 0;
 }
 
 .engines-section__list {
@@ -66,7 +38,7 @@
 	gap: var(--spacing-xs);
 	margin-left: auto;
 	flex-shrink: 0;
-	font-size: var(--font-size-xs);
+	font-size: var(--text-caption);
 	font-weight: var(--font-weight-semibold);
 	color: var(--color-accent);
 }
@@ -74,4 +46,5 @@
 .engines-section__actions {
 	display: flex;
 	gap: var(--spacing-sm);
+	margin-top: var(--spacing-sm);
 }

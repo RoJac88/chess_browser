@@ -1,9 +1,8 @@
-.settings-modal.dialog--wide {
-	width: min(720px, calc(100vw - 32px));
-	max-width: min(720px, calc(100vw - 32px));
+/* Fixed height, so switching tabs does not resize the dialog. */
+.settings-modal {
+	--dialog-width: 720px;
 	height: min(720px, calc(100vh - 32px));
 	max-height: calc(100vh - 32px);
-	box-sizing: border-box;
 	overflow: hidden;
 }
 
@@ -40,8 +39,8 @@
 	text-align: left;
 	cursor: pointer;
 	transition:
-		background 0.15s,
-		color 0.15s;
+		background var(--duration-normal),
+		color var(--duration-normal);
 }
 
 .settings-modal__tab:hover {
@@ -106,8 +105,8 @@
 	text-align: left;
 	cursor: pointer;
 	transition:
-		border-color 0.15s,
-		background 0.15s;
+		border-color var(--duration-normal),
+		background var(--duration-normal);
 }
 
 .settings-databases__input:hover {
@@ -209,13 +208,6 @@
 }
 
 @media (max-width: 680px) {
-	.settings-modal.dialog--wide {
-		width: calc(100vw - 24px);
-		max-width: calc(100vw - 24px);
-		height: min(720px, calc(100vh - 24px));
-		max-height: calc(100vh - 24px);
-	}
-
 	.board-styles-section__layout {
 		grid-template-columns: 1fr;
 	}

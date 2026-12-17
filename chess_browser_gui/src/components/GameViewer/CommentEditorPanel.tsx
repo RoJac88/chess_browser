@@ -63,7 +63,7 @@ export function CommentEditorPanel(props: CommentEditorPanelProps) {
 						value={props.text()}
 						onInput={(e) => props.setText(e.currentTarget.value)}
 						autofocus={props.autofocus}
-						placeholder="Add a comment..."
+						placeholder="Add a comment…"
 					/>
 					<Show when={props.tags().length > 0}>
 						<div class="comment-dialog__chips">

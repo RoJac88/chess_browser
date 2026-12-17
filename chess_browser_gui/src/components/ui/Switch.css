@@ -4,7 +4,7 @@
 .ui-switch {
 	display: flex;
 	align-items: center;
-	gap: var(--spacing-xs);
+	gap: var(--spacing-sm);
 	cursor: pointer;
 	-webkit-user-select: none;
 	user-select: none;
@@ -28,8 +28,8 @@
 	position: relative;
 	flex-shrink: 0;
 	transition:
-		background 0.15s,
-		border-color 0.15s;
+		background var(--duration-normal),
+		border-color var(--duration-normal);
 }
 
 .ui-switch__control[data-checked] {
@@ -53,8 +53,8 @@
 	left: 2px;
 	transform: translateY(-50%);
 	transition:
-		transform 0.15s,
-		background 0.15s;
+		transform var(--duration-normal),
+		background var(--duration-normal);
 }
 
 .ui-switch__control[data-checked] .ui-switch__thumb {
@@ -63,6 +63,6 @@
 }
 
 .ui-switch__label {
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	color: var(--color-text-primary);
 }

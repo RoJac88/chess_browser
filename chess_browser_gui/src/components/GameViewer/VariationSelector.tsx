@@ -64,72 +64,77 @@ export function VariationSelector(props: VariationSelectorProps) {
 
 	return (
 		<Modal
+			size="sm"
 			onClose={() => dispatch("variation.cancel")}
 			class="variation-selector"
-			ariaLabel="Select continuation"
+			title="Choose a continuation"
 		>
-			<div class="variation-selector__title">Select continuation</div>
-			<For each={options()}>
-				{(child, i) => {
-					const moveQuality =
-						child.nags.length > 0
-							? (primaryNagQuality(child.nags) ?? "other")
-							: undefined;
+			<div class="variation-selector__list">
+				<For each={options()}>
+					{(child, i) => {
+						const moveQuality =
+							child.nags.length > 0
+								? (primaryNagQuality(child.nags) ?? "other")
+								: undefined;
 
-					return (
-						<div
-							class="variation-selector__option"
-							classList={{
-								"variation-selector__option--selected": i() === selectedIndex(),
-							}}
-							onClick={() => {
-								dispatch("variation.select", { index: i() });
-								dispatch("variation.confirm");
-							}}
-						>
-							<span class="variation-selector__marker">
-								{i() === selectedIndex() ? "\u25CF" : "\u25CB"}
-							</span>
-							<span
-								class="variation-selector__move"
+						return (
+							<div
+								class="variation-selector__option"
 								classList={{
-									[`variation-selector__move--${moveQuality}`]:
-										moveQuality !== undefined,
+									"variation-selector__option--selected":
+										i() === selectedIndex(),
+								}}
+								onClick={() => {
+									dispatch("variation.select", { index: i() });
+									dispatch("variation.confirm");
 								}}
 							>
-								<span class="variation-selector__number">{movePrefix}</span>
-								<span class="variation-selector__san">
-									{formatSan(
-										sanWithSuffix(
-											child.san,
-											child.is_check,
-											child.is_checkmate,
-										),
-										gvConfig.notationStyle(),
-									)}
+								<span class="variation-selector__marker">
+									{i() === selectedIndex() ? "\u25CF" : "\u25CB"}
 								</span>
-								<Show when={child.nags.length > 0}>
-									<span class="variation-selector__nags">
-										{child.nags.map((n) => (
-											<span
-												class={`variation-selector__nag variation-selector__nag--${nagQuality(n)}`}
-											>
-												{nagSymbolStr(n)}
-											</span>
-										))}
+								<span
+									class="variation-selector__move"
+									classList={{
+										[`variation-selector__move--${moveQuality}`]:
+											moveQuality !== undefined,
+									}}
+								>
+									<span class="variation-selector__number">{movePrefix}</span>
+									<span class="variation-selector__san">
+										{formatSan(
+											sanWithSuffix(
+												child.san,
+												child.is_check,
+												child.is_checkmate,
+											),
+											gvConfig.notationStyle(),
+										)}
+									</span>
+									<Show when={child.nags.length > 0}>
+										<span class="variation-selector__nags">
+											{child.nags.map((n) => (
+												<span
+													class={`variation-selector__nag variation-selector__nag--${nagQuality(n)}`}
+												>
+													{nagSymbolStr(n)}
+												</span>
+											))}
+										</span>
+									</Show>
+								</span>
+								<span class="variation-selector__label">
+									{i() === 0 ? "(mainline)" : "(variation)"}
+								</span>
+								<Show when={child.comment}>
+									<span class="variation-selector__comment">
+										{child.comment}
 									</span>
 								</Show>
-							</span>
-							<span class="variation-selector__label">
-								{i() === 0 ? "(mainline)" : "(variation)"}
-							</span>
-							<Show when={child.comment}>
-								<span class="variation-selector__comment">{child.comment}</span>
-							</Show>
-						</div>
-					);
-				}}
-			</For>
+							</div>
+						);
+					}}
+				</For>
+			</div>
 		</Modal>
 	);
 }

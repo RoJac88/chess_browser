@@ -11,8 +11,6 @@ import {
 	PgnFileIcon,
 } from "../icons";
 import { Button } from "../ui/Button";
-import { DialogFooter } from "../ui/DialogFooter";
-import { DialogHeader } from "../ui/DialogHeader";
 import { EmptyState } from "../ui/EmptyState";
 import { FormField } from "../ui/FormField";
 import { IconButton } from "../ui/IconButton";
@@ -169,11 +167,10 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
 		<Modal
 			onClose={() => props.onCancel()}
 			busy={saving()}
-			wide
+			size="lg"
 			class="save-game"
-			ariaLabel="Save game"
-		>
-			<DialogHeader title="Save game" stacked>
+			title="Save game"
+			headerContent={
 				<div class="save-game__target">
 					<span class="save-game__target-icon">{formatIcon(props.format)}</span>
 					<div class="dialog-header__info">
@@ -187,7 +184,26 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
 						)}
 					</div>
 				</div>
-			</DialogHeader>
+			}
+			footer={
+				<>
+					<Button
+						variant="cancel"
+						onClick={() => props.onCancel()}
+						disabled={saving()}
+					>
+						Cancel
+					</Button>
+					<Button
+						variant="primary"
+						onClick={() => dispatch("game.save-confirm")}
+						disabled={saving()}
+					>
+						{saving() ? "Saving…" : "Save"}
+					</Button>
+				</>
+			}
+		>
 			<TabsBar
 				value={activeTab()}
 				onChange={(tab) => setActiveTab(tab as "main" | "tags")}
@@ -408,22 +424,6 @@ export function SaveGameDialog(props: SaveGameDialogProps) {
 					</StatusMessage>
 				</Show>
 			</div>
-			<DialogFooter>
-				<Button
-					variant="cancel"
-					onClick={() => props.onCancel()}
-					disabled={saving()}
-				>
-					Cancel
-				</Button>
-				<Button
-					variant="primary"
-					onClick={() => dispatch("game.save-confirm")}
-					disabled={saving()}
-				>
-					{saving() ? "Saving..." : "Save"}
-				</Button>
-			</DialogFooter>
 		</Modal>
 	);
 }
