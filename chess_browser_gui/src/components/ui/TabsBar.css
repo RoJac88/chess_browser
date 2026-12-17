@@ -9,6 +9,9 @@
 }
 
 .tabs-bar__trigger {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--spacing-sm);
 	padding: var(--spacing-sm) var(--spacing-lg);
 	border: none;
 	background: transparent;
@@ -35,4 +38,25 @@
 .tabs-bar__trigger--active {
 	color: var(--color-text-primary);
 	border-bottom-color: var(--color-accent);
+}
+
+.tabs-bar__icon {
+	display: inline-flex;
+	color: var(--color-text-muted);
+}
+
+.tabs-bar__trigger--active .tabs-bar__icon {
+	color: var(--color-accent);
+}
+
+.tabs-bar__badge {
+	min-width: 1.6em;
+	padding: 0 var(--spacing-xs);
+	border-radius: 999px;
+	background: var(--color-accent-soft);
+	color: var(--color-accent);
+	font-size: var(--text-caption);
+	font-weight: var(--font-weight-semibold);
+	line-height: 1.5;
+	text-align: center;
 }

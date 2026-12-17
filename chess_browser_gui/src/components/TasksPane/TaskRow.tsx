@@ -7,9 +7,10 @@ import {
 	summarizeTaskResult,
 } from "../../lib/taskSummary";
 import { useTasks } from "../../stores/tasksStore";
-import { ChevronDownIcon } from "../icons";
+import { ChevronDownIcon, CloseIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { CircularTimer } from "../ui/CircularTimer";
+import { IconButton } from "../ui/IconButton";
 import { ProgressBar } from "../ui/ProgressBar";
 import { TaskDetailsSection } from "./TaskResult";
 
@@ -159,6 +160,17 @@ export function TaskRow(props: TaskRowProps) {
 				<span class={`task-row__status task-row__status--${task().status}`}>
 					{STATUS_LABELS[task().status]}
 				</span>
+				<Show when={isTerminal()}>
+					<IconButton
+						size="sm"
+						class="task-row__remove"
+						title="Remove from list"
+						aria-label={`Remove ${task().title} from list`}
+						onClick={() => void store.remove(task().id)}
+					>
+						<CloseIcon size={11} />
+					</IconButton>
+				</Show>
 			</header>
 
 			<Show when={task().status === "awaiting-confirmation"}>
@@ -179,7 +191,7 @@ export function TaskRow(props: TaskRowProps) {
 				<Show when={task().cancellable}>
 					<div class="task-row__actions">
 						<Button
-							variant="cancel"
+							size="sm"
 							onClick={() => void store.cancel(task().id)}
 							disabled={task().status === "cancelling"}
 						>
@@ -200,15 +212,14 @@ export function TaskRow(props: TaskRowProps) {
 				</div>
 			</Show>
 
-			<Show when={isTerminal()}>
-				<div class="task-row__footer">
-					<Show when={detailsOpen() && (task().result != null || task().error)}>
-						<TaskDetailsSection task={task()} />
-					</Show>
-					<div class="task-row__actions">
-						<Button onClick={() => void store.remove(task().id)}>Remove</Button>
-					</div>
-				</div>
+			<Show
+				when={
+					isTerminal() &&
+					detailsOpen() &&
+					(task().result != null || task().error)
+				}
+			>
+				<TaskDetailsSection task={task()} />
 			</Show>
 		</article>
 	);

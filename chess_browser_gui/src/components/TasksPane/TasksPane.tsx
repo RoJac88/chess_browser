@@ -1,16 +1,17 @@
-import { For, Show } from "solid-js";
+import { Show } from "solid-js";
 import { type TasksFilter, useTasks } from "../../stores/tasksStore";
 import { pluralize } from "../../utils";
 import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
+import { SegmentedControl, type SegmentOption } from "../ui/SegmentedControl";
 import { TaskList } from "./TaskRow";
 import "./TasksPane.css";
 
-const FILTERS: { id: TasksFilter; label: string }[] = [
-	{ id: "all", label: "All" },
-	{ id: "active", label: "Active" },
-	{ id: "completed", label: "Completed" },
-	{ id: "errors", label: "Errors" },
+const FILTERS: SegmentOption<TasksFilter>[] = [
+	{ value: "all", label: "All" },
+	{ value: "active", label: "Active" },
+	{ value: "completed", label: "Completed" },
+	{ value: "errors", label: "Errors" },
 ];
 
 const EMPTY_HINTS: Record<TasksFilter, string> = {
@@ -26,23 +27,15 @@ export function TasksPane() {
 	return (
 		<div class="tasks-pane">
 			<div class="tasks-pane__toolbar">
-				<fieldset class="tasks-pane__filters">
-					<For each={FILTERS}>
-						{(filter) => (
-							<button
-								type="button"
-								class="tasks-pane__filter"
-								classList={{
-									"tasks-pane__filter--active": store.filter() === filter.id,
-								}}
-								onClick={() => store.setFilter(filter.id)}
-							>
-								{filter.label}
-							</button>
-						)}
-					</For>
-				</fieldset>
+				<SegmentedControl
+					size="sm"
+					ariaLabel="Show tasks"
+					options={FILTERS}
+					value={store.filter()}
+					onChange={store.setFilter}
+				/>
 				<Button
+					size="sm"
 					disabled={!store.hasFinished()}
 					onClick={() => void store.clearFinished()}
 					title="Remove all finished tasks from the list"

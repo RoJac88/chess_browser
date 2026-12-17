@@ -128,6 +128,12 @@ export function EntryRow(props: EntryRowProps) {
 				<FileEntryIcon type={props.entry.entry_type} />
 			</span>
 			<span class="list-row__name">{props.entry.name}</span>
+			<Show when={props.busy}>
+				<span
+					class="list-row__busy"
+					title="A background task is running on this database"
+				/>
+			</Show>
 			<span class="list-row__meta">
 				<span class="list-row__size" title={sizeLabel()}>
 					{sizeLabel()}
@@ -136,12 +142,6 @@ export function EntryRow(props: EntryRowProps) {
 					{mtimeLabel()}
 				</span>
 			</span>
-			<Show when={props.busy}>
-				<span
-					class="list-row__busy"
-					title="A background task is running on this database"
-				/>
-			</Show>
 		</>
 	);
 

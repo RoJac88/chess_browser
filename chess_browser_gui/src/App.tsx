@@ -21,7 +21,7 @@ import { TasksPane } from "./components/TasksPane/TasksPane";
 import { Button } from "./components/ui/Button";
 import { ConfirmDialog } from "./components/ui/ConfirmDialog";
 import { KeybindingsDialog } from "./components/ui/KeybindingsDialog";
-import { SectionSwitcher } from "./components/ui/SectionSwitcher";
+import { TabsBar } from "./components/ui/TabsBar";
 import { useTauriEvent } from "./lib/composables";
 import {
 	getDatabaseWindowParams,
@@ -371,28 +371,25 @@ function AppContent() {
 			</div>
 			<div class="app-layout__divider" onMouseDown={handleDividerMouseDown} />
 			<main class="app-layout__main">
-				<div class="app-layout__main-tabs">
-					<SectionSwitcher
-						value={mainTab()}
-						onChange={handleMainTabChange}
-						ariaLabel="Main sections"
-						sections={[
-							{
-								id: "databases",
-								label: "Databases",
-								icon: <DatabaseIcon size={15} />,
-							},
-							{
-								id: "tasks",
-								label:
-									tasks.activeCount() > 0
-										? `Tasks (${tasks.activeCount()})`
-										: "Tasks",
-								icon: <TasksIcon size={15} />,
-							},
-						]}
-					/>
-				</div>
+				<TabsBar
+					class="app-layout__main-tabs"
+					value={mainTab()}
+					onChange={handleMainTabChange}
+					ariaLabel="Main sections"
+					tabs={[
+						{
+							id: "databases",
+							label: "Databases",
+							icon: <DatabaseIcon size={14} />,
+						},
+						{
+							id: "tasks",
+							label: "Tasks",
+							icon: <TasksIcon size={14} />,
+							badge: tasks.activeCount() || null,
+						},
+					]}
+				/>
 				<div class="app-layout__main-content">
 					<div
 						class="app-layout__databases"
