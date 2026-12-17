@@ -51,7 +51,7 @@
 .list-row__icon--pinned {
 	display: inline-flex;
 	align-items: center;
-	gap: 2px;
+	gap: var(--spacing-2xs);
 	width: auto;
 }
 
@@ -67,13 +67,10 @@
 	color: var(--color-selection-fg);
 }
 
-.list-row.list-row--active {
-	border-left: 3px solid var(--color-accent);
-	padding-left: calc(var(--spacing-md) - 3px);
-}
-
+.list-row.list-row--active,
 .list-row[data-active="true"] {
 	border-left: 3px solid var(--color-accent);
+	/* design-tokens-ignore: gives back the 3px active bar so the row's content doesn't shift */
 	padding-left: calc(var(--spacing-md) - 3px);
 }
 

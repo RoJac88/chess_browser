@@ -42,13 +42,13 @@
 /* Pulled up and right so the button's box, not its glyph, sits in the
    corner and the glyph lines up with the title. */
 .dialog-header__close {
-	margin: -4px -8px 0 0;
+	margin: calc(-1 * var(--spacing-xs)) calc(-1 * var(--spacing-sm)) 0 0;
 }
 
 .dialog-header__info {
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
+	gap: var(--spacing-2xs);
 	font-size: var(--text-caption);
 	color: var(--color-text-secondary);
 }

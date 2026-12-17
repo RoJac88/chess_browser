@@ -97,7 +97,7 @@
 .book-tab__header-btn:focus-visible {
 	outline: 1px solid var(--color-focus);
 	outline-offset: 1px;
-	border-radius: 2px;
+	border-radius: var(--border-radius-sm);
 }
 
 .book-tab__row--move {

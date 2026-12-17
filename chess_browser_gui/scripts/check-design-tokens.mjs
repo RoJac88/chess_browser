@@ -8,6 +8,12 @@
 //   font-family      var(--font-family*) or inherit
 //   letter-spacing   var(--letter-spacing-*), 0 or normal
 //   transition       durations from var(--duration-*)
+//   padding, margin, gap
+//                    lengths from var(--spacing-*), or 0 / 1px hairline nudges
+//   border-radius    var(--border-radius-sm|(none)|lg|full), or 0 / 1px
+//
+// Percentages, auto and other relative units are layout, not spacing, so
+// only raw px/rem/em lengths count; calc() over tokens is fine.
 //
 // A justified exception is a comment directly above the declaration:
 //   /* design-tokens-ignore: <why this one must differ> */
@@ -25,6 +31,7 @@ const srcDir = join(root, "src");
 const EXEMPT = new Set(["src/theme.css"]);
 
 const RAW_DURATION = /(?<![\w-])\d*\.?\d+m?s\b/;
+const RAW_LENGTH = /(?<![\w.-])-?(\d*\.?\d+)(?:px|rem|em)\b/g;
 
 function cssFiles(dir) {
 	return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -50,6 +57,20 @@ function stripVars(value) {
 	return out;
 }
 
+/** True when every raw length left after removing var() is 0 or a 1px nudge. */
+function onlyHairlines(value) {
+	return [...stripVars(value).matchAll(RAW_LENGTH)].every(
+		([raw, n]) => Number(n) === 0 || /^-?1px$/.test(raw),
+	);
+}
+
+const SPACING = (v) =>
+	onlyHairlines(v) ||
+	"use var(--spacing-2xs|xs|sm|md|lg|xl) (calc() over one for multiples)";
+const RADIUS = (v) =>
+	onlyHairlines(v) ||
+	"use var(--border-radius-sm), var(--border-radius), var(--border-radius-lg) or var(--border-radius-full)";
+
 const rules = {
 	"font-size": (v) =>
 		v === "inherit" ||
@@ -71,8 +92,13 @@ const rules = {
 		!RAW_DURATION.test(stripVars(v)) || "use var(--duration-*)",
 };
 
+function ruleFor(property) {
+	if (rules[property]) return rules[property];
+	return property.endsWith("radius") ? RADIUS : SPACING;
+}
+
 const DECLARATION =
-	/(?<![\w-])(font-size|font-family|letter-spacing|transition|transition-duration)\s*:\s*([^;}]+)/g;
+	/(?<![\w-])(font-size|font-family|letter-spacing|transition|transition-duration|(?:padding|margin)(?:-(?:top|right|bottom|left|inline|block)(?:-(?:start|end))?)?|(?:row-|column-)?gap|border(?:-(?:top|bottom|start|end)-(?:left|right|start|end))?-radius)\s*:\s*([^;}]+)/g;
 
 const problems = [];
 
@@ -85,7 +111,7 @@ for (const file of cssFiles(srcDir)) {
 	for (const match of masked.matchAll(DECLARATION)) {
 		const [, property, rawValue] = match;
 		const value = rawValue.trim().replace(/\s*!important$/, "");
-		const verdict = rules[property](value);
+		const verdict = ruleFor(property)(value);
 		if (verdict === true) continue;
 
 		// Text between the previous declaration/brace and this one (boundaries

@@ -15,8 +15,8 @@
 .move-entry {
 	display: inline;
 	cursor: pointer;
-	border-radius: 2px;
-	padding: 1px 2px;
+	border-radius: var(--border-radius-sm);
+	padding: 1px var(--spacing-2xs);
 	transition: background var(--duration-fast);
 }
 
@@ -40,22 +40,22 @@
 }
 
 .move-entry--depth-2.move-entry--indented {
-	margin-left: 48px;
+	margin-left: calc(var(--spacing-xl) * 2);
 }
 
 .move-entry--depth-3.move-entry--indented {
-	margin-left: 72px;
+	margin-left: calc(var(--spacing-xl) * 3);
 }
 
 .move-entry__number {
 	color: var(--color-text-secondary);
-	padding: 1px 2px;
+	padding: 1px var(--spacing-2xs);
 }
 
 .move-entry__san {
 	white-space: nowrap;
 	font-weight: var(--font-weight-medium);
-	padding: 1px 2px;
+	padding: 1px var(--spacing-2xs);
 }
 
 .move-entry__nag--blunder {
@@ -90,7 +90,7 @@
    monospace font would read as a space. */
 .move-entry__nags {
 	font-weight: var(--font-weight-bold);
-	padding: 1px 2px 1px 0;
+	padding: 1px var(--spacing-2xs) 1px 0;
 }
 
 .move-entry__san:has(+ .move-entry__nags) {
@@ -107,7 +107,7 @@
 	border: 0;
 	background: transparent;
 	color: var(--color-text-secondary);
-	padding: 1px 2px;
+	padding: 1px var(--spacing-2xs);
 	margin: 0;
 	vertical-align: -0.1em;
 	cursor: context-menu;
@@ -158,7 +158,7 @@
 .move-entry__drawings--current {
 	background: var(--color-accent);
 	color: var(--color-bg-primary);
-	border-radius: 2px;
+	border-radius: var(--border-radius-sm);
 }
 
 .move-entry__nags--current {

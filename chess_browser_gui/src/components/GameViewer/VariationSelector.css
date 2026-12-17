@@ -101,7 +101,7 @@
 }
 
 .variation-selector__nag + .variation-selector__nag {
-	margin-left: 2px;
+	margin-left: var(--spacing-2xs);
 }
 
 .variation-selector__label {
