@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::*;
 use crate::annotation::annotated_from_ucis;
@@ -224,7 +224,13 @@ fn book_moves_are_never_judged_and_opening_notes_are_attached() {
                 continuation: ucis(&["d7d6"]),
             },
         ],
+        ..OpeningReport::default()
     };
+    let mut opening = opening;
+    opening.closest_game = Some(ClosestGame {
+        game: opening.notable_games[0].clone(),
+        shared_positions: 0,
+    });
     let analysis = run(&mut engine, &moves, Some(opening));
     assert_eq!(analysis.plies[1].judgement, None);
     let book = analysis.plies[2].comment.as_deref().unwrap();
@@ -238,13 +244,14 @@ fn book_moves_are_never_judged_and_opening_notes_are_attached() {
         novelty.comment.as_deref(),
         Some("Novelty. Previously played: Nc6 (40).")
     );
-    // The strongest notable game is featured at the novelty...
-    assert_eq!(novelty.reference_line, ucis(&["b8c6", "f1b5", "a7a6"]));
+    // The closest game is featured at the novelty...
+    assert_eq!(novelty.references.len(), 1);
+    assert_eq!(novelty.references[0].line, ucis(&["b8c6", "f1b5", "a7a6"]));
     assert_eq!(
-        novelty.reference_credit.as_deref(),
-        Some("Morphy – Duke, Paris 1858, 1-0")
+        novelty.references[0].credit,
+        "Closest game: Morphy – Duke, Paris 1858, 1-0"
     );
-    assert!(analysis.plies.iter().take(3).all(|p| p.reference_line.is_empty()));
+    assert!(analysis.plies.iter().take(3).all(|p| p.references.is_empty()));
 
     // ...and merged in full as a variation credited on its last move.
     let game = annotated_from_ucis(START, &moves).unwrap();
@@ -256,7 +263,10 @@ fn book_moves_are_never_judged_and_opening_notes_are_attached() {
         .expect("reference variation");
     let sans: Vec<&str> = featured.iter().map(|m| m.san.as_str()).collect();
     assert_eq!(sans, vec!["Nc6", "Bb5", "a6"]);
-    assert_eq!(featured[2].comment.as_deref(), Some("Morphy – Duke, Paris 1858, 1-0"));
+    assert_eq!(
+        featured[2].comment.as_deref(),
+        Some("Closest game: Morphy – Duke, Paris 1858, 1-0")
+    );
     assert!(featured[..2].iter().all(|m| m.comment.is_none()));
     let twice = apply_game_analysis(&merged, START, &analysis).unwrap();
     assert_eq!(twice, merged);
@@ -283,57 +293,262 @@ fn cancellation_surfaces_as_cancelled() {
     assert_eq!(result.unwrap_err(), AnalysisError::Cancelled);
 }
 
+/// `(id, white_elo, black_elo, moves from START)`.
+type FakeGame = (u32, Option<u16>, Option<u16>, Vec<String>);
+
+/// Reference games, indexed
+/// like the real database: by position regardless of move counters, each
+/// game once, `exclude` left out of everything but the move statistics.
 struct FakeReference {
-    known: HashMap<String, u64>,
+    games: Vec<FakeGame>,
+    exclude: Option<u32>,
+}
+
+impl FakeReference {
+    fn new(games: &[(u32, u16, u16, &[&str])]) -> Self {
+        Self {
+            games: games
+                .iter()
+                .map(|(id, w, b, moves)| (*id, Some(*w), Some(*b), ucis(moves)))
+                .collect(),
+            exclude: None,
+        }
+    }
+
+    /// Index of the game's first position equal to `fen`.
+    fn first_match(moves: &[String], fen: &str) -> Option<usize> {
+        fens(moves).iter().position(|f| fen_key(f) == fen_key(fen))
+    }
 }
 
 impl OpeningReference for FakeReference {
-    fn position_games(&mut self, fen: &str) -> crate::Result<u64> {
-        Ok(self.known.get(fen).copied().unwrap_or(0))
+    fn position_ids(&mut self, fen: &str) -> crate::Result<Vec<u32>> {
+        Ok(self
+            .games
+            .iter()
+            .filter(|(id, .., moves)| Some(*id) != self.exclude && Self::first_match(moves, fen).is_some())
+            .map(|(id, ..)| *id)
+            .collect())
     }
-    fn known_moves(&mut self, _fen: &str, _limit: usize) -> crate::Result<Vec<KnownMove>> {
-        Ok(vec![
-            KnownMove {
-                uci: "f7f6".into(),
-                san: "f6".into(),
-                games: 1,
-            },
-            KnownMove {
-                uci: "b8c6".into(),
-                san: "Nc6".into(),
-                games: 900,
-            },
-        ])
+    fn known_moves(&mut self, fen: &str, limit: usize) -> crate::Result<Vec<KnownMove>> {
+        let mut counts: HashMap<String, u64> = HashMap::new();
+        for (.., moves) in &self.games {
+            if let Some(i) = Self::first_match(moves, fen)
+                && let Some(uci) = moves.get(i)
+            {
+                *counts.entry(uci.clone()).or_default() += 1;
+            }
+        }
+        let mut known: Vec<KnownMove> = counts
+            .into_iter()
+            .map(|(uci, games)| KnownMove {
+                san: crate::uci::pv_to_san(fen, std::slice::from_ref(&uci))[0].clone(),
+                uci,
+                games,
+            })
+            .collect();
+        known.sort_by(|a, b| b.games.cmp(&a.games).then(a.uci.cmp(&b.uci)));
+        known.truncate(limit);
+        Ok(known)
     }
-    fn notable_games(&mut self, _fen: &str, _limit: usize) -> crate::Result<Option<Vec<ReferenceGame>>> {
-        Ok(None)
+    fn ratings(&mut self, ids: &[u32]) -> crate::Result<GameRatings> {
+        Ok(self
+            .games
+            .iter()
+            .filter(|(id, ..)| ids.contains(id))
+            .map(|(id, w, b, _)| (*id, (*w, *b)))
+            .collect())
+    }
+    fn rated_ids(&mut self, min_elo: u16) -> crate::Result<HashSet<u32>> {
+        Ok(self
+            .games
+            .iter()
+            .filter(|(id, w, b, _)| {
+                Some(*id) != self.exclude && w.zip(*b).is_some_and(|(w, b)| w.min(b) >= min_elo)
+            })
+            .map(|(id, ..)| *id)
+            .collect())
+    }
+    fn game_from(&mut self, id: u32, fen: &str) -> crate::Result<Option<ReferenceGame>> {
+        let Some((_, w, b, moves)) = self.games.iter().find(|g| g.0 == id) else {
+            return Ok(None);
+        };
+        Ok(Self::first_match(moves, fen).map(|i| ReferenceGame {
+            game_id: id,
+            white: format!("W{id}"),
+            black: format!("B{id}"),
+            white_elo: *w,
+            black_elo: *b,
+            event: None,
+            year: None,
+            result: "1-0".into(),
+            continuation: moves[i..].to_vec(),
+        }))
     }
 }
 
 #[test]
 fn opening_report_finds_last_book_move_and_novelty() {
-    let moves = ucis(&["e2e4", "e7e5", "g1f3", "f7f6", "f3e5"]);
-    let fens = fens(&moves);
-    let mut reference = FakeReference {
-        known: fens[..4].iter().cloned().zip([1000, 800, 600, 500]).collect(),
-    };
+    let analysed: &[&str] = &["e2e4", "e7e5", "g1f3", "f7f6", "f3e5"];
+    let moves = ucis(analysed);
+    let mut reference = FakeReference::new(&[
+        (1, 2200, 2200, &["e2e4", "e7e5", "g1f3", "b8c6"]),
+        (2, 2100, 2100, &["e2e4", "e7e5", "g1f3", "b8c6", "f1b5"]),
+        (3, 2000, 2000, &["e2e4", "c7c5"]),
+        // The analysed game itself, as stored in the reference.
+        (9, 1500, 1500, analysed),
+    ]);
+    reference.exclude = Some(9);
     let report = opening_report(START, &moves, &mut reference).unwrap().unwrap();
     assert_eq!(report.last_book_ply, Some(2));
-    assert_eq!(report.book_games, Some(500));
+    assert_eq!(report.book_games, Some(2));
     assert_eq!(report.novelty_ply, Some(3));
     // The played move itself is filtered from the "previously played" list.
     assert_eq!(report.known_moves.len(), 1);
     assert_eq!(report.known_moves[0].san, "Nc6");
+    assert_eq!(report.known_moves[0].games, 2);
+    assert_eq!(report.transposition, None);
 
     // Unknown starting position → no report; fully known game → no report.
-    let mut empty = FakeReference {
-        known: HashMap::new(),
-    };
+    let mut empty = FakeReference::new(&[]);
     assert!(opening_report(START, &moves, &mut empty).unwrap().is_none());
-    let mut all = FakeReference {
-        known: fens.iter().cloned().map(|f| (f, 1)).collect(),
-    };
+    let mut all = FakeReference::new(&[(1, 2000, 2000, analysed)]);
     assert!(opening_report(START, &moves, &mut all).unwrap().is_none());
+}
+
+/// Italian game with the novelty 4...h6, after which 5. c3 d6 transposes
+/// back into a club game; the last grandmaster game left the line with
+/// 3. Bb5 instead of 3. Bc4.
+const ITALIAN: &[&str] = &[
+    "e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "g8f6", "d2d3", "h7h6", "c2c3", "d7d6",
+];
+
+fn italian_reference() -> FakeReference {
+    FakeReference::new(&[
+        (1, 2700, 2650, &["e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "a7a6"]),
+        // Stronger, but leaves for good at the novelty.
+        (2, 2400, 2400, &["e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "g8f6", "d2d3", "f8e7"]),
+        // Reaches the analysed position after 5...d6 by another move order.
+        (
+            3,
+            2000,
+            1900,
+            &["e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "g8f6", "d2d3", "d7d6", "c2c3", "h7h6", "e1g1"],
+        ),
+        // Top-level, but rated on one side only.
+        (4, 2800, 0, &["e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "f8c5"]),
+    ])
+}
+
+#[test]
+fn opening_report_cites_the_closest_and_the_top_level_game() {
+    let moves = ucis(ITALIAN);
+    let report = opening_report(START, &moves, &mut italian_reference())
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.last_book_ply, Some(6));
+    assert_eq!(report.novelty_ply, Some(7));
+    assert_eq!(
+        report.transposition,
+        Some(Transposition { ply: 9, games: 1 })
+    );
+    let notable: Vec<u32> = report.notable_games.iter().map(|g| g.game_id).collect();
+    assert_eq!(notable, vec![2, 3]);
+
+    // Closeness beats strength.
+    let closest = report.closest_game.as_ref().unwrap();
+    assert_eq!(closest.game.game_id, 3);
+    assert_eq!(closest.shared_positions, 1);
+    assert_eq!(closest.game.continuation[0], "d7d6");
+
+    // The latest game with both players at 2500+ left the line at 3. Bc4.
+    let top = report.top_level_game.as_ref().unwrap();
+    assert_eq!(top.ply, 4);
+    assert_eq!(top.game.game_id, 1);
+    assert_eq!(top.game.continuation, ucis(&["f1b5", "a7a6"]));
+
+    let mut engine = FakeEngine::for_game(&moves);
+    let analysis = run(&mut engine, &moves, Some(report));
+    assert_eq!(
+        analysis.plies[6].comment.as_deref(),
+        Some("Last book move (2 reference games). Other notable games: W2 (2400) – B2 (2400), 1-0.")
+    );
+    assert_eq!(
+        analysis.plies[7].comment.as_deref(),
+        Some("Novelty. Previously played: d6 (1), Be7 (1).")
+    );
+    assert_eq!(
+        analysis.plies[9].comment.as_deref(),
+        Some("Transposes to a known position (1 reference game).")
+    );
+    let credits = |ply: usize| -> Vec<&str> {
+        analysis.plies[ply].references.iter().map(|r| r.credit.as_str()).collect()
+    };
+    assert_eq!(
+        credits(7),
+        vec!["Closest game (1 later position in common): W3 (2000) – B3 (1900), 1-0"]
+    );
+    assert_eq!(credits(4), vec!["Top-level game: W1 (2700) – B1 (2650), 1-0"]);
+    assert!(
+        analysis
+            .plies
+            .iter()
+            .enumerate()
+            .all(|(i, p)| p.references.is_empty() || i == 4 || i == 7)
+    );
+
+    // Both merged as variations at their own moves.
+    let game = annotated_from_ucis(START, &moves).unwrap();
+    let merged = apply_game_analysis(&game, START, &analysis).unwrap();
+    let top_line = &merged.moves[4].variations[0];
+    assert_eq!(top_line[0].san, "Bb5");
+    assert_eq!(
+        top_line[1].comment.as_deref(),
+        Some("Top-level game: W1 (2700) – B1 (2650), 1-0")
+    );
+    assert_eq!(merged.moves[7].variations[0][0].san, "d6");
+    let twice = apply_game_analysis(&merged, START, &analysis).unwrap();
+    assert_eq!(twice, merged);
+}
+
+#[test]
+fn a_top_level_closest_game_is_cited_once() {
+    let moves = ucis(ITALIAN);
+    let mut reference = italian_reference();
+    // Game 2 becomes a grandmaster game: strongest, top-level and (with no
+    // game sharing later positions) also the closest.
+    reference.games[1].1 = Some(2600);
+    reference.games[1].2 = Some(2550);
+    reference.games.remove(2);
+    let report = opening_report(START, &moves, &mut reference).unwrap().unwrap();
+    assert_eq!(report.transposition, None);
+    let closest = report.closest_game.as_ref().unwrap();
+    assert_eq!((closest.game.game_id, closest.shared_positions), (2, 0));
+    let top = report.top_level_game.as_ref().unwrap();
+    assert_eq!((top.game.game_id, top.ply), (2, 7));
+
+    let mut engine = FakeEngine::for_game(&moves);
+    let analysis = run(&mut engine, &moves, Some(report));
+    let refs = &analysis.plies[7].references;
+    assert_eq!(refs.len(), 1);
+    assert_eq!(
+        refs[0].credit,
+        "Closest and top-level game: W2 (2600) – B2 (2550), 1-0"
+    );
+    assert_eq!(
+        analysis.plies[6].comment.as_deref(),
+        Some("Last book move (1 reference game).")
+    );
+}
+
+#[test]
+fn no_top_level_game_without_rated_grandmasters() {
+    let moves = ucis(ITALIAN);
+    let mut reference = italian_reference();
+    reference.games.retain(|g| g.0 != 1);
+    let report = opening_report(START, &moves, &mut reference).unwrap().unwrap();
+    assert_eq!(report.top_level_game, None);
+    assert_eq!(report.closest_game.unwrap().game.game_id, 3);
 }
 
 fn sample_analysis(moves: &[String]) -> GameAnalysis {
@@ -460,3 +675,4 @@ fn real_engine_smoke_and_prompt_cancellation() {
         engine.quit().await;
     });
 }
+

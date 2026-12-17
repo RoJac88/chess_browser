@@ -454,6 +454,18 @@ export type ClipboardWriteBackDto = {
 	writeBackFailed: boolean,
 };
 
+/**
+ *  The reference game closest to the analysed one: among the games reaching
+ *  the last book position, the one reaching the most of the analysed game's
+ *  later positions (by transposition), the stronger one on ties.
+ */
+export type ClosestGame = {
+	/**  Continuation from the last book position. */
+	game: ReferenceGame,
+	/**  Positions after the novelty that this game reaches too. */
+	sharedPositions: number,
+};
+
 export type Color = "white" | "black";
 
 export type ColumnConfig = {
@@ -1264,6 +1276,12 @@ export type OpeningReport = {
 	knownMoves: KnownMove[],
 	/**  Strongest games that reached the last book position. */
 	notableGames: ReferenceGame[],
+	/**  Book game closest to the analysed one, shown at the novelty. */
+	closestGame?: ClosestGame | null,
+	/**  Latest top-level game that followed the analysed line. */
+	topLevelGame?: TopLevelGame | null,
+	/**  First return to a known position after the novelty. */
+	transposition?: Transposition | null,
 };
 
 export type PasteGameRequest = {
@@ -1356,15 +1374,10 @@ export type PlyAnalysis = {
 	 */
 	bestLine: string[],
 	/**
-	 *  Rest of a notable reference game (UCI, from the position *before*
-	 *  the move) to add as a variation: set at the novelty.
+	 *  Reference games to add as variations: the closest game at the
+	 *  novelty, the top-level game where it left the line.
 	 */
-	referenceLine?: string[],
-	/**
-	 *  Credit of `reference_line` (`White – Black, Event Year, 1-0`),
-	 *  commented on its last move.
-	 */
-	referenceCredit?: string | null,
+	references?: ReferenceVariation[],
 };
 
 /**
@@ -1400,6 +1413,17 @@ export type ReferenceGame = {
 	result: string,
 	/**  The game's moves (UCI) from the queried position to its end. */
 	continuation: string[],
+};
+
+/**  A reference game added as a variation. */
+export type ReferenceVariation = {
+	/**  The game's moves (UCI) from the position *before* the analysed move. */
+	line: string[],
+	/**
+	 *  Credit commented on the variation's last move
+	 *  (`Closest game: White – Black, Event Year, 1-0`).
+	 */
+	credit: string,
 };
 
 /**  One companion-file rename of a ChessBase database.  */
@@ -1581,6 +1605,19 @@ export type TopBroadcastsDto = {
 	previousPage: number | null,
 };
 
+/**
+ *  The latest game between top-level players ([`TOP_LEVEL_MIN_ELO`]) that
+ *  followed the analysed line.
+ */
+export type TopLevelGame = {
+	/**
+	 *  Mainline index of the move where the game left the line: its
+	 *  continuation starts at the position *before* that move.
+	 */
+	ply: number,
+	game: ReferenceGame,
+};
+
 export type TrackerCapabilitiesDto = {
 	supportsIncremental: boolean,
 	playerScoped: boolean,
@@ -1663,6 +1700,14 @@ export type TransferSourceDto = {
 	 */
 	selector?: GameSelectorDto | null,
 	sourceName: string,
+};
+
+/**  A return to a position the reference knows, after the novelty. */
+export type Transposition = {
+	/**  Mainline index of the move reaching the known position. */
+	ply: number,
+	/**  Reference games reaching it. */
+	games: number,
 };
 
 export type UciOptionDto = {

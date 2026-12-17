@@ -565,7 +565,9 @@ mod ingest;
 mod rebuild;
 mod search;
 pub mod selection;
-pub use book::{BookIndexState, BookIndexStatus, BookMoveStats, BookPositionStats, ReferenceGame};
+pub use book::{
+    BookIndexState, BookIndexStatus, BookMoveStats, BookPositionStats, GameRatings, ReferenceGame,
+};
 pub use ingest::{BulkImport, ScopeRegistration};
 pub use selection::{GameSelector, SelectionFilter, SelectionStats};
 pub use status::SourceLedgerEntry;

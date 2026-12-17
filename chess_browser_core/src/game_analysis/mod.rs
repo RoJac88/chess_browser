@@ -7,9 +7,14 @@
 //!    (any [`OpeningReference`]): the last move whose resulting position is
 //!    still known (*last book move*), the first move leaving the reference
 //!    (*novelty*, NAG 146), the moves previously played there and a few
-//!    notable games that reached the last book position. The strongest of
-//!    them is shown in full as a variation branching off at the novelty,
-//!    credited on its last move.
+//!    notable games that reached the last book position. Two reference
+//!    games are shown in full as variations, credited on their last move:
+//!    the *closest game* (the book game that reaches the most of the
+//!    analysed game's later positions, whatever the players' strength),
+//!    branching off at the novelty, and the latest *top-level game* (both
+//!    players rated [`TOP_LEVEL_MIN_ELO`] or more) that followed the line,
+//!    branching off where it left it. A later return to a known position
+//!    (a transposition back into book) is noted too.
 //! 2. [`analyze_game`] searches every mainline position once at a fixed
 //!    depth with MultiPV 2 (via any [`PositionSearcher`]), judges each move
 //!    from the mover's win-percentage loss (`?!` `?` `??`), recognises only
@@ -25,6 +30,7 @@
 
 pub mod classify;
 
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 
 use shakmaty::fen::Fen;
@@ -36,7 +42,7 @@ use classify::{Assessment, MoveFeatures, Score};
 
 use crate::annotation::{AnnotatedGame, AnnotatedMove, CommentTag, normalize_nags};
 use crate::board::BoardState;
-use crate::database::ReferenceGame;
+use crate::database::{GameRatings, ReferenceGame};
 use crate::uci::{SearchError, SearchResult, UciLine};
 
 /// NAG 146: theoretical novelty (`N`).
@@ -51,6 +57,15 @@ const NOTABLE_GAMES_CITED: usize = 3;
 /// the last book position: beyond it the line is too general to be worth
 /// citing and the rating scan gets expensive.
 const NOTABLE_GAMES_MAX_CANDIDATES: usize = 50_000;
+/// Both players of a top-level reference game are rated at least this
+/// (roughly grandmaster strength).
+pub const TOP_LEVEL_MIN_ELO: u16 = 2500;
+/// Plies after the novelty searched for transpositions back into book;
+/// they also measure how close each book game stays to the analysed one.
+const TRANSPOSITION_WINDOW: usize = 20;
+/// Most games read from storage while looking for one to cite (stale
+/// postings and games ending at the queried position are skipped).
+const GAME_READ_ATTEMPTS: usize = 64;
 
 // ---------------------------------------------------------------------------
 // Public data model
@@ -111,6 +126,59 @@ pub struct OpeningReport {
     pub known_moves: Vec<KnownMove>,
     /// Strongest games that reached the last book position.
     pub notable_games: Vec<ReferenceGame>,
+    /// Book game closest to the analysed one, shown at the novelty.
+    #[serde(default)]
+    pub closest_game: Option<ClosestGame>,
+    /// Latest top-level game that followed the analysed line.
+    #[serde(default)]
+    pub top_level_game: Option<TopLevelGame>,
+    /// First return to a known position after the novelty.
+    #[serde(default)]
+    pub transposition: Option<Transposition>,
+}
+
+/// The reference game closest to the analysed one: among the games reaching
+/// the last book position, the one reaching the most of the analysed game's
+/// later positions (by transposition), the stronger one on ties.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClosestGame {
+    /// Continuation from the last book position.
+    pub game: ReferenceGame,
+    /// Positions after the novelty that this game reaches too.
+    pub shared_positions: u32,
+}
+
+/// The latest game between top-level players ([`TOP_LEVEL_MIN_ELO`]) that
+/// followed the analysed line.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TopLevelGame {
+    /// Mainline index of the move where the game left the line: its
+    /// continuation starts at the position *before* that move.
+    pub ply: u32,
+    pub game: ReferenceGame,
+}
+
+/// A return to a position the reference knows, after the novelty.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Transposition {
+    /// Mainline index of the move reaching the known position.
+    pub ply: u32,
+    /// Reference games reaching it.
+    #[specta(type = specta_typescript::Number)]
+    pub games: u64,
+}
+
+/// A reference game added as a variation.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+pub struct ReferenceVariation {
+    /// The game's moves (UCI) from the position *before* the analysed move.
+    pub line: Vec<String>,
+    /// Credit commented on the variation's last move
+    /// (`Closest game: White – Black, Event Year, 1-0`).
+    pub credit: String,
 }
 
 /// Analysis of one mainline move.
@@ -131,14 +199,10 @@ pub struct PlyAnalysis {
     /// Engine line (UCI, from the position *before* the move) to add as a
     /// variation: set for inaccuracies, mistakes and blunders.
     pub best_line: Vec<String>,
-    /// Rest of a notable reference game (UCI, from the position *before*
-    /// the move) to add as a variation: set at the novelty.
+    /// Reference games to add as variations: the closest game at the
+    /// novelty, the top-level game where it left the line.
     #[serde(default)]
-    pub reference_line: Vec<String>,
-    /// Credit of `reference_line` (`White – Black, Event Year, 1-0`),
-    /// commented on its last move.
-    #[serde(default)]
-    pub reference_credit: Option<String>,
+    pub references: Vec<ReferenceVariation>,
 }
 
 /// Per-side totals of an analysis.
@@ -277,15 +341,21 @@ impl PositionSearcher for EngineSearcher<'_> {
     }
 }
 
-/// Read access to a reference ("book") database.
+/// Read access to a reference ("book") database. Only raw lookups: the
+/// ranking of games to cite lives in [`opening_report`].
 pub trait OpeningReference {
-    /// Number of reference games reaching `fen`.
-    fn position_games(&mut self, fen: &str) -> crate::Result<u64>;
+    /// Reference games reaching `fen`, each id once.
+    fn position_ids(&mut self, fen: &str) -> crate::Result<Vec<u32>>;
     /// Continuations played from `fen`, most frequent first.
     fn known_moves(&mut self, fen: &str, limit: usize) -> crate::Result<Vec<KnownMove>>;
-    /// Strongest reference games reaching `fen`; `None` when too many games
-    /// reach it for a citation to be meaningful.
-    fn notable_games(&mut self, fen: &str, limit: usize) -> crate::Result<Option<Vec<ReferenceGame>>>;
+    /// `(white_elo, black_elo)` of `ids`; games that no longer exist are
+    /// left out.
+    fn ratings(&mut self, ids: &[u32]) -> crate::Result<GameRatings>;
+    /// Every game whose players are both rated at least `min_elo`.
+    fn rated_ids(&mut self, min_elo: u16) -> crate::Result<HashSet<u32>>;
+    /// Game `id` from its first occurrence of `fen` on; `None` when it does
+    /// not reach the position (any more).
+    fn game_from(&mut self, id: u32, fen: &str) -> crate::Result<Option<ReferenceGame>>;
 }
 
 /// [`OpeningReference`] over a chess_browser database's exact position
@@ -294,7 +364,7 @@ pub trait OpeningReference {
 pub struct DatabaseReference<'a> {
     db: &'a crate::Database,
     exclude: Option<u32>,
-    deleted: std::collections::HashSet<u32>,
+    deleted: HashSet<u32>,
     cancel: Option<&'a std::sync::atomic::AtomicBool>,
 }
 
@@ -312,16 +382,22 @@ impl<'a> DatabaseReference<'a> {
         })
     }
 
-    fn ids(&self, fen: &str) -> crate::Result<Vec<u32>> {
-        let mut ids = self.db.position_game_ids(fen, self.cancel)?;
-        ids.retain(|id| Some(*id) != self.exclude && !self.deleted.contains(id));
-        Ok(ids)
+    fn check_cancelled(&self) -> crate::Result<()> {
+        if self
+            .cancel
+            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+        {
+            return Err(crate::ChessBrowserError::Cancelled);
+        }
+        Ok(())
     }
 }
 
 impl OpeningReference for DatabaseReference<'_> {
-    fn position_games(&mut self, fen: &str) -> crate::Result<u64> {
-        Ok(self.ids(fen)?.len() as u64)
+    fn position_ids(&mut self, fen: &str) -> crate::Result<Vec<u32>> {
+        let mut ids = self.db.position_game_ids(fen, self.cancel)?;
+        ids.retain(|id| Some(*id) != self.exclude && !self.deleted.contains(id));
+        Ok(ids)
     }
 
     fn known_moves(&mut self, fen: &str, limit: usize) -> crate::Result<Vec<KnownMove>> {
@@ -339,12 +415,23 @@ impl OpeningReference for DatabaseReference<'_> {
             .collect())
     }
 
-    fn notable_games(&mut self, fen: &str, limit: usize) -> crate::Result<Option<Vec<ReferenceGame>>> {
-        let ids = self.ids(fen)?;
-        if ids.len() > NOTABLE_GAMES_MAX_CANDIDATES {
-            return Ok(None);
+    fn ratings(&mut self, ids: &[u32]) -> crate::Result<GameRatings> {
+        self.check_cancelled()?;
+        self.db.game_ratings(ids)
+    }
+
+    fn rated_ids(&mut self, min_elo: u16) -> crate::Result<HashSet<u32>> {
+        self.check_cancelled()?;
+        let mut ids = self.db.rated_game_ids(min_elo)?;
+        if let Some(exclude) = self.exclude {
+            ids.remove(&exclude);
         }
-        self.db.notable_games(fen, &ids, limit, self.cancel).map(Some)
+        Ok(ids)
+    }
+
+    fn game_from(&mut self, id: u32, fen: &str) -> crate::Result<Option<ReferenceGame>> {
+        self.check_cancelled()?;
+        self.db.reference_game(id, fen)
     }
 }
 
@@ -412,26 +499,26 @@ pub fn opening_report(
     reference: &mut impl OpeningReference,
 ) -> crate::Result<Option<OpeningReport>> {
     let line = Mainline::replay(initial_fen, moves)?;
-    if line.moves.is_empty() || reference.position_games(&line.fens[0])? == 0 {
+    if line.moves.is_empty() || reference.position_ids(&line.fens[0])?.is_empty() {
         return Ok(None);
     }
-    let mut last_book: Option<(usize, u64)> = None;
+    let mut last_book: Option<(usize, Vec<u32>)> = None;
     let mut novelty = None;
     for ply in 0..line.moves.len() {
-        let games = reference.position_games(&line.fens[ply + 1])?;
-        if games == 0 {
+        let ids = reference.position_ids(&line.fens[ply + 1])?;
+        if ids.is_empty() {
             novelty = Some(ply);
             break;
         }
-        last_book = Some((ply, games));
+        last_book = Some((ply, ids));
     }
     let Some(novelty_ply) = novelty else {
         return Ok(None);
     };
 
     let mut report = OpeningReport {
-        last_book_ply: last_book.map(|(ply, _)| ply as u32),
-        book_games: last_book.map(|(_, games)| games),
+        last_book_ply: last_book.as_ref().map(|(ply, _)| *ply as u32),
+        book_games: last_book.as_ref().map(|(_, ids)| ids.len() as u64),
         novelty_ply: Some(novelty_ply as u32),
         ..OpeningReport::default()
     };
@@ -442,12 +529,192 @@ pub fn opening_report(
         .filter(|m| &m.uci != played)
         .take(KNOWN_MOVES_LISTED)
         .collect();
-    if let Some((ply, _)) = last_book {
-        report.notable_games = reference
-            .notable_games(&line.fens[ply + 1], NOTABLE_GAMES_CITED)?
-            .unwrap_or_default();
+
+    // Later positions known again: transpositions back into book.
+    let mut later: Vec<(usize, Vec<u32>)> = Vec::new();
+    let window_end = line.moves.len().min(novelty_ply + 1 + TRANSPOSITION_WINDOW);
+    for ply in novelty_ply + 1..window_end {
+        let ids = reference.position_ids(&line.fens[ply + 1])?;
+        if !ids.is_empty() {
+            later.push((ply, ids));
+        }
     }
+    report.transposition = later.first().map(|(ply, ids)| Transposition {
+        ply: *ply as u32,
+        games: ids.len() as u64,
+    });
+
+    let Some((book_ply, book_ids)) = last_book else {
+        return Ok(Some(report));
+    };
+    let book_fen = &line.fens[book_ply + 1];
+    // Strongest first, when few enough games reach the last book position
+    // for a rating scan.
+    let strongest = if book_ids.len() <= NOTABLE_GAMES_MAX_CANDIDATES {
+        Some(rank_by_strength(reference.ratings(&book_ids)?, |_| 0))
+    } else {
+        None
+    };
+    if let Some(ranked) = &strongest {
+        report.notable_games =
+            read_games(reference, book_fen, ranked, NOTABLE_GAMES_CITED, |_| true)?;
+    }
+    report.closest_game = closest_game(
+        reference,
+        book_fen,
+        &book_ids,
+        &later,
+        strongest.as_deref(),
+        played,
+    )?;
+    report.top_level_game = top_level_game(reference, &line, book_ply, book_ids)?;
     Ok(Some(report))
+}
+
+/// Strength order of rated games: highest `key` first, then the weaker
+/// player's rating, then the stronger one's (unrated counts as 0), then
+/// lowest id for determinism.
+fn rank_by_strength(
+    ratings: GameRatings,
+    key: impl Fn(u32) -> u32,
+) -> Vec<u32> {
+    let mut ranked: Vec<(u32, u16, u16, u32)> = ratings
+        .into_iter()
+        .map(|(id, (w, b))| {
+            let (w, b) = (w.unwrap_or(0), b.unwrap_or(0));
+            (key(id), w.min(b), w.max(b), id)
+        })
+        .collect();
+    ranked.sort_unstable_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then(b.1.cmp(&a.1))
+            .then(b.2.cmp(&a.2))
+            .then(a.3.cmp(&b.3))
+    });
+    ranked.into_iter().map(|(.., id)| id).collect()
+}
+
+/// The first `limit` games of `ordered` that reach `fen` and pass `accept`,
+/// reading at most [`GAME_READ_ATTEMPTS`] games past the limit.
+fn read_games(
+    reference: &mut impl OpeningReference,
+    fen: &str,
+    ordered: &[u32],
+    limit: usize,
+    accept: impl Fn(&ReferenceGame) -> bool,
+) -> crate::Result<Vec<ReferenceGame>> {
+    let mut out = Vec::with_capacity(limit);
+    for &id in ordered.iter().take(limit + GAME_READ_ATTEMPTS) {
+        if out.len() >= limit {
+            break;
+        }
+        if let Some(game) = reference.game_from(id, fen)?
+            && accept(&game)
+        {
+            out.push(game);
+        }
+    }
+    Ok(out)
+}
+
+/// The book game reaching the most of the analysed game's `later` known
+/// positions, the stronger one on ties; without any such game, the
+/// strongest book game. It must continue from the last book position
+/// (with a move other than the novelty) to be shown as a variation.
+fn closest_game(
+    reference: &mut impl OpeningReference,
+    book_fen: &str,
+    book_ids: &[u32],
+    later: &[(usize, Vec<u32>)],
+    strongest: Option<&[u32]>,
+    novelty_move: &str,
+) -> crate::Result<Option<ClosestGame>> {
+    let continues = |g: &ReferenceGame| g.continuation.first().is_some_and(|m| m != novelty_move);
+    let mut shared: HashMap<u32, u32> = HashMap::new();
+    for (_, ids) in later {
+        for &id in ids {
+            *shared.entry(id).or_default() += 1;
+        }
+    }
+    let mut scored: Vec<(u32, u32)> = book_ids
+        .iter()
+        .filter_map(|id| shared.get(id).map(|&n| (n, *id)))
+        .collect();
+    if !scored.is_empty() {
+        // Best-sharing first, so the rating lookup stays bounded.
+        scored.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        scored.truncate(NOTABLE_GAMES_MAX_CANDIDATES);
+        let ids: Vec<u32> = scored.iter().map(|(_, id)| *id).collect();
+        let ranked = rank_by_strength(reference.ratings(&ids)?, |id| shared[&id]);
+        if let Some(game) = read_games(reference, book_fen, &ranked, 1, continues)?.pop() {
+            let shared_positions = shared[&game.game_id];
+            return Ok(Some(ClosestGame {
+                game,
+                shared_positions,
+            }));
+        }
+    }
+    let Some(strongest) = strongest else {
+        return Ok(None);
+    };
+    Ok(read_games(reference, book_fen, strongest, 1, continues)?
+        .pop()
+        .map(|game| ClosestGame {
+            game,
+            shared_positions: 0,
+        }))
+}
+
+/// Walks back from the last book position to the latest one reached by a
+/// top-level game that continued with another move than the analysed one.
+fn top_level_game(
+    reference: &mut impl OpeningReference,
+    line: &Mainline,
+    book_ply: usize,
+    book_ids: Vec<u32>,
+) -> crate::Result<Option<TopLevelGame>> {
+    let is_top = |(w, b): (Option<u16>, Option<u16>)| {
+        w.zip(b).is_some_and(|(w, b)| w.min(b) >= TOP_LEVEL_MIN_ELO)
+    };
+    // Every top-level game, fetched only once a position is reached by
+    // too many games for a rating lookup.
+    let mut top_level: Option<HashSet<u32>> = None;
+    let mut ids = book_ids;
+    for ply in (0..=book_ply).rev() {
+        let fen = &line.fens[ply + 1];
+        if ply != book_ply {
+            ids = reference.position_ids(fen)?;
+        }
+        let ratings = if ids.len() <= NOTABLE_GAMES_MAX_CANDIDATES {
+            reference.ratings(&ids)?
+        } else {
+            let set = match &mut top_level {
+                Some(set) => set,
+                None => top_level.insert(reference.rated_ids(TOP_LEVEL_MIN_ELO)?),
+            };
+            if set.is_empty() {
+                return Ok(None);
+            }
+            let candidates: Vec<u32> = ids.iter().copied().filter(|id| set.contains(id)).collect();
+            reference.ratings(&candidates)?
+        };
+        let ratings: HashMap<_, _> = ratings.into_iter().filter(|(_, r)| is_top(*r)).collect();
+        if ratings.is_empty() {
+            continue;
+        }
+        // The analysed move from this position (the novelty at the last
+        // book position): the game must have played something else.
+        let next = &line.ucis[ply + 1];
+        let ranked = rank_by_strength(ratings, |_| 0);
+        let accept = |g: &ReferenceGame| g.continuation.first().is_some_and(|m| m != next);
+        if let Some(game) = read_games(reference, fen, &ranked, 1, accept)?.pop() {
+            return Ok(Some(TopLevelGame {
+                ply: (ply + 1) as u32,
+                game,
+            }));
+        }
+    }
+    Ok(None)
 }
 
 // ---------------------------------------------------------------------------
@@ -651,15 +918,20 @@ pub async fn analyze_game<S: PositionSearcher>(
     // 2. Judge every move.
     let last_book = opening.as_ref().and_then(|o| o.last_book_ply).map(|p| p as usize);
     let novelty = opening.as_ref().and_then(|o| o.novelty_ply).map(|p| p as usize);
-    // The strongest notable game that continues past the last book
-    // position: shown in full as a variation at the novelty.
-    let featured = match (&opening, novelty) {
-        (Some(report), Some(ply)) if last_book.map(|l| l + 1) == Some(ply) => report
-            .notable_games
-            .iter()
-            .position(|g| g.continuation.first().is_some_and(|m| *m != line.ucis[ply])),
-        _ => None,
-    };
+    // Reference games shown in full as variations (one when the closest
+    // game is also the top-level one), and left out of the citations.
+    let closest = opening.as_ref().and_then(|o| o.closest_game.as_ref());
+    let top_level = opening.as_ref().and_then(|o| o.top_level_game.as_ref());
+    let closest_is_top = matches!(
+        (closest, top_level),
+        (Some(c), Some(t)) if c.game.game_id == t.game.game_id
+    );
+    let featured: Vec<u32> = closest
+        .map(|c| c.game.game_id)
+        .into_iter()
+        .chain(top_level.map(|t| t.game.game_id))
+        .collect();
+    let transposition = opening.as_ref().and_then(|o| o.transposition.as_ref());
     let mut plies = Vec::with_capacity(line.moves.len());
     let mut white = SideSummary::default();
     let mut black = SideSummary::default();
@@ -726,12 +998,11 @@ pub async fn analyze_game<S: PositionSearcher>(
                 let cited: Vec<String> = report
                     .notable_games
                     .iter()
-                    .enumerate()
-                    .filter(|(i, _)| Some(*i) != featured)
-                    .map(|(_, g)| g.citation())
+                    .filter(|g| !featured.contains(&g.game_id))
+                    .map(ReferenceGame::citation)
                     .collect();
                 if !cited.is_empty() {
-                    let label = if featured.is_some() {
+                    let label = if !featured.is_empty() {
                         "Other notable games"
                     } else {
                         "Notable games"
@@ -752,6 +1023,15 @@ pub async fn analyze_game<S: PositionSearcher>(
                 }
                 comment_parts.insert(0, text);
             }
+            if let Some(t) = transposition
+                && t.ply as usize == ply
+            {
+                let text = match t.games {
+                    1 => "Transposes to a known position (1 reference game).".to_string(),
+                    n => format!("Transposes to a known position ({n} reference games)."),
+                };
+                comment_parts.insert(0, text);
+            }
         }
 
         let side = if white_moves { &mut white } else { &mut black };
@@ -764,13 +1044,33 @@ pub async fn analyze_game<S: PositionSearcher>(
             None => {}
         }
 
-        let reference = (novelty == Some(ply))
-            .then(|| featured.and_then(|i| opening.as_ref().map(|o| &o.notable_games[i])))
-            .flatten();
+        let mut references = Vec::new();
+        if let Some(c) = closest
+            && novelty == Some(ply)
+        {
+            let label = match (closest_is_top, c.shared_positions) {
+                (true, _) => "Closest and top-level game".to_string(),
+                (false, 0) => "Closest game".to_string(),
+                (false, 1) => "Closest game (1 later position in common)".to_string(),
+                (false, n) => format!("Closest game ({n} later positions in common)"),
+            };
+            references.push(ReferenceVariation {
+                line: c.game.continuation.clone(),
+                credit: format!("{label}: {}", c.game.citation()),
+            });
+        }
+        if let Some(t) = top_level
+            && t.ply as usize == ply
+            && !closest_is_top
+        {
+            references.push(ReferenceVariation {
+                line: t.game.continuation.clone(),
+                credit: format!("Top-level game: {}", t.game.citation()),
+            });
+        }
 
         plies.push(PlyAnalysis {
-            reference_line: reference.map(|g| g.continuation.clone()).unwrap_or_default(),
-            reference_credit: reference.map(ReferenceGame::citation),
+            references,
             uci: line.ucis[ply].clone(),
             eval: eval_after,
             depth: after.depth(),
@@ -873,18 +1173,21 @@ pub fn apply_game_analysis(
                 mv.variations.push(variation);
             }
         }
-        // The featured reference game, credited on its last move; skipped
+        // Featured reference games, credited on their last move; skipped
         // when that exact line is already there (re-applied analysis).
-        if !ply.reference_line.is_empty()
-            && ply.reference_line.first() != Some(&mv.uci)
-            && !mv.variations.iter().any(|v| {
-                v.len() == ply.reference_line.len()
-                    && v.iter().zip(&ply.reference_line).all(|(m, uci)| &m.uci == uci)
-            })
-        {
-            let mut variation = annotated_line(&board, &ply.reference_line);
-            if let (Some(last), Some(credit)) = (variation.last_mut(), &ply.reference_credit) {
-                last.comment = Some(credit.clone());
+        for reference in &ply.references {
+            let line = &reference.line;
+            if line.is_empty()
+                || line.first() == Some(&mv.uci)
+                || mv.variations.iter().any(|v| {
+                    v.len() == line.len() && v.iter().zip(line).all(|(m, uci)| &m.uci == uci)
+                })
+            {
+                continue;
+            }
+            let mut variation = annotated_line(&board, line);
+            if let Some(last) = variation.last_mut() {
+                last.comment = Some(reference.credit.clone());
             }
             if !variation.is_empty() {
                 mv.variations.push(variation);

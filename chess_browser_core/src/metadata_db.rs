@@ -1010,6 +1010,20 @@ impl MetadataDb {
         Ok(deleted != 0)
     }
 
+    /// Ids of the non-deleted games whose players are both rated at least
+    /// `min_elo`.
+    pub fn ids_with_min_ratings(&self, min_elo: u16) -> Result<HashSet<u32>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT game_id FROM metadata WHERE white_elo >= ?1 AND black_elo >= ?1 AND deleted = 0",
+        )?;
+        let rows = stmt.query_map([i64::from(min_elo)], |row| row.get::<_, i64>(0))?;
+        let mut ids = HashSet::new();
+        for row in rows {
+            ids.insert(row? as u32);
+        }
+        Ok(ids)
+    }
+
     pub fn deleted_ids(&self) -> Result<HashSet<u32>> {
         let mut stmt = self
             .conn
