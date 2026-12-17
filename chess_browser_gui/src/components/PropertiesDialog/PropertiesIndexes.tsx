@@ -84,6 +84,7 @@ export function PropertiesIndexes(props: {
 											{formatBytes(i.sizeBytes)}
 										</span>
 										<Button
+											size="sm"
 											onClick={() => props.startTask(kind())}
 											disabled={props.busy}
 											title={

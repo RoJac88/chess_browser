@@ -6,7 +6,7 @@
 
 .keybindings-dialog__group-title {
 	margin: 0 0 var(--spacing-sm);
-	font-size: var(--font-size-base);
+	font-size: var(--text-body);
 	color: var(--color-text-secondary);
 	text-transform: uppercase;
 	letter-spacing: var(--letter-spacing-overline);
@@ -46,7 +46,7 @@
 	flex-wrap: wrap;
 	gap: var(--spacing-sm);
 	color: var(--color-text-secondary);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-caption);
 	white-space: nowrap;
 }
 
@@ -73,14 +73,14 @@
 	background: var(--color-bg-hover);
 	color: var(--color-text-primary);
 	font-family: inherit;
-	font-size: var(--font-size-sm);
+	font-size: var(--text-caption);
 	line-height: 1.4;
 }
 
 .keybindings-dialog__note {
 	margin: 0;
 	padding: var(--spacing-sm) var(--spacing-lg) 0;
-	font-size: var(--font-size-sm);
+	font-size: var(--text-caption);
 	color: var(--color-text-secondary);
 	line-height: 1.5;
 	overflow-wrap: anywhere;

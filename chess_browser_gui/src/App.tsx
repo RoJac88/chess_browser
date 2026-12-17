@@ -21,7 +21,7 @@ import { TasksPane } from "./components/TasksPane/TasksPane";
 import { Button } from "./components/ui/Button";
 import { ConfirmDialog } from "./components/ui/ConfirmDialog";
 import { KeybindingsDialog } from "./components/ui/KeybindingsDialog";
-import { SectionSwitcher } from "./components/ui/SectionSwitcher";
+import { TabsBar } from "./components/ui/TabsBar";
 import { useTauriEvent } from "./lib/composables";
 import {
 	getDatabaseWindowParams,
@@ -371,28 +371,25 @@ function AppContent() {
 			</div>
 			<div class="app-layout__divider" onMouseDown={handleDividerMouseDown} />
 			<main class="app-layout__main">
-				<div class="app-layout__main-tabs">
-					<SectionSwitcher
-						value={mainTab()}
-						onChange={handleMainTabChange}
-						ariaLabel="Main sections"
-						sections={[
-							{
-								id: "databases",
-								label: "Databases",
-								icon: <DatabaseIcon size={15} />,
-							},
-							{
-								id: "tasks",
-								label:
-									tasks.activeCount() > 0
-										? `Tasks (${tasks.activeCount()})`
-										: "Tasks",
-								icon: <TasksIcon size={15} />,
-							},
-						]}
-					/>
-				</div>
+				<TabsBar
+					class="app-layout__main-tabs"
+					value={mainTab()}
+					onChange={handleMainTabChange}
+					ariaLabel="Main sections"
+					tabs={[
+						{
+							id: "databases",
+							label: "Databases",
+							icon: <DatabaseIcon size={14} />,
+						},
+						{
+							id: "tasks",
+							label: "Tasks",
+							icon: <TasksIcon size={14} />,
+							badge: tasks.activeCount() || null,
+						},
+					]}
+				/>
 				<div class="app-layout__main-content">
 					<div
 						class="app-layout__databases"
@@ -421,17 +418,27 @@ function AppContent() {
 								<span class="app-layout__welcome-icon">
 									<ChessIcon size={48} />
 								</span>
-								<p>Open a chess database to browse games</p>
-								<Button
-									variant="primary"
-									class="app-layout__welcome-button"
-									onClick={() => dispatch("game.new-game")}
-									title="Open a new game in the app clipboard"
-									aria-label="Open a new game in the app clipboard"
-								>
-									<NewGameIcon size={18} />
-									<span>New game</span>
-								</Button>
+								<h2 class="app-layout__welcome-title">No database open</h2>
+								<p class="app-layout__welcome-text">
+									Select a database in the explorer to browse its games, or
+									start something new.
+								</p>
+								<div class="app-layout__welcome-actions">
+									<Button
+										variant="primary"
+										onClick={() => dispatch("explorer.new-database")}
+									>
+										<DatabaseIcon size={16} />
+										<span>New database…</span>
+									</Button>
+									<Button
+										onClick={() => dispatch("game.new-game")}
+										title="Open a new game in the app clipboard"
+									>
+										<NewGameIcon size={16} />
+										<span>New game</span>
+									</Button>
+								</div>
 							</div>
 						</Show>
 					</div>

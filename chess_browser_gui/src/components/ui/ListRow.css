@@ -9,7 +9,7 @@
 	border-radius: 0;
 	background: transparent;
 	color: var(--color-text-primary);
-	font-size: var(--font-size-base);
+	font-size: var(--text-body);
 	text-align: left;
 	cursor: grab;
 	-webkit-user-drag: element;
@@ -45,7 +45,7 @@
 	flex-shrink: 0;
 	width: 24px;
 	text-align: center;
-	font-size: var(--font-size-lg);
+	font-size: var(--text-heading);
 }
 
 .list-row__icon--pinned {

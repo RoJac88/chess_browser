@@ -301,7 +301,11 @@
 	box-shadow: var(--focus-ring);
 }
 
+/* IconButton renders a .btn too: undo .btn:disabled's outline box so a
+   disabled toolbar icon is just a faded glyph, in every variant. */
 .icon-button:disabled {
+	border-color: transparent;
+	background: transparent;
 	opacity: 0.4;
 	cursor: not-allowed;
 }

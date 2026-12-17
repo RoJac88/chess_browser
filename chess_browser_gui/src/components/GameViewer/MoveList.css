@@ -3,7 +3,7 @@
 	overflow-y: auto;
 	padding: var(--spacing-sm) var(--spacing-md);
 	font-family: var(--font-family-mono);
-	font-size: var(--font-size-base);
+	font-size: var(--text-body);
 	line-height: 1.6;
 }
 
@@ -24,17 +24,14 @@
 	background: var(--color-bg-hover);
 }
 
+/* Variations step down to caption size; deeper nesting is carried by the
+   indent and, past the second level, a fade. */
 .move-entry--variation {
 	color: var(--color-text-secondary);
-	font-size: var(--font-size-sm);
-}
-
-.move-entry--depth-2 {
-	font-size: var(--font-size-xs);
+	font-size: var(--text-caption);
 }
 
 .move-entry--depth-3 {
-	font-size: var(--font-size-2xs);
 	opacity: 0.7;
 }
 
@@ -89,9 +86,20 @@
 	color: var(--color-nag-other);
 }
 
+/* A NAG belongs to its move: no gap between "Bb5" and "!", which in a
+   monospace font would read as a space. */
 .move-entry__nags {
 	font-weight: var(--font-weight-bold);
-	padding: 1px 2px;
+	padding: 1px 2px 1px 0;
+}
+
+.move-entry__san:has(+ .move-entry__nags) {
+	padding-right: 0;
+}
+
+.move-entry__san--current:has(+ .move-entry__nags--current) {
+	border-top-right-radius: 0;
+	border-bottom-right-radius: 0;
 }
 
 .move-entry__drawings {
@@ -137,16 +145,11 @@
 	color: var(--color-nag-other);
 }
 
+/* Comments are prose, not notation: proportional text in the comment
+   colour, at the size of the line they annotate. */
 .move-entry__comment {
 	color: var(--color-text-comment);
-	font-style: italic;
-	font-size: var(--font-size-base);
-}
-
-.move-entry__comment-text {
-	color: var(--color-text-secondary);
-	font-style: italic;
-	font-size: var(--font-size-sm);
+	font-family: var(--font-family);
 }
 
 .move-entry__san--current,
@@ -156,6 +159,11 @@
 	background: var(--color-accent);
 	color: var(--color-bg-primary);
 	border-radius: 2px;
+}
+
+.move-entry__nags--current {
+	border-top-left-radius: 0;
+	border-bottom-left-radius: 0;
 }
 
 .move-entry__nags--current .move-entry__nag {

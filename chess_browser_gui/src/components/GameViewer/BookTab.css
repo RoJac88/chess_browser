@@ -37,7 +37,7 @@
 }
 
 .book-tab__row--header {
-	font-size: var(--font-size-2xs);
+	font-size: var(--text-caption);
 	font-weight: var(--font-weight-medium);
 	color: var(--color-text-muted);
 	text-transform: uppercase;
@@ -61,7 +61,7 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: var(--font-size-sm);
+	font-size: var(--text-caption);
 	font-weight: var(--font-weight-medium);
 	color: var(--color-text-secondary);
 }
@@ -105,7 +105,7 @@
 	background: transparent;
 	color: var(--color-text-primary);
 	font-family: inherit;
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	text-align: left;
 	cursor: pointer;
 	border-radius: var(--border-radius);
@@ -130,7 +130,7 @@
 
 .book-tab__share {
 	color: var(--color-text-muted);
-	font-size: var(--font-size-xs);
+	font-size: var(--text-caption);
 }
 
 .book-tab__numeric {
@@ -182,7 +182,7 @@
 
 .book-tab__notice-message {
 	color: var(--color-text-secondary);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 }
 
 .book-tab__notice-action {
@@ -202,7 +202,7 @@
 	flex: 1;
 	min-width: 0;
 	color: var(--color-text-warning);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 }
 
 .book-tab__banner-action {

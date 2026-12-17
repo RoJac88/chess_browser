@@ -66,6 +66,7 @@ export function GamesTable(props: GamesTableProps) {
 			key: c.key,
 			label: c.label,
 			width: c.width,
+			align: NUMERIC_COLUMNS.has(c.key) ? "right" : "left",
 			sortable: c.sortable,
 			render: (g) => (g[c.key] != null ? String(g[c.key]) : ""),
 		})),
@@ -131,6 +132,14 @@ export function GamesTable(props: GamesTableProps) {
 		/>
 	);
 }
+/** Columns holding numbers: right-aligned so digits line up. */
+const NUMERIC_COLUMNS = new Set<keyof GameRecord>([
+	"id",
+	"white_elo",
+	"black_elo",
+	"moves",
+]);
+
 export interface ColumnDef {
 	key: keyof GameRecord;
 	label: string;

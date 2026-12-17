@@ -57,14 +57,14 @@
 }
 
 .storage-breakdown__total {
-	font-size: var(--font-size-base);
+	font-size: var(--text-body);
 	font-weight: var(--font-weight-semibold);
 	color: var(--color-text-primary);
 	white-space: nowrap;
 }
 
 .storage-breakdown__total-label {
-	font-size: var(--font-size-2xs);
+	font-size: var(--text-caption);
 	color: var(--color-text-muted);
 	text-transform: uppercase;
 	letter-spacing: var(--letter-spacing-overline);
@@ -84,7 +84,7 @@
 	grid-template-columns: 10px minmax(0, 1fr) auto auto;
 	align-items: center;
 	gap: var(--spacing-sm);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-caption);
 	line-height: 1.4;
 }
 
@@ -97,7 +97,7 @@
 .storage-breakdown__name {
 	color: var(--color-text-primary);
 	font-family: var(--font-family-mono);
-	font-size: var(--font-size-2xs);
+	font-size: var(--text-caption);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -111,7 +111,7 @@
 
 .storage-breakdown__percent {
 	color: var(--color-text-secondary);
-	font-size: var(--font-size-2xs);
+	font-size: var(--text-caption);
 	min-width: 3.2em;
 	text-align: right;
 	font-variant-numeric: tabular-nums;
@@ -128,7 +128,7 @@
 	display: flex;
 	justify-content: space-between;
 	align-items: baseline;
-	font-size: var(--font-size-2xs);
+	font-size: var(--text-caption);
 	font-weight: var(--font-weight-semibold);
 	text-transform: uppercase;
 	letter-spacing: var(--letter-spacing-overline);
@@ -141,6 +141,6 @@
 
 .storage-breakdown__compression-note {
 	margin: var(--spacing-xs) 0 0;
-	font-size: var(--font-size-2xs);
+	font-size: var(--text-caption);
 	color: var(--color-text-secondary);
 }

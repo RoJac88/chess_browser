@@ -51,7 +51,7 @@
 }
 
 .board-editor__tool-label {
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	color: var(--color-text-secondary);
 	width: 44px;
 	flex-shrink: 0;
@@ -105,7 +105,7 @@
 }
 
 .board-editor__fen-label {
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	color: var(--color-text-secondary);
 	flex-shrink: 0;
 }
@@ -143,7 +143,7 @@
 }
 
 .board-editor__side-title {
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	font-weight: var(--font-weight-semibold);
 	color: var(--color-text-secondary);
 	text-transform: uppercase;
@@ -162,7 +162,7 @@
 	border: none;
 	background: var(--color-bg-surface);
 	color: var(--color-text-secondary);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	padding: 6px 12px;
 	cursor: pointer;
 	text-align: center;

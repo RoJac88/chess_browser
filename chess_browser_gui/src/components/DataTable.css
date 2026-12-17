@@ -18,7 +18,7 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	padding: 0 var(--spacing-xs);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-caption);
 	font-weight: var(--font-weight-semibold);
 	line-height: 28px;
 	height: 28px;
@@ -26,8 +26,11 @@
 	position: relative;
 }
 
+/* Right-aligned columns get a wider right gutter so their digits don't run
+   into the left-aligned text of the next column. */
 .data-table__header-cell--right {
 	text-align: right;
+	padding-right: var(--spacing-md);
 }
 
 .data-table__header-cell--dragging {
@@ -69,6 +72,10 @@
 	cursor: pointer;
 	outline: none;
 	line-height: 28px;
+}
+
+.data-table__header-cell--right .data-table__header-button {
+	text-align: right;
 }
 
 .data-table__header-button:hover {
@@ -132,7 +139,9 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	padding: 0 var(--spacing-xs);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
+	/* Equal-width digits keep ids, ratings and dates aligned row to row. */
+	font-variant-numeric: tabular-nums;
 	line-height: 28px;
 }
 
@@ -140,18 +149,19 @@
 	text-decoration: line-through;
 }
 
+/* Numeric columns are right-aligned so digits line up. */
 .data-table__cell--right {
 	text-align: right;
+	padding-right: var(--spacing-md);
 }
 
-.data-table__cell--result-w {
-	color: var(--color-result-win-w);
-}
-
+/* Results stay neutral: a red "0-1" reads as an error, not as a Black win.
+   Decisive results keep the body colour and draws recede. */
+.data-table__cell--result-w,
 .data-table__cell--result-b {
-	color: var(--color-result-win-b);
+	color: var(--color-text-primary);
 }
 
 .data-table__cell--result-d {
-	color: var(--color-result-draw);
+	color: var(--color-text-secondary);
 }

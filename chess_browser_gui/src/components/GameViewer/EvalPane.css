@@ -34,7 +34,7 @@
 
 .eval-pane__eval {
 	font-family: var(--font-family-mono);
-	font-size: calc(var(--font-size-base) * 1.5);
+	font-size: calc(var(--text-body) * 1.5);
 	font-weight: var(--font-weight-bold);
 	color: var(--color-text-primary);
 	min-width: 3.5ch;
@@ -62,7 +62,7 @@
 }
 
 .eval-pane__info-name {
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	font-weight: var(--font-weight-semibold);
 	color: var(--color-text-primary);
 	white-space: nowrap;
@@ -71,8 +71,22 @@
 	max-width: 100%;
 }
 
+.eval-pane__info-name--empty {
+	color: var(--color-text-muted);
+	font-weight: var(--font-weight-normal);
+}
+
+/* "Add engine…" sits where the depth line goes, so keep it that compact. */
+.eval-pane__add {
+	height: auto;
+	min-height: 0;
+	padding-block: 0;
+	font-size: var(--text-caption);
+	color: var(--color-accent);
+}
+
 .eval-pane__info-detail {
-	font-size: var(--font-size-2xs);
+	font-size: var(--text-caption);
 	color: var(--color-text-muted);
 	display: flex;
 	align-items: center;
@@ -91,7 +105,7 @@
 	gap: 2px;
 	list-style: decimal;
 	font-family: var(--font-family-mono);
-	font-size: var(--font-size-xs);
+	font-size: var(--text-caption);
 	color: var(--color-text-secondary);
 }
 

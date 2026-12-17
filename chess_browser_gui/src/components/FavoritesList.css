@@ -11,7 +11,7 @@
 	align-items: center;
 	gap: var(--spacing-xs);
 	padding: var(--spacing-xs) var(--spacing-md);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-caption);
 	color: var(--color-text-secondary);
 	text-transform: uppercase;
 	letter-spacing: var(--letter-spacing-overline);

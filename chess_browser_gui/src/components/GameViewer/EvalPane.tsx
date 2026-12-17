@@ -20,6 +20,7 @@ import { formatSan } from "../../lib/sanFormat";
 import { useGameStore } from "../../stores/gameStore";
 import { useGameViewerConfig } from "../../stores/gameViewerConfigStore";
 import { GearIcon, PauseIcon, PlayIcon } from "../icons";
+import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { UiSwitch } from "../ui/Switch";
 import "./EvalPane.css";
@@ -154,9 +155,9 @@ export function EvalPane(props: EvalPaneProps) {
 	});
 
 	const depthText = createMemo(() => {
-		if (!engine.enabled()) return "depth — · — Mn/s";
+		if (!engine.enabled()) return "Off";
 		const current = info();
-		if (!current) return "depth — · — Mn/s";
+		if (!current) return "Starting…";
 		const mnps = (current.nps / 1_000_000).toFixed(1);
 		return `depth ${current.depth} · ${mnps} Mn/s`;
 	});
@@ -173,14 +174,16 @@ export function EvalPane(props: EvalPaneProps) {
 		<div class="eval-pane">
 			<div class="eval-pane__controls">
 				<div class="eval-pane__left">
-					<UiSwitch
-						checked={engine.enabled()}
-						disabled={!configStore.selectedEngine() || stopped()}
-						ariaLabel="Toggle engine analysis"
-						onChange={(next) =>
-							props.dispatch("engine.toggle", { enabled: next })
-						}
-					/>
+					<Show when={configStore.selectedEngine()}>
+						<UiSwitch
+							checked={engine.enabled()}
+							disabled={stopped()}
+							ariaLabel="Toggle engine analysis"
+							onChange={(next) =>
+								props.dispatch("engine.toggle", { enabled: next })
+							}
+						/>
+					</Show>
 
 					<span
 						class="eval-pane__eval"
@@ -190,12 +193,33 @@ export function EvalPane(props: EvalPaneProps) {
 					</span>
 				</div>
 				<div class="eval-pane__info">
-					<span class="eval-pane__info-name">
-						{configStore.selectedEngine()?.name ?? "No engine configured"}
-					</span>
-					<span class="eval-pane__info-detail">
-						<span>{stopped() ? "engine stopped" : depthText()}</span>
-					</span>
+					<Show
+						when={configStore.selectedEngine()}
+						fallback={
+							<>
+								<span class="eval-pane__info-name eval-pane__info-name--empty">
+									No engine
+								</span>
+								<Button
+									variant="ghost"
+									size="sm"
+									class="eval-pane__add"
+									onClick={() => props.dispatch("engine.open-settings")}
+								>
+									Add engine…
+								</Button>
+							</>
+						}
+					>
+						{(selected) => (
+							<>
+								<span class="eval-pane__info-name">{selected().name}</span>
+								<span class="eval-pane__info-detail">
+									<span>{stopped() ? "Engine stopped" : depthText()}</span>
+								</span>
+							</>
+						)}
+					</Show>
 				</div>
 
 				<div class="eval-pane__right">

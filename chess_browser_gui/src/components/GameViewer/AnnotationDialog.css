@@ -11,7 +11,7 @@
 }
 
 .annotation-dialog__hint {
-	font-size: var(--font-size-xs);
+	font-size: var(--text-caption);
 	color: var(--color-text-secondary);
 }
 

@@ -19,7 +19,7 @@
 .settings-trackers__hint {
 	margin: var(--spacing-xs) 0 0;
 	color: var(--color-text-muted);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-caption);
 }
 
 .settings-trackers__list {

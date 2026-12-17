@@ -19,7 +19,7 @@
 	align-items: center;
 	gap: 5px;
 	color: var(--color-text-muted);
-	font-size: var(--font-size-2xs);
+	font-size: var(--text-caption);
 	font-weight: var(--font-weight-bold);
 	letter-spacing: var(--letter-spacing-overline);
 	line-height: 1;
@@ -35,7 +35,7 @@
 	display: block;
 	min-width: 0;
 	color: var(--color-text-primary);
-	font-size: var(--font-size-lg);
+	font-size: var(--text-heading);
 	font-weight: var(--font-weight-medium);
 	line-height: 1.15;
 }

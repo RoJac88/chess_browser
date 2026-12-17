@@ -129,14 +129,14 @@
 }
 
 .game-viewer__game-info-row2 {
-	font-size: var(--font-size-sm);
+	font-size: var(--text-caption);
 	color: var(--color-text-secondary);
 }
 
 .game-viewer__players {
 	color: var(--color-text-primary);
 	font-weight: var(--font-weight-semibold);
-	font-size: var(--font-size-base);
+	font-size: var(--text-body);
 }
 
 .game-viewer__initial-comment {
@@ -144,13 +144,13 @@
 	font-style: italic;
 	color: var(--color-text-secondary);
 	border-bottom: 1px solid var(--color-border);
-	font-size: var(--font-size-base);
+	font-size: var(--text-body);
 }
 
 .game-viewer__context-menu-item {
 	padding: var(--spacing-xs) var(--spacing-md);
 	cursor: pointer;
-	font-size: var(--font-size-base);
+	font-size: var(--text-body);
 	color: var(--color-text-secondary);
 	display: flex;
 	align-items: center;
