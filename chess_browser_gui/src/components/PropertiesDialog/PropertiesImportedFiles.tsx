@@ -47,17 +47,10 @@ export function PropertiesImportedFiles(props: {
 								>
 									<Show
 										when={tracked()}
-										fallback={
-											<Badge variant="neutral" class="properties-dialog__badge">
-												not tracked
-											</Badge>
-										}
+										fallback={<Badge variant="neutral">not tracked</Badge>}
 									>
 										{(v) => (
-											<Badge
-												variant={v().kind}
-												class="properties-dialog__badge"
-											>
+											<Badge variant={v().kind}>
 												<StatusIcon kind={v().kind} />
 												{v().label}
 											</Badge>

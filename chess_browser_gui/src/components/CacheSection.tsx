@@ -18,10 +18,7 @@ interface CacheSectionProps {
 
 function CachedBadge(props: { cached: boolean }) {
 	return (
-		<Badge
-			variant={props.cached ? "success" : "warning"}
-			class="properties-dialog__badge"
-		>
+		<Badge variant={props.cached ? "success" : "warning"}>
 			{props.cached ? "Cached" : "Not cached"}
 		</Badge>
 	);

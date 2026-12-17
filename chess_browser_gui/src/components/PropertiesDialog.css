@@ -331,44 +331,8 @@
 	}
 }
 
-.properties-dialog__badge {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--spacing-xs);
-	padding: 1px var(--spacing-sm);
-	border-radius: var(--border-radius-full);
-	font-size: var(--text-caption);
-	font-weight: var(--font-weight-semibold);
-	white-space: nowrap;
-}
-
-.properties-dialog__index-main .properties-dialog__badge {
-	flex-shrink: 0;
-}
-
 .properties-dialog__index-main .btn {
 	margin-left: auto;
-}
-
-.properties-dialog__badge--success {
-	background: var(--color-bg-success);
-	color: var(--color-text-success);
-}
-
-.properties-dialog__badge--warning {
-	background: var(--color-bg-warning);
-	color: var(--color-text-warning);
-}
-
-.properties-dialog__badge--danger {
-	background: var(--color-bg-error);
-	color: var(--color-text-error);
-}
-
-/* Muted variant for informational states (e.g. untracked import sources). */
-.properties-dialog__badge--neutral {
-	background: var(--color-bg-secondary);
-	color: var(--color-text-secondary);
 }
 
 /* Import defaults: compression-level slider with preset tick marks. */

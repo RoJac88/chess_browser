@@ -38,7 +38,6 @@ export function PropertiesOverview(props: { p: FileProperties }) {
 						{" "}
 						<Badge
 							variant="warning"
-							class="properties-dialog__badge"
 							title="Soft-deleted games; purge removes them permanently"
 						>
 							{props.p.deletedGames.toLocaleString()} deleted
@@ -56,7 +55,6 @@ export function PropertiesOverview(props: { p: FileProperties }) {
 							fallback={
 								<Badge
 									variant="warning"
-									class="properties-dialog__badge"
 									title="ChessBase databases cannot be modified"
 								>
 									read only
@@ -66,14 +64,10 @@ export function PropertiesOverview(props: { p: FileProperties }) {
 							<Show
 								when={props.p.formatCurrent}
 								fallback={
-									<Badge variant="warning" class="properties-dialog__badge">
-										Migration available below
-									</Badge>
+									<Badge variant="warning">Migration available below</Badge>
 								}
 							>
-								<Badge variant="success" class="properties-dialog__badge">
-									Current
-								</Badge>
+								<Badge variant="success">Current</Badge>
 							</Show>
 						</Show>
 					</span>

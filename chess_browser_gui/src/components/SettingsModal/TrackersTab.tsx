@@ -1,12 +1,20 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import {
 	deleteTracker,
+	extractError,
 	listTrackers,
 	type Tracker,
 	type TrackerAssociation,
-	type TrackerFilters,
-	type TrackerProvider,
 } from "../../commands";
+import { basename } from "../../lib/path";
+import {
+	absoluteTime,
+	filterSummary,
+	lastRunText,
+	refreshLabel,
+	sourceLabel,
+	targetText,
+} from "../../lib/trackerFormat";
 import { showSuccess } from "../../notify";
 import { DeleteIcon, EditIcon, NewGameIcon } from "../icons";
 import { Button } from "../ui/Button";
@@ -14,45 +22,13 @@ import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { EmptyState } from "../ui/EmptyState";
 import { IconButton } from "../ui/IconButton";
 import { Section } from "../ui/Section";
-import type { TrackerCardStat } from "../ui/TrackerCard/TrackerCard";
-import { TrackerCard } from "../ui/TrackerCard/TrackerCard";
+import {
+	TrackerCard,
+	type TrackerCardDetail,
+	type TrackerCardStatus,
+} from "../ui/TrackerCard/TrackerCard";
 import { TrackerDialog } from "./TrackerDialog";
 import "./TrackersTab.css";
-
-function providerLabel(provider: TrackerProvider): string {
-	return provider === "lichess" ? "Lichess" : "Chess.com";
-}
-
-function resourceLabel(tracker: Tracker): string {
-	return tracker.spec.resourceType === "broadcast_games"
-		? "Broadcast"
-		: "Player games";
-}
-
-function targetLabel(tracker: Tracker): string {
-	if (tracker.spec.resourceType === "broadcast_games") {
-		return tracker.spec.broadcast ?? "(no broadcast)";
-	}
-	return `@${tracker.spec.username ?? ""}`;
-}
-
-function filterSummary(filters: TrackerFilters): string {
-	const parts: string[] = [];
-	if (filters.timeControls.length > 0)
-		parts.push(filters.timeControls.join(", "));
-	if (filters.variants.length > 0) parts.push(filters.variants.join(", "));
-	if (filters.rated === true) parts.push("rated");
-	if (filters.rated === false) parts.push("casual");
-	if (filters.color) parts.push(filters.color);
-	if (filters.opponent) parts.push(`vs ${filters.opponent}`);
-	if (filters.since != null)
-		parts.push(`since ${new Date(filters.since).toISOString().slice(0, 10)}`);
-	if (filters.until != null)
-		parts.push(`until ${new Date(filters.until).toISOString().slice(0, 10)}`);
-	if (filters.max != null) parts.push(`max ${filters.max}`);
-	if (parts.length === 0) return "no filters";
-	return parts.join(" · ");
-}
 
 function latestRun(associations: TrackerAssociation[]): number | null {
 	let latest: number | null = null;
@@ -67,30 +43,40 @@ function latestRun(associations: TrackerAssociation[]): number | null {
 	return latest;
 }
 
-function formatTimestamp(seconds: number | null): string {
-	if (seconds == null) return "never";
-	return new Date(seconds * 1000).toLocaleString();
+function cardStatus(tracker: Tracker): TrackerCardStatus | undefined {
+	if (tracker.associations.some((a) => a.lastError != null))
+		return { variant: "danger", label: "Error" };
+	if (tracker.associations.length === 0)
+		return { variant: "warning", label: "No database" };
+	return undefined;
 }
 
-function statsOf(tracker: Tracker): TrackerCardStat[] {
-	const stats: TrackerCardStat[] = [
-		{
-			label: "Databases",
-			value: String(tracker.associations.length),
-		},
-		{
-			label: "Last run",
-			value: formatTimestamp(latestRun(tracker.associations)),
-		},
-	];
-	return stats;
+function cardDetails(tracker: Tracker): TrackerCardDetail[] {
+	const names = tracker.associations.map((a) => basename(a.databasePath));
+	const details: TrackerCardDetail[] = [];
+	if (names.length > 0) {
+		details.push({
+			text: names.length <= 2 ? names.join(", ") : `${names.length} databases`,
+			title: tracker.associations.map((a) => a.databasePath).join("\n"),
+		});
+	}
+	details.push({ text: `refreshes ${refreshLabel(tracker.staleAfterSecs)}` });
+	const last = latestRun(tracker.associations);
+	details.push({
+		text: lastRunText(last),
+		title: absoluteTime(last),
+	});
+	return details;
 }
 
-function filterStats(tracker: Tracker): TrackerCardStat[] {
-	const filters = tracker.spec.filters;
-	const values = filterSummary(filters);
-	if (values === "no filters") return [];
-	return [{ label: "Filters", value: values, title: values }];
+/** The first failing database's error, prefixed with its name when the
+ * tracker feeds more than one database. */
+function cardError(tracker: Tracker): string | null {
+	const failing = tracker.associations.find((a) => a.lastError != null);
+	if (!failing?.lastError) return null;
+	return tracker.associations.length > 1
+		? `${basename(failing.databasePath)}: ${failing.lastError}`
+		: failing.lastError;
 }
 
 interface TrackerDialogState {
@@ -131,9 +117,7 @@ export function TrackersTab() {
 			setTrackers((prev) => prev.filter((tracker) => tracker.id !== target.id));
 			showSuccess("Tracker deleted", `'${target.name}' was removed`);
 		} catch (e) {
-			setDeleteError(
-				e instanceof Error ? e.message : "Could not delete tracker",
-			);
+			setDeleteError(extractError(e).message);
 		} finally {
 			setDeleting(false);
 		}
@@ -180,51 +164,27 @@ export function TrackersTab() {
 					<div class="settings-trackers__list">
 						<For each={trackers()}>
 							{(tracker) => {
-								const hasError = () =>
-									tracker.associations.some(
-										(association) => association.lastError != null,
-									);
 								return (
 									<TrackerCard
 										name={tracker.name}
-										providerLabel={providerLabel(tracker.provider)}
-										resourceLabel={resourceLabel(tracker)}
-										status={
-											hasError()
-												? { variant: "danger", label: "Error" }
-												: tracker.associations.length === 0
-													? { variant: "warning", label: "No database" }
-													: { variant: "neutral", label: "Configured" }
-										}
-										badges={(() => {
-											const badges: {
-												label: string;
-												variant: "danger" | "warning";
-											}[] = [];
-											if (hasError())
-												badges.push({ label: "error", variant: "danger" });
-											if (tracker.associations.length === 0) {
-												badges.push({
-													label: "no database",
-													variant: "warning",
-												});
-											}
-											return badges;
-										})()}
-										target={targetLabel(tracker)}
-										stats={[...filterStats(tracker), ...statsOf(tracker)]}
+										status={cardStatus(tracker)}
+										source={`${sourceLabel(tracker.provider, tracker.spec.resourceType)} · ${targetText(
+											tracker.spec.resourceType,
+											tracker.spec.resourceType === "broadcast_games"
+												? tracker.spec.broadcast
+												: tracker.spec.username,
+										)}`}
+										details={cardDetails(tracker)}
+										filters={filterSummary(tracker.spec.filters)}
+										error={cardError(tracker)}
 										onClick={() => setDialog({ mode: "edit", tracker })}
-										chevron
 										trailing={
 											<>
 												<IconButton
 													size="sm"
 													aria-label={`Edit ${tracker.name}`}
 													title="Edit"
-													onClick={(event) => {
-														event.stopPropagation();
-														setDialog({ mode: "edit", tracker });
-													}}
+													onClick={() => setDialog({ mode: "edit", tracker })}
 												>
 													<EditIcon size={13} />
 												</IconButton>
@@ -233,10 +193,7 @@ export function TrackersTab() {
 													variant="danger"
 													aria-label={`Delete ${tracker.name}`}
 													title="Delete"
-													onClick={(event) => {
-														event.stopPropagation();
-														setDeleteTarget(tracker);
-													}}
+													onClick={() => setDeleteTarget(tracker)}
 												>
 													<DeleteIcon size={13} />
 												</IconButton>

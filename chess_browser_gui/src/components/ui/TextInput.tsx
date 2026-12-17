@@ -34,6 +34,8 @@ export function TextInput(props: TextInputProps) {
 		<input
 			type="text"
 			id={field?.id}
+			aria-invalid={field?.invalid() ? "true" : undefined}
+			aria-describedby={field?.invalid() ? field.errorId : undefined}
 			{...others}
 			ref={(node) => {
 				el = node;

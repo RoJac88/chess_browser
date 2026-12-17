@@ -1,19 +1,12 @@
 .database-trackers__body {
 	display: flex;
 	flex-direction: column;
-	gap: var(--spacing-lg);
+	gap: var(--spacing-xl);
 }
 
-.database-trackers__loading {
-	display: flex;
-	justify-content: center;
-	padding: var(--spacing-lg);
-}
-
-.database-trackers__empty {
-	margin: 0;
-	color: var(--color-text-muted);
-	font-size: var(--text-body);
+/* The body's gap spaces the sections; drop their own bottom margin. */
+.database-trackers__body > .section {
+	margin-bottom: 0;
 }
 
 .database-trackers__list {
@@ -22,19 +15,46 @@
 	gap: var(--spacing-xs);
 }
 
-.database-trackers__run-actions {
-	display: flex;
-	align-items: center;
-	gap: var(--spacing-sm);
-	margin-top: var(--spacing-sm);
+.database-trackers__spinner {
+	margin: 0 var(--spacing-xs);
 }
 
 .database-trackers__running {
 	display: inline-flex;
 	align-items: center;
 	gap: var(--spacing-xs);
-	color: var(--color-text-muted);
+	margin-top: var(--spacing-sm);
+	color: var(--color-text-secondary);
 	font-size: var(--text-caption);
+}
+
+/* Empty state: the call to action sits with the explanation, as in the
+   tracker dialog's Databases section. */
+.database-trackers__empty {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--spacing-md);
+	padding: var(--spacing-md);
+	border: 1px dashed var(--color-border);
+	border-radius: var(--border-radius);
+	color: var(--color-text-secondary);
+	font-size: var(--text-body);
+}
+
+.database-trackers__empty .btn {
+	flex-shrink: 0;
+}
+
+.database-trackers__loading {
+	display: flex;
+	padding: var(--spacing-sm) 0;
+}
+
+.database-trackers__note {
+	margin: 0;
+	color: var(--color-text-secondary);
+	font-size: var(--text-body);
 }
 
 .database-trackers__add {
@@ -48,7 +68,9 @@
 	min-width: 0;
 }
 
-.database-trackers__new {
-	align-self: flex-start;
+.database-trackers__links {
+	display: flex;
+	gap: var(--spacing-xs);
 	margin-top: var(--spacing-sm);
+	margin-left: calc(-1 * var(--spacing-sm));
 }

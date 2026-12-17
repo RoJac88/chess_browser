@@ -28,23 +28,10 @@ export function PropertiesIndexes(props: {
 		p: FileProperties,
 		index: FileProperties["indexes"][number],
 	) => {
-		if (index.dirty)
-			return (
-				<Badge variant="warning" class="properties-dialog__badge">
-					Needs rebuild
-				</Badge>
-			);
+		if (index.dirty) return <Badge variant="warning">Needs rebuild</Badge>;
 		if (p.pendingEdits > 0)
-			return (
-				<Badge variant="warning" class="properties-dialog__badge">
-					Updates pending
-				</Badge>
-			);
-		return (
-			<Badge variant="success" class="properties-dialog__badge">
-				Up to date
-			</Badge>
-		);
+			return <Badge variant="warning">Updates pending</Badge>;
+		return <Badge variant="success">Up to date</Badge>;
 	};
 
 	const indexKindFor = (name: string): MaintenanceTaskKind =>
