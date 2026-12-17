@@ -20,7 +20,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const LEGACY_FONT_SIZE_BASELINE = 95;
+const LEGACY_FONT_SIZE_BASELINE = 93;
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const srcDir = join(root, "src");
