@@ -219,14 +219,34 @@ export function TrackerDialog(props: {
 		createSignal<TrackerCapabilities | null>(null);
 	const [saving, setSaving] = createSignal(false);
 	const [error, setError] = createSignal<string | null>(null);
+	// Set once the tracker exists. If attaching a database then fails, a retry
+	// updates this tracker instead of creating a duplicate.
+	const [savedId, setSavedId] = createSignal<number | null>(
+		props.tracker?.id ?? null,
+	);
+	const attached = new Set<string>();
+	const detached = new Set<string>();
 
+	// Ignore a slow answer for a source the user has already switched away from.
+	let capabilitiesRequest = 0;
 	createEffect(() => {
 		const p = provider();
 		const r = resource();
+		const request = ++capabilitiesRequest;
 		void getTrackerCapabilities(p, r)
-			.then(setCapabilities)
-			.catch(() => setCapabilities(null));
+			.then((caps) => {
+				if (request === capabilitiesRequest) setCapabilities(caps);
+			})
+			.catch(() => {
+				if (request === capabilitiesRequest) setCapabilities(null);
+			});
 	});
+
+	/** Closing after a partly failed create still refreshes the list. */
+	const close = () => {
+		if (!isEdit && savedId() != null) props.onSaved();
+		else props.onClose();
+	};
 
 	const stagedAssociations = createMemo(() => {
 		const removed = new Set(removedPaths());
@@ -342,20 +362,30 @@ export function TrackerDialog(props: {
 
 		setSaving(true);
 		try {
-			const saved = props.tracker
-				? await updateTracker(props.tracker.id, input)
-				: await createTracker(input);
+			const existingId = savedId();
+			const saved =
+				existingId != null
+					? await updateTracker(existingId, input)
+					: await createTracker(input);
+			setSavedId(saved.id);
 			for (const path of addedPaths()) {
+				if (attached.has(path)) continue;
 				await associateTracker(saved.id, path);
+				attached.add(path);
 			}
-			if (props.tracker) {
-				for (const path of removedPaths()) {
-					await disassociateTracker(props.tracker.id, path);
-				}
+			for (const path of removedPaths()) {
+				if (detached.has(path)) continue;
+				await disassociateTracker(saved.id, path);
+				detached.add(path);
 			}
 			props.onSaved();
 		} catch (e) {
-			setError(extractError(e).message);
+			const message = extractError(e).message;
+			setError(
+				!isEdit && savedId() != null
+					? `The tracker was created, but a database could not be attached: ${message}`
+					: message,
+			);
 		} finally {
 			setSaving(false);
 		}
@@ -365,7 +395,7 @@ export function TrackerDialog(props: {
 		<Modal
 			size="lg"
 			busy={saving()}
-			onClose={props.onClose}
+			onClose={close}
 			title={isEdit ? "Edit tracker" : "New tracker"}
 			subtitle={
 				isEdit
@@ -374,7 +404,7 @@ export function TrackerDialog(props: {
 			}
 			footer={
 				<>
-					<Button variant="cancel" onClick={props.onClose} disabled={saving()}>
+					<Button variant="cancel" onClick={close} disabled={saving()}>
 						Cancel
 					</Button>
 					<Button

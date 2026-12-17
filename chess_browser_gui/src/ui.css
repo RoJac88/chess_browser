@@ -317,24 +317,86 @@
 	border-color: var(--color-accent);
 }
 
+/* Variants colour the glyph only; like the default icon button there is no
+   box at rest, just a soft tint of the same colour on hover. (IconButton
+   renders a .btn too, so the .btn--* fills must be undone here.) */
 .icon-button--primary,
-.icon-button--primary:hover:not(:disabled) {
-	color: var(--color-accent);
-	border-color: var(--color-accent);
-}
-
 .icon-button--danger,
-.icon-button--danger:hover:not(:disabled) {
-	background: color-mix(in srgb, var(--color-error) 10%, transparent);
-	color: var(--color-error);
-	border-color: var(--color-error);
+.icon-button--success {
+	background: transparent;
+	border-color: transparent;
 }
 
-.icon-button--success,
-.icon-button--success:hover:not(:disabled) {
-	background: color-mix(in srgb, var(--color-success) 10%, transparent);
+.icon-button--primary {
+	color: var(--color-accent);
+}
+
+.icon-button--danger {
+	color: var(--color-error);
+}
+
+.icon-button--success {
 	color: var(--color-success);
-	border-color: var(--color-success);
+}
+
+.icon-button--primary:hover:not(:disabled) {
+	background: var(--color-accent-soft);
+	border-color: transparent;
+	color: var(--color-accent);
+}
+
+.icon-button--danger:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--color-error) 12%, transparent);
+	border-color: transparent;
+	color: var(--color-error);
+}
+
+.icon-button--success:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--color-success) 12%, transparent);
+	border-color: transparent;
+	color: var(--color-success);
+}
+
+/* --- Badge --- */
+/* Small status pill (Badge component). Variants carry the meaning; keep the
+   text short ("Live", "Up to date", "3 deleted"). */
+.badge {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--spacing-xs);
+	padding: 1px var(--spacing-sm);
+	border-radius: var(--border-radius-full);
+	font-size: var(--text-caption);
+	font-weight: var(--font-weight-semibold);
+	letter-spacing: var(--letter-spacing-caption);
+	line-height: 1.4;
+	white-space: nowrap;
+	flex-shrink: 0;
+}
+
+.badge--success {
+	background: var(--color-bg-success);
+	color: var(--color-text-success);
+}
+
+.badge--warning {
+	background: var(--color-bg-warning);
+	color: var(--color-text-warning);
+}
+
+.badge--danger {
+	background: var(--color-bg-error);
+	color: var(--color-text-error);
+}
+
+.badge--neutral {
+	background: var(--color-bg-secondary);
+	color: var(--color-text-secondary);
+}
+
+.badge--info {
+	background: var(--color-bg-info);
+	color: var(--color-text-info);
 }
 
 /* --- Overline --- */

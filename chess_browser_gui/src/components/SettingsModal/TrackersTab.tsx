@@ -1,6 +1,7 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import {
 	deleteTracker,
+	extractError,
 	listTrackers,
 	type Tracker,
 	type TrackerAssociation,
@@ -131,9 +132,7 @@ export function TrackersTab() {
 			setTrackers((prev) => prev.filter((tracker) => tracker.id !== target.id));
 			showSuccess("Tracker deleted", `'${target.name}' was removed`);
 		} catch (e) {
-			setDeleteError(
-				e instanceof Error ? e.message : "Could not delete tracker",
-			);
+			setDeleteError(extractError(e).message);
 		} finally {
 			setDeleting(false);
 		}
@@ -196,21 +195,6 @@ export function TrackersTab() {
 													? { variant: "warning", label: "No database" }
 													: { variant: "neutral", label: "Configured" }
 										}
-										badges={(() => {
-											const badges: {
-												label: string;
-												variant: "danger" | "warning";
-											}[] = [];
-											if (hasError())
-												badges.push({ label: "error", variant: "danger" });
-											if (tracker.associations.length === 0) {
-												badges.push({
-													label: "no database",
-													variant: "warning",
-												});
-											}
-											return badges;
-										})()}
 										target={targetLabel(tracker)}
 										stats={[...filterStats(tracker), ...statsOf(tracker)]}
 										onClick={() => setDialog({ mode: "edit", tracker })}

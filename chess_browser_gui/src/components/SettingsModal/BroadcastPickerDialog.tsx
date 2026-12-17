@@ -96,38 +96,43 @@ export function BroadcastPickerDialog(props: {
 		debounceTimer = window.setTimeout(() => setDebouncedQuery(value), 300);
 	});
 
+	// Only the newest request may update the view: a slow answer for an older
+	// search or page must not overwrite a newer one.
+	let latestRequest = 0;
+
 	const loadLive = async (search: string) => {
+		const request = ++latestRequest;
 		setLoading(true);
 		setError(null);
 		try {
 			const trimmed = search.trim();
 			const result = await listBroadcasts(trimmed === "" ? null : trimmed, 30);
-			setEntries(result);
-			if (result.length > 0 && selectedId() == null) {
-				// Keep any pre-typed id selected when it appears in results.
-			}
+			if (request === latestRequest) setEntries(result);
 		} catch (e) {
+			if (request !== latestRequest) return;
 			setEntries([]);
 			setError(extractError(e).message);
 		} finally {
-			setLoading(false);
+			if (request === latestRequest) setLoading(false);
 		}
 	};
 
 	const loadPast = async (pageNumber: number) => {
+		const request = ++latestRequest;
 		setLoading(true);
 		setError(null);
 		try {
 			const result = await listTopBroadcasts(pageNumber);
+			if (request !== latestRequest) return;
 			setPastEntries(result.past);
-			setPage(Number(result.currentPage));
 			setNextPage(result.nextPage);
 			setPrevPage(result.previousPage);
 		} catch (e) {
+			if (request !== latestRequest) return;
 			setPastEntries([]);
 			setError(extractError(e).message);
 		} finally {
-			setLoading(false);
+			if (request === latestRequest) setLoading(false);
 		}
 	};
 
@@ -162,7 +167,7 @@ export function BroadcastPickerDialog(props: {
 					</Button>
 					<Button
 						variant="primary"
-						disabled={selectedId() == null}
+						disabled={selected() == null}
 						onClick={() => {
 							const entry = selected();
 							if (entry) props.onSelect(entry.id, entry.name);
@@ -307,7 +312,10 @@ export function BroadcastPickerDialog(props: {
 						<Button
 							size="sm"
 							disabled={prevPage() == null}
-							onClick={() => setPage((p) => Math.max(1, p - 1))}
+							onClick={() => {
+								const previous = prevPage();
+								if (previous != null) setPage(previous);
+							}}
 						>
 							← Newer
 						</Button>
@@ -315,7 +323,10 @@ export function BroadcastPickerDialog(props: {
 						<Button
 							size="sm"
 							disabled={nextPage() == null}
-							onClick={() => setPage((p) => p + 1)}
+							onClick={() => {
+								const next = nextPage();
+								if (next != null) setPage(next);
+							}}
 						>
 							Older →
 						</Button>

@@ -1,18 +1,22 @@
 import type { JSX } from "solid-js";
 
-type BadgeVariant = "success" | "warning" | "neutral" | "danger";
+export type BadgeVariant =
+	| "success"
+	| "warning"
+	| "neutral"
+	| "danger"
+	| "info";
 
+/** Small status pill. Styles live in ui.css (`.badge`). */
 export function Badge(props: {
 	variant: BadgeVariant;
 	children: JSX.Element;
 	class?: string;
 	title?: string;
 }): JSX.Element {
-	const base = props.class ?? "";
-	const extra = base ? ` ${base}--${props.variant}` : "";
 	return (
 		<span
-			class={`badge badge--${props.variant} ${base}${extra}`}
+			class={`badge badge--${props.variant} ${props.class ?? ""}`.trim()}
 			title={props.title}
 		>
 			{props.children}
