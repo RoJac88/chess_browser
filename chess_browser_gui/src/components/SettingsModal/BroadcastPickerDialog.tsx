@@ -8,10 +8,12 @@ import {
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
-import { LabeledTextField } from "../ui/LabeledTextField";
 import { LoadingState } from "../ui/LoadingState";
+import { Meter } from "../ui/Meter";
 import { Modal } from "../ui/Modal";
+import { SegmentedControl, type SegmentOption } from "../ui/SegmentedControl";
 import { StatusMessage } from "../ui/StatusMessage";
+import { TextInput } from "../ui/TextInput";
 import "./BroadcastPickerDialog.css";
 
 type PickerTab = "live" | "past";
@@ -36,26 +38,26 @@ function dateRange(entry: BroadcastSummary): string {
 
 function statusOf(entry: BroadcastSummary): {
 	label: string;
-	variant: "success" | "warning" | "neutral";
+	variant: "success" | "info" | "neutral";
 } {
 	if (entry.active) return { label: "Live", variant: "success" };
 	const now = Date.now();
 	const start =
 		entry.startsAt ?? [...(entry.dates ?? [])].sort((a, b) => a - b)[0] ?? null;
 	if (start != null && start > now)
-		return { label: "Upcoming", variant: "warning" };
+		return { label: "Upcoming", variant: "info" };
 	return { label: "Finished", variant: "neutral" };
 }
 
 function roundsLabel(entry: BroadcastSummary): string {
 	if (entry.rounds != null) {
-		return `Rounds ${entry.finishedRounds}/${entry.rounds}`;
+		return `${entry.finishedRounds} of ${entry.rounds} rounds played`;
 	}
 	const last = entry.roundsDetail[entry.roundsDetail.length - 1];
 	if (last?.name) return `Last round: ${last.name}`;
 	if (entry.roundsDetail.length > 0)
-		return `${entry.finishedRounds} round${entry.finishedRounds === 1 ? "" : "s"} finished`;
-	return "Round info unavailable";
+		return `${entry.finishedRounds} round${entry.finishedRounds === 1 ? "" : "s"} played`;
+	return "";
 }
 
 function roundsProgress(entry: BroadcastSummary): number | null {
@@ -63,6 +65,13 @@ function roundsProgress(entry: BroadcastSummary): number | null {
 		return Math.min(1, Math.max(0, entry.finishedRounds / entry.rounds));
 	}
 	return null;
+}
+
+/** "Wijk aan Zee · 120+30 · 14-player round robin". */
+function factsLine(entry: BroadcastSummary): string {
+	return [entry.location, entry.timeControl, entry.format]
+		.filter((part): part is string => !!part)
+		.join(" · ");
 }
 
 export function BroadcastPickerDialog(props: {
@@ -154,6 +163,11 @@ export function BroadcastPickerDialog(props: {
 		else void loadPast(page());
 	};
 
+	const tabOptions: SegmentOption<PickerTab>[] = [
+		{ value: "live", label: "Live & recent" },
+		{ value: "past", label: "Past events" },
+	];
+
 	return (
 		<Modal
 			size="lg"
@@ -179,126 +193,128 @@ export function BroadcastPickerDialog(props: {
 			}
 		>
 			<div class="dialog__body broadcast-picker__body">
-				<Show when={error()}>
-					<StatusMessage variant="danger" title="Could not load broadcasts">
-						{error()}{" "}
-						<button
-							type="button"
-							class="broadcast-picker__retry"
-							onClick={retry}
-						>
-							Retry
-						</button>
-					</StatusMessage>
-				</Show>
-
 				<div class="broadcast-picker__toolbar">
-					<div
-						class="broadcast-picker__tabs"
-						role="tablist"
-						aria-label="Broadcast lists"
-					>
-						<button
-							type="button"
-							role="tab"
-							aria-selected={tab() === "live"}
-							class={`broadcast-picker__tab${tab() === "live" ? " broadcast-picker__tab--active" : ""}`}
-							onClick={() => setTab("live")}
-						>
-							Live &amp; recent
-						</button>
-						<button
-							type="button"
-							role="tab"
-							aria-selected={tab() === "past"}
-							class={`broadcast-picker__tab${tab() === "past" ? " broadcast-picker__tab--active" : ""}`}
-							onClick={() => setTab("past")}
-						>
-							Past events
-						</button>
-					</div>
+					<SegmentedControl
+						options={tabOptions}
+						value={tab()}
+						onChange={setTab}
+						ariaLabel="Broadcast lists"
+					/>
 					<Show when={tab() === "live"}>
-						<div class="broadcast-picker__search">
-							<LabeledTextField
-								value={query()}
-								onChange={setQuery}
-								placeholder="Search by name, e.g. Olympiad…"
-								ariaLabel="Search broadcasts"
-							/>
-						</div>
+						<TextInput
+							class="broadcast-picker__search"
+							type="search"
+							value={query()}
+							onInput={(event) => setQuery(event.currentTarget.value)}
+							placeholder="Search by name, e.g. Olympiad"
+							aria-label="Search broadcasts"
+							autocomplete="off"
+							spellcheck={false}
+							autofocus
+						/>
+					</Show>
+					<Show when={loading() && visible().length > 0}>
+						<span
+							class="spinner spinner--mini broadcast-picker__busy"
+							role="status"
+							aria-label="Loading broadcasts"
+						/>
 					</Show>
 				</div>
 
+				<Show when={error()}>
+					<StatusMessage
+						variant="danger"
+						title="Could not load broadcasts"
+						actions={
+							<Button size="sm" onClick={retry}>
+								Retry
+							</Button>
+						}
+					>
+						{error()}
+					</StatusMessage>
+				</Show>
+
 				<Show
-					when={!loading()}
+					when={visible().length > 0 || !loading()}
 					fallback={<LoadingState label="Loading broadcasts…" />}
 				>
 					<Show
 						when={visible().length > 0}
 						fallback={
-							<EmptyState
-								variant="padded"
-								message={
-									tab() === "live"
-										? "No broadcasts found. Try a different search."
-										: "No past broadcasts on this page."
-								}
-							/>
+							<Show when={!error()}>
+								<EmptyState
+									variant="padded"
+									message={
+										tab() === "live"
+											? "No broadcasts match. Try a different search."
+											: "No past broadcasts on this page."
+									}
+								/>
+							</Show>
 						}
 					>
-						<div class="broadcast-picker__grid">
+						{/* Keep the previous results while a new page or search
+						    loads, dimmed, so the dialog doesn't jump. */}
+						<div
+							class="broadcast-picker__grid"
+							classList={{ "broadcast-picker__grid--loading": loading() }}
+						>
 							<For each={visible()}>
 								{(entry) => {
 									const status = statusOf(entry);
 									const progress = roundsProgress(entry);
+									const facts = factsLine(entry);
+									const rounds = roundsLabel(entry);
 									const isSelected = () => selectedId() === entry.id;
 									return (
 										<button
 											type="button"
-											class={`broadcast-picker__card${isSelected() ? " broadcast-picker__card--selected" : ""}`}
+											class="broadcast-picker__card"
+											classList={{
+												"broadcast-picker__card--selected": isSelected(),
+											}}
 											aria-pressed={isSelected()}
-											aria-label={`Select ${entry.name}`}
+											title={`${entry.name} (${entry.id})`}
 											onClick={() => setSelectedId(entry.id)}
 											onDblClick={() => props.onSelect(entry.id, entry.name)}
 										>
-											<span class="broadcast-picker__title" title={entry.name}>
-												{entry.name}
-											</span>
-											<span class="broadcast-picker__badges">
-												<Badge variant={status.variant}>{status.label}</Badge>
-												<Show when={entry.group}>
-													<Badge variant="neutral">{entry.group}</Badge>
-												</Show>
-											</span>
-											<span class="broadcast-picker__meta">
-												{roundsLabel(entry)}
-											</span>
-											<Show when={progress != null}>
-												<span
-													class="broadcast-picker__progress"
-													role="progressbar"
-													aria-valuemin={0}
-													aria-valuemax={100}
-													aria-valuenow={Math.round((progress ?? 0) * 100)}
-												>
-													<span
-														class="broadcast-picker__progress-fill"
-														style={{
-															width: `${Math.round((progress ?? 0) * 100)}%`,
-														}}
-													/>
+											<span class="broadcast-picker__card-head">
+												<span class="broadcast-picker__title">
+													{entry.name}
 												</span>
-											</Show>
+												<Badge variant={status.variant}>{status.label}</Badge>
+											</span>
 											<span class="broadcast-picker__meta">
 												{dateRange(entry)}
+												<Show when={entry.group}>
+													{" · "}
+													{entry.group}
+												</Show>
 											</span>
-											<span class="broadcast-picker__url" title={entry.url}>
-												{entry.url.replace(
-													"https://lichess.org/broadcast/",
-													"",
-												)}{" "}
-												· {entry.id}
-											</span>
+											<Show when={facts}>
+												<span class="broadcast-picker__meta">{facts}</span>
+											</Show>
+											<Show when={entry.players}>
+												<span class="broadcast-picker__players">
+													{entry.players}
+												</span>
+											</Show>
+											<Show when={rounds}>
+												<span class="broadcast-picker__rounds">
+													<Show when={progress != null}>
+														<Meter
+															size="sm"
+															tone={entry.active ? "success" : "accent"}
+															value={Math.round((progress ?? 0) * 100)}
+															label={rounds}
+															class="broadcast-picker__meter"
+														/>
+													</Show>
+													<span class="broadcast-picker__meta">{rounds}</span>
+												</span>
+											</Show>
 										</button>
 									);
 								}}
@@ -307,11 +323,13 @@ export function BroadcastPickerDialog(props: {
 					</Show>
 				</Show>
 
-				<Show when={tab() === "past" && !loading()}>
+				<Show
+					when={tab() === "past" && (prevPage() != null || nextPage() != null)}
+				>
 					<div class="broadcast-picker__paging">
 						<Button
 							size="sm"
-							disabled={prevPage() == null}
+							disabled={prevPage() == null || loading()}
 							onClick={() => {
 								const previous = prevPage();
 								if (previous != null) setPage(previous);
@@ -322,7 +340,7 @@ export function BroadcastPickerDialog(props: {
 						<span class="broadcast-picker__page">Page {page()}</span>
 						<Button
 							size="sm"
-							disabled={nextPage() == null}
+							disabled={nextPage() == null || loading()}
 							onClick={() => {
 								const next = nextPage();
 								if (next != null) setPage(next);
@@ -331,14 +349,6 @@ export function BroadcastPickerDialog(props: {
 							Older →
 						</Button>
 					</div>
-				</Show>
-
-				<Show when={selected()}>
-					{(entry) => (
-						<p class="broadcast-picker__selection">
-							Selected: <strong>{entry().name}</strong> ({entry().id})
-						</p>
-					)}
 				</Show>
 			</div>
 		</Modal>

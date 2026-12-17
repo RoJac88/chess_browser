@@ -287,3 +287,26 @@ Branch `fix/ui-review-bugs`:
   - The game viewer's side panels now use the same inline padding as the move list (12px rather than 14px), so their left edges line up.
   - Four dead rules from the pre-`Modal` comment and annotation dialogs were removed.
   - The token check now covers padding, margin, gap and border-radius. Two geometric offsets carry `design-tokens-ignore` comments: the list row's active bar and the slider thumb.
+- **Round 4 (trackers): done.**
+  - Bugs:
+    - Badges had no base style (only Properties styled its own); `.badge` now carries the pill in `ui.css`.
+    - Danger icon buttons drew a red box; coloured icon buttons are now plain glyphs that tint on hover.
+    - Retrying after a database failed to attach no longer creates a second tracker.
+    - The broadcast picker ignores stale responses, follows the server's page numbers and disables Select with nothing selected.
+    - Delete errors say what failed, and switching source can't apply another source's capabilities.
+  - Tracker dialog:
+    - Databases come right after what to follow, each with name, folder, games imported, last run and error.
+    - Edit mode states the fixed source in the subtitle.
+    - A missing username is reported on the field. `FormField` now marks its control invalid, with a red outline and `aria-invalid`.
+    - Lichess extras have real labels: a "Computer analysis" choice, plus switches for clock times and engine evaluations.
+  - `TrackerCard`:
+    - Name with one status badge, then a "Lichess player · @name" line and a dot-separated detail line.
+    - Filters in words, and the error text itself.
+    - Wording shared by every tracker surface lives in `lib/trackerFormat.ts`.
+  - A database's Trackers dialog:
+    - Each row has its own Run button, and one "Run all due (n)" runs every due tracker.
+    - "New tracker…" opens the tracker dialog with this database already added.
+  - The broadcast picker:
+    - Built from `SegmentedControl`, `TextInput`, `Button`, `Badge` and `Meter`.
+    - Cards show location, time control and players instead of the URL slug.
+    - The current results stay visible, dimmed, while a search or page loads.
