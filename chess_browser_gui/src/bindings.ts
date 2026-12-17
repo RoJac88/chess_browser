@@ -83,11 +83,11 @@ export const commands = {
 	createGameTransferTask: (sources: TransferSourceDto[], destinationKind: string, destinationPath: string, destinationPane: string | null, destinationName: string, autoConfirmMs: number | null) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("create_game_transfer_task", { sources, destinationKind, destinationPath, destinationPane, destinationName, autoConfirmMs })),
 	createMaintenanceTask: (kind: string, path: string) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("create_maintenance_task", { kind, path })),
 	/**
-	 *  Queues a run of one tracker against one database. The run is due-only (no
-	 *  force) and non-cancellable; a tracker already running elsewhere is reported
-	 *  as already-running rather than failed.
+	 *  Queues a run of one tracker against one database. The run is due-only
+	 *  unless `force` is set, and non-cancellable; a tracker already running
+	 *  elsewhere is reported as already-running rather than failed.
 	 */
-	createTrackerRunTask: (trackerId: number, trackerName: string, dbPath: string) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("create_tracker_run_task", { trackerId, trackerName, dbPath })),
+	createTrackerRunTask: (trackerId: number, trackerName: string, dbPath: string, force: boolean) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("create_tracker_run_task", { trackerId, trackerName, dbPath, force })),
 	startTask: (id: number) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("start_task", { id })),
 	cancelTask: (id: number) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("cancel_task", { id })),
 	removeTask: (id: number) => typedError<TaskDto, CommandError>(__TAURI_INVOKE("remove_task", { id })),

@@ -187,6 +187,8 @@ pub(crate) enum TaskJob {
     TrackerRun {
         tracker_id: i64,
         db_path: String,
+        /// Run even when the tracker is not due (still refused while it runs elsewhere).
+        force: bool,
     },
     GameAnalysis(Box<crate::analysis::GameAnalysisJob>),
 }
@@ -721,17 +723,19 @@ fn build_worker(job: TaskJob) -> Worker {
         TaskJob::TrackerRun {
             tracker_id,
             db_path,
-        } => Box::new(move |ctx| run_tracker_job(tracker_id, &db_path, ctx)),
+            force,
+        } => Box::new(move |ctx| run_tracker_job(tracker_id, &db_path, force, ctx)),
         TaskJob::GameAnalysis(job) => Box::new(move |ctx| crate::analysis::run_game_analysis(*job, ctx)),
     }
 }
 
-/// Runs one tracker against one database. The GUI never forces: a fresh
-/// tracker is reported as such and a tracker already running elsewhere (CLI or
-/// another GUI run) is reported as already-running, both without failing.
+/// Runs one tracker against one database. Unless `force` is set, a fresh
+/// tracker is reported as such; a tracker already running elsewhere (CLI or
+/// another GUI run) is reported as already-running. Neither fails the task.
 fn run_tracker_job(
     tracker_id: i64,
     db_path: &str,
+    force: bool,
     ctx: &TaskContext,
 ) -> Result<Value, String> {
     use chess_browser_core::{
@@ -760,7 +764,7 @@ fn run_tracker_job(
         &run_ctx,
         TrackerId(tracker_id),
         &mut db,
-        false,
+        force,
         RunLimits::default(),
         provider,
         |progress| {
@@ -1282,9 +1286,9 @@ pub async fn create_maintenance_task(
     ))
 }
 
-/// Queues a run of one tracker against one database. The run is due-only (no
-/// force) and non-cancellable; a tracker already running elsewhere is reported
-/// as already-running rather than failed.
+/// Queues a run of one tracker against one database. The run is due-only
+/// unless `force` is set, and non-cancellable; a tracker already running
+/// elsewhere is reported as already-running rather than failed.
 #[tauri::command]
 #[specta::specta]
 pub async fn create_tracker_run_task(
@@ -1292,6 +1296,7 @@ pub async fn create_tracker_run_task(
     tracker_id: u32,
     tracker_name: String,
     db_path: String,
+    force: bool,
     state: tauri::State<'_, AppState>,
 ) -> Result<TaskDto, CommandError> {
     let tracker_id = i64::from(tracker_id);
@@ -1302,6 +1307,7 @@ pub async fn create_tracker_run_task(
         TaskJob::TrackerRun {
             tracker_id,
             db_path: db_path.clone(),
+            force,
         },
         "tracker-run",
         &title,

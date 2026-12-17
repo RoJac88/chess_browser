@@ -12,11 +12,13 @@ export interface RunTrackersOptions {
 	begin?: () => boolean;
 	/** Called in `finally` when `begin` returned true. */
 	end?: () => void;
+	/** Run even trackers that are not due (an explicit "run now"). */
+	force?: boolean;
 }
 
 /**
  * Queues one task per tracker (each run is its own task) and opens the Tasks
- * tab. Runs are due-only and non-cancellable; the engine refuses a tracker
+ * tab. Runs are due-only unless `force` is set, and non-cancellable; the engine refuses a tracker
  * that another process is already running.
  */
 export async function runTrackers(
@@ -28,7 +30,12 @@ export async function runTrackers(
 	if (opts?.begin && !opts.begin()) return;
 	try {
 		for (const tracker of trackers) {
-			await createTrackerRunTask(tracker.trackerId, tracker.name, dbPath);
+			await createTrackerRunTask(
+				tracker.trackerId,
+				tracker.name,
+				dbPath,
+				opts?.force ?? false,
+			);
 		}
 		openTasksTab();
 	} catch (error) {

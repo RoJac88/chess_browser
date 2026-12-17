@@ -53,10 +53,12 @@ export function createTrackerRunTask(
 	trackerId: number,
 	trackerName: string,
 	dbPath: string,
+	force = false,
 ): Promise<Task> {
-	return fromResult(gen.createTrackerRunTask(trackerId, trackerName, dbPath), {
-		silent: true,
-	});
+	return fromResult(
+		gen.createTrackerRunTask(trackerId, trackerName, dbPath, force),
+		{ silent: true },
+	);
 }
 
 export function listTasks(): Promise<Task[]> {

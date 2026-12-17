@@ -128,10 +128,11 @@ export function DatabaseTrackersDialog(props: {
 		allTrackers().filter((tracker) => !associatedIds().has(tracker.id)),
 	);
 
-	const run = (rows: DatabaseTracker[]) => {
+	const run = (rows: DatabaseTracker[], force = false) => {
 		void runTrackers(
 			rows.map((row) => ({ trackerId: row.trackerId, name: row.name })),
 			props.path,
+			{ force },
 		);
 	};
 
@@ -248,11 +249,10 @@ export function DatabaseTrackersDialog(props: {
 																title={
 																	row.isDue
 																		? "Run now"
-																		: "Up to date; it runs again when due"
+																		: "Up to date; run now anyway"
 																}
 																aria-label={`Run ${row.name}`}
-																disabled={!row.isDue}
-																onClick={() => run([row])}
+																onClick={() => run([row], true)}
 															>
 																<PlayIcon size={12} />
 															</IconButton>
