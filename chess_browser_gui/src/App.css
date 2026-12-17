@@ -88,13 +88,29 @@ body {
 	align-items: center;
 	justify-content: center;
 	color: var(--color-text-secondary);
-	gap: var(--spacing-md);
+	gap: var(--spacing-sm);
 }
 
 .app-layout__welcome-icon {
 	display: inline-flex;
 }
 
-.app-layout__welcome-button {
+.app-layout__welcome-title {
+	margin: 0;
+	font-size: var(--text-heading);
+	font-weight: var(--font-weight-semibold);
+	color: var(--color-text-primary);
+}
+
+.app-layout__welcome-text {
+	margin: 0;
+	max-width: 36ch;
+	text-align: center;
+	font-size: var(--text-body);
+}
+
+.app-layout__welcome-actions {
+	display: flex;
+	gap: var(--spacing-sm);
 	margin-top: var(--spacing-sm);
 }

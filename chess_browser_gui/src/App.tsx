@@ -418,17 +418,27 @@ function AppContent() {
 								<span class="app-layout__welcome-icon">
 									<ChessIcon size={48} />
 								</span>
-								<p>Open a chess database to browse games</p>
-								<Button
-									variant="primary"
-									class="app-layout__welcome-button"
-									onClick={() => dispatch("game.new-game")}
-									title="Open a new game in the app clipboard"
-									aria-label="Open a new game in the app clipboard"
-								>
-									<NewGameIcon size={18} />
-									<span>New game</span>
-								</Button>
+								<h2 class="app-layout__welcome-title">No database open</h2>
+								<p class="app-layout__welcome-text">
+									Select a database in the explorer to browse its games, or
+									start something new.
+								</p>
+								<div class="app-layout__welcome-actions">
+									<Button
+										variant="primary"
+										onClick={() => dispatch("explorer.new-database")}
+									>
+										<DatabaseIcon size={16} />
+										<span>New database…</span>
+									</Button>
+									<Button
+										onClick={() => dispatch("game.new-game")}
+										title="Open a new game in the app clipboard"
+									>
+										<NewGameIcon size={16} />
+										<span>New game</span>
+									</Button>
+								</div>
 							</div>
 						</Show>
 					</div>
