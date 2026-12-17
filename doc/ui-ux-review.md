@@ -258,11 +258,26 @@ Branch `fix/ui-review-bugs`:
     - So do the menu items that open a dialog asking for more input: New database…, New PGN database…, New folder…, Rename…, Edit comment…. Confirmations and Properties don't, following the usual menu convention.
 - **Step 7 (guardrails): done.**
   - `pnpm check` now also runs `scripts/check-design-tokens.mjs`, a dependency-free Node script. In every stylesheet except `theme.css`, it fails on:
-    - a raw `font-size` (it must use a role or legacy font-size token)
+    - a raw `font-size` (it must use a role token)
     - a raw `font-family` or `letter-spacing`
     - raw `transition` durations
   - Exceptions need an own-line `/* design-tokens-ignore: reason */`. Four exist: board coordinates, the timer ring's text and its per-frame transition, and the code chip's relative size.
   - The deprecated `--font-size-2xs/xs/sm/lg` tokens are capped at their current 110 uses. The script reports when the cap can be lowered.
   - Raw letter-spacing values were replaced by `--letter-spacing-overline` and a new `--letter-spacing-caption` (0.02em, for pills).
   - AGENTS.md has a "Design rules" section covering tokens, controls, forms, dialogs, copy and exceptions.
-- **Still open:** the 110 legacy `--font-size-*` uses on the main surfaces (explorer, games table, move list, panes, properties). They were left alone because those surfaces weren't rendered in this review. Migrating them, with a visual check of each, is the natural follow-up.
+- **Round 2 (main surfaces): done.**
+  - Disabled toolbar icons are faded glyphs, without the outline box `.btn:disabled` gave them.
+  - One switcher style: the main Databases/Tasks switcher uses `TabsBar` (now with icons and a count badge), the Tasks filter uses `SegmentedControl`, and `SectionSwitcher` is gone.
+  - Task cards carry their status in the pill only (failures keep a slim edge). Remove is a small close button in the header, and Abort and Clear finished are small buttons.
+  - The explorer's busy dot sits before the size/date columns instead of pushing them out of line.
+  - Games table:
+    - Number columns are right-aligned with tabular digits.
+    - Results are neutral: decisive results use the body color and draws the secondary one, not blue/red.
+    - The toolbar is grouped, with dividers drawn only between groups that render buttons.
+  - Move list:
+    - Comments are proportional text.
+    - NAGs attach to their move.
+    - Variations use the caption size at every depth.
+  - The engine footer with no engine says "No engine" and offers "Add engine…".
+  - The empty Databases pane has a title, a pointer to the explorer and "New database…" / "New game" actions.
+  - All 110 legacy `--font-size-*` uses moved to role tokens. The old tokens are deleted, and the check rejects any direct `--font-size-*` use.

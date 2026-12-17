@@ -78,7 +78,7 @@
 	border-radius: 999px;
 	border: 1px solid var(--color-border);
 	color: var(--color-text-secondary);
-	font-size: var(--font-size-2xs);
+	font-size: var(--text-caption);
 	font-weight: var(--font-weight-medium);
 	letter-spacing: var(--letter-spacing-caption);
 	line-height: 1.4;
@@ -92,7 +92,7 @@
 	gap: 5px;
 	padding: 1px 8px;
 	border-radius: 999px;
-	font-size: var(--font-size-2xs);
+	font-size: var(--text-caption);
 	font-weight: var(--font-weight-semibold);
 	letter-spacing: var(--letter-spacing-caption);
 	line-height: 1.4;
@@ -152,7 +152,7 @@
 
 .tcard__target {
 	color: var(--color-text-secondary);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-caption);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -176,7 +176,7 @@
 
 .tcard__stat-label {
 	color: var(--color-text-muted);
-	font-size: var(--font-size-2xs);
+	font-size: var(--text-caption);
 	font-weight: var(--font-weight-semibold);
 	letter-spacing: var(--letter-spacing-overline);
 	line-height: 1;
@@ -185,7 +185,7 @@
 
 .tcard__stat-value {
 	color: var(--color-text-secondary);
-	font-size: var(--font-size-xs);
+	font-size: var(--text-caption);
 	line-height: 1.2;
 	overflow: hidden;
 	text-overflow: ellipsis;

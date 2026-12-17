@@ -9,7 +9,7 @@
 }
 
 .database-header__name {
-	font-size: var(--font-size-base);
+	font-size: var(--text-body);
 	font-weight: var(--font-weight-semibold);
 	color: var(--color-text-primary);
 	overflow: hidden;

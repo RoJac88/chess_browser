@@ -41,7 +41,7 @@
 	border: none;
 	background: transparent;
 	color: var(--color-text-primary);
-	font-size: var(--font-size-base);
+	font-size: var(--text-body);
 	text-align: left;
 	cursor: pointer;
 	-webkit-user-select: none;

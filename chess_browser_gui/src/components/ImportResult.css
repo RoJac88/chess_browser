@@ -6,7 +6,7 @@
 }
 
 .import-result__file {
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	color: var(--color-text-primary);
 	margin-bottom: var(--spacing-xs);
 	word-break: break-all;
@@ -15,12 +15,12 @@
 .import-result__stats {
 	display: flex;
 	gap: var(--spacing-sm);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 }
 
 .import-result__timing {
 	margin-bottom: var(--spacing-sm);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-caption);
 	color: var(--color-text-secondary);
 }
 
@@ -39,7 +39,7 @@
 .import-result__error-list {
 	margin: var(--spacing-xs) 0 0;
 	padding-left: var(--spacing-lg);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	color: var(--color-text-error);
 }
 

@@ -12,21 +12,18 @@
 // A justified exception is a comment directly above the declaration:
 //   /* design-tokens-ignore: <why this one must differ> */
 //
-// The deprecated --font-size-2xs/xs/sm/lg tokens still have legacy uses.
-// They are capped at LEGACY_FONT_SIZE_BASELINE: new code must use the role
-// tokens, and the cap is lowered as old rules are migrated.
+// --font-size-base is the user's scale setting, read only by the role tokens
+// in theme.css; the old --font-size-2xs/xs/sm/lg tokens are gone. Neither may
+// be used directly (an undefined var() would silently inherit).
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const LEGACY_FONT_SIZE_BASELINE = 87;
-
 const root = fileURLToPath(new URL("..", import.meta.url));
 const srcDir = join(root, "src");
 const EXEMPT = new Set(["src/theme.css"]);
 
-const LEGACY_TOKEN = /var\(--font-size-(?:2xs|xs|sm|lg)\)/g;
 const RAW_DURATION = /(?<![\w-])\d*\.?\d+m?s\b/;
 
 function cssFiles(dir) {
@@ -56,7 +53,7 @@ function stripVars(value) {
 const rules = {
 	"font-size": (v) =>
 		v === "inherit" ||
-		/var\(--(?:text-[a-z]+|font-size-[a-z0-9]+)\)/.test(v) ||
+		(/var\(--text-[a-z]+\)/.test(v) && !/var\(--font-size-/.test(v)) ||
 		"use a role token: var(--text-caption|body|heading|title|display)",
 	"font-family": (v) =>
 		v === "inherit" ||
@@ -78,14 +75,12 @@ const DECLARATION =
 	/(?<![\w-])(font-size|font-family|letter-spacing|transition|transition-duration)\s*:\s*([^;}]+)/g;
 
 const problems = [];
-let legacyCount = 0;
 
 for (const file of cssFiles(srcDir)) {
 	const rel = relative(root, file).split("\\").join("/");
 	if (EXEMPT.has(rel)) continue;
 	const text = readFileSync(file, "utf8");
 	const masked = maskComments(text);
-	legacyCount += (masked.match(LEGACY_TOKEN) ?? []).length;
 
 	for (const match of masked.matchAll(DECLARATION)) {
 		const [, property, rawValue] = match;
@@ -115,22 +110,10 @@ for (const file of cssFiles(srcDir)) {
 	}
 }
 
-if (legacyCount > LEGACY_FONT_SIZE_BASELINE) {
-	problems.push(
-		`deprecated --font-size-2xs/xs/sm/lg used ${legacyCount} times (cap ${LEGACY_FONT_SIZE_BASELINE}): use the --text-* role tokens in new rules`,
-	);
-}
-
 if (problems.length > 0) {
 	console.error(
 		`Design-token check failed (see "Design rules" in AGENTS.md):\n${problems.map((p) => `  ${p}`).join("\n")}`,
 	);
 	process.exit(1);
 }
-if (legacyCount < LEGACY_FONT_SIZE_BASELINE) {
-	console.log(
-		`Design tokens ok. Legacy --font-size-* uses dropped to ${legacyCount}: lower LEGACY_FONT_SIZE_BASELINE in scripts/check-design-tokens.mjs to ${legacyCount}.`,
-	);
-} else {
-	console.log("Design tokens ok.");
-}
+console.log("Design tokens ok.");

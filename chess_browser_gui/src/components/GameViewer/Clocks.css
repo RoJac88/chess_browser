@@ -21,7 +21,7 @@
 	border-radius: var(--border-radius);
 	border-left: 2px solid var(--color-border);
 	background: var(--color-bg-surface);
-	font-size: calc(var(--font-size-base) * 1.35);
+	font-size: calc(var(--text-body) * 1.35);
 	font-weight: var(--font-weight-semibold);
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;

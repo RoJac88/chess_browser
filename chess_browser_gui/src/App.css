@@ -13,7 +13,7 @@ body,
    which resolves against html; sizing html from those same tokens would apply
    the user's font-size setting twice (quadratically). */
 body {
-	font-size: var(--font-size-base);
+	font-size: var(--text-body);
 }
 
 .app-layout {

@@ -1,7 +1,7 @@
 .engine-settings-modal__tip {
 	margin: var(--spacing-xs) 0 0;
 	max-width: 420px;
-	font-size: var(--font-size-xs);
+	font-size: var(--text-caption);
 	color: var(--color-text-muted);
 }
 

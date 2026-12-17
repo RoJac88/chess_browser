@@ -35,7 +35,7 @@
 	background: transparent;
 	color: var(--color-text-secondary);
 	font-family: inherit;
-	font-size: var(--font-size-base);
+	font-size: var(--text-body);
 	text-align: left;
 	cursor: pointer;
 	transition:
@@ -76,7 +76,7 @@
 	justify-content: center;
 	min-height: 200px;
 	text-align: center;
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	color: var(--color-text-muted);
 }
 
@@ -101,7 +101,7 @@
 	background: var(--color-bg-primary);
 	color: var(--color-text-primary);
 	font-family: inherit;
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	text-align: left;
 	cursor: pointer;
 	transition:
@@ -122,7 +122,7 @@
 
 .settings-databases__placeholder {
 	color: var(--color-text-muted);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 }
 
 .settings-databases__path {
@@ -131,13 +131,13 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: var(--font-size-sm);
+	font-size: var(--text-body);
 	color: var(--color-text-primary);
 }
 
 .settings-databases__status {
 	flex-shrink: 0;
-	font-size: var(--font-size-xs);
+	font-size: var(--text-caption);
 	font-weight: var(--font-weight-medium);
 }
 
@@ -204,7 +204,7 @@
 	border: 1px solid var(--color-text-error);
 	border-radius: var(--border-radius);
 	color: var(--color-text-error);
-	font-size: var(--font-size-sm);
+	font-size: var(--text-caption);
 }
 
 @media (max-width: 680px) {
