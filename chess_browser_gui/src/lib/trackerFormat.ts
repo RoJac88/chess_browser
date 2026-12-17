@@ -123,3 +123,18 @@ export function absoluteTime(seconds: number | null): string | undefined {
 	if (seconds == null) return undefined;
 	return new Date(seconds * 1000).toLocaleString();
 }
+
+/** How often a tracker refreshes: "every hour", "every 6 hours", "daily". */
+export function refreshLabel(staleAfterSecs: number): string {
+	const hours = Math.max(1, Math.round(staleAfterSecs / 3600));
+	if (hours === 1) return "every hour";
+	if (hours === 24) return "daily";
+	if (hours === 168) return "weekly";
+	if (hours % 24 === 0) return `every ${hours / 24} days`;
+	return `every ${hours} hours`;
+}
+
+/** "last run 2 hours ago", or "never run". */
+export function lastRunText(seconds: number | null): string {
+	return seconds == null ? "never run" : `last run ${relativeTime(seconds)}`;
+}

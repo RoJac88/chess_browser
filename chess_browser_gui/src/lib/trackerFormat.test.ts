@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TrackerFilters } from "../commands";
 import {
 	filterSummary,
+	refreshLabel,
 	relativeTime,
 	sourceLabel,
 	targetText,
@@ -85,5 +86,16 @@ describe("relativeTime", () => {
 
 	it("falls back to a date after a week", () => {
 		expect(relativeTime(at(30 * 86_400), now)).toMatch(/2026/);
+	});
+});
+
+describe("refreshLabel", () => {
+	it("names the common presets and falls back to hours or days", () => {
+		expect(refreshLabel(3600)).toBe("every hour");
+		expect(refreshLabel(6 * 3600)).toBe("every 6 hours");
+		expect(refreshLabel(24 * 3600)).toBe("daily");
+		expect(refreshLabel(168 * 3600)).toBe("weekly");
+		expect(refreshLabel(48 * 3600)).toBe("every 2 days");
+		expect(refreshLabel(60)).toBe("every hour");
 	});
 });

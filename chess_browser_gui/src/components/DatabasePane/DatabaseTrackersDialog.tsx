@@ -8,65 +8,60 @@ import {
 	listTrackers,
 	type Tracker,
 } from "../../commands";
+import {
+	absoluteTime,
+	lastRunText,
+	relativeTime,
+	sourceLabel,
+	targetText,
+} from "../../lib/trackerFormat";
 import { runTrackers } from "../../lib/trackerTasks";
 import { isActiveStatus, useTasks } from "../../stores/tasksStore";
 import { DeleteIcon, NewGameIcon, PlayIcon } from "../icons";
+import { TrackerDialog } from "../SettingsModal/TrackerDialog";
 import { Button } from "../ui/Button";
-import { CheckboxRow } from "../ui/CheckboxRow";
 import { IconButton } from "../ui/IconButton";
 import { Modal } from "../ui/Modal";
 import { Section } from "../ui/Section";
 import { SelectField } from "../ui/SelectField";
 import { StatusMessage } from "../ui/StatusMessage";
-import type { TrackerCardStat } from "../ui/TrackerCard/TrackerCard";
-import { TrackerCard } from "../ui/TrackerCard/TrackerCard";
+import {
+	TrackerCard,
+	type TrackerCardDetail,
+	type TrackerCardStatus,
+} from "../ui/TrackerCard/TrackerCard";
 import "./DatabaseTrackersDialog.css";
 
-function formatTimestamp(seconds: number | null): string {
-	if (seconds == null) return "never";
-	return new Date(seconds * 1000).toLocaleString();
-}
-
-function targetLabel(row: DatabaseTracker): string {
-	return row.resourceType === "broadcast_games" ? row.target : `@${row.target}`;
-}
-
-function statusOf(row: DatabaseTracker): {
-	variant: "success" | "warning" | "neutral" | "danger";
-	label: string;
-} {
-	if (row.isRunning) return { variant: "warning", label: "Running" };
+function statusOf(row: DatabaseTracker, running: boolean): TrackerCardStatus {
+	if (running) return { variant: "info", label: "Running" };
 	if (row.lastError != null) return { variant: "danger", label: "Error" };
 	if (row.lastRunAt == null) return { variant: "neutral", label: "Never run" };
-	if (row.isDue) return { variant: "warning", label: "Due" };
+	if (row.isDue) return { variant: "neutral", label: "Due" };
 	return { variant: "success", label: "Up to date" };
 }
 
-function statsOf(row: DatabaseTracker): TrackerCardStat[] {
-	const stats: TrackerCardStat[] = [
+function detailsOf(row: DatabaseTracker): TrackerCardDetail[] {
+	const details: TrackerCardDetail[] = [
+		{ text: `${row.gamesImportedTotal.toLocaleString()} imported` },
 		{
-			label: "Imported",
-			value: String(row.gamesImportedTotal),
-		},
-		{
-			label: "Last run",
-			value: row.lastRunAt == null ? "never" : formatTimestamp(row.lastRunAt),
+			text: lastRunText(row.lastRunAt),
+			title: absoluteTime(row.lastRunAt),
 		},
 	];
 	if (row.nextAttemptAt != null) {
-		stats.push({
-			label: "Retry at",
-			value: formatTimestamp(row.nextAttemptAt),
+		details.push({
+			text: `retry ${relativeTime(row.nextAttemptAt)}`,
+			title: absoluteTime(row.nextAttemptAt),
 		});
 	}
-	if (row.consecutiveFailures > 0) {
-		stats.push({
-			label: "Failures",
-			value: String(row.consecutiveFailures),
-			variant: "warning",
-		});
-	}
-	return stats;
+	return details;
+}
+
+function errorOf(row: DatabaseTracker): string | null {
+	if (row.lastError == null) return null;
+	return row.consecutiveFailures > 1
+		? `${row.lastError} (${row.consecutiveFailures} failed attempts)`
+		: row.lastError;
 }
 
 export function DatabaseTrackersDialog(props: {
@@ -82,11 +77,11 @@ export function DatabaseTrackersDialog(props: {
 
 	const { tasks } = useTasks();
 	const [allTrackers, setAllTrackers] = createSignal<Tracker[]>([]);
-	const [selected, setSelected] = createSignal<Set<number>>(new Set());
 	const [newTrackerId, setNewTrackerId] = createSignal<number | null>(null);
 	const [loading, setLoading] = createSignal(true);
 	const [busy, setBusy] = createSignal(false);
 	const [error, setError] = createSignal<string | null>(null);
+	const [creating, setCreating] = createSignal(false);
 
 	const load = async () => {
 		try {
@@ -122,10 +117,8 @@ export function DatabaseTrackersDialog(props: {
 
 	const isRunning = (trackerId: number) => runningTrackerIds().has(trackerId);
 
-	const runnable = createMemo(() =>
-		props.trackers.filter(
-			(row) => row.isDue && !runningTrackerIds().has(row.trackerId),
-		),
+	const due = createMemo(() =>
+		props.trackers.filter((row) => row.isDue && !isRunning(row.trackerId)),
 	);
 
 	const associatedIds = createMemo(
@@ -133,19 +126,6 @@ export function DatabaseTrackersDialog(props: {
 	);
 	const available = createMemo(() =>
 		allTrackers().filter((tracker) => !associatedIds().has(tracker.id)),
-	);
-
-	const toggleSelected = (trackerId: number, checked: boolean) => {
-		setSelected((prev) => {
-			const next = new Set(prev);
-			if (checked) next.add(trackerId);
-			else next.delete(trackerId);
-			return next;
-		});
-	};
-
-	const selectedRunnable = createMemo(() =>
-		runnable().filter((row) => selected().has(row.trackerId)),
 	);
 
 	const run = (rows: DatabaseTracker[]) => {
@@ -213,51 +193,51 @@ export function DatabaseTrackersDialog(props: {
 				</Show>
 
 				<Section
-					title="Associated trackers"
-					description="Trackers importing into this database."
+					title="Importing into this database"
+					action={
+						<Show when={props.trackers.length > 0}>
+							<Button
+								size="sm"
+								disabled={due().length === 0}
+								title={
+									due().length === 0
+										? "Every tracker is up to date or already running"
+										: undefined
+								}
+								onClick={() => run(due())}
+							>
+								<PlayIcon size={11} />
+								Run all due{due().length > 0 ? ` (${due().length})` : ""}
+							</Button>
+						</Show>
+					}
 				>
-					<Show when={loading()}>
-						<div class="database-trackers__loading">
-							<div class="spinner" />
-						</div>
-					</Show>
-
-					<Show when={!loading() && props.trackers.length === 0}>
-						<p class="database-trackers__empty">
-							No trackers are associated with this database yet.
-						</p>
-					</Show>
-
-					<Show when={!loading() && props.trackers.length > 0}>
+					<Show
+						when={props.trackers.length > 0}
+						fallback={
+							<div class="database-trackers__empty">
+								<span>
+									No trackers import into this database yet. Create one, or add
+									an existing tracker below.
+								</span>
+								<Button onClick={() => setCreating(true)}>
+									<NewGameIcon size={13} />
+									New tracker…
+								</Button>
+							</div>
+						}
+					>
 						<div class="database-trackers__list">
 							<For each={props.trackers}>
 								{(row) => {
-									const status = statusOf(row);
 									const running = () => isRunning(row.trackerId);
 									return (
 										<TrackerCard
 											name={row.name}
-											providerLabel={
-												row.provider === "lichess" ? "Lichess" : "Chess.com"
-											}
-											resourceLabel={
-												row.resourceType === "broadcast_games"
-													? "Broadcast"
-													: "Player games"
-											}
-											status={status}
-											target={targetLabel(row)}
-											stats={statsOf(row)}
-											title={row.lastError ?? undefined}
-											checkbox={
-												<CheckboxRow
-													checked={selected().has(row.trackerId)}
-													onChange={(checked) =>
-														toggleSelected(row.trackerId, checked)
-													}
-													ariaLabel={`Select ${row.name}`}
-												/>
-											}
+											status={statusOf(row, running())}
+											source={`${sourceLabel(row.provider, row.resourceType)} · ${targetText(row.resourceType, row.target)}`}
+											details={detailsOf(row)}
+											error={errorOf(row)}
 											trailing={
 												<>
 													<Show
@@ -265,7 +245,11 @@ export function DatabaseTrackersDialog(props: {
 														fallback={
 															<IconButton
 																size="sm"
-																title={row.isDue ? "Run" : "Up to date"}
+																title={
+																	row.isDue
+																		? "Run now"
+																		: "Up to date; it runs again when due"
+																}
 																aria-label={`Run ${row.name}`}
 																disabled={!row.isDue}
 																onClick={() => run([row])}
@@ -275,7 +259,7 @@ export function DatabaseTrackersDialog(props: {
 														}
 													>
 														<span
-															class="spinner spinner--mini"
+															class="spinner spinner--mini database-trackers__spinner"
 															role="status"
 															title="Running"
 															aria-label={`${row.name} is running`}
@@ -286,10 +270,10 @@ export function DatabaseTrackersDialog(props: {
 														variant="danger"
 														title={
 															running()
-																? "Cannot remove a running tracker"
-																: "Remove association"
+																? "Can't remove a running tracker"
+																: "Stop importing into this database"
 														}
-														aria-label={`Remove ${row.name}`}
+														aria-label={`Remove ${row.name} from this database`}
 														disabled={running()}
 														onClick={() => void remove(row.trackerId)}
 													>
@@ -302,81 +286,89 @@ export function DatabaseTrackersDialog(props: {
 								}}
 							</For>
 						</div>
-						<div class="database-trackers__run-actions">
-							<Button
-								size="sm"
-								disabled={selectedRunnable().length === 0}
-								onClick={() => run(selectedRunnable())}
-							>
-								Rerun selected ({selectedRunnable().length})
-							</Button>
-							<Button
-								size="sm"
-								disabled={runnable().length === 0}
-								onClick={() => run(runnable())}
-							>
-								Rerun all
-							</Button>
-							<Show when={runningCount() > 0}>
-								<span class="database-trackers__running">
-									<span class="spinner spinner--mini" />
-									Running {runningCount()}…
-								</span>
-							</Show>
-						</div>
+						<Show when={runningCount() > 0}>
+							<span class="database-trackers__running">
+								<span class="spinner spinner--mini" />
+								{runningCount() === 1
+									? "1 tracker running…"
+									: `${runningCount()} trackers running…`}
+							</span>
+						</Show>
 					</Show>
 				</Section>
 
 				<Section
-					title="Add existing tracker"
-					description="Associate another tracker with this database."
+					title="Add a tracker"
+					description="Import another tracker's games into this database too."
 				>
 					<Show
-						when={available().length > 0}
+						when={!loading()}
 						fallback={
-							<p class="database-trackers__empty">
-								Every tracker is already associated.
-							</p>
+							<div class="database-trackers__loading">
+								<span class="spinner spinner--mini" />
+							</div>
 						}
 					>
-						<div class="database-trackers__add">
-							<SelectField<number>
-								options={available().map((tracker) => tracker.id)}
-								optionValue={(id) => id}
-								optionTextValue={(id) =>
-									allTrackers().find((tracker) => tracker.id === id)?.name ??
-									String(id)
-								}
-								optionLabel={(id) =>
-									allTrackers().find((tracker) => tracker.id === id)?.name ??
-									`Tracker ${id}`
-								}
-								value={newTrackerId()}
-								onChange={setNewTrackerId}
-								placeholder="Choose a tracker…"
-								ariaLabel="Tracker to associate"
-							/>
-							<Button
-								variant="primary"
-								size="sm"
-								disabled={newTrackerId() == null}
-								onClick={() => void associate()}
-							>
-								Associate
-							</Button>
-						</div>
+						<Show
+							when={available().length > 0}
+							fallback={
+								<p class="database-trackers__note">
+									{allTrackers().length === 0
+										? "You don't have any trackers yet."
+										: "Every tracker already imports into this database."}
+								</p>
+							}
+						>
+							<div class="database-trackers__add">
+								<SelectField<number>
+									options={available().map((tracker) => tracker.id)}
+									optionValue={(id) => id}
+									optionTextValue={(id) =>
+										allTrackers().find((tracker) => tracker.id === id)?.name ??
+										String(id)
+									}
+									optionLabel={(id) =>
+										allTrackers().find((tracker) => tracker.id === id)?.name ??
+										`Tracker ${id}`
+									}
+									value={newTrackerId()}
+									onChange={setNewTrackerId}
+									placeholder="Choose a tracker…"
+									ariaLabel="Tracker to add"
+								/>
+								<Button
+									disabled={newTrackerId() == null}
+									onClick={() => void associate()}
+								>
+									Add
+								</Button>
+							</div>
+						</Show>
 					</Show>
-					<Button
-						variant="ghost"
-						size="sm"
-						class="database-trackers__new"
-						onClick={props.onOpenSettings}
-					>
-						<NewGameIcon size={13} />
-						New tracker…
-					</Button>
+					<div class="database-trackers__links">
+						<Button variant="ghost" size="sm" onClick={() => setCreating(true)}>
+							<NewGameIcon size={13} />
+							New tracker…
+						</Button>
+						<Button variant="ghost" size="sm" onClick={props.onOpenSettings}>
+							Manage all trackers…
+						</Button>
+					</div>
 				</Section>
 			</div>
+
+			<Show when={creating()}>
+				<TrackerDialog
+					tracker={null}
+					initialDatabases={[props.path]}
+					onClose={() => setCreating(false)}
+					onSaved={() => {
+						setCreating(false);
+						props.onChanged();
+						void load();
+					}}
+				/>
+			</Show>
 		</Modal>
 	);
 }

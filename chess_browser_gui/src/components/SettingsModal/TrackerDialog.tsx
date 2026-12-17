@@ -23,8 +23,8 @@ import {
 import { basename, parentPath } from "../../lib/path";
 import {
 	absoluteTime,
+	lastRunText,
 	PROVIDER_LABEL,
-	relativeTime,
 	sourceLabel,
 	TIME_CONTROL_LABELS,
 	VARIANT_LABELS,
@@ -181,6 +181,8 @@ function DatabaseRow(props: {
 
 export function TrackerDialog(props: {
 	tracker: Tracker | null;
+	/** Databases already added when the dialog opens (new trackers). */
+	initialDatabases?: string[];
 	onClose: () => void;
 	onSaved: () => void;
 }) {
@@ -264,7 +266,9 @@ export function TrackerDialog(props: {
 	);
 
 	const initialAssociations = props.tracker?.associations ?? [];
-	const [addedPaths, setAddedPaths] = createSignal<string[]>([]);
+	const [addedPaths, setAddedPaths] = createSignal<string[]>(
+		props.initialDatabases ?? [],
+	);
 	const [removedPaths, setRemovedPaths] = createSignal<string[]>([]);
 	const [pickerOpen, setPickerOpen] = createSignal(false);
 	const [broadcastPickerOpen, setBroadcastPickerOpen] = createSignal(false);
@@ -643,7 +647,7 @@ export function TrackerDialog(props: {
 													imported
 												</span>
 												<span title={absoluteTime(association.lastRunAt)}>
-													last run {relativeTime(association.lastRunAt)}
+													{lastRunText(association.lastRunAt)}
 												</span>
 											</>
 										}
