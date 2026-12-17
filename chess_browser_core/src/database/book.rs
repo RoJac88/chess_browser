@@ -106,6 +106,9 @@ pub struct BookPositionStats {
     pub moves: Vec<BookMoveStats>,
 }
 
+/// `(white_elo, black_elo)` per game id.
+pub type GameRatings = HashMap<u32, (Option<u16>, Option<u16>)>;
+
 /// A reference-database game cited by the engine analysis (e.g. a notable
 /// game in the analysed opening).
 #[derive(
@@ -465,55 +468,39 @@ impl Database {
         self.metadata_db.deleted_ids()
     }
 
-    /// The `limit` strongest games among `candidates` that really reach
-    /// `fen` (replay-verified, so stale postings are skipped), ranked by the
-    /// weaker player's rating, then the stronger one's. Soft-deleted and
-    /// unrated-on-both-sides games rank last; deleted games are skipped.
-    pub fn notable_games(
-        &self,
-        fen: &str,
-        candidates: &[u32],
-        limit: usize,
-        cancel: Option<&AtomicBool>,
-    ) -> Result<Vec<ReferenceGame>> {
-        if limit == 0 || candidates.is_empty() {
-            return Ok(Vec::new());
-        }
-        let hash = BoardState::new(Some(fen))?.hash();
-        let mut sorted: Vec<u32> = candidates.to_vec();
+    /// `(white_elo, black_elo)` of every non-deleted game among `ids`;
+    /// unknown and soft-deleted ids are left out.
+    pub fn game_ratings(&self, ids: &[u32]) -> Result<GameRatings> {
+        let mut sorted = ids.to_vec();
         sorted.sort_unstable();
-        check_cancelled(cancel)?;
-        let meta = self.metadata_db.book_rows(&sorted)?;
-        let mut ranked: Vec<(u16, u16, u32)> = meta
-            .iter()
+        Ok(self
+            .metadata_db
+            .book_rows(&sorted)?
+            .into_iter()
             .filter(|(_, m)| !m.deleted)
-            .map(|(&id, m)| {
-                let (w, b) = (m.white_elo.unwrap_or(0), m.black_elo.unwrap_or(0));
-                (w.min(b), w.max(b), id)
-            })
-            .collect();
-        // Strongest first; ties by id for determinism.
-        ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
+            .map(|(id, m)| (id, (m.white_elo, m.black_elo)))
+            .collect())
+    }
 
-        let mut out = Vec::with_capacity(limit);
-        for (index, (_, _, id)) in ranked.into_iter().enumerate() {
-            if out.len() >= limit {
-                break;
-            }
-            if index % 64 == 0 {
-                check_cancelled(cancel)?;
-            }
-            let Some(game) = self.storage.read_game(CbdbGameId(id))? else {
-                continue;
-            };
-            let Some(ply) = first_match_ply(&game.initial_fen, &game.moves, hash) else {
-                continue;
-            };
-            let tags = self.metadata_db.get_by_id(id)?.unwrap_or_default();
-            let continuation = game.moves[ply as usize..].to_vec();
-            out.push(ReferenceGame::from_tags(id, &tags, continuation));
-        }
-        Ok(out)
+    /// Ids of the non-deleted games whose players are both rated at least
+    /// `min_elo`.
+    pub fn rated_game_ids(&self, min_elo: u16) -> Result<std::collections::HashSet<u32>> {
+        self.metadata_db.ids_with_min_ratings(min_elo)
+    }
+
+    /// Game `id` cited from its first occurrence of `fen` on: `None` when it
+    /// no longer exists or no longer reaches the position (stale posting).
+    pub fn reference_game(&self, id: u32, fen: &str) -> Result<Option<ReferenceGame>> {
+        let hash = BoardState::new(Some(fen))?.hash();
+        let Some(game) = self.storage.read_game(CbdbGameId(id))? else {
+            return Ok(None);
+        };
+        let Some(ply) = first_match_ply(&game.initial_fen, &game.moves, hash) else {
+            return Ok(None);
+        };
+        let tags = self.metadata_db.get_by_id(id)?.unwrap_or_default();
+        let continuation = game.moves[ply as usize..].to_vec();
+        Ok(Some(ReferenceGame::from_tags(id, &tags, continuation)))
     }
 
     /// Streams the exact-index game ids for `hash` with tombstone filtering
@@ -1478,6 +1465,13 @@ mod tests {
         // Continuations start at the queried position (after 2...Nc6).
         assert_eq!(report.notable_games[0].continuation, vec!["f1c4", "f8c5"]);
         assert_eq!(report.notable_games[1].continuation, vec!["f1c4", "g8f6"]);
+        // A (2700–2650) is both the closest book game and the top-level one.
+        let closest = report.closest_game.as_ref().unwrap();
+        assert_eq!((closest.game.game_id, closest.shared_positions), (0, 0));
+        let top = report.top_level_game.as_ref().unwrap();
+        assert_eq!((top.game.game_id, top.ply), (0, 4));
+        // Only A has both players at 2500+ (B's Black is 2400).
+        assert_eq!(db.rated_game_ids(2500).unwrap(), [0].into_iter().collect());
 
         // The analysed game itself (id 0 here) is excluded from the counts.
         let mut reference = DatabaseReference::new(&db, Some(0), None).unwrap();
