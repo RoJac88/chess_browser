@@ -14,8 +14,9 @@ at the end tracks what changed between versions.
 
 ```text
 name.cbdb/
-├── games.dat                     authoritative game payload (component 0)
-├── games.idx                     fixed-size offset/hash index (component 1)
+├── games.dat                     game records, appended (component 0)
+├── games.idx                     authoritative per-game offset/hash entries
+│                                            (component 1)
 ├── games.ckp                     (optional) block-chained checksums sealing
 │                                            the games pair, updated on write
 ├── metadata.db                   SQLite: tags, deletions, annotations,
@@ -72,8 +73,8 @@ Component ids:
 
 | Id | Component | Files | Current version |
 | --- | --- | --- | --- |
-| 0 | game data | `games.dat` | 1 |
-| 1 | game index | `games.idx` | 1 |
+| 0 | game data | `games.dat` | 2 |
+| 1 | game index | `games.idx` | 2 |
 | 2 | exact-position index | `positions/seg_*.{dat,idx}` | 3 |
 | 3 | mask index | `mask/seg_*.{dat,idx}` | 1 |
 | 4 | game facts | `games.facts` | 1 |
@@ -100,9 +101,11 @@ Checksum placement follows mutability:
   Sealed checksums are validated by `chess_browser_cli verify` (default and
   `--deep`), not on every open (queries binary-search these files constantly).
 * **Append-heavy files** rely on finer-grained checksums instead: every
-  `games.dat` record embeds its own CRC and every `games.idx` entry carries a
-  CRC over its first 16 bytes. Bit rot surfaces as a typed corruption error
-  at read time, with the offending record or slot identified.
+  `games.dat` record ends with a 32-bit CRC seeded with its game id, and
+  every `games.idx` entry carries a CRC over its first 16 bytes. Bit rot,
+  and an entry pointing at another game's record, surface as a typed
+  corruption error at read time, with the offending record or slot
+  identified.
 * **The games pair** additionally carries an optional sealed checkpoint
   (`games.ckp`): the xxh3-64 of every 4 MiB block of the sealed `games.dat`
   prefix plus the sealed `games.idx` length. Appends extend it incrementally
@@ -136,28 +139,39 @@ flat headers.
 
 ### games.dat
 
-After the common header, records are variable-length:
+After the common header, `games.dat` holds variable-length records, one per
+game, in no particular order: `games.idx` says where each game's record is.
 
 ```text
-game_id     u32   little-endian
-flags       u8    bit 0 = payload is zstd-compressed
-fen_len     u16   initial FEN byte length
-move_count  u16
-payload_len u32   uncompressed payload size
-stored_len  u32   bytes of stored_payload that follow
-crc         u64   xxh3-64 over the fields above (excluding crc) || stored_payload
-payload[stored_len]
+body_len  varint    LEB128, bytes of body (at most 16 MiB)
+body:
+  flags   u8        bit 0 = custom start position, bit 1 = text moves;
+                    other bits must be zero
+  [fen_len varint, fen bytes]          only with bit 0
+  moves             without bit 1: one u16 move code per ply
+                    with bit 1: (len u8, UCI text) per ply
+crc       u32       low 32 bits of xxh3-64(body_len ‖ body, seed = game id)
 ```
 
-The payload keeps the historical body layout — FEN bytes followed by
-length-prefixed UCI move strings — optionally compressed as one unit with
-zstd level 3. Records below ~256 bytes, and any record where compression does
-not shrink the payload, are stored raw; the per-record flag makes mixed
-framing valid forever. Typical UCI/FEN payloads compress to a fraction of
-their raw size, at modest CPU cost on read (one zstd frame per game).
+* **Moves** are the next-move codes of the exact index (see
+  [Exact segments](#exact-segments-component-version-3)): `from | to << 6 |
+  promotion << 12`, exactly reversible to the UCI text. A game with any
+  move that has no code (anything but plain lowercase UCI) stores all its
+  moves as text instead, so every game reads back as imported. The ply
+  count follows from the body length.
+* **The standard starting position is not stored**; a game from any other
+  position (`[SetUp "1"]`/`[FEN]`) stores its FEN.
+* **No game id is stored.** The CRC is seeded with the id instead, so a
+  record read for the wrong game fails its check like a damaged one does.
 
-Every read path validates the CRC first; mismatched checksums, unknown flags,
-truncated payloads and failed decompression all surface as
+An average game of the reference database (79 plies) takes 166 bytes,
+half the size of the v4 records (322 bytes, zstd-compressed where that
+helped); all 9.8M of its games round-trip exactly, none needing text moves. Per-record compression no longer pays: zstd saves under 1 % on
+move codes. Replaying a record needs no text parsing; boards apply each
+code directly.
+
+Every read path validates the CRC first; mismatched checksums, unknown
+flags, invalid move codes and truncated records all surface as
 `DatabaseCorrupt("…")` errors naming the record or offset.
 
 ### games.idx
@@ -166,27 +180,36 @@ One 24-byte entry per game in game-id order, after the common header:
 
 | Bytes | Meaning |
 | --- | --- |
-| 0..8  | byte offset of the record inside `games.dat` |
+| 0..8  | byte offset of the game's record inside `games.dat` |
 | 8..16 | deduplication identity hash |
 | 16..24| xxh3-64 CRC over bytes 0..16 |
 
 Entry count is `(file_size − 32) / 24`. Random-access lookup reads one entry,
-validates its CRC, seeks once into `games.dat` and decodes exactly one record.
-Variable-length records mean mainline edits rewrite the pair through fsynced
-temp files renamed over the originals; abandoned appends roll back to their
-original lengths (and across crashes via the journal, see below). Rewrites
-(mainline edits, purge) stream one record at a time and copy every
-untouched record as its stored bytes — CRC-checked, never decompressed or
-re-encoded, so each keeps the compression level it was imported with; a
-renumbered survivor only has its id field patched and its CRC re-sealed.
-The edited record is encoded at the database's import compression level
-(`db_settings`). The rewrite requires every `games.idx` offset to match the
-position of the record stream, and fails on any mismatch or bad CRC rather
-than copying it on. Identity-only
-edits (White/Black/year changed while the mainline stays put) take a cheaper
-path: the affected 24-byte entry's hash column is patched in place and
-re-CRC'd, leaving `games.dat` untouched.
+validates its CRC, seeks once into `games.dat` and decodes exactly one
+record. Sequential readers (index rebuilds, record scans) follow the
+entries too, seeking only where a record is out of place.
 
+**`games.idx` is authoritative.** Offsets need not increase, and records
+no entry points at are dead space:
+
+* **Imports** append records and entries; abandoned appends roll back to
+  the original lengths (and across crashes via the journal, see below).
+* **Mainline edits** append the game's new record to `games.dat`, sync it,
+  then rewrite the game's one entry in place. The old record stays behind
+  as dead space; nothing else moves, so the edit costs one record instead of
+  a rewrite of the whole pair.
+* **Identity-only edits** (White/Black/year changed while the mainline
+  stays put) patch the entry's hash column in place and re-CRC it, leaving
+  `games.dat` untouched.
+* **Purge and vacuum** rewrite the pair through synced temp files renamed
+  over the originals, copying only records an entry points at: purge drops
+  the deleted games and renumbers the survivors, vacuum keeps every game.
+  Records are copied as stored, each checked against its CRC on the way
+  (a renumbered record has its CRC re-sealed under its new id), so the
+  rewrite fails on corruption rather than copying it on.
+
+`maintenance_report` (`status`, the GUI's Storage section) reports the
+bytes the dead records take.
 The identity hash covers the initial position, players, year and mainline
 moves. It deliberately excludes custom PGN tags so tag edits cannot silently
 change dedup semantics.
@@ -232,11 +255,10 @@ change dedup semantics.
   external journal file is ambiguous (see
   [Cross-File Transactions](#cross-file-transactions)).
 * `db_settings(key, value)` — generic key-value store of per-database
-  defaults (schema v3). Holds the import compression level under
-  `import.compression_level`; unset keys fall back to built-in defaults, so
-  the built-in default (zstd level 3) applies until a tool or the GUI
-  stores one. It also holds `facts.gen`, the generation counter behind
-  [`games.facts`](#per-game-facts-gamesfacts).
+  settings (schema v3). It holds `facts.gen`, the generation counter behind
+  [`games.facts`](#per-game-facts-gamesfacts), and
+  `book.start_backfilled`. Builds before v5 also stored an import
+  compression level under `import.compression_level`; v5 ignores the key.
 * Triggers `facts_gen_on_update` (after an update that changes `game_id`,
   `deleted`, `result`, `white_elo`, `black_elo` or `date_year`) and
   `facts_gen_on_delete` (after any row deletion) increment `facts.gen`. They
@@ -573,14 +595,17 @@ replace a mapped file fails, and the query falls back to SQLite.
 ## Cross-File Transactions
 
 Operations that span SQLite and the binary files (ingest batches, single-game
-creation, mainline edits, purge) follow a strict ordering recorded in
+creation, edits, purge, vacuum) follow a strict ordering recorded in
 `ops.journal` (JSON lines: `{txn, op, phase, data}`):
 
 1. `begin` — operation identity plus undo anchors (e.g. current file lengths,
-   journaled tags/annotation payloads for redo);
-2. binary writes complete **and are fsynced** → `binaries` phase (edits and
-   purge record the new file lengths; purge additionally records its id remap
-   in a `remap` phase; ingest records none);
+   journaled tags/annotation payloads for redo); an edit (`edit-relocate`)
+   records the game's old `games.idx` entry and the `games.dat` length, a
+   pair rewrite (`rewrite-pair`) the deleted ids and the game count, which
+   fix the renumbering;
+2. binary writes complete **and are fsynced** → `binaries` phase for
+   ingest and edits; a pair rewrite records `prepared` once both temp files
+   are complete, before the first rename;
 3. SQLite work runs in one transaction whose last statement inserts a
    sentinel row into `ops_journal(txn, op)`; commit (a `sqlite` phase entry
    marks the fact);
@@ -591,12 +616,16 @@ Because binaries are durable before SQLite commits, an interrupted operation
 is classified at open time (under a temporary exclusive lock) and resolved:
 
 * **SQLite never committed** → ingest undo: truncate `games.dat`/`games.idx`
-  back to the anchored lengths and delete deterministic temp leftovers. For
-  edits, if the binaries were swapped or the temp files are complete,
-  recovery instead *redoes*: completes the renames, flags the indexes dirty,
-  replays the SQLite writes from the journaled payload, and writes the
-  sentinel. Purge with swapped binaries but uncommitted SQLite likewise
-  redoes its metadata side exactly from the journaled remap.
+  back to the anchored lengths and delete deterministic temp leftovers. An
+  edit without its `binaries` phase is undone the same way: its old entry
+  is written back and `games.dat` truncated to the journaled length; with
+  the phase, recovery *redoes* the SQLite writes from the journaled payload
+  and writes the sentinel. A pair rewrite without `prepared` deletes its
+  temps; with it, recovery completes whichever renames are missing, drops
+  the checkpoint, and for a purge flags the indexes dirty and replays the
+  metadata renumbering. (Builds before v5 journaled edits as `edit` and
+  purges as `purge`, rewriting the pair; their recovery is kept for
+  journals those builds left behind.)
 * **SQLite committed** → finish forward: missing index work degrades to a
   dirty marker.
 
@@ -609,8 +638,8 @@ treated as end-of-log.
 nothing. It checks:
 
 * header validity of every binary file (magic, epoch, component, version);
-* structural validation of `games.idx`: entry CRCs, monotonic offsets, bounds
-  against `games.dat`;
+* structural validation of `games.idx`: entry CRCs and offsets inside
+  `games.dat`;
 * sealed payload checksums of all segment files;
 * sealed block checksums of the `games.ckp` checkpoint, when one is present.
   Missing `games.dat`/`games.idx` abort with an error rather than a report
@@ -618,16 +647,18 @@ nothing. It checks:
   presence is enforced at open time (see
   [Index recovery](#index-recovery)).
 
-`--deep` additionally decodes every game record — verifying each record CRC,
-decompressing compressed payloads and reporting the offending record on
-mismatch — plus reports checked record/entry counts.
+`--deep` additionally decodes every game record through its entry —
+verifying each record CRC and move code and reporting the offending record
+on mismatch — checks that no two entries share a record, and reports
+checked record/entry counts.
 
 ## Deletion and Purge
 
 Deleting a game flips its SQLite `deleted` flag: cheap, reversible, and
 postings remain but are filtered from results. Purge physically rewrites
-`games.dat`/`games.idx` (renumbering survivors contiguously), removes metadata
-rows under the journaled transaction, vacuums, clears the maintenance lists
+`games.dat`/`games.idx` (renumbering survivors contiguously and dropping the
+dead records edits left), removes metadata rows under the journaled
+transaction, vacuums, clears the maintenance lists
 (renumbering invalidates them wholesale), and rebuilds both indexes. Purge is
 explicit precisely because its cost is proportional to database size. Its
 rewrite streams (memory stays at one record), and explicit rebuilds and
@@ -639,52 +670,61 @@ Attributed games keep their source file's ledger slot open when purged, so
 the source's presence reports them as missing and a reimport of that file
 restores them without extending the ledger.
 
+Vacuum (`chess_browser_cli vacuum`, the GUI's Vacuum task) reclaims the
+dead records without deleting anything: when there are any, it rewrites the
+pair keeping every game under its id, so no index, facts row or SQLite row
+changes. It then vacuums `metadata.db`.
+
 ## Migrations
 
-Only one hop needs `migrate`: **v3 → v4** (`MIN_MIGRATABLE_VERSION = 3`).
-**v4 → v5** needs no migration step: v5 changes only derived data. Opening a
-v4 database drops its exact segments (component version 2) as stale and
-flags the index for a rebuild, and `games.facts` is built on first use.
+`migrate` upgrades **v3 and v4** databases to v5 in one run
+(`MIN_MIGRATABLE_VERSION = 3`). v1/v2 databases predate the current storage
+code and must be re-imported from PGN. Databases written by a newer build
+are rejected with an upgrade hint rather than guessed at. An operation left
+unfinished by the older build is recovered first, the way opening the
+database would.
 
-The migrator rewraps bytes without ever replaying games:
+The migrator converts records without replaying games:
 
-1. **Games pair**: stream legacy records (id + FEN + UCI body) into fresh v4
-   framing (CRCs added, compression chosen per record) and rebuild
-   `games.idx` as header + CRC'd 24-byte entries from fresh offsets paired
-   with the legacy hash column. Both temp files are fsynced before the two
-   renames; a crash between renames leaves "current dat + legacy idx", which
-   the next run detects and heals deterministically.
-2. **Mask segments**: each `.dat` streams verbatim under a new sealed
-   header; each `.idx` is reheaded with its entry offsets shifted by +24
-   bytes to account for the larger header. Each stage is atomic and
+1. **Games pair**: stream the old records — v3 flat records (id + FEN +
+   UCI text), or v4 records (zstd-compressed or raw, CRC-checked, read
+   through the v4 entries) — into v5 records with the same ids, and write
+   a fresh `games.idx` from their offsets paired with the old hash column.
+   Both temp files are fsynced, and the checkpoint removed, before the two
+   renames (`games.dat` first); a crash between the renames leaves "current
+   dat + older idx", which the next run detects and heals by rebuilding the
+   index from the new dat and the old hashes. On the reference database
+   (9.8M games) `games.dat` shrinks from 3.16 GB to 1.63 GB.
+2. **Mask segments** (v3 only): each `.dat` streams verbatim under a new
+   sealed header; each `.idx` is reheaded with its entry offsets shifted by
+   +24 bytes to account for the larger header. Each stage is atomic and
    idempotent.
-3. **Exact index**: dropped and flagged stale (`positions.dirty`) instead of
-   reheaded — the v4 exact payload (component version 2: deduplicated
-   delta-varint game-id groups) differs from the legacy per-occurrence
-   layout, and derived data never justifies a byte-level migration. The
-   next board search rebuilds the index lazily from the rewritten games
-   pair.
+3. **Exact index** (v3 only): dropped and flagged stale (`positions.dirty`)
+   instead of reheaded — derived data never justifies a byte-level
+   migration. The next board search rebuilds the index lazily from the
+   rewritten games pair. A v4 database's exact segments (component version
+   2) are dropped the same way when it is first opened after the migration.
+4. The checkpoint is rebuilt over the new pair.
 
-The mask index contents are untouched, so no mask reindex is needed
-afterwards. v1/v2 databases predate the current storage code and must be
-re-imported from PGN. Databases written by a newer build are rejected with
-an upgrade hint rather than guessed at.
+Game ids do not change, so the mask index, `games.facts` and `metadata.db`
+stay valid as they are. The v4 → v5 conversion is the only step that reads
+v4 records; the rest of the code knows only the v5 layout.
 
 **Compatibility rules** (what each build does with files it did not write):
 
 | Found on open | Games pair | Index segments | `metadata.db` |
 | --- | --- | --- | --- |
 | Older (legacy v3) | `migrate` | dropped, rebuilt lazily | migrated in place |
-| Older component version | `migrate` (once one exists) | dropped, rebuilt lazily | migrated in place |
+| Older component version | `migrate` | dropped, rebuilt lazily | migrated in place |
 | Newer component version | open refused | open refused, files kept | open refused |
 | Unknown layout epoch | open refused | open refused, files kept | — |
 
 "Open refused" surfaces as `IncompatibleVersion { found, supported }` with
 `found > supported`; the GUI reports it as "created by a newer version"
-instead of offering an upgrade. A per-component migration ladder (v_n →
-v_n+1 steps for the games pair) is deferred until the first component
-version bump that needs one: at v4 there is nothing to chain. All stages run under exclusive
-locks and are resumable by simply rerunning `chess_browser_cli migrate`.
+instead of offering an upgrade. A v4 build refuses a v5 games pair this way
+(component version 2), so it never misreads the new records. All stages run
+under exclusive locks and are resumable by simply rerunning
+`chess_browser_cli migrate`.
 
 ## Key Decisions and Tradeoffs
 
@@ -692,17 +732,18 @@ locks and are resumable by simply rerunning `chess_browser_cli migrate`.
   metadata/index representations while remaining easy to copy as one unit.
 - Self-describing headers with per-component versions buy painless partial
   evolution at the cost of a slightly larger fixed header on every file.
-- Per-record/per-entry checksums trade ~25 bytes per game for immediate,
+- Per-record/per-entry checksums trade ~12 bytes per game for immediate,
   precisely located bit-rot detection; sealed segment checksums cover the
   immutable index payloads without taxing query latency, and a block-chained
   `games.ckp` checkpoint closes the remaining gap for lost tails and
   never-decoded regions.
-- zstd per record shrinks UCI/FEN-heavy databases substantially; tiny records
-  stay raw, and the flag byte keeps the choice per-record forever. The level
-  is an encode-time choice only — a per-database default lives in
-  `db_settings` (the GUI edits it; imports use it), the CLI may override it
-  per import via `--compression-level`, and archival and interactive
-  databases can mix freely.
+- Two-byte move codes and an implied standard start make a game record about
+  as small as compressing it would, without a decompression step on every
+  read or a compression level to choose. Text moves remain as a per-record
+  fallback, so no game is ever refused or altered for its notation.
+- Relocatable records (an authoritative `games.idx`) make a mainline edit
+  cost one appended record; the price is dead space until a vacuum or purge
+  rewrites the pair.
 - Binaries-first ordering plus a small intent journal gives real crash
   consistency across SQLite and flat files without a heavyweight WAL layer.
 - Single-writer/multi-reader locking matches SQLite WAL ergonomics for the
@@ -725,14 +766,31 @@ Remaining ideas, roughly in order of expected value:
 
 ## Format Changelog
 
-### v5 — exact index v3 (single-game table, stored next moves), games.facts
+### v5 — compact relocatable game records, exact index v3, games.facts
 
-Exact-index component version 2 → 3, new component 4 (`games.facts`),
-format era 4 → 5. Only derived data changed, so nothing is migrated: opening
-a v4 database drops its exact segments as stale and flags
-`positions.dirty`, and the facts file is built when first needed. Builds
-from before the forward-compatibility guards treat v3 segments as stale too
-(and drop them); builds with the guards refuse the open.
+Game data and game index component versions 1 → 2, exact-index component
+version 2 → 3, new component 4 (`games.facts`), format era 4 → 5. v4
+databases need `migrate` (the GUI's Upgrade format), which converts the
+games pair; the exact index is dropped as stale and rebuilt, and the facts
+file is built when first needed. v4 builds refuse v5 databases.
+
+- **Compact game records**: two-byte move codes (UCI text only for moves
+  without a code), no stored standard starting position, no stored game
+  id or move count, a varint length and a 32-bit CRC seeded with the game
+  id. On the reference database the average record went from 322 to
+  about 166 bytes.
+- **Relocatable records**: `games.idx` is authoritative and its offsets
+  may point anywhere. A mainline edit appends one record and rewrites one
+  entry instead of rewriting the whole pair; vacuum and purge reclaim the
+  dead records. Edits are journaled as `edit-relocate`, pair rewrites as
+  `rewrite-pair`, whose `prepared` phase lets recovery finish a rewrite
+  interrupted between its two renames (a purge interrupted there could not
+  be recovered before).
+- **Compression removed**: the per-database import compression level
+  (`db_settings` key `import.compression_level`), the CLI's
+  `--compression-level` and `set-compression-level`, and the GUI's import
+  defaults section are gone; the GUI's Storage section shows record stats
+  and reclaimable space instead.
 
 - **Single-game positions in their own table**: keys reached by one game
   are `(key, game id)` entries packed behind a bucket directory, with no

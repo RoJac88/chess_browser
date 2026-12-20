@@ -81,16 +81,12 @@ impl Database {
     ///   `annotations` row. Changing White, Black or Year additionally patches
     ///   the game's single fixed-size `games.idx` hash entry in place, because
     ///   those fields are part of the dedup identity.
-    /// - Editing the mainline itself is **expensive on large databases**, but
-    ///   the cost is deferred. The `games.dat` record is variable-length and
-    ///   cannot be rewritten in place, so [`Storage::rewrite_game`] rewrites
-    ///   the whole `games.dat` / `games.idx` pair immediately (O(total games)
-    ///   in file size). The append-only position and mask indexes (which only
-    ///   index mainline positions) are instead flagged dirty and rebuilt from
-    ///   scratch by replaying every game via [`Database::rebuild_indexes`] on
-    ///   demand, the first time a board search needs them. Saving therefore
-    ///   stays proportional to the database file size, and repeated mainline
-    ///   edits trigger a single deferred rebuild instead of one per save.
+    /// - Editing the mainline or the starting position appends a new record
+    ///   to `games.dat` and points the game's `games.idx` entry at it
+    ///   ([`Storage::relocate_game`]); the old record stays behind as dead
+    ///   space until the next purge. The game is queued for incremental
+    ///   re-indexing and tombstoned, so its stale postings vanish from
+    ///   queries at once and the next board search indexes the new mainline.
     ///
     /// Transport note: Tauri parses every incoming IPC payload into a
     /// `serde_json::Value` with a hard-capped nesting depth of 128 (see
@@ -114,8 +110,8 @@ impl Database {
     /// starting position (the GUI's "set up position" feature): the
     /// annotation moves are validated against it, the record is rewritten
     /// with it, and it becomes part of the dedup identity. A FEN change
-    /// therefore always takes the full-rewrite path. An empty or
-    /// whitespace-only FEN keeps the stored position.
+    /// therefore always relocates the record. An empty or whitespace-only
+    /// FEN keeps the stored position.
     pub fn save_game_with_initial_fen(
         &mut self,
         id: CbdbGameId,
@@ -179,35 +175,32 @@ impl Database {
         }
 
         // Cross-file transaction (see `journal`): binaries first, SQLite
-        // commit second, journal commit last. The journaled tags and
-        // annotation payload let recovery replay the SQLite side if a crash
-        // lands between the binary swap and the metadata commit.
-        // A rewritten record is encoded like a fresh import into this
-        // database; every other record keeps its stored bytes.
-        let compression_level = self.effective_compression_level()?;
+        // commit second, journal commit last. The journaled `games.idx`
+        // entry and file length let recovery undo the binary step if the
+        // crash lands before it completed; the journaled tags and
+        // annotation payload let it replay the SQLite side if the crash
+        // lands after.
         let txn = journal::next_txn_id(&self.metadata_db)?;
         let facts_before = crate::facts::current_generation(&self.path, &self.metadata_db);
+        let (old_offset, old_hash) = self.storage.idx_entry(id)?;
+        let dat_len = std::fs::metadata(self.path.join("games.dat"))?.len();
         let outcome = journal::scoped(
             self.path.clone(),
             txn,
-            "edit",
+            journal::OP_EDIT_RELOCATE,
             serde_json::json!({
                 "game_id": id.0,
                 "moves_count": new_mainline.len(),
                 "tags": tags,
                 "annotations": annotations,
+                "dat_len": dat_len,
+                "old_offset": old_offset,
+                "old_hash": old_hash,
             }),
             |txn| {
-                let mut binaries_len: Option<(u64, u64)> = None;
                 if mainline_changed || position_changed {
                     self.storage
-                        .rewrite_game(
-                            id,
-                            effective_fen,
-                            &new_mainline,
-                            new_hash,
-                            compression_level,
-                        )?;
+                        .relocate_game(id, effective_fen, &new_mainline, new_hash)?;
                     // Incremental maintenance: the game is queued for delta
                     // re-indexing and tombstoned so stale postings vanish from
                     // queries immediately. No full rebuild marker.
@@ -217,28 +210,19 @@ impl Database {
                         &[id.0],
                     )?;
                     crate::index_maintenance::tombstone_ids(&self.path, &[id.0])?;
-                    binaries_len = Some((
-                        std::fs::metadata(self.path.join("games.dat"))?.len(),
-                        std::fs::metadata(self.path.join("games.idx"))?.len(),
-                    ));
                 } else if hash_changed {
                     self.storage
                         .update_game_hash(id, stored.game_hash, new_hash)?;
-                    // In-place 24-byte patch: nothing for recovery to redo.
-                    binaries_len = Some((
-                        std::fs::metadata(self.path.join("games.dat"))?.len(),
-                        std::fs::metadata(self.path.join("games.idx"))?.len(),
-                    ));
                 }
+                // From here on recovery finishes the edit instead of undoing
+                // it: the binaries are synced, and a relocated game is
+                // already queued and tombstoned.
                 Journal::record(
                     &self.path,
                     txn,
-                    "edit",
+                    journal::OP_EDIT_RELOCATE,
                     "binaries",
-                    Some(serde_json::json!({
-                        "new_dat_len": binaries_len.map(|(d, _)| d),
-                        "new_idx_len": binaries_len.map(|(_, i)| i),
-                    })),
+                    None,
                 )?;
 
                 let tx = self.metadata_db.begin_transaction()?;
@@ -266,7 +250,7 @@ impl Database {
                     // original back alongside this edited version).
                     self.metadata_db.clear_game_source(id.0)?;
                 }
-                self.metadata_db.record_txn(txn, "edit")?;
+                self.metadata_db.record_txn(txn, journal::OP_EDIT_RELOCATE)?;
                 tx.commit()?;
 
                 if mainline_changed || hash_changed {
@@ -343,7 +327,7 @@ impl Database {
         let mut exact_postings: Vec<ExactPosting> = Vec::with_capacity(hashes.len());
         crate::position_index::exact_postings(
             &hashes,
-            |ply| mainline[ply].as_str(),
+            |ply| crate::move_code::from_uci(&mainline[ply]),
             game_id,
             &mut exact_postings,
         );
@@ -479,6 +463,33 @@ impl Database {
         result
     }
 
+    /// Rewrites the games pair without the records edits replaced, when
+    /// there are any. Game ids do not change, so nothing else is touched.
+    /// Returns the bytes `games.dat` shrank by.
+    pub(crate) fn compact_games(&mut self) -> Result<u64> {
+        self.ensure_writable()?;
+        if self.storage.reclaimable_bytes()? == 0 {
+            return Ok(0);
+        }
+        let dat_len = || std::fs::metadata(self.path.join("games.dat")).map(|m| m.len());
+        let before = dat_len()?;
+        let txn = journal::next_txn_id(&self.metadata_db)?;
+        let games = self.storage.game_count()?;
+        journal::scoped(
+            self.path.clone(),
+            txn,
+            journal::OP_REWRITE_PAIR,
+            serde_json::json!({ "deleted": [], "games": games }),
+            |txn| {
+                let pending = self.storage.prepare_rewrite(|_| true)?;
+                Journal::record(&self.path, txn, journal::OP_REWRITE_PAIR, "prepared", None)?;
+                self.storage.install_rewrite(pending)?;
+                Ok(())
+            },
+        )?;
+        Ok(before.saturating_sub(dat_len()?))
+    }
+
     /// Physically removes all soft-deleted games: the `games.dat` /
     /// `games.idx` pair is compacted with survivors renumbered contiguously,
     /// the metadata database drops their rows and renumbers, and the position
@@ -494,46 +505,30 @@ impl Database {
             return Ok(0);
         }
 
-        // Cross-file transaction (see `journal`): the renumbering remap is
-        // journaled so recovery can replay the SQLite side exactly.
+        // Cross-file transaction (see `journal`): the deleted ids and the
+        // game count determine the renumbering, so recovery can replay the
+        // SQLite side exactly once the new pair is in place.
         let txn = journal::next_txn_id(&self.metadata_db)?;
-        let deleted_list: Vec<u32> = deleted.iter().map(|id| id.0).collect();
+        let mut deleted_list: Vec<u32> = deleted.iter().map(|id| id.0).collect();
+        deleted_list.sort_unstable();
+        let games = self.storage.game_count()?;
         journal::scoped(
             self.path.clone(),
             txn,
-            "purge",
-            serde_json::json!({ "deleted": deleted_list }),
+            journal::OP_REWRITE_PAIR,
+            serde_json::json!({ "deleted": deleted_list, "games": games }),
             |txn| {
-                let remap = self.storage.purge_games(&deleted)?;
-                Journal::record(
-                    &self.path,
-                    txn,
-                    "purge",
-                    "binaries",
-                    Some(serde_json::json!({
-                        "new_dat_len": std::fs::metadata(self.path.join("games.dat"))?.len(),
-                        "new_idx_len": std::fs::metadata(self.path.join("games.idx"))?.len(),
-                    })),
-                )?;
-
-                let purged_any = !remap.is_empty();
+                let pending = self.storage.prepare_rewrite(|id| !deleted.contains(&id))?;
+                Journal::record(&self.path, txn, journal::OP_REWRITE_PAIR, "prepared", None)?;
+                let remap = self.storage.install_rewrite(pending)?;
                 let raw_remap: HashMap<u32, u32> =
                     remap.iter().map(|(old, new)| (old.0, new.0)).collect();
-                if purged_any {
-                    Journal::record(
-                        &self.path,
-                        txn,
-                        "purge",
-                        "remap",
-                        Some(serde_json::to_value(&raw_remap)?),
-                    )?;
-                }
 
                 // The sentinel row is written inside purge's own transaction.
-                if purged_any {
-                    self.metadata_db.purge(&raw_remap, Some(txn))?;
-                } else {
+                if raw_remap.is_empty() {
                     self.metadata_db.purge_all(Some(txn))?;
+                } else {
+                    self.metadata_db.purge(&raw_remap, Some(txn))?;
                 }
                 self.metadata_db.vacuum()?;
                 self.mark_indexes_dirty()?;

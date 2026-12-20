@@ -10,6 +10,8 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU32, Ordering};
 
+    const STANDARD_FEN: &str = crate::metadata_db::STANDARD_START_FEN;
+
     fn write_pgn(path: &Path) {
         write_pgn_event(path, "Test");
     }
@@ -98,47 +100,6 @@ mod tests {
                 .any(|event| event.0 == ImportPhase::Persisting)
         );
         assert_eq!(events.last().unwrap().0, ImportPhase::Completed);
-    }
-
-    /// An import with a non-default compression level must store the game
-    /// compressed (when the payload is big enough to shrink) and read it
-    /// back identically.
-    #[test]
-    fn ingest_with_custom_compression_level_roundtrips() {
-        let db_path = temp_db();
-        let mut db = Database::create(db_path.clone()).unwrap();
-        let pgn_path = db_path.join("archive.pgn");
-        let mut movetext = String::new();
-        for _ in 0..50 {
-            movetext.push_str("Nf3 Nf6 Ng1 Ng8 ");
-        }
-        movetext.push_str("1-0");
-        std::fs::write(
-            &pgn_path,
-            format!(
-                "[Event \"Long\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"1-0\"]\n\n{movetext}\n"
-            ),
-        )
-        .unwrap();
-
-        let report = db
-            .ingest_pgn_with_options(
-                &pgn_path,
-                &IngestOptions {
-                    compression_level: Some(19),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        assert_eq!(report.games_added, 1);
-
-        let game = db.get_game(CbdbGameId(0)).unwrap().unwrap();
-        assert_eq!(game.moves.len(), 200);
-        assert_eq!(game.moves[0], "g1f3");
-
-        // The record's flag byte must mark the payload as zstd-compressed.
-        let bytes = std::fs::read(db_path.join("games.dat")).unwrap();
-        assert_eq!(bytes[crate::format::HEADER_SIZE + 4] & 1, 1);
     }
 
     #[test]
@@ -728,6 +689,201 @@ mod tests {
             &db_path,
             crate::position_index::IndexKind::Exact
         ));
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    /// Ingests three short games (ids 0..3) for the recovery tests.
+    fn three_game_db() -> PathBuf {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn = db_path.join("in.pgn");
+        std::fs::write(
+            &pgn,
+            "[White \"A\"]\n[Black \"B\"]\n[Result \"1-0\"]\n\n1. e4 e5 2. Nf3 1-0\n\n\
+             [White \"C\"]\n[Black \"D\"]\n[Result \"0-1\"]\n\n1. d4 d5 0-1\n\n\
+             [White \"E\"]\n[Black \"F\"]\n[Result \"*\"]\n\n1. c4 *\n",
+        )
+        .unwrap();
+        assert_eq!(db.ingest_pgn(&pgn).unwrap().games_added, 3);
+        db_path
+    }
+
+    fn relocate_begin(db_path: &Path, txn: u64, white: &str) -> serde_json::Value {
+        let storage = crate::storage::Storage::open_existing(db_path).unwrap();
+        let (old_offset, old_hash) = storage.idx_entry(CbdbGameId(0)).unwrap();
+        let dat_len = std::fs::metadata(db_path.join("games.dat")).unwrap().len();
+        serde_json::json!({"txn": txn, "op": journal::OP_EDIT_RELOCATE, "phase": "begin",
+            "data": {"game_id": 0, "moves_count": 1, "tags": {"white": white},
+                     "annotations": null, "dat_len": dat_len,
+                     "old_offset": old_offset, "old_hash": old_hash}})
+    }
+
+    /// A relocating edit that crashed before its `binaries` phase is undone:
+    /// the old `games.idx` entry comes back and the appended record goes.
+    #[test]
+    fn relocating_edit_crash_before_binaries_is_undone() {
+        let db_path = three_game_db();
+        let dat_before = std::fs::read(db_path.join("games.dat")).unwrap();
+        let idx_before = std::fs::read(db_path.join("games.idx")).unwrap();
+        journal_line(&db_path, relocate_begin(&db_path, 999, "Changed"));
+        crate::storage::Storage::open_existing(&db_path)
+            .unwrap()
+            .relocate_game(CbdbGameId(0), STANDARD_FEN, &["c2c4".to_string()], 0x77)
+            .unwrap();
+        assert_ne!(std::fs::read(db_path.join("games.idx")).unwrap(), idx_before);
+
+        let db = Database::open_reader(db_path.clone()).unwrap();
+        assert!(!db_path.join("ops.journal").exists());
+        assert_eq!(std::fs::read(db_path.join("games.dat")).unwrap(), dat_before);
+        assert_eq!(std::fs::read(db_path.join("games.idx")).unwrap(), idx_before);
+        assert_eq!(db.storage.read_game(CbdbGameId(0)).unwrap().unwrap().moves.len(), 3);
+        let tags = db.metadata_db.get_by_id(0).unwrap().unwrap();
+        assert_eq!(tags.white.as_deref(), Some("A"));
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    /// After its `binaries` phase a relocating edit is finished: the SQLite
+    /// side is replayed and no full index rebuild is flagged.
+    #[test]
+    fn relocating_edit_crash_after_binaries_replays_sqlite() {
+        let db_path = three_game_db();
+        journal_line(&db_path, relocate_begin(&db_path, 999, "Renamed"));
+        crate::storage::Storage::open_existing(&db_path)
+            .unwrap()
+            .relocate_game(CbdbGameId(0), STANDARD_FEN, &["c2c4".to_string()], 0x77)
+            .unwrap();
+        journal_line(
+            &db_path,
+            serde_json::json!({"txn": 999, "op": journal::OP_EDIT_RELOCATE, "phase": "binaries"}),
+        );
+
+        let db = Database::open_reader(db_path.clone()).unwrap();
+        assert!(!db_path.join("ops.journal").exists());
+        let game = db.storage.read_game(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(game.moves, vec!["c2c4".to_string()]);
+        assert_eq!(game.game_hash, 0x77);
+        let tags = db.metadata_db.get_by_id(0).unwrap().unwrap();
+        assert_eq!(tags.white.as_deref(), Some("Renamed"));
+        assert!(!Database::index_is_dirty(&db_path, crate::position_index::IndexKind::Exact));
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    /// A purge that crashed between its two renames is finished on open:
+    /// the index temp is installed and the metadata renumbered to match.
+    #[test]
+    fn purge_crash_between_renames_is_completed() {
+        let db_path = three_game_db();
+        {
+            let db = Database::open(db_path.clone()).unwrap();
+            db.delete_game(CbdbGameId(1)).unwrap();
+            let pending = db.storage.prepare_rewrite(|id| id != CbdbGameId(1)).unwrap();
+            drop(pending);
+        }
+        journal_line(
+            &db_path,
+            serde_json::json!({"txn": 999, "op": journal::OP_REWRITE_PAIR, "phase": "begin",
+                               "data": {"deleted": [1], "games": 3}}),
+        );
+        journal_line(
+            &db_path,
+            serde_json::json!({"txn": 999, "op": journal::OP_REWRITE_PAIR, "phase": "prepared"}),
+        );
+        std::fs::rename(db_path.join("games.dat.tmp"), db_path.join("games.dat")).unwrap();
+
+        let mut db = Database::open(db_path.clone()).unwrap();
+        assert!(
+            !db_path.join("ops.journal").exists(),
+            "{}",
+            std::fs::read_to_string(db_path.join("ops.journal")).unwrap_or_default()
+        );
+        assert!(!db_path.join("games.idx.tmp").exists());
+        assert_eq!(db.game_count().unwrap(), 2);
+        let survivor = db.storage.read_game(CbdbGameId(1)).unwrap().unwrap();
+        assert_eq!(survivor.moves, vec!["c2c4".to_string()]);
+        assert_eq!(db.metadata_db.get_by_id(1).unwrap().unwrap().white.as_deref(), Some("E"));
+        assert!(db.metadata_db.get_by_id(2).unwrap().is_none());
+        assert!(crate::verify::verify(&db_path, true).unwrap().is_clean());
+        // The renumbered games are indexed again.
+        let ids = db.search_position_ids(
+            "rnbqkbnr/pppppppp/8/8/2P5/8/PP1PPPPP/RNBQKBNR b KQkq - 0 1",
+        );
+        assert_eq!(ids.unwrap(), vec![CbdbGameId(1)]);
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    /// A pair rewrite that crashed before `prepared` leaves nothing behind.
+    #[test]
+    fn pair_rewrite_crash_before_prepared_removes_temps() {
+        let db_path = three_game_db();
+        let dat_before = std::fs::read(db_path.join("games.dat")).unwrap();
+        {
+            let db = Database::open(db_path.clone()).unwrap();
+            drop(db.storage.prepare_rewrite(|_| true).unwrap());
+        }
+        journal_line(
+            &db_path,
+            serde_json::json!({"txn": 999, "op": journal::OP_REWRITE_PAIR, "phase": "begin",
+                               "data": {"deleted": [], "games": 3}}),
+        );
+        let db = Database::open_reader(db_path.clone()).unwrap();
+        assert!(!db_path.join("ops.journal").exists());
+        assert!(!db_path.join("games.dat.tmp").exists());
+        assert!(!db_path.join("games.idx.tmp").exists());
+        assert_eq!(std::fs::read(db_path.join("games.dat")).unwrap(), dat_before);
+        assert_eq!(db.game_count().unwrap(), 3);
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    /// Mainline edits append one record and repoint one entry; vacuum
+    /// reclaims the replaced records without touching ids or indexes.
+    #[test]
+    fn edits_relocate_records_and_vacuum_reclaims_them() {
+        let db_path = three_game_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let dat_before = std::fs::read(db_path.join("games.dat")).unwrap();
+        let tags = db.get_game(CbdbGameId(1)).unwrap().unwrap().tags;
+        let edited = crate::AnnotatedGame {
+            initial_comment: None,
+            initial_tags: Vec::new(),
+            moves: ["e4", "c5", "Nf3"]
+                .iter()
+                .zip(["e2e4", "c7c5", "g1f3"])
+                .map(|(san, uci)| crate::AnnotatedMove {
+                    san: san.to_string(),
+                    uci: uci.to_string(),
+                    nags: vec![],
+                    comment: None,
+                    tags: vec![],
+                    variations: vec![],
+                })
+                .collect(),
+        };
+        db.save_game(CbdbGameId(1), &tags, &[], &edited).unwrap();
+
+        let dat_after = std::fs::read(db_path.join("games.dat")).unwrap();
+        assert_eq!(dat_after[..dat_before.len()], dat_before[..]);
+        assert!(db.storage.reclaimable_bytes().unwrap() > 0);
+        let sicilian = "rnbqkbnr/pp1ppppp/8/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2";
+        assert_eq!(db.search_position_ids(sicilian).unwrap(), vec![CbdbGameId(1)]);
+        assert!(crate::verify::verify(&db_path, true).unwrap().is_clean());
+
+        let reclaimed = db.vacuum().unwrap();
+        assert!(reclaimed > 0);
+        assert_eq!(db.storage.reclaimable_bytes().unwrap(), 0);
+        assert!(!db_path.join("ops.journal").exists());
+        let game = db.storage.read_game(CbdbGameId(1)).unwrap().unwrap();
+        assert_eq!(game.moves, vec!["e2e4", "c7c5", "g1f3"]);
+        assert_eq!(db.search_position_ids(sicilian).unwrap(), vec![CbdbGameId(1)]);
+        assert!(crate::verify::verify(&db_path, true).unwrap().is_clean());
+        // Nothing left to reclaim: vacuum leaves the pair alone.
+        let dat = std::fs::read(db_path.join("games.dat")).unwrap();
+        db.vacuum().unwrap();
+        assert_eq!(std::fs::read(db_path.join("games.dat")).unwrap(), dat);
 
         let _ = std::fs::remove_dir_all(&db_path);
     }
@@ -4066,88 +4222,6 @@ mod maintenance_actions_tests {
         db.save_game(CbdbGameId(0), &tags, &[], &edited).unwrap();
         let report = crate::verify::verify(&db_path, false).unwrap();
         assert!(report.is_clean(), "{:?}", report.failures());
-
-        db.close().unwrap();
-        let _ = std::fs::remove_dir_all(&db_path);
-    }
-
-    /// The per-database compression default (metadata schema v3) persists,
-    /// drives default-option imports, loses to explicit overrides, falls
-    /// back on corrupt values, and resets to the built-in default.
-    #[test]
-    fn compression_level_default_roundtrips_and_drives_imports() {
-        let db_path = temp_db();
-        let mut db = Database::open(db_path.clone()).unwrap();
-
-        // Unset by default: the built-in default applies.
-        assert_eq!(db.compression_level_default().unwrap(), None);
-        assert_eq!(db.effective_compression_level().unwrap(), 3);
-
-        // A long legal mainline so the zstd path engages regardless of level.
-        let mut movetext = String::new();
-        for _ in 0..50 {
-            movetext.push_str("Nf3 Nf6 Ng1 Ng8 ");
-        }
-        movetext.push_str("1-0");
-        let pgn = db_path.join("A.pgn");
-        std::fs::write(
-            &pgn,
-            format!(
-                "[Event \"Long\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"1-0\"]\n\n{movetext}\n"
-            ),
-        )
-        .unwrap();
-
-        // Set the default and import with default options: the record must
-        // come out compressed, proving the stored level reached the appender.
-        db.set_compression_level_default(Some(19)).unwrap();
-        db.ingest_pgn(&pgn).unwrap();
-        let bytes = std::fs::read(db_path.join("games.dat")).unwrap();
-        assert_eq!(bytes[crate::format::HEADER_SIZE + 4] & 1, 1);
-
-        // The default persists across reopen.
-        drop(db);
-        let mut db = Database::open_existing(db_path.clone()).unwrap();
-        assert_eq!(db.compression_level_default().unwrap(), Some(19));
-        assert_eq!(db.effective_compression_level().unwrap(), 19);
-
-        // An explicit per-import override still wins over the stored default.
-        let pgn2 = db_path.join("B.pgn");
-        write_pgn(&pgn2, "B");
-        db.ingest_pgn_with_options(
-            &pgn2,
-            &IngestOptions {
-                compression_level: Some(1),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-
-        // Out-of-range values are rejected and leave the default untouched.
-        assert!(db.set_compression_level_default(Some(0)).is_err());
-        assert!(db.set_compression_level_default(Some(23)).is_err());
-        assert_eq!(db.compression_level_default().unwrap(), Some(19));
-
-        // A corrupt stored value degrades to the built-in default instead
-        // of failing reads.
-        db.metadata_db
-            .set_db_setting(
-                crate::metadata_db::DB_SETTING_COMPRESSION_LEVEL,
-                Some("99"),
-            )
-            .unwrap();
-        assert_eq!(db.compression_level_default().unwrap(), None);
-        assert_eq!(db.effective_compression_level().unwrap(), 3);
-
-        // Resetting clears the stored row entirely.
-        db.set_compression_level_default(None).unwrap();
-        assert_eq!(db.compression_level_default().unwrap(), None);
-        assert!(
-            db.metadata_db
-                .db_setting(crate::metadata_db::DB_SETTING_COMPRESSION_LEVEL)
-                .unwrap()
-                .is_none()
-        );
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);

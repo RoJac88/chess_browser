@@ -16,7 +16,6 @@ mod chessbase_sessions;
 mod clipboard;
 mod session_cache;
 mod config;
-mod db_settings;
 mod dto;
 mod analysis;
 mod engine;
@@ -190,8 +189,6 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         filesystem::resolve_pinned_folders,
         filesystem::get_file_properties,
         filesystem::get_db_deep_properties,
-        db_settings::get_compression_level,
-        db_settings::set_compression_level,
         engine::engine_handshake,
         engine::autodetect_stockfish,
         engine::engine_start,

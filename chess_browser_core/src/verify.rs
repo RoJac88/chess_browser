@@ -3,12 +3,13 @@
 //! Three levels, cheapest first:
 //!
 //! * **[`VerifyDepth::Structure`]** — headers of every binary file plus
-//!   cross-file invariants of the games pair (entry CRCs, monotonic offsets,
-//!   bounds). Cheap enough for `status` and the GUI properties tab.
+//!   cross-file invariants of the games pair (entry CRCs, record offsets
+//!   within `games.dat`). Cheap enough for `status` and the GUI properties
+//!   tab.
 //! * **[`VerifyDepth::Payloads`]** — additionally verifies sealed segment
 //!   payload checksums (a full read of every index segment).
-//! * **[`VerifyDepth::Records`]** — additionally decodes every game record,
-//!   verifying each record CRC and decompressing compressed payloads (a full
+//! * **[`VerifyDepth::Records`]** — additionally decodes every game record
+//!   `games.idx` points at, verifying its CRC against its game id (a full
 //!   read of `games.dat`). This is what `--deep` means on the CLI.
 //!
 //! Verification never mutates the database.
@@ -146,8 +147,10 @@ pub fn verify_with_observer(
         format::RawHeader::Current(header)
             if header.component_id == format::component::STORAGE_DATA =>
         {
-            header.ensure_current()?;
-            FileReport::ok("games.dat")
+            match header.ensure_current() {
+                Ok(()) => FileReport::ok("games.dat"),
+                Err(e) => FileReport::bad("games.dat", version_problem(e)),
+            }
         }
         format::RawHeader::Current(_) => FileReport::bad("games.dat", "unexpected component id"),
         format::RawHeader::Legacy { version } => FileReport::bad(
@@ -156,8 +159,8 @@ pub fn verify_with_observer(
         ),
     });
 
-    // Records mode decodes every record (CRC + decompression); lower modes
-    // stop at index-entry checksums, ordering and bounds.
+    // Records mode decodes every record; lower modes stop at index-entry
+    // checksums and bounds.
     if cancelled() {
         return Err(ChessBrowserError::Other("Operation cancelled".into()));
     }
@@ -182,7 +185,7 @@ pub fn verify_with_observer(
                     .with_counts(0, Some(idx_entries_checked)),
             );
         }
-        let outcome = verify_game_records(&dat_path, idx_entries_checked, cancel, &mut progress);
+        let outcome = verify_game_records(db_path, idx_entries_checked, cancel, &mut progress);
         match outcome {
             Ok(count) => records_checked += count,
             Err(e) => files.push(FileReport::bad("games.dat", e.to_string())),
@@ -269,8 +272,9 @@ pub fn verify_with_observer(
     })
 }
 
-/// Structural validation of `games.idx`: entry CRCs, monotonic offsets,
-/// size invariants.
+/// Structural validation of `games.idx`: entry CRCs, record offsets inside
+/// `games.dat`, size invariants. Offsets may come in any order: an edited
+/// game's record sits wherever it was appended.
 fn verify_games_index(db_path: &Path, idx_entries_checked: &mut u64) -> Result<()> {
     use crate::storage::IDX_ENTRY_SIZE;
 
@@ -283,7 +287,7 @@ fn verify_games_index(db_path: &Path, idx_entries_checked: &mut u64) -> Result<(
                     "unexpected component id".into(),
                 ));
             }
-            header.ensure_current()?;
+            header.ensure_current().map_err(|e| ChessBrowserError::Other(version_problem(e)))?;
             format::HEADER_SIZE as u64
         }
         format::RawHeader::Legacy { version } => {
@@ -305,7 +309,7 @@ fn verify_games_index(db_path: &Path, idx_entries_checked: &mut u64) -> Result<(
     let mut reader = BufReader::new(File::open(&idx_path)?);
     reader.seek(SeekFrom::Start(idx_header_len))?;
 
-    let mut prev_offset = format::HEADER_SIZE as u64;
+    let dat_len = std::fs::metadata(db_path.join("games.dat"))?.len();
     let mut slot = 0u64;
     let mut entry = vec![0u8; IDX_ENTRY_SIZE as usize];
     loop {
@@ -322,42 +326,52 @@ fn verify_games_index(db_path: &Path, idx_entries_checked: &mut u64) -> Result<(
             )));
         }
         let offset = u64::from_le_bytes(entry[0..8].try_into().unwrap());
-        if offset < prev_offset {
+        if offset < format::HEADER_SIZE as u64 || offset >= dat_len {
             return Err(ChessBrowserError::DatabaseCorrupt(format!(
-                "entry {slot} offset {offset} breaks monotonic order"
+                "entry {slot} points at offset {offset}, outside games.dat ({dat_len} bytes)"
             )));
         }
-        prev_offset = offset;
         slot += 1;
-    }
-
-    if slot > 0 {
-        let dat_len = std::fs::metadata(db_path.join("games.dat"))?.len();
-        if prev_offset >= dat_len {
-            return Err(ChessBrowserError::DatabaseCorrupt(format!(
-                "last index offset {prev_offset} points past end of games.dat ({dat_len})"
-            )));
-        }
     }
     Ok(())
 }
 
-/// Deep pass over `games.dat`: every record is decoded, which verifies its
-/// CRC and decompresses compressed payloads. Returns the record count.
-/// `records_total` (from the games.idx entry count) calibrates progress;
-/// cancellation is checked between records.
+/// Report text for a component version this build cannot read.
+fn version_problem(error: ChessBrowserError) -> String {
+    match error {
+        ChessBrowserError::IncompatibleVersion { found, supported } if found < supported => {
+            format!("older format (v{found}, this build reads v{supported}); run `migrate` first")
+        }
+        ChessBrowserError::IncompatibleVersion { found, supported } => format!(
+            "written by a newer build (v{found}, this build reads v{supported})"
+        ),
+        other => other.to_string(),
+    }
+}
+
+/// Deep pass over `games.dat`: every record `games.idx` points at is read
+/// and decoded, which verifies its CRC against its game id. Also checks
+/// that the records fit in the file without overlapping in total. Returns
+/// the record count. `records_total` (from the games.idx entry count)
+/// calibrates progress; cancellation is checked between records.
 fn verify_game_records(
-    dat_path: &Path,
+    db_path: &Path,
     records_total: u64,
     cancel: Option<&std::sync::atomic::AtomicBool>,
     progress: &mut Option<&mut dyn FnMut(crate::OperationProgress)>,
 ) -> Result<u64> {
     use std::sync::atomic::Ordering;
 
-    let mut src = BufReader::new(File::open(dat_path)?);
-    src.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
+    let storage = crate::storage::Storage::open_existing(db_path)?;
+    let mut records = storage.records(
+        crate::types::CbdbGameId(0),
+        crate::types::CbdbGameId(u32::MAX),
+    )?;
     let mut count = 0u64;
-    while crate::storage::read_record_for_migration(&mut src)?.is_some() {
+    let mut record_bytes = 0u64;
+    while let Some(record) = records.next() {
+        record?;
+        record_bytes += records.last_extent().1;
         count += 1;
         if count.is_multiple_of(1024) {
             if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
@@ -370,6 +384,15 @@ fn verify_game_records(
                 );
             }
         }
+    }
+    let payload = std::fs::metadata(db_path.join("games.dat"))?
+        .len()
+        .saturating_sub(format::HEADER_SIZE as u64);
+    if record_bytes > payload {
+        return Err(ChessBrowserError::DatabaseCorrupt(format!(
+            "game records take {record_bytes} bytes but games.dat holds {payload}: \
+             index entries share records"
+        )));
     }
     Ok(count)
 }

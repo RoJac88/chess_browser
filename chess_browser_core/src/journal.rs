@@ -31,6 +31,21 @@ use crate::{ChessBrowserError, Result};
 /// Journal file name inside the database directory.
 pub(crate) const JOURNAL_FILE: &str = "ops.journal";
 
+/// A game edit that relocates its record: the new record is appended to
+/// `games.dat` and the game's `games.idx` entry repointed (or only its hash
+/// patched). Builds from before relocatable records journaled edits as
+/// `edit` (a whole-pair rewrite); they reject this name instead of applying
+/// the wrong recovery.
+pub(crate) const OP_EDIT_RELOCATE: &str = "edit-relocate";
+
+/// A rewrite of the whole games pair: purge (begin data lists the deleted
+/// ids and the game count, which fix the renumbering) or compaction (no
+/// deleted ids). Its `prepared` phase means both temp files are complete;
+/// from there recovery finishes the renames instead of deleting the temps.
+/// Builds from before relocatable records journaled purges as `purge`,
+/// whose recovery could not finish an interrupted rename.
+pub(crate) const OP_REWRITE_PAIR: &str = "rewrite-pair";
+
 /// One JSON line of the journal.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Entry {
@@ -174,6 +189,12 @@ pub(crate) fn scoped<T>(
     outcome
 }
 
+/// Whether the transaction recorded `phase`.
+pub(crate) fn has_phase(db_path: &Path, txn_id: u64, phase: &str) -> bool {
+    Journal::read(db_path)
+        .is_ok_and(|entries| entries.iter().any(|e| e.txn == txn_id && e.phase == phase))
+}
+
 /// Latest recorded payload for `phase` inside the transaction's entries.
 pub(crate) fn phase_data(db_path: &Path, txn_id: u64, phase: &str) -> Option<serde_json::Value> {
     Journal::read(db_path)
@@ -226,8 +247,15 @@ fn truncate_games_pair(db_path: &Path, dat_len: u64, idx_len: u64) -> Result<()>
 /// * `edit`: rename pairs are completed from deterministic temps or detected
 ///   as already applied via journaled lengths; SQLite writes are replayed
 ///   from the journaled payload when the sentinel says they never landed.
-/// * `purge`: same skeleton as `edit`, with the remap captured in the
-///   journal so the SQLite side can be replayed exactly.
+/// * `edit-relocate`: before its `binaries` phase the edit is undone (the
+///   journaled `games.idx` entry is put back and `games.dat` truncated to
+///   its journaled length); after it, the SQLite writes are replayed when
+///   the sentinel says they never landed.
+/// * `rewrite-pair`: before its `prepared` phase the temps are deleted;
+///   after it, the renames are completed and, for a purge, the SQLite side
+///   replayed from the renumbering the journaled ids imply.
+/// * `purge` (older builds): same skeleton as `edit`, with the remap
+///   captured in the journal so the SQLite side can be replayed exactly.
 pub(crate) fn recover_if_needed(db_path: &Path) -> Result<()> {
     let Some(entry) = Journal::active_txn(db_path)? else {
         return Ok(());
@@ -236,6 +264,8 @@ pub(crate) fn recover_if_needed(db_path: &Path) -> Result<()> {
     match entry.op.as_str() {
         "ingest" => recover_ingest(db_path, &entry),
         "edit" => recover_edit(db_path, &entry),
+        OP_EDIT_RELOCATE => recover_edit_relocate(db_path, &entry),
+        OP_REWRITE_PAIR => recover_rewrite_pair(db_path, &entry),
         "purge" => recover_purge(db_path, &entry),
         other => {
             // Unknown op from a newer build: leave everything untouched and
@@ -269,6 +299,64 @@ fn recover_ingest(db_path: &Path, entry: &Entry) -> Result<()> {
         // The checkpoint's claims outrun the truncated files; drop them so
         // the next write rebuilds the checkpoint from scratch.
         crate::games_checkpoint::remove(db_path);
+    }
+    std::fs::remove_file(Journal::path(db_path)).ok();
+    Ok(())
+}
+
+fn recover_rewrite_pair(db_path: &Path, entry: &Entry) -> Result<()> {
+    if !has_phase(db_path, entry.txn, "prepared") {
+        remove_operation_temps(db_path);
+        std::fs::remove_file(Journal::path(db_path)).ok();
+        return Ok(());
+    }
+    // Both temps were complete and synced before the first rename, and only
+    // a rename removes them: a temp still present has not been installed.
+    for name in ["games.dat", "games.idx"] {
+        let tmp = db_path.join(format!("{name}.tmp"));
+        if tmp.exists() {
+            std::fs::rename(&tmp, db_path.join(name))?;
+        }
+    }
+    // The checkpoint is installed after the renames; it may describe the
+    // old pair.
+    crate::games_checkpoint::remove(db_path);
+
+    let begin = begin_data(db_path, entry.txn).unwrap_or(serde_json::Value::Null);
+    let deleted: std::collections::HashSet<u32> =
+        serde_json::from_value(begin["deleted"].clone()).map_err(|e| {
+            ChessBrowserError::DatabaseCorrupt(format!(
+                "rewrite journal has unreadable deleted ids: {e}"
+            ))
+        })?;
+    if !deleted.is_empty() {
+        let games = begin["games"].as_u64().ok_or_else(|| {
+            ChessBrowserError::DatabaseCorrupt("rewrite journal lacks its game count".into())
+        })? as u32;
+        // Game ids were renumbered, so both indexes are stale regardless.
+        crate::Database::write_index_dirty_marker(
+            db_path,
+            crate::position_index::IndexKind::Exact,
+        )?;
+        crate::Database::write_index_dirty_marker(db_path, crate::position_index::IndexKind::Mask)?;
+        crate::facts::remove(db_path);
+
+        let mut metadata = crate::metadata_db::MetadataDb::open_existing(db_path)?;
+        if !Journal::sqlite_committed(db_path, entry.txn, &metadata)? {
+            let mut next = 0u32;
+            let remap: std::collections::HashMap<u32, u32> = (0..games)
+                .filter(|id| !deleted.contains(id))
+                .map(|id| {
+                    next += 1;
+                    (id, next - 1)
+                })
+                .collect();
+            if remap.is_empty() {
+                metadata.purge_all(Some(entry.txn))?;
+            } else {
+                metadata.purge(&remap, Some(entry.txn))?;
+            }
+        }
     }
     std::fs::remove_file(Journal::path(db_path)).ok();
     Ok(())
@@ -357,54 +445,100 @@ fn recover_edit(db_path: &Path, entry: &Entry) -> Result<()> {
         // claims are dropped and rebuilt by the next write.
         crate::games_checkpoint::remove(db_path);
 
-        // Replay the SQLite side when the sentinel says it never landed.
-        let metadata = crate::metadata_db::MetadataDb::open_existing(db_path)?;
-        if !Journal::sqlite_committed(db_path, entry.txn, &metadata)? {
-            let game_id = begin_data["game_id"].as_u64().unwrap_or(u64::MAX);
-            let moves_count = begin_data["moves_count"].as_i64().unwrap_or(0);
-            let tags_value = begin_data.get("tags").cloned().unwrap_or_default();
-            let tags: crate::types::GameTags = serde_json::from_value(tags_value).map_err(|e| {
-                ChessBrowserError::DatabaseCorrupt(format!(
-                    "journaled edit payload has unreadable tags: {e}"
-                ))
-            })?;
-            let annotations_value = begin_data.get("annotations").cloned().unwrap_or_default();
-            let annotations: Option<crate::annotation::AnnotatedGame> =
-                serde_json::from_value(annotations_value).map_err(|e| {
-                    ChessBrowserError::DatabaseCorrupt(format!(
-                        "journaled edit payload has unreadable annotations: {e}"
-                    ))
-                })?;
-
-            let tx = metadata.begin_transaction()?;
-            let game_id_u32 = game_id as u32;
-            metadata.update_tags(game_id_u32, &tags, moves_count as u16)?;
-            // Best-effort repair of the v5 book columns from the stored game;
-            // failures are harmless (the backfill task repairs them later).
-            if let Ok(storage) = crate::storage::Storage::open_existing(db_path)
-                && let Ok(Some(game)) =
-                    storage.read_game(crate::types::CbdbGameId(game_id_u32))
-            {
-                    let first = game.moves.first().map(|s| s.as_str());
-                    let (is_standard, _) =
-                        crate::metadata_db::book_start_for_game(&game.initial_fen, first);
-                    let stored = if is_standard { first } else { None };
-                    let _ = metadata.update_book_start_batch(&[(game_id_u32, is_standard, stored)]);
-            }
-            match annotations {
-                Some(a) if !a.is_empty() => {
-                    metadata.write_annotations(game_id_u32, &a)?;
-                }
-                _ => metadata.delete_annotations(game_id_u32)?,
-            }
-            metadata.record_txn(entry.txn, "edit")?;
-            tx.commit()?;
-        }
+        replay_edit_metadata(db_path, entry, &begin_data)?;
     } else {
         // Binaries untouched: pure undo.
         remove_operation_temps(db_path);
     }
     std::fs::remove_file(Journal::path(db_path)).ok();
+    Ok(())
+}
+
+fn recover_edit_relocate(db_path: &Path, entry: &Entry) -> Result<()> {
+    let begin_data = begin_data(db_path, entry.txn).unwrap_or(serde_json::Value::Null);
+    if has_phase(db_path, entry.txn, "binaries") {
+        // The new record and entry are durable, and a relocated game was
+        // queued and tombstoned before this phase was written: only the
+        // SQLite side may be missing.
+        replay_edit_metadata(db_path, entry, &begin_data)?;
+    } else {
+        let field = |name: &str| {
+            begin_data[name].as_u64().ok_or_else(|| {
+                ChessBrowserError::DatabaseCorrupt(format!("edit journal lacks its {name}"))
+            })
+        };
+        let game_id = u32::try_from(field("game_id")?).map_err(|_| {
+            ChessBrowserError::DatabaseCorrupt("edit journal has an invalid game id".into())
+        })?;
+        let (dat_len, old_offset, old_hash) =
+            (field("dat_len")?, field("old_offset")?, field("old_hash")?);
+        crate::storage::write_idx_entry(
+            &db_path.join("games.idx"),
+            crate::types::CbdbGameId(game_id),
+            old_offset,
+            old_hash,
+        )?;
+        let dat = OpenOptions::new().write(true).open(db_path.join("games.dat"))?;
+        if dat.metadata()?.len() > dat_len {
+            dat.set_len(dat_len)?;
+            dat.sync_data()?;
+            // Claims over the appended tail no longer hold.
+            crate::games_checkpoint::remove(db_path);
+        }
+    }
+    std::fs::remove_file(Journal::path(db_path)).ok();
+    Ok(())
+}
+
+/// Replays an edit's SQLite writes from its journaled payload when the
+/// sentinel says they never landed.
+fn replay_edit_metadata(
+    db_path: &Path,
+    entry: &Entry,
+    begin_data: &serde_json::Value,
+) -> Result<()> {
+    let metadata = crate::metadata_db::MetadataDb::open_existing(db_path)?;
+    if !Journal::sqlite_committed(db_path, entry.txn, &metadata)? {
+        let game_id = begin_data["game_id"].as_u64().unwrap_or(u64::MAX);
+        let moves_count = begin_data["moves_count"].as_i64().unwrap_or(0);
+        let tags_value = begin_data.get("tags").cloned().unwrap_or_default();
+        let tags: crate::types::GameTags = serde_json::from_value(tags_value).map_err(|e| {
+            ChessBrowserError::DatabaseCorrupt(format!(
+                "journaled edit payload has unreadable tags: {e}"
+            ))
+        })?;
+        let annotations_value = begin_data.get("annotations").cloned().unwrap_or_default();
+        let annotations: Option<crate::annotation::AnnotatedGame> =
+            serde_json::from_value(annotations_value).map_err(|e| {
+                ChessBrowserError::DatabaseCorrupt(format!(
+                    "journaled edit payload has unreadable annotations: {e}"
+                ))
+            })?;
+
+        let tx = metadata.begin_transaction()?;
+        let game_id_u32 = game_id as u32;
+        metadata.update_tags(game_id_u32, &tags, moves_count as u16)?;
+        // Best-effort repair of the v5 book columns from the stored game;
+        // failures are harmless (the backfill task repairs them later).
+        if let Ok(storage) = crate::storage::Storage::open_existing(db_path)
+            && let Ok(Some(game)) =
+                storage.read_game(crate::types::CbdbGameId(game_id_u32))
+        {
+            let first = game.moves.first().map(|s| s.as_str());
+            let (is_standard, _) =
+                crate::metadata_db::book_start_for_game(&game.initial_fen, first);
+            let stored = if is_standard { first } else { None };
+            let _ = metadata.update_book_start_batch(&[(game_id_u32, is_standard, stored)]);
+        }
+        match annotations {
+            Some(a) if !a.is_empty() => {
+                metadata.write_annotations(game_id_u32, &a)?;
+            }
+            _ => metadata.delete_annotations(game_id_u32)?,
+        }
+        metadata.record_txn(entry.txn, &entry.op)?;
+        tx.commit()?;
+    }
     Ok(())
 }
 

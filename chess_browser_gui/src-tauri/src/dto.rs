@@ -868,7 +868,7 @@ pub struct FilePropertiesDto {
     #[serde(default)]
     pub storage: Vec<StorageEntryDto>,
     #[serde(default)]
-    pub compression: Option<CompressionStatsDto>,
+    pub games_file: Option<GamesFileStatsDto>,
     /// Games queued for incremental re-indexing.
     #[serde(default)]
     #[specta(type = specta_typescript::Number)]
@@ -877,7 +877,7 @@ pub struct FilePropertiesDto {
     #[serde(default)]
     #[specta(type = specta_typescript::Number)]
     pub tombstones: u64,
-    /// Operation kind found unfinished in the journal, if any.
+    /// Readable name of an operation found unfinished in the journal, if any.
     #[serde(default)]
     pub journal_pending_op: Option<String>,
     #[serde(default)]
@@ -905,24 +905,30 @@ pub struct StorageEntryDto {
     pub size_bytes: u64,
 }
 
+/// What `games.dat` holds (see `chess_browser_core::GamesFileStats`).
 #[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-pub struct CompressionStatsDto {
+pub struct GamesFileStatsDto {
     #[specta(type = specta_typescript::Number)]
     pub records: u64,
     #[specta(type = specta_typescript::Number)]
-    pub compressed_records: u64,
+    pub record_bytes: u64,
+    /// Bytes left behind by edits, which vacuuming reclaims.
     #[specta(type = specta_typescript::Number)]
-    pub stored_bytes: u64,
+    pub reclaimable_bytes: u64,
     #[specta(type = specta_typescript::Number)]
-    pub uncompressed_bytes: u64,
-    /// Precomputed on the backend: `uncompressed_bytes - stored_bytes`. The
-    /// frontend must treat these as plain numbers — serde never emits Rust
-    /// methods, only fields.
-    #[specta(type = specta_typescript::Number)]
-    pub saved_bytes: u64,
-    /// Saved fraction as a whole percentage, 0–100.
-    pub ratio_percent: u32,
+    pub custom_start_records: u64,
+}
+
+impl From<chess_browser_core::GamesFileStats> for GamesFileStatsDto {
+    fn from(stats: chess_browser_core::GamesFileStats) -> Self {
+        Self {
+            records: stats.records,
+            record_bytes: stats.record_bytes,
+            reclaimable_bytes: stats.reclaimable_bytes,
+            custom_start_records: stats.custom_start_records,
+        }
+    }
 }
 
 #[derive(Serialize, specta::Type)]
@@ -1044,12 +1050,12 @@ pub struct SourcePresenceDto {
     pub partial: bool,
 }
 
-/// The deferred O(database size) checks (exact compression stats, structural
+/// The deferred O(database size) checks (games file stats, structural
 /// integrity) that the instant properties snapshot leaves out.
 #[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DeepChecksDto {
-    pub compression: Option<CompressionStatsDto>,
+    pub games_file: Option<GamesFileStatsDto>,
     pub integrity_problems: Vec<IntegrityProblemDto>,
 }
 
@@ -1283,25 +1289,20 @@ pub struct TaskDto {
 mod tests {
     use super::*;
 
-    /// Regression guard: the properties dialog renders compression numbers
-    /// directly from serialized fields. Derived values must therefore be
-    /// emitted as JSON fields, never as Rust-only methods.
+    /// Regression guard: the properties dialog reads these camelCase
+    /// fields directly.
     #[test]
-    fn compression_stats_serialize_derived_fields() {
-        let stats = CompressionStatsDto {
+    fn games_file_stats_serialize_camel_case() {
+        let stats = GamesFileStatsDto::from(chess_browser_core::GamesFileStats {
             records: 3,
-            compressed_records: 1,
-            stored_bytes: 542,
-            uncompressed_bytes: 708,
-            saved_bytes: 166,
-            ratio_percent: 23,
-        };
+            record_bytes: 542,
+            reclaimable_bytes: 166,
+            custom_start_records: 1,
+        });
         let json = serde_json::to_value(&stats).unwrap();
         assert_eq!(json["records"], 3);
-        assert_eq!(json["compressedRecords"], 1);
-        assert_eq!(json["storedBytes"], 542);
-        assert_eq!(json["uncompressedBytes"], 708);
-        assert_eq!(json["savedBytes"], 166);
-        assert_eq!(json["ratioPercent"], 23);
+        assert_eq!(json["recordBytes"], 542);
+        assert_eq!(json["reclaimableBytes"], 166);
+        assert_eq!(json["customStartRecords"], 1);
     }
 }

@@ -117,14 +117,14 @@
 	font-variant-numeric: tabular-nums;
 }
 
-.storage-breakdown__compression {
+.storage-breakdown__records {
 	flex-basis: 100%;
 	margin-top: var(--spacing-sm);
 	padding-top: var(--spacing-md);
 	border-top: 1px solid var(--color-separator);
 }
 
-.storage-breakdown__compression-header {
+.storage-breakdown__records-header {
 	display: flex;
 	justify-content: space-between;
 	align-items: baseline;
@@ -135,11 +135,7 @@
 	color: var(--color-text-secondary);
 }
 
-.storage-breakdown__compression-meter {
-	margin-top: var(--spacing-xs);
-}
-
-.storage-breakdown__compression-note {
+.storage-breakdown__records-note {
 	margin: var(--spacing-xs) 0 0;
 	font-size: var(--text-caption);
 	color: var(--color-text-secondary);

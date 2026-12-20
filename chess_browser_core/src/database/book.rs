@@ -522,14 +522,14 @@ impl Database {
         let count = self.storage.game_count()?;
         let mut done = 0u64;
         let mut batch: Vec<(u32, bool, Option<String>)> = Vec::with_capacity(BACKFILL_BATCH);
-        for game in self.storage.iter_all_games()? {
+        for game in self.storage.records(CbdbGameId(0), CbdbGameId(u32::MAX))? {
             if done.is_multiple_of(BOOK_SCAN_BATCH_SIZE as u64) {
                 check_cancelled(cancel)?;
             }
             let game = game?;
-            let first = game.moves.first().cloned();
+            let first = (game.move_count() > 0).then(|| game.uci(0));
             let (is_standard, _) = crate::metadata_db::book_start_for_game(
-                &game.initial_fen,
+                game.initial_fen(),
                 first.as_deref(),
             );
             let stored = if is_standard { first } else { None };
@@ -612,14 +612,16 @@ impl Database {
     /// no longer exists or no longer reaches the position (stale posting).
     pub fn reference_game(&self, id: u32, fen: &str) -> Result<Option<ReferenceGame>> {
         let hash = BoardState::new(Some(fen))?.hash();
-        let Some(game) = self.storage.read_game(CbdbGameId(id))? else {
+        let Some(game) = self.storage.reader()?.read_record(CbdbGameId(id))? else {
             return Ok(None);
         };
-        let Some(ply) = first_match_ply(&game.initial_fen, &game.moves, hash) else {
+        let Some(ply) = first_match_ply(&game, hash) else {
             return Ok(None);
         };
         let tags = self.metadata_db.get_by_id(id)?.unwrap_or_default();
-        let continuation = game.moves[ply as usize..].to_vec();
+        let continuation = (ply as usize..game.move_count())
+            .map(|ply| game.uci(ply))
+            .collect();
         Ok(Some(ReferenceGame::from_tags(id, &tags, continuation)))
     }
 
@@ -832,44 +834,39 @@ fn replay_book_postings(
         let Some(game_meta) = game_meta.filter(|meta| !meta.deleted) else {
             continue;
         };
-        let Some(game) = games.read_game(CbdbGameId(game_id))? else {
+        let Some(game) = games.read_record(CbdbGameId(game_id))? else {
             continue;
         };
 
         // Replay until the game's first occurrence of the queried position;
         // anything else is a stale posting and must not skew the counts.
-        let Some(ply) = first_match_ply(&game.initial_fen, &game.moves, hash) else {
+        let Some(ply) = first_match_ply(&game, hash) else {
             continue;
         };
-        if ply as usize >= game.moves.len() {
+        if ply as usize >= game.move_count() {
             continue; // queried position is the game's final one: no continuation
         }
 
         aggregates
-            .entry(game.moves[ply as usize].clone())
+            .entry(game.uci(ply as usize))
             .or_default()
             .tally(&game_meta, white_to_move);
     }
     Ok(aggregates)
 }
 
-/// Replays `moves` from `initial_fen` and returns the ply of the game's
-/// first occurrence of the position with hash `hash` (0 = initial
-/// position), or `None` when the replay never reaches it.
-pub(crate) fn first_match_ply(initial_fen: &str, moves: &[String], hash: u64) -> Option<u32> {
-    let mut board = match BoardState::new(Some(initial_fen)) {
-        Ok(board) => board,
-        Err(_) => return None,
-    };
+/// Replays `game` and returns the ply of its first occurrence of the
+/// position with hash `hash` (0 = initial position), or `None` when the
+/// replay never reaches it.
+pub(crate) fn first_match_ply(game: &GameRecord, hash: u64) -> Option<u32> {
+    let mut board = game.start_board().ok()?;
     if board.hash() == hash {
         return Some(0);
     }
-    for (i, uci) in moves.iter().enumerate() {
-        if board.apply_uci(uci).is_err() {
-            return None;
-        }
+    for ply in 0..game.move_count() {
+        game.apply(&mut board, ply).ok()?;
         if board.hash() == hash {
-            return Some((i + 1) as u32);
+            return Some((ply + 1) as u32);
         }
     }
     None

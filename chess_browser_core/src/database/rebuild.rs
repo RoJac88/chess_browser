@@ -3,6 +3,7 @@
 
 use super::*;
 use super::ingest::PROGRESS_INTERVAL;
+use crate::move_code;
 use crate::position_index::exact_postings;
 
 const EXACT_REBUILD_FLUSH_POSTINGS: usize = 4_000_000;
@@ -75,7 +76,7 @@ pub(crate) fn position_postings_from_replayed(
     let mut exact: Vec<ExactPosting> = Vec::with_capacity(hashes.len());
     exact_postings(
         &hashes,
-        |ply| moves.get(ply).map_or("", |m| m.uci.as_str()),
+        |ply| moves.get(ply).map_or(move_code::UNKNOWN, |m| move_code::from_uci(&m.uci)),
         game_id,
         &mut exact,
     );
@@ -97,13 +98,13 @@ pub(crate) fn position_postings_from_replayed(
 /// position and the game's deduplicated mask keys, mirroring what live
 /// ingestion indexes.
 pub(crate) fn push_game_postings(
-    game: &StoredGame,
+    game: &GameRecord,
     exact: &mut Vec<ExactPosting>,
     mask: &mut Vec<MaskPosting>,
     rebuild_exact: bool,
     rebuild_mask: bool,
 ) -> Result<()> {
-    let mut board = BoardState::new(Some(&game.initial_fen))?;
+    let mut board = game.start_board()?;
     let mut seen = MaskKeySet::default();
     let mut hashes: Vec<u64> = Vec::new();
     if rebuild_exact {
@@ -115,8 +116,8 @@ pub(crate) fn push_game_postings(
         }
     }
 
-    for uci in &game.moves {
-        board.apply_uci(uci)?;
+    for ply in 0..game.move_count() {
+        game.apply(&mut board, ply)?;
         if rebuild_exact {
             hashes.push(board.hash());
         }
@@ -127,7 +128,7 @@ pub(crate) fn push_game_postings(
         }
     }
     if rebuild_exact {
-        exact_postings(&hashes, |ply| game.moves[ply].as_str(), game.id, exact);
+        exact_postings(&hashes, |ply| game.code(ply), game.id, exact);
     }
     if rebuild_mask {
         mask.extend(seen.postings(game.id));
@@ -166,7 +167,7 @@ struct RebuildState<'a> {
 /// cancellation elsewhere); failures are reported as [`RebuildBatch::
 /// WorkerFailed`].
 fn rebuild_worker(
-    games: StoredGameRangeIter,
+    games: RecordIter,
     opts: RebuildOptions,
     cancel: Arc<AtomicBool>,
     games_done: Arc<AtomicU64>,
@@ -472,7 +473,7 @@ impl Database {
         let mut exact_postings: Vec<ExactPosting> = Vec::new();
         let mut mask_postings: Vec<MaskPosting> = Vec::new();
 
-        for game in self.storage.iter_all_games()? {
+        for game in self.storage.records(CbdbGameId(0), CbdbGameId(u32::MAX))? {
             let g = game?;
             push_game_postings(
                 &g,
@@ -547,7 +548,7 @@ impl Database {
             let games_done = Arc::clone(&games_done);
             let games = self
                 .storage
-                .iter_game_range(CbdbGameId(start as u32), CbdbGameId(end as u32))?;
+                .records(CbdbGameId(start as u32), CbdbGameId(end as u32))?;
             handles.push(
                 std::thread::Builder::new()
                     .name(format!("cbdb-index-{worker}"))
@@ -844,7 +845,7 @@ impl Database {
                     "Index update cancelled".into(),
                 ));
             }
-            let game = games.read_game(CbdbGameId(id))?.ok_or_else(|| {
+            let game = games.read_record(CbdbGameId(id))?.ok_or_else(|| {
                 crate::ChessBrowserError::DatabaseCorrupt(format!(
                     "queued game {id} is missing from games.dat"
                 ))

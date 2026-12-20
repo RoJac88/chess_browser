@@ -44,8 +44,6 @@ pub fn run_import(
         db: &mut db,
         paths: &pgn_paths,
         cancel,
-        // Imports use the database's stored per-database compression
-        // default (the GUI has no per-import override).
         options: Default::default(),
     }
     .run(

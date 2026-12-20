@@ -16,7 +16,6 @@ fn defer_arg_to_defer(arg: DeferIndexesArg) -> chess_browser_core::DeferIndexes 
 pub(crate) fn run_import(
     db_path: &Path,
     pgn_file: PathBuf,
-    compression_level: Option<i32>,
     defer_indexes: DeferIndexesArg,
 ) -> Result<()> {
     if !pgn_file.exists() {
@@ -38,7 +37,6 @@ pub(crate) fn run_import(
 
     let mut db = Database::open_or_create(db_path.to_path_buf())?;
     let options = IngestOptions {
-        compression_level,
         defer: defer_arg_to_defer(defer_indexes),
     };
     let report = db.ingest_pgn_with_options(&pgn_file, &options)?;

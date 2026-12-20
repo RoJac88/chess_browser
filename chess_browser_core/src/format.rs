@@ -32,9 +32,10 @@ pub const MAX_SUPPORTED_EPOCH: u16 = LAYOUT_EPOCH;
 
 /// User-facing format era. v4 introduced the self-describing header,
 /// per-record checksums, optional zstd record compression and independent
-/// component versioning; v5 the exact index v3 (single-game table, stored
-/// next moves) and `games.facts`. A v4 database becomes v5 by rebuilding
-/// its exact index, which happens on its own after the first open.
+/// component versioning; v5 compact game records that edits relocate
+/// (`games.dat`/`games.idx` v2), the exact index v3 (single-game table,
+/// stored next moves) and `games.facts`. `migrate` converts the games pair
+/// of a v4 database; the derived files follow on their own.
 pub const CURRENT_VERSION: u16 = 5;
 
 /// Last format version written with the flat 8-byte header.
@@ -79,10 +80,15 @@ pub mod component {
 pub mod component_version {
     use super::component;
 
-    /// Record framing with CRC-64 and optional zstd compression.
-    pub const STORAGE_DATA: u16 = 1;
-    /// 32-byte header + 24-byte CRC'd entries.
-    pub const STORAGE_INDEX: u16 = 1;
+    /// v2: records with 2-byte move codes, no stored standard start, a
+    /// varint length and a CRC-32 seeded with the game id; records may sit
+    /// anywhere and dead ones may remain (`games.idx` decides).
+    /// (v1: CRC-64 framing with id and lengths, UCI text, optional zstd,
+    /// records contiguous in id order.)
+    pub const STORAGE_DATA: u16 = 2;
+    /// v2: 32-byte header + 24-byte CRC'd entries, authoritative for record
+    /// placement. (v1: same entries, offsets ascending in id order.)
+    pub const STORAGE_INDEX: u16 = 2;
     /// v3: single-game positions in a packed `(key, game id)` table,
     /// shared positions as posting groups that carry each game's next
     /// move, both behind bucket directories; no key filter.

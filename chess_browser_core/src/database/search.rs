@@ -169,17 +169,17 @@ impl Database {
             if deleted.contains(&game_id) {
                 continue;
             }
-            let Some(game) = games.read_game(CbdbGameId(game_id))? else {
+            let Some(game) = games.read_record(CbdbGameId(game_id))? else {
                 continue;
             };
 
-            let mut board = BoardState::new(Some(&game.initial_fen))?;
+            let mut board = game.start_board()?;
             let emit = |ply: u32, on_match: &mut dyn FnMut(PositionMatch) -> Result<()>| {
                 on_match(PositionMatch {
                     game_id: CbdbGameId(game_id),
                     ply,
                     game_hash: game.game_hash,
-                    initial_fen: game.initial_fen.clone(),
+                    initial_fen: game.initial_fen().to_owned(),
                 })
             };
 
@@ -189,10 +189,10 @@ impl Database {
                     continue;
                 }
             }
-            for (i, uci) in game.moves.iter().enumerate() {
-                board.apply_uci(uci)?;
+            for ply in 0..game.move_count() {
+                game.apply(&mut board, ply)?;
                 if Self::constraints_satisfied(&board, constraints) {
-                    emit((i + 1) as u32, on_match)?;
+                    emit((ply + 1) as u32, on_match)?;
                     if early_exit_per_game {
                         break;
                     }
@@ -221,19 +221,17 @@ impl Database {
     ) -> Result<()> {
         let mut games = self.storage.reader()?;
         for posting in chunk {
-            let Some(stored_game) = games.read_game(posting.game_id)? else {
+            let Some(game) = games.read_record(posting.game_id)? else {
                 continue;
             };
-            let Some(ply) =
-                super::book::first_match_ply(&stored_game.initial_fen, &stored_game.moves, hash)
-            else {
+            let Some(ply) = super::book::first_match_ply(&game, hash) else {
                 continue;
             };
             results.push(PositionMatch {
                 game_id: posting.game_id,
                 ply,
-                game_hash: stored_game.game_hash,
-                initial_fen: stored_game.initial_fen.clone(),
+                game_hash: game.game_hash,
+                initial_fen: game.initial_fen().to_owned(),
             });
         }
         Ok(())

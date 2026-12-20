@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use chess_browser_core::{Database, DirectoryEntryKind, is_database_dir};
 
 use crate::dto::{
-    CompressionStatsDto, DeepChecksDto, EntryMoveReport, EntryOperationFailure,
+    DeepChecksDto, EntryMoveReport, EntryOperationFailure,
     EntryOperationReport, FavoriteEntry, FavoriteStatus, FilePropertiesDto, FsEntry, FsEntryType,
     ImportedFileDto, IndexDto, IntegrityProblemDto, PinnedFolderEntry, SourcePresenceDto,
 };
@@ -41,20 +41,16 @@ fn display_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-fn compression_dto(stats: chess_browser_core::CompressionStats) -> CompressionStatsDto {
-    let saved = stats.saved_bytes();
-    CompressionStatsDto {
-        records: stats.records,
-        compressed_records: stats.compressed_records,
-        stored_bytes: stats.stored_bytes,
-        uncompressed_bytes: stats.uncompressed_bytes,
-        saved_bytes: saved,
-        ratio_percent: if stats.uncompressed_bytes == 0 {
-            0
-        } else {
-            ((saved as f64 / stats.uncompressed_bytes as f64) * 100.0).round() as u32
-        },
+/// How the properties dialog names an interrupted journal operation
+/// ("An interrupted … operation was found").
+fn journal_op_label(op: &str) -> String {
+    match op {
+        "ingest" => "import",
+        "edit" | "edit-relocate" => "edit",
+        "rewrite-pair" => "purge or vacuum",
+        other => other,
     }
+    .to_string()
 }
 
 fn database_display_name(name: impl Into<String>) -> String {
@@ -750,7 +746,7 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
             // Fast maintenance snapshot — everything stat/metadata-based:
             // format/component versions, storage breakdown, journal and
             // incremental-maintenance state, imported files. The two
-            // O(database size) scans (exact compression stats, structural
+            // O(database size) scans (games file stats, structural
             // integrity) are deferred to `get_db_deep_properties` so the
             // properties dialog opens instantly.
             let mut report =
@@ -790,7 +786,7 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
             let MaintenanceReport {
                 status,
                 storage,
-                compression,
+                games_file,
                 pending_edits,
                 tombstones,
                 journal,
@@ -826,10 +822,10 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
                         size_bytes: entry.size_bytes,
                     })
                     .collect(),
-                compression: compression.map(compression_dto),
+                games_file: games_file.map(Into::into),
                 pending_edits,
                 tombstones,
-                journal_pending_op: journal.map(|pending| pending.op),
+                journal_pending_op: journal.map(|pending| journal_op_label(&pending.op)),
                 filters: filters
                     .into_iter()
                     .map(|f| crate::dto::FilterCoverageDto {
@@ -881,7 +877,7 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
                 components: Vec::new(),
                 deleted_games: 0,
                 storage: Vec::new(),
-                compression: None,
+                games_file: None,
                 pending_edits: 0,
                 tombstones: 0,
                 filters: Vec::new(),
@@ -915,7 +911,7 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
                 components: Vec::new(),
                 deleted_games: 0,
                 storage: Vec::new(),
-                compression: None,
+                games_file: None,
                 pending_edits: 0,
                 tombstones: 0,
                 journal_pending_op: None,
@@ -934,7 +930,7 @@ pub async fn get_file_properties(path: String) -> Result<FilePropertiesDto, Comm
     .map_err(task_panicked)?
 }
 
-/// The O(database size) checks (exact compression stats over `games.dat`,
+/// The O(database size) checks (record stats over `games.dat`,
 /// structural integrity over `games.idx` and the index segments) that
 /// `get_file_properties` defers. Runs lock-free, so it is safe while the
 /// database is open elsewhere.
@@ -945,7 +941,7 @@ pub async fn get_db_deep_properties(path: String) -> Result<DeepChecksDto, Comma
         let path_buf = Path::new(&path).to_path_buf();
         let deep = chess_browser_core::maintenance_deep_checks(&path_buf).map_err(cmd_error)?;
         Ok(DeepChecksDto {
-            compression: deep.compression.map(compression_dto),
+            games_file: deep.games_file.map(Into::into),
             integrity_problems: deep
                 .integrity
                 .problems

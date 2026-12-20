@@ -66,7 +66,11 @@ export function PropertiesMaintenance(props: {
 				>
 					{props.hasActiveTask("compact") ? "Compacting…" : "Compact"}
 				</Button>
-				<Button onClick={() => props.startTask("vacuum")} disabled={props.busy}>
+				<Button
+					onClick={() => props.startTask("vacuum")}
+					disabled={props.busy}
+					title="Reclaims space left behind by edited and deleted games"
+				>
 					{props.hasActiveTask("vacuum") ? "Vacuuming…" : "Vacuum"}
 				</Button>
 				<Show when={!props.p.formatCurrent}>

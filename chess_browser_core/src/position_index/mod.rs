@@ -270,13 +270,13 @@ pub(crate) struct ExactPosting {
 
 /// Appends one [`ExactPosting`] per distinct position of a game.
 /// `hashes[ply]` is the position after `ply` moves (`hashes[0]` the
-/// initial one) and `moves[ply]` the move played from it, so `hashes` has
-/// one more element than `moves`. A position reached several times keeps
-/// the move from its first occurrence, matching how replay-based consumers
-/// find it.
-pub(crate) fn exact_postings<'a>(
+/// initial one) and `next(ply)` the [`move_code`] of the move played from
+/// it, so `hashes` has one more element than the game has moves. A
+/// position reached several times keeps the move from its first
+/// occurrence, matching how replay-based consumers find it.
+pub(crate) fn exact_postings(
     hashes: &[u64],
-    moves: impl Fn(usize) -> &'a str,
+    next: impl Fn(usize) -> u16,
     game_id: CbdbGameId,
     out: &mut Vec<ExactPosting>,
 ) {
@@ -290,7 +290,7 @@ pub(crate) fn exact_postings<'a>(
         hash,
         game_id,
         next: if ply < last_ply {
-            move_code::from_uci(moves(ply))
+            next(ply)
         } else {
             move_code::END
         },

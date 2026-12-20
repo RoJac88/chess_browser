@@ -1,5 +1,5 @@
-/* Shared bar-gauge primitive. The track copies the database-properties
-   compression bar: a `var(--color-border)` pill that stays distinguishable
+/* Shared bar-gauge primitive. The track is a `var(--color-border)` pill
+   that stays distinguishable
    from every bg-primary/secondary/surface background in both themes, so the
    empty portion and the begin/end never blend into the backdrop. */
 
@@ -19,7 +19,7 @@
 	background: var(--color-border);
 }
 
-/* sm matches the compression bar, md the task progress bar, lg the taller
+/* sm is the compact gauge, md the task progress bar, lg the taller
    labelled result-distribution bar. */
 .ui-meter--sm .ui-meter__track {
 	height: 6px;

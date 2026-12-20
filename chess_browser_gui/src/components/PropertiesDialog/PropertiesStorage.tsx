@@ -7,7 +7,7 @@ import { Skeleton } from "../ui/Skeleton";
 export function PropertiesStorageSection(props: {
 	p: FileProperties;
 	deep: DeepChecks | null;
-	deepCompression: DeepChecks["compression"] | null;
+	gamesFile: DeepChecks["gamesFile"] | null;
 }) {
 	return (
 		<Show when={props.p.storage.length > 0}>
@@ -18,21 +18,19 @@ export function PropertiesStorageSection(props: {
 				>
 					<div>
 						<h3>Storage</h3>
-						<p>
-							How this database uses disk space and how much compression saves
-						</p>
+						<p>How this database uses disk space</p>
 					</div>
 					<FileEntryIcon type="database" />
 				</div>
 				<div class="properties-dialog__collection-body">
 					<StorageBreakdown
 						entries={props.p.storage}
-						compression={props.deepCompression}
+						gamesFile={props.gamesFile}
 					/>
 					<Show when={props.deep === null}>
 						<Skeleton
 							class="properties-dialog__deep-skeleton"
-							title="Measuring compression — scans every game record"
+							title="Measuring game records — reads every record"
 						/>
 					</Show>
 				</div>

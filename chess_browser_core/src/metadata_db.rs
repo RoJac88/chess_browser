@@ -12,9 +12,10 @@ use crate::types::*;
 /// `custom_tags` column for lossless round-tripping of non-standard PGN
 /// tags; v2 adds import-source attribution (the per-game `source_hash`
 /// column and the `sources` ledger table); v3 adds the `db_settings`
-/// key-value table for per-database defaults (currently the import
-/// compression level); v4 adds the `sources.partial` flag marking sources
-/// whose last import was cancelled before completion; v5 adds the
+/// key-value table for per-database settings (once the import
+/// compression level, now `facts.gen`); v4 adds the `sources.partial` flag
+/// marking sources whose last import was cancelled before completion; v5
+/// adds the
 /// opening-book start-position columns (`is_standard_start`,
 /// `first_move_uci`) plus a partial index so `START_FEN` book queries are a
 /// single indexed `GROUP BY`; v6 adds tracker support: `external_ids`
@@ -43,10 +44,6 @@ pub(crate) fn book_start_for_game(initial_fen: &str, first_move_uci: Option<&str
         (false, None)
     }
 }
-
-/// `db_settings` key holding the per-database zstd level used by imports
-/// that do not carry an explicit per-import override.
-pub(crate) const DB_SETTING_COMPRESSION_LEVEL: &str = "import.compression_level";
 
 /// SQLite's default bound parameter limit is 999.
 /// We insert candidates in chunks below that limit to stay safe.
@@ -1522,24 +1519,6 @@ impl MetadataDb {
             )
             .optional()?;
         Ok(value)
-    }
-
-    /// Writes or clears (`None`) one per-database default.
-    pub(crate) fn set_db_setting(&self, key: &str, value: Option<&str>) -> Result<()> {
-        match value {
-            Some(value) => {
-                self.conn.execute(
-                    "INSERT INTO db_settings (key, value) VALUES (?1, ?2)
-                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    params![key, value],
-                )?;
-            }
-            None => {
-                self.conn
-                    .execute("DELETE FROM db_settings WHERE key = ?1", params![key])?;
-            }
-        }
-        Ok(())
     }
 
     /// Physically removes soft-deleted games and renumbers the survivors so

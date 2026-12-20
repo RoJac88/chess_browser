@@ -82,8 +82,7 @@ pub struct MultiFileImport<'a> {
     pub db: &'a mut Database,
     pub paths: &'a [String],
     pub cancel: Option<&'a AtomicBool>,
-    /// Tunables for every file of the run (`None` compression level = the
-    /// database's stored per-database default).
+    /// Tunables for every file of the run.
     pub options: IngestOptions,
 }
 

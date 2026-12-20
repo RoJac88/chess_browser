@@ -177,23 +177,12 @@ export const commands = {
 	resolvePinnedFolders: (paths: string[]) => typedError<PinnedFolderEntry[], CommandError>(__TAURI_INVOKE("resolve_pinned_folders", { paths })),
 	getFileProperties: (path: string) => typedError<FilePropertiesDto, CommandError>(__TAURI_INVOKE("get_file_properties", { path })),
 	/**
-	 *  The O(database size) checks (exact compression stats over `games.dat`,
+	 *  The O(database size) checks (record stats over `games.dat`,
 	 *  structural integrity over `games.idx` and the index segments) that
 	 *  `get_file_properties` defers. Runs lock-free, so it is safe while the
 	 *  database is open elsewhere.
 	 */
 	getDbDeepProperties: (path: string) => typedError<DeepChecksDto, CommandError>(__TAURI_INVOKE("get_db_deep_properties", { path })),
-	/**
-	 *  The zstd level imports into this database use when no explicit override
-	 *  is given; `None` when the database has no stored default (the built-in
-	 *  default applies).
-	 */
-	getCompressionLevel: (dbPath: string) => typedError<number | null, CommandError>(__TAURI_INVOKE("get_compression_level", { dbPath })),
-	/**
-	 *  Stores (`Some`) or clears (`None`) the database's default compression
-	 *  level for imports. Returns the effective default afterwards.
-	 */
-	setCompressionLevel: (dbPath: string, level: number | null) => typedError<number | null, CommandError>(__TAURI_INVOKE("set_compression_level", { dbPath, level })),
 	engineHandshake: (path: string) => typedError<EngineHandshakeDto, CommandError>(__TAURI_INVOKE("engine_handshake", { path })),
 	autodetectStockfish: () => typedError<{
 	name: string,
@@ -489,21 +478,6 @@ export type ComponentVersionDto = {
 	version: number,
 };
 
-export type CompressionStatsDto = {
-	records: number,
-	compressedRecords: number,
-	storedBytes: number,
-	uncompressedBytes: number,
-	/**
-	 *  Precomputed on the backend: `uncompressed_bytes - stored_bytes`. The
-	 *  frontend must treat these as plain numbers — serde never emits Rust
-	 *  methods, only fields.
-	 */
-	savedBytes: number,
-	/**  Saved fraction as a whole percentage, 0–100. */
-	ratioPercent: number,
-};
-
 export type Config = Config_Serialize | Config_Deserialize;
 
 /**
@@ -794,11 +768,11 @@ export type DbCacheClearedDto = {
 };
 
 /**
- *  The deferred O(database size) checks (exact compression stats, structural
+ *  The deferred O(database size) checks (games file stats, structural
  *  integrity) that the instant properties snapshot leaves out.
  */
 export type DeepChecksDto = {
-	compression: CompressionStatsDto | null,
+	gamesFile: GamesFileStatsDto | null,
 	integrityProblems: IntegrityProblemDto[],
 };
 
@@ -936,12 +910,12 @@ export type FilePropertiesDto = {
 	/**  Soft-deleted games awaiting purge. */
 	deletedGames?: number,
 	storage?: StorageEntryDto[],
-	compression?: CompressionStatsDto | null,
+	gamesFile?: GamesFileStatsDto | null,
 	/**  Games queued for incremental re-indexing. */
 	pendingEdits?: number,
 	/**  Tombstoned postings awaiting physical pruning by compaction. */
 	tombstones?: number,
-	/**  Operation kind found unfinished in the journal, if any. */
+	/**  Readable name of an operation found unfinished in the journal, if any. */
 	journalPendingOp?: string | null,
 	filters?: FilterCoverageDto[],
 	integrityProblems?: IntegrityProblemDto[],
@@ -1138,6 +1112,15 @@ export type GamesChanged = GamesChangedDto;
 
 export type GamesChangedDto = {
 	path: string,
+};
+
+/**  What `games.dat` holds (see `chess_browser_core::GamesFileStats`). */
+export type GamesFileStatsDto = {
+	records: number,
+	recordBytes: number,
+	/**  Bytes left behind by edits, which vacuuming reclaims. */
+	reclaimableBytes: number,
+	customStartRecords: number,
 };
 
 export type GamesPageDto = {

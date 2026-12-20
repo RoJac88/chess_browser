@@ -143,23 +143,8 @@ pub(crate) fn run_compact(db_path: &Path) -> Result<()> {
 }
 
 pub(crate) fn run_vacuum(db_path: &Path) -> Result<()> {
-    let db = Database::open_writer(db_path.to_path_buf())?;
-    let reclaimed = db.vacuum()?;
-    println!("Reclaimed {} from metadata.db.", format_bytes(reclaimed));
-    Ok(())
-}
-
-pub(crate) fn run_set_compression_level(db_path: &Path, level: Option<i32>) -> Result<()> {
     let mut db = Database::open_writer(db_path.to_path_buf())?;
-    db.set_compression_level_default(level)?;
-    let current = db.compression_level_default()?.unwrap_or(3);
-    match level {
-        Some(level) => println!(
-            "Default compression level for imports set to {level} (1 = fastest/largest, 22 = slowest/smallest)."
-        ),
-        None => println!(
-            "Default compression level for imports reset to the built-in default ({current})."
-        ),
-    }
+    let reclaimed = db.vacuum()?;
+    println!("Reclaimed {}.", format_bytes(reclaimed));
     Ok(())
 }

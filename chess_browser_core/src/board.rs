@@ -44,6 +44,14 @@ impl BoardState {
         Ok(())
     }
 
+    /// Plays an already parsed UCI move, as [`Self::apply_uci`] does with
+    /// its text.
+    pub fn apply_uci_move(&mut self, uci: &UciMove) -> Result<()> {
+        let m = uci.to_move(&self.chess)?;
+        self.chess.play_unchecked(m);
+        Ok(())
+    }
+
     pub fn try_move(&mut self, uci: &str) -> Result<MoveResult> {
         let um: UciMove = uci.parse()?;
         let m = um.to_move(&self.chess)?;
