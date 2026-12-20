@@ -675,19 +675,23 @@ fn replay_book_postings(
     let meta = metadata.book_rows(&sorted)?;
 
     let mut aggregates: HashMap<String, MoveAggregate> = HashMap::new();
+    // One pair of file handles for the whole batch instead of an open and
+    // close of both files per posting.
+    let mut games = storage.reader()?;
     for (index, &game_id) in ids.iter().enumerate() {
         if index % BOOK_SCAN_BATCH_SIZE == 0 {
             check_cancelled(cancel)?;
         }
-        let Some(game) = storage.read_game(CbdbGameId(game_id))? else {
-            continue;
-        };
+        // Metadata first: missing or deleted games never cost a record read.
         let Some(game_meta) = meta.get(&game_id) else {
             continue;
         };
         if game_meta.deleted {
             continue;
         }
+        let Some(game) = games.read_game(CbdbGameId(game_id))? else {
+            continue;
+        };
 
         // Replay until the game's first occurrence of the queried position;
         // anything else is a stale posting and must not skew the counts.

@@ -180,6 +180,24 @@ fn open_backend(path: &Path) -> DataBackend {
     }
 }
 
+/// Read backend over an already-open segment file: mapped when the file is
+/// large enough to benefit, buffered otherwise. Key lookups binary-search a
+/// few bytes at scattered offsets; through a `BufReader` every seek refills
+/// an 8 KiB buffer, through a map it touches one page.
+fn backend_from_file(file: File, len: u64) -> DataBackend {
+    // Safety: sealed segment files are immutable — new segments get new
+    // ids and old ones are only deleted, never rewritten in place.
+    if len >= 64 * 1024
+        && let Ok(map) = unsafe { memmap2::Mmap::map(&file) }
+    {
+        return DataBackend::Mmap(MmapCursor {
+            map: std::sync::Arc::new(map),
+            pos: 0,
+        });
+    }
+    DataBackend::Buffered(BufReader::new(file))
+}
+
 /// Per-segment key filters (`seg_NNNNN.flt`): exact segments carry a bloom
 /// filter over their position hashes; mask segments carry a 768-bit presence
 /// bitmap over piece-square keys (no false positives — there are only 768
@@ -238,37 +256,61 @@ mod segment_filter {
 
     /// Returns false when the filter proves the key cannot be present.
     /// Missing/unreadable filters are permissive.
+    ///
+    /// Exact filters are memory-mapped rather than read: a probe touches
+    /// only its `k` bit positions, while the file holds 10 bits per key of
+    /// the whole segment (hundreds of MB on a compacted multi-million-game
+    /// index). The mapping lives for this one probe, so no handle outlives
+    /// the query.
     pub(crate) fn allows(dir: &Path, seg_id: SegmentId, kind: IndexKind, key: u64) -> bool {
         let path = path_for(dir, seg_id);
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(_) => return true,
-        };
         match kind {
             IndexKind::Exact => {
-                if bytes.len() < 11 || &bytes[0..3] != b"BF1" {
+                let Ok(file) = File::open(&path) else {
                     return true;
+                };
+                // Safety: segment filters are immutable once written (they
+                // are replaced by atomic rename, never rewritten in place),
+                // so the mapped bytes cannot change under the probe.
+                match unsafe { memmap2::Mmap::map(&file) } {
+                    Ok(map) => exact_allows(&map, key),
+                    Err(_) => true,
                 }
-                let m_bits = u32::from_le_bytes(bytes[3..7].try_into().unwrap()) as u64;
-                let k = bytes[7] as u64;
-                let le = key.to_le_bytes();
-                let h1 = xxh3_64(&le);
-                let h2 = xxhash_rust::xxh3::xxh3_64_with_seed(&le, 0x9E37_79B9_7F4A_7C15);
-                for i in 0..k {
-                    let idx = (h1.wrapping_add(i.wrapping_mul(h2))) % m_bits;
-                    if bytes[11 + (idx / 8) as usize] & (1 << (idx % 8)) == 0 {
-                        return false;
-                    }
-                }
-                true
             }
             IndexKind::Mask => {
-                if bytes.len() < 97 || &bytes[0..3] != b"MB1" || key >= 768 {
+                let Ok(bytes) = std::fs::read(&path) else {
+                    return true;
+                };
+                if bytes.len() < 99 || &bytes[0..3] != b"MB1" || key >= 768 {
                     return true;
                 }
                 bytes[3 + (key / 8) as usize] & (1 << (key % 8)) != 0
             }
         }
+    }
+
+    /// Bloom probe over the bytes of a `BF1` filter. Malformed filters
+    /// (truncated, zero-width, or claiming more bits than they hold) are
+    /// permissive rather than a panic or a false negative.
+    pub(crate) fn exact_allows(bytes: &[u8], key: u64) -> bool {
+        if bytes.len() < 11 || &bytes[0..3] != b"BF1" {
+            return true;
+        }
+        let m_bits = u32::from_le_bytes(bytes[3..7].try_into().unwrap()) as u64;
+        let k = bytes[7] as u64;
+        if m_bits == 0 || 11 + m_bits.div_ceil(8) > bytes.len() as u64 {
+            return true;
+        }
+        let le = key.to_le_bytes();
+        let h1 = xxh3_64(&le);
+        let h2 = xxhash_rust::xxh3::xxh3_64_with_seed(&le, 0x9E37_79B9_7F4A_7C15);
+        for i in 0..k {
+            let idx = (h1.wrapping_add(i.wrapping_mul(h2))) % m_bits;
+            if bytes[11 + (idx / 8) as usize] & (1 << (idx % 8)) == 0 {
+                return false;
+            }
+        }
+        true
     }
 
     pub(crate) fn write(dir: &Path, seg_id: SegmentId, bytes: &[u8]) -> Result<()> {
@@ -712,6 +754,18 @@ pub struct PositionIndex {
     repaired: bool,
 }
 
+/// How a segment's on-disk payload version relates to the running build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SegmentVersion {
+    /// The layout this build reads and writes.
+    Current,
+    /// Older, legacy or unreadable: derived data, safe to drop and rebuild.
+    Stale,
+    /// Written by a newer build (component version or layout epoch): must
+    /// never be dropped, so opening the index fails instead.
+    Newer { found: u16 },
+}
+
 /// Where a segment cursor reads its `(key, group offset)` idx entries
 /// from: the blocked front-coded payload for exact segments, flat
 /// fixed-size entries for mask segments.
@@ -914,6 +968,13 @@ impl PositionIndex {
         fs::create_dir_all(&dir)?;
 
         let segments = Self::read_manifest(&dir)?;
+        // Same guard as `open_existing`: never append to (or sweep) an
+        // index a newer build wrote.
+        for &id in &segments {
+            if let SegmentVersion::Newer { found } = Self::segment_version(&dir, id, kind) {
+                return Err(format::version_mismatch(kind.component(), found));
+            }
+        }
         Self::cleanup_orphaned_segments(&dir, &segments)?;
 
         Ok(Self {
@@ -943,13 +1004,24 @@ impl PositionIndex {
             .collect();
         let mut repaired = segments.len() != manifest_segments.len();
 
-        // Payloads this build cannot decode (e.g. exact segments from before
-        // the deduplicated varint layout) are dropped wholesale: the index
-        // is derived data, so marking it dirty triggers a lazy rebuild
-        // instead of failing the open.
-        let stale = segments
-            .iter()
-            .any(|&id| Self::segment_version_stale(&dir, id, kind));
+        // Classify every segment before touching anything: one written by a
+        // newer build fails the open and leaves the whole directory as it
+        // is, because dropping it would silently destroy that build's index.
+        let mut stale = false;
+        for &id in &segments {
+            match Self::segment_version(&dir, id, kind) {
+                SegmentVersion::Current => {}
+                SegmentVersion::Stale => stale = true,
+                SegmentVersion::Newer { found } => {
+                    return Err(format::version_mismatch(kind.component(), found));
+                }
+            }
+        }
+
+        // Payloads this build cannot decode because they predate it (e.g.
+        // exact segments from before the deduplicated varint layout) are
+        // dropped wholesale: the index is derived data, so marking it dirty
+        // triggers a lazy rebuild instead of failing the open.
         let segments: Vec<SegmentId> = if stale {
             for &id in &segments {
                 let _ = fs::remove_file(dir.join(format!("seg_{id:05}.idx")));
@@ -976,21 +1048,47 @@ impl PositionIndex {
         Ok(index)
     }
 
-    /// True when a segment's payload version is not the one this build
-    /// writes, so its bytes cannot be decoded safely.
-    fn segment_version_stale(dir: &Path, seg_id: SegmentId, kind: IndexKind) -> bool {
-        let path = dir.join(format!("seg_{seg_id:05}.idx"));
-        let Ok(mut file) = File::open(&path) else {
-            return true;
-        };
-        match format::peek_header(&mut file) {
-            Ok(format::RawHeader::Current(header)) => {
-                format::component_version::current(kind.component())
-                    != Some(header.component_version)
-            }
-            Ok(format::RawHeader::Legacy { .. }) => true,
-            Err(_) => true,
+    /// How a segment's payload version relates to this build, judged from
+    /// the headers of both its `.idx` and `.dat` files. A newer file wins
+    /// over a stale one: if either half was written by a newer build, the
+    /// segment must be left alone.
+    fn segment_version(dir: &Path, seg_id: SegmentId, kind: IndexKind) -> SegmentVersion {
+        let supported = format::component_version::current(kind.component()).unwrap_or(0);
+        let mut state = SegmentVersion::Current;
+        for ext in ["idx", "dat"] {
+            let path = dir.join(format!("seg_{seg_id:05}.{ext}"));
+            let file_state = match File::open(&path).map(|mut file| format::peek_header(&mut file)) {
+                Ok(Ok(format::RawHeader::Current(header))) => {
+                    if header.component_id != kind.component() {
+                        SegmentVersion::Stale
+                    } else if header.component_version > supported {
+                        SegmentVersion::Newer {
+                            found: header.component_version,
+                        }
+                    } else if header.component_version < supported {
+                        SegmentVersion::Stale
+                    } else {
+                        SegmentVersion::Current
+                    }
+                }
+                // An unknown layout epoch can only come from a newer build.
+                Ok(Err(crate::ChessBrowserError::IncompatibleVersion { found, .. })) => {
+                    SegmentVersion::Newer { found }
+                }
+                // Legacy, unreadable or malformed: derived data, rebuildable.
+                Ok(Ok(format::RawHeader::Legacy { .. })) | Ok(Err(_)) | Err(_) => {
+                    SegmentVersion::Stale
+                }
+            };
+            state = match (state, file_state) {
+                (SegmentVersion::Newer { found }, _) | (_, SegmentVersion::Newer { found }) => {
+                    SegmentVersion::Newer { found }
+                }
+                (SegmentVersion::Stale, _) | (_, SegmentVersion::Stale) => SegmentVersion::Stale,
+                _ => SegmentVersion::Current,
+            };
         }
+        state
     }
 
     pub(crate) fn was_repaired(&self) -> bool {
@@ -1024,9 +1122,17 @@ impl PositionIndex {
             if trimmed.is_empty() || trimmed.starts_with('#') {
                 continue;
             }
-            if let Some(id) = Self::parse_segment_name(trimmed) {
-                segments.push(id);
-            }
+            // An entry this build cannot parse may name segments of a newer
+            // layout. Skipping it would let the orphan sweep delete those
+            // files, so the open fails instead and nothing is touched.
+            let Some(id) = Self::parse_segment_name(trimmed) else {
+                return Err(crate::ChessBrowserError::InvalidFormat(format!(
+                    "{} has an entry this version does not understand ({trimmed:?}); \
+                     the database may have been written by a newer version",
+                    manifest_path.display()
+                )));
+            };
+            segments.push(id);
         }
 
         Ok(segments)
@@ -1666,7 +1772,7 @@ impl PositionIndex {
             IndexKind::Exact => {
                 // Blocked, front-coded layout: binary-search the fence
                 // table, then decode one block.
-                let mut reader = BufReader::new(idx_file);
+                let mut reader = backend_from_file(idx_file, idx_len);
                 let Some((data_offset, next_offset)) =
                     exact_idx::locate(&mut reader, idx_len, key)?
                 else {
@@ -1686,7 +1792,7 @@ impl PositionIndex {
             }
             IndexKind::Mask => {
                 let entry_count = (idx_len as usize - format::HEADER_SIZE) / MASK_IDX_ENTRY_SIZE;
-                let mut reader = BufReader::new(idx_file);
+                let mut reader = backend_from_file(idx_file, idx_len);
                 let header_offset = format::HEADER_SIZE as u64;
                 let mut lo = 0;
                 let mut hi = entry_count;
@@ -1941,6 +2047,94 @@ mod tests {
             .map(|item| item.map(|(_, id)| CbdbGameId(id)))
             .collect::<Result<Vec<_>>>()
             .unwrap()
+    }
+
+    /// Rewrites one segment file's header as if a newer build wrote it.
+    fn bump_segment_header(path: &Path, component_version: u16) {
+        let mut bytes = fs::read(path).unwrap();
+        let head: &[u8; format::HEADER_SIZE] = bytes[..format::HEADER_SIZE].try_into().unwrap();
+        let mut header = format::Header::decode(head).unwrap();
+        header.component_version = component_version;
+        bytes[..format::HEADER_SIZE].copy_from_slice(&header.encode());
+        fs::write(path, bytes).unwrap();
+    }
+
+    fn segment_files(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn exact_index_with_two_segments(path: &Path) {
+        let mut index = PositionIndex::open(path, "positions", IndexKind::Exact).unwrap();
+        for game in 0..2 {
+            let mut postings = vec![ExactPosting {
+                hash: 10,
+                game_id: CbdbGameId(game),
+            }];
+            index.append_exact_segment(&mut postings).unwrap();
+        }
+    }
+
+    #[test]
+    fn newer_segment_refuses_open_and_keeps_every_file() {
+        let path = temp_path();
+        exact_index_with_two_segments(&path);
+        let dir = path.join("positions");
+        let supported = format::component_version::current(format::component::EXACT_INDEX).unwrap();
+        // Only the .dat half is newer: both halves must be checked.
+        bump_segment_header(&dir.join("seg_00001.dat"), supported + 1);
+        let before = segment_files(&dir);
+
+        match PositionIndex::open_existing(&path, "positions", IndexKind::Exact) {
+            Err(crate::ChessBrowserError::IncompatibleVersion { found, supported: s }) => {
+                assert_eq!(found, supported + 1);
+                assert_eq!(s, supported);
+            }
+            other => panic!("expected IncompatibleVersion, got {:?}", other.map(|_| ())),
+        }
+        assert_eq!(segment_files(&dir), before, "a newer index must be left untouched");
+
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn older_segment_is_still_dropped_for_rebuild() {
+        let path = temp_path();
+        exact_index_with_two_segments(&path);
+        let dir = path.join("positions");
+        let supported = format::component_version::current(format::component::EXACT_INDEX).unwrap();
+        bump_segment_header(&dir.join("seg_00000.idx"), supported - 1);
+
+        let index = PositionIndex::open_existing(&path, "positions", IndexKind::Exact).unwrap();
+        assert!(index.was_repaired());
+        assert_eq!(index.segment_count(), 0);
+
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn unparseable_manifest_entry_refuses_open_and_keeps_files() {
+        let path = temp_path();
+        exact_index_with_two_segments(&path);
+        let dir = path.join("positions");
+        let manifest = PositionIndex::manifest_path(&dir);
+        let mut text = fs::read_to_string(&manifest).unwrap();
+        text.push_str("run_00002 tier=2\n");
+        fs::write(&manifest, &text).unwrap();
+        let before = segment_files(&dir);
+
+        assert!(matches!(
+            PositionIndex::open_existing(&path, "positions", IndexKind::Exact),
+            Err(crate::ChessBrowserError::InvalidFormat(_))
+        ));
+        assert_eq!(segment_files(&dir), before);
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), text);
+
+        let _ = fs::remove_dir_all(path);
     }
 
     #[test]
@@ -2286,6 +2480,42 @@ mod segment_filter_tests {
 
         // Missing filter file is permissive.
         assert!(segment_filter::allows(&dir, 99, IndexKind::Exact, keys[0]));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_exact_filters_are_permissive_not_panics() {
+        let keys: Vec<u64> = (0..64u64).collect();
+        let good = segment_filter::build_exact(&keys);
+
+        // Zero-width filter: `% m_bits` would divide by zero.
+        let mut zero = good.clone();
+        zero[3..7].copy_from_slice(&0u32.to_le_bytes());
+        // Claims more bits than the file holds: probes would index past it.
+        let mut oversized = good.clone();
+        oversized[3..7].copy_from_slice(&u32::MAX.to_le_bytes());
+        // Truncated bit array.
+        let truncated = good[..good.len() / 2].to_vec();
+
+        for (name, bytes) in [("zero", zero), ("oversized", oversized), ("truncated", truncated)] {
+            for key in 0..1_000u64 {
+                assert!(segment_filter::exact_allows(&bytes, key), "{name} filter, key {key}");
+            }
+        }
+        // The intact filter still answers from its bits.
+        assert!(keys.iter().all(|&key| segment_filter::exact_allows(&good, key)));
+    }
+
+    #[test]
+    fn short_mask_bitmap_is_permissive_not_a_panic() {
+        let dir = std::env::temp_dir().join(format!("cbdb_mbs_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let bytes = segment_filter::build_mask_bitmap(&[5]);
+        segment_filter::write(&dir, 0, &bytes[..97]).unwrap();
+        assert!(segment_filter::allows(&dir, 0, IndexKind::Mask, 767));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

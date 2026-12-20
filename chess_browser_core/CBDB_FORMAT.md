@@ -119,6 +119,14 @@ databases. Legacy files are rejected on open with a typed version error
 (`IncompatibleVersion`); the `status` command renders it with a pointer to
 `chess_browser_cli migrate`.
 
+Only the words 1–3 at offset 4 are classified as legacy. Any other word that
+fails the v4 shape check can only be a layout epoch this build does not know,
+so it is reported as `IncompatibleVersion` with `found > supported` (written
+by a newer build) rather than as a legacy file: paths that drop legacy
+derived data must never drop a newer one. **The next layout epoch must
+therefore skip 2 and 3**, which are indistinguishable from the legacy v2/v3
+flat headers.
+
 ## Game Storage
 
 ### games.dat
@@ -161,7 +169,15 @@ Entry count is `(file_size − 32) / 24`. Random-access lookup reads one entry,
 validates its CRC, seeks once into `games.dat` and decodes exactly one record.
 Variable-length records mean mainline edits rewrite the pair through fsynced
 temp files renamed over the originals; abandoned appends roll back to their
-original lengths (and across crashes via the journal, see below). Identity-only
+original lengths (and across crashes via the journal, see below). Rewrites
+(mainline edits, purge) stream one record at a time and copy every
+untouched record as its stored bytes — CRC-checked, never decompressed or
+re-encoded, so each keeps the compression level it was imported with; a
+renumbered survivor only has its id field patched and its CRC re-sealed.
+The edited record is encoded at the database's import compression level
+(`db_settings`). The rewrite requires every `games.idx` offset to match the
+position of the record stream, and fails on any mismatch or bad CRC rather
+than copying it on. Identity-only
 edits (White/Black/year changed while the mainline stays put) take a cheaper
 path: the affected 24-byte entry's hash column is patched in place and
 re-CRC'd, leaving `games.dat` untouched.
@@ -196,6 +212,16 @@ change dedup semantics.
   path and its import-time size/mtime; `sources` is the home of the game
   accounting.
 * `annotations(game_id, tree)` — optional annotation trees as JSON.
+* `is_standard_start`, `first_move_uci` columns on `metadata` (schema v5)
+  with the partial index `idx_metadata_book_start` (`WHERE deleted = 0`):
+  the opening book answers start-position queries with one indexed
+  `GROUP BY` instead of an index scan. Legacy rows are filled by the
+  `build-book-cache` maintenance task, which sets
+  `book.start_backfilled` in `db_settings` when done.
+* `external_ids(provider, external_id, game_id)` and
+  `game_trackers(game_id, tracker_id)` (schema v6) — stable provider
+  identities for tracked imports (incremental fetch, dedup) and many-to-many
+  "tracked by" attribution, independent of the file-source ledger.
 * `ops_journal(txn, op)` — sentinel rows written *inside* each operation's
   own SQLite transaction, proving that transaction committed even if the
   external journal file is ambiguous (see
@@ -206,9 +232,13 @@ change dedup semantics.
   the built-in default (zstd level 3) applies until a tool or the GUI
   stores one.
 
-Schema evolution uses `PRAGMA user_version` (currently `4`) and idempotent
+Schema evolution uses `PRAGMA user_version` (currently `6`) and idempotent
 `ALTER TABLE` migrations applied on every open. Metadata schema changes do not
 require a binary format change; they are tracked as their own component.
+The version is checked before any statement that writes: a `user_version`
+above the build's own fails the open with `IncompatibleVersion` and leaves
+the file untouched, so an older build never stamps its version over a newer
+schema.
 ### Import-source presence (attribution ledger)
 
 Every status/properties snapshot reports, for each registered source file,
@@ -363,9 +393,12 @@ Each segment directory holds:
   ≈1.2 % false-positive rate;
   * mask: plain presence bitmap (`MB1` magic, 96 bytes over the 768 possible
     keys) — zero false positives.
-  Filters prove absence before the `.idx` is touched; a missing filter file is
-  simply permissive. Filters are written with every new segment and refreshed
-  when compaction merges segments.
+  Filters prove absence before the `.idx` is touched; a missing or malformed
+  filter (truncated, zero-width, or claiming more bits than it holds) is
+  simply permissive. Exact filters are memory-mapped and a probe reads only
+  its `k` bits, not the whole file; segment `.idx` files are likewise mapped
+  for the key-directory binary search. Filters are written with every new
+  segment and refreshed when compaction merges segments.
 
 Group extents are implicit: a group ends where the next key's group begins
 in the `.dat` (the file end for the final group), so neither posting counts
@@ -409,7 +442,13 @@ index for rebuild. Segments whose payload version predates the current
 component version (readers of a newer build encountering, say, exact
 segments from the older per-occurrence encoding) are dropped wholesale the
 same way: the index is derived data, so the open succeeds and the next
-query rebuilds lazily from the games pair. Compaction publishes the new
+query rebuilds lazily from the games pair. Both the `.idx` and `.dat`
+headers of every segment are classified before anything is touched: a
+segment written by a **newer** build (higher component version or an
+unknown layout epoch, in either file) fails the open with
+`IncompatibleVersion` and the whole index directory is left as it is. A
+manifest line this build cannot parse fails the open the same way, instead
+of being skipped and having its segments swept as orphans. Compaction publishes the new
 manifest before deleting old segments, so an interruption always leaves one
 valid manifest plus harmless orphans. Missing required components
 (`games.dat`, `games.idx`, `metadata.db`, `positions/`, `mask/`) or
@@ -499,7 +538,11 @@ postings remain but are filtered from results. Purge physically rewrites
 `games.dat`/`games.idx` (renumbering survivors contiguously), removes metadata
 rows under the journaled transaction, vacuums, clears the maintenance lists
 (renumbering invalidates them wholesale), and rebuilds both indexes. Purge is
-explicit precisely because its cost is proportional to database size.
+explicit precisely because its cost is proportional to database size. Its
+rewrite streams (memory stays at one record), and explicit rebuilds and
+purges end with a full index compaction (see
+[Position Indexes](#position-indexes)): rebuilds of large databases flush
+hundreds of segments, and every exact lookup probes each one's filter.
 Attributed games keep their source file's ledger slot open when purged, so
 the source's presence reports them as missing and a reimport of that file
 restores them without extending the ledger.
@@ -530,7 +573,22 @@ The migrator rewraps bytes without ever replaying games:
 The mask index contents are untouched, so no mask reindex is needed
 afterwards. v1/v2 databases predate the current storage code and must be
 re-imported from PGN. Databases written by a newer build are rejected with
-an upgrade hint rather than guessed at. All stages run under exclusive
+an upgrade hint rather than guessed at.
+
+**Compatibility rules** (what each build does with files it did not write):
+
+| Found on open | Games pair | Index segments | `metadata.db` |
+| --- | --- | --- | --- |
+| Older (legacy v3) | `migrate` | dropped, rebuilt lazily | migrated in place |
+| Older component version | `migrate` (once one exists) | dropped, rebuilt lazily | migrated in place |
+| Newer component version | open refused | open refused, files kept | open refused |
+| Unknown layout epoch | open refused | open refused, files kept | — |
+
+"Open refused" surfaces as `IncompatibleVersion { found, supported }` with
+`found > supported`; the GUI reports it as "created by a newer version"
+instead of offering an upgrade. A per-component migration ladder (v_n →
+v_n+1 steps for the games pair) is deferred until the first component
+version bump that needs one: at v4 there is nothing to chain. All stages run under exclusive
 locks and are resumable by simply rerunning `chess_browser_cli migrate`.
 
 ## Key Decisions and Tradeoffs
@@ -571,6 +629,26 @@ Remaining ideas, roughly in order of expected value:
   read sessions become common.
 
 ## Format Changelog
+
+### Forward-compatibility guards (no format change, within v4)
+
+No on-disk layout changed. Builds from here on refuse, rather than damage,
+databases a newer build wrote:
+
+- An unknown header word at offset 4 is reported as a newer layout epoch,
+  no longer misread as a legacy file (which the index open path deletes).
+- Index opens classify both halves of every segment first and refuse the
+  open, touching nothing, if any is newer; an unparseable manifest line
+  likewise fails the open instead of orphaning its segments.
+- `metadata.db` opens check `user_version` before writing anything.
+- Record rewrites (edit, purge) stream and copy untouched records as
+  stored bytes, so edits no longer recompress the whole database at the
+  default level and purge no longer loads every game into memory. Records
+  behind an edited game had their embedded id field shifted by one in
+  earlier builds (readers address games by `games.idx` slot, so this was
+  never visible); the next rewrite re-seals them with the right id.
+- Exact filter probes and key-directory lookups map their files instead of
+  reading the whole filter per lookup.
 
 ### Exact index v2 — deduplicated varint postings, blocked key directory
 

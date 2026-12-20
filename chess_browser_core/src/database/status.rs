@@ -226,6 +226,15 @@ impl Database {
         Ok(files)
     }
 
+    /// Segment count of each board-search index, `[positions, mask]`. More
+    /// than one means [`Self::compact_indexes`] has work to do.
+    pub fn index_segment_counts(&self) -> [usize; 2] {
+        [
+            self.position_index.segment_count(),
+            self.mask_index.segment_count(),
+        ]
+    }
+
     /// Compacts both position indexes once all batches have been appended.
     /// Should be called once at the end of a multi-file import (or when the
     /// user cancels — it still compacts whatever was already committed).
@@ -309,6 +318,12 @@ impl Database {
                 };
                 let merged = match $index.compact_with_progress(cancel, skip, Some(&mut mapper)) {
                     Ok(merged) => merged,
+                    // A cancelled merge deletes only its own partial output;
+                    // the old segments and manifest are untouched and still
+                    // valid, so the index must not be thrown away for it.
+                    Err(error) if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) => {
+                        return Err(error);
+                    }
                     Err(error) => {
                         Self::write_index_dirty_marker(&db_path, IndexKind::Exact)?;
                         Self::write_index_dirty_marker(&db_path, IndexKind::Mask)?;

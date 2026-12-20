@@ -16,11 +16,12 @@ const MASK_REBUILD_FLUSH_POSTINGS: usize = 16_000_000;
 const PARALLEL_REBUILD_MIN_GAMES: u64 = 50_000;
 /// Cap on concurrent replay workers during index rebuilds.
 const REBUILD_MAX_WORKERS: usize = 8;
-/// Large databases deliberately retain their flushed segments: merging
-/// dozens of segments immediately after replay can take longer than the
-/// rebuild itself, while streaming queries remain correct. Deduplicated mask
-/// segments are small, so this threshold stays low enough that typical
-/// rebuilds compact down to one segment.
+/// Rebuilds compact inline only up to this many segments: merging dozens
+/// right after replay can take longer than the rebuild itself, and lazy
+/// rebuilds run on the open path where that delay would block the user.
+/// Explicit rebuilds (GUI maintenance tasks, CLI `reindex`/`purge`) follow up
+/// with a full `compact_indexes` pass instead, since every exact lookup
+/// probes each segment's filter and many segments keep queries slow.
 const MAX_SEGMENTS_TO_COMPACT_AFTER_REBUILD: usize = 24;
 
 /// Postings per header-fetch chunk when converting position matches: bounds
@@ -838,6 +839,7 @@ impl Database {
         let mut mask_postings: Vec<MaskPosting> = Vec::new();
         let mut segments_flushed: u32 = 0;
         let mut done = 0u64;
+        let mut games = self.storage.reader()?;
 
         for &id in ids {
             if cancelled(&cancel) {
@@ -845,7 +847,7 @@ impl Database {
                     "Index update cancelled".into(),
                 ));
             }
-            let game = self.storage.read_game(CbdbGameId(id))?.ok_or_else(|| {
+            let game = games.read_game(CbdbGameId(id))?.ok_or_else(|| {
                 crate::ChessBrowserError::DatabaseCorrupt(format!(
                     "queued game {id} is missing from games.dat"
                 ))

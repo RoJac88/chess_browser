@@ -146,7 +146,9 @@ impl MetadataDb {
     pub fn open(db_path: &Path) -> Result<Self> {
         let path = db_path.join("metadata.db");
         let conn = Connection::open(&path)?;
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout = 5000;")?;
+        conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
+        Self::check_schema_version(&conn)?;
+        conn.execute_batch("PRAGMA journal_mode=WAL;")?;
         Self::ensure_ops_table(&conn)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS metadata (
@@ -190,7 +192,9 @@ impl MetadataDb {
     pub fn open_existing(db_path: &Path) -> Result<Self> {
         let path = db_path.join("metadata.db");
         let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout = 5000;")?;
+        conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
+        Self::check_schema_version(&conn)?;
+        conn.execute_batch("PRAGMA journal_mode=WAL;")?;
         Self::ensure_ops_table(&conn)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS metadata (
@@ -225,6 +229,21 @@ impl MetadataDb {
         )?;
         Ok(Self { conn })
     }
+    /// Refuses a `metadata.db` whose schema is newer than this build's.
+    /// Runs before any statement that writes, so an older build never
+    /// stamps its own `user_version` over a newer schema or "repairs"
+    /// tables it does not know.
+    fn check_schema_version(conn: &Connection) -> Result<()> {
+        let found: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if found > METADATA_SCHEMA_VERSION {
+            return Err(ChessBrowserError::IncompatibleVersion {
+                found: u16::try_from(found).unwrap_or(u16::MAX),
+                supported: METADATA_SCHEMA_VERSION as u16,
+            });
+        }
+        Ok(())
+    }
+
     /// Adds columns introduced after the initial schema was deployed. Newer
     /// databases already have them; older ones are upgraded in place so the
     /// file format version never needs to change for metadata-only additions.
@@ -1980,6 +1999,36 @@ mod tests {
         db.append(1, &GameTags::default(), 0).unwrap();
         tx.commit().unwrap();
         assert!(db.get_by_id(1).unwrap().is_some());
+    }
+
+    #[test]
+    fn newer_schema_refuses_open_and_keeps_its_version() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(MetadataDb::open(dir.path()).unwrap());
+        let path = dir.path().join("metadata.db");
+        let newer = METADATA_SCHEMA_VERSION + 1;
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(&format!("PRAGMA user_version = {newer};"))
+            .unwrap();
+
+        for result in [
+            MetadataDb::open(dir.path()).map(|_| ()),
+            MetadataDb::open_existing(dir.path()).map(|_| ()),
+        ] {
+            match result {
+                Err(ChessBrowserError::IncompatibleVersion { found, supported }) => {
+                    assert_eq!(i64::from(found), newer);
+                    assert_eq!(i64::from(supported), METADATA_SCHEMA_VERSION);
+                }
+                other => panic!("expected IncompatibleVersion, got {other:?}"),
+            }
+        }
+        let version: i64 = Connection::open(&path)
+            .unwrap()
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, newer, "an older build must not restamp the schema");
     }
 
     fn sample_tags() -> GameTags {

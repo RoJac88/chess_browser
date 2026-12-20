@@ -161,11 +161,15 @@ impl Database {
         early_exit_per_game: bool,
         on_match: &mut dyn FnMut(PositionMatch) -> Result<()>,
     ) -> Result<()> {
+        // One query (served by the partial `idx_metadata_deleted` index)
+        // instead of a metadata lookup per candidate.
+        let deleted = self.metadata_db.deleted_ids()?;
+        let mut games = self.storage.reader()?;
         for game_id in candidates {
-            if self.metadata_db.is_deleted(game_id)? {
+            if deleted.contains(&game_id) {
                 continue;
             }
-            let Some(game) = self.storage.read_game(CbdbGameId(game_id))? else {
+            let Some(game) = games.read_game(CbdbGameId(game_id))? else {
                 continue;
             };
 
@@ -215,8 +219,9 @@ impl Database {
         hash: u64,
         results: &mut Vec<PositionMatch>,
     ) -> Result<()> {
+        let mut games = self.storage.reader()?;
         for posting in chunk {
-            let Some(stored_game) = self.storage.read_game(posting.game_id)? else {
+            let Some(stored_game) = games.read_game(posting.game_id)? else {
                 continue;
             };
             let Some(ply) =

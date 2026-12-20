@@ -87,9 +87,9 @@ pub struct MigrationReport {
 pub fn detect_format_version(db_path: &Path) -> Result<u16> {
     require_db_components(db_path)?;
     let mut file = File::open(games_dat(db_path))?;
-    match format::peek_header(&mut file)? {
-        format::RawHeader::Legacy { version } => Ok(version),
-        format::RawHeader::Current(header) => {
+    match format::peek_header(&mut file) {
+        Ok(format::RawHeader::Legacy { version }) => Ok(version),
+        Ok(format::RawHeader::Current(header)) => {
             let supported = format::component_version::current(header.component_id);
             if header.epoch > format::MAX_SUPPORTED_EPOCH
                 || supported.is_some_and(|v| v < header.component_version)
@@ -99,6 +99,9 @@ pub fn detect_format_version(db_path: &Path) -> Result<u16> {
                 Ok(format::CURRENT_VERSION)
             }
         }
+        // A layout epoch this build does not know: written by a newer build.
+        Err(ChessBrowserError::IncompatibleVersion { .. }) => Ok(format::CURRENT_VERSION + 1),
+        Err(e) => Err(e),
     }
 }
 
@@ -286,7 +289,13 @@ fn check_migratable_version(version: u16) -> Result<()> {
 
 fn classify(path: &Path, expected_component: Option<u16>) -> Result<FileState> {
     let mut file = File::open(path)?;
-    match format::peek_header(&mut file)? {
+    let header = match format::peek_header(&mut file) {
+        Ok(header) => header,
+        // Unknown layout epoch (newer build): never ours to rewrite.
+        Err(ChessBrowserError::IncompatibleVersion { .. }) => return Ok(FileState::Incompatible),
+        Err(e) => return Err(e),
+    };
+    match header {
         format::RawHeader::Current(header) => {
             let supported = format::component_version::current(header.component_id);
             let ok_component = expected_component.is_none_or(|id| header.component_id == id);

@@ -363,17 +363,18 @@ pub struct StoredGame {
 /// What [`Storage::rewrite_pair`] should write for a stored game.
 ///
 /// - `Drop` removes the game.
-/// - `KeepRenumbered` re-writes the game unchanged under the next sequential
-///   survivor id (used by compaction/purge).
-/// - `Replace` writes new content while preserving or replacing the id
-///   explicitly (used by single-game edits; clones the replacement payload).
-enum RewriteAction {
+/// - `KeepRenumbered` keeps the game's stored record under the next
+///   sequential survivor id (used by purge). Its bytes are copied as they
+///   are; only a changed id is patched (with its CRC).
+/// - `Replace` writes new content under an explicit id (used by single-game
+///   edits), encoded at the rewrite's compression level.
+enum RewriteAction<'a> {
     Drop,
     KeepRenumbered,
     Replace {
         id: CbdbGameId,
-        initial_fen: String,
-        moves: Vec<String>,
+        initial_fen: &'a str,
+        moves: &'a [String],
         game_hash: u64,
     },
 }
@@ -517,48 +518,77 @@ impl Storage {
         })
     }
 
-    /// Replaces a game's record in `games.dat` and `games.idx`, keeping every
-    /// other game's id and byte layout intact.
-    ///
     /// Rewrites the whole `games.dat` / `games.idx` pair through fsynced temp
-    /// files renamed over the originals, deciding each record via `plan`.
-    /// This is the shared skeleton of [`Storage::rewrite_game`] and
-    /// [`Storage::purge_games`]: variable-length records cannot be updated in
-    /// place, so any mainline change or removal rewrites both files.
+    /// files renamed over the originals, deciding each stored game via
+    /// `plan`. This is the shared skeleton of [`Storage::rewrite_game`] and
+    /// [`Storage::purge_games`]: variable-length records cannot be updated
+    /// in place, so any mainline change or removal rewrites both files.
     ///
-    /// Returns the old id -> new id map for every game renumbered by
-    /// `KeepRenumbered`. The dedup hash set is reloaded from the rewritten
-    /// index afterwards.
-    fn rewrite_pair(
+    /// The rewrite streams: one record is in memory at a time, and kept
+    /// records are copied as stored bytes — never decompressed or
+    /// re-encoded, so each keeps the compression level it was imported
+    /// with. Only `Replace` encodes a record, at `compression_level`. Every
+    /// copied record's CRC is checked on the way through, so corruption
+    /// still fails the rewrite instead of being propagated.
+    ///
+    /// The games are exactly the records `games.idx` points at; records
+    /// must be contiguous in id order (the layout every writer produces).
+    ///
+    /// Returns the old id -> new id map for every game `plan` kept or
+    /// replaced.
+    fn rewrite_pair<'a>(
         &mut self,
-        games: &[StoredGame],
-        mut plan: impl FnMut(&StoredGame) -> RewriteAction,
+        mut plan: impl FnMut(CbdbGameId) -> RewriteAction<'a>,
+        compression_level: i32,
     ) -> Result<HashMap<CbdbGameId, CbdbGameId>> {
         let data_tmp = self.data_path.with_extension("dat.tmp");
         let idx_tmp = self.idx_path.with_extension("idx.tmp");
+        let count = self.game_count()?;
 
         let mut remap = HashMap::new();
         // The fresh `games.dat` streams through a block hasher so the
         // sealed checkpoint (`games.ckp`) can be installed after the
         // renames without re-reading the file.
         let (data_len, block_checksums) = {
-            let mut data_file = crate::games_checkpoint::BlockHasher::new(File::create(&data_tmp)?);
+            let mut idx_in = BufReader::new(File::open(&self.idx_path)?);
+            idx_in.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
+            let mut data_in = BufReader::new(File::open(&self.data_path)?);
+            data_in.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
+
+            let mut data_file = crate::games_checkpoint::BlockHasher::new(BufWriter::new(
+                File::create(&data_tmp)?,
+            ));
             Self::write_data_header(&mut data_file)?;
-            let mut idx_file = File::create(&idx_tmp)?;
+            let mut idx_file = BufWriter::new(File::create(&idx_tmp)?);
             Self::write_idx_header(&mut idx_file)?;
 
-            let mut record = Vec::new();
-            let mut offset: u64 = format::HEADER_SIZE as u64;
+            let mut stored = Vec::new();
+            let mut encoded = Vec::new();
+            let mut in_offset = format::HEADER_SIZE as u64;
+            let mut out_offset = format::HEADER_SIZE as u64;
             let mut next_id: u32 = 0;
-            for g in games {
-                let action = plan(g);
-                let (id, initial_fen, moves, game_hash) = match &action {
+            for slot in 0..count {
+                let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
+                idx_in.read_exact(&mut entry)?;
+                let (offset, stored_hash) = decode_idx_entry(&entry, slot as usize)?;
+                if offset != in_offset {
+                    return Err(ChessBrowserError::DatabaseCorrupt(format!(
+                        "games.idx entry {slot} points at offset {offset}, but the \
+                         record stream is at {in_offset}"
+                    )));
+                }
+                read_stored_record(&mut data_in, &mut stored, &format!("game record {slot}"))?;
+                in_offset += stored.len() as u64;
+
+                let old_id = CbdbGameId(slot);
+                let (record, game_hash): (&[u8], u64) = match plan(old_id) {
                     RewriteAction::Drop => continue,
                     RewriteAction::KeepRenumbered => {
                         let fresh = CbdbGameId(next_id);
                         next_id += 1;
-                        remap.insert(g.id, fresh);
-                        (fresh, g.initial_fen.as_str(), g.moves.as_slice(), g.game_hash)
+                        remap.insert(old_id, fresh);
+                        set_record_id(&mut stored, fresh);
+                        (&stored, stored_hash)
                     }
                     RewriteAction::Replace {
                         id,
@@ -566,28 +596,26 @@ impl Storage {
                         moves,
                         game_hash,
                     } => {
-                        remap.insert(g.id, *id);
-                        (
-                            *id,
-                            initial_fen.as_str(),
-                            moves.as_slice(),
-                            *game_hash,
-                        )
+                        // The replacement occupies its id, so renumbering
+                        // resumes after it. (Earlier builds did not advance
+                        // here, so every record behind an edited game had its
+                        // embedded id shifted down by one. Readers address
+                        // games by idx slot, so nothing returned wrong games.)
+                        next_id = id.0 + 1;
+                        remap.insert(old_id, id);
+                        encode_record(&mut encoded, id, initial_fen, moves, compression_level);
+                        (&encoded, game_hash)
                     }
                 };
 
-                encode_record(&mut record, id, initial_fen, moves, DEFAULT_ZSTD_LEVEL);
-                data_file.write_all(&record)?;
-
-                let entry = encode_idx_entry(offset, game_hash);
-                idx_file.write_all(&entry)?;
-
-                offset += record.len() as u64;
+                data_file.write_all(record)?;
+                idx_file.write_all(&encode_idx_entry(out_offset, game_hash))?;
+                out_offset += record.len() as u64;
             }
             data_file.flush()?;
-            data_file.get_ref().sync_data()?;
+            data_file.get_ref().get_ref().sync_data()?;
             idx_file.flush()?;
-            idx_file.sync_data()?;
+            idx_file.get_ref().sync_data()?;
             data_file.finish()?
         };
 
@@ -615,38 +643,41 @@ impl Storage {
     /// Game records are variable-length, so the edited record cannot
     /// generally be rewritten in place: the whole data file and index file
     /// are rewritten through temp files (fsynced before the renames) and
-    /// renamed over the originals. The dedup set is reloaded from the
-    /// rewritten index, so the old hash disappears and the new one is
-    /// tracked.
+    /// renamed over the originals. Every other record is copied as stored;
+    /// the edited one is encoded at `compression_level` (the database's
+    /// import default).
     pub fn rewrite_game(
         &mut self,
         id: CbdbGameId,
         initial_fen: &str,
         moves: &[String],
         game_hash: u64,
+        compression_level: i32,
     ) -> Result<()> {
-        let games = self.read_all_games()?;
-        if !games.iter().any(|g| g.id == id) {
+        if id.0 >= self.game_count()? {
             return Err(crate::ChessBrowserError::Other(format!(
                 "Game {} not found",
                 id.0
             )));
         }
 
-        self.rewrite_pair(&games, |g| {
-            if g.id == id {
-                RewriteAction::Replace {
-                    id: g.id,
-                    initial_fen: initial_fen.to_string(),
-                    moves: moves.to_vec(),
-                    game_hash,
+        self.rewrite_pair(
+            |old_id| {
+                if old_id == id {
+                    RewriteAction::Replace {
+                        id,
+                        initial_fen,
+                        moves,
+                        game_hash,
+                    }
+                } else {
+                    // Ids are already contiguous, so renumbering is a no-op
+                    // that preserves every other game's id (and bytes).
+                    RewriteAction::KeepRenumbered
                 }
-            } else {
-                // Ids are already contiguous, so renumbering is a no-op that
-                // preserves every other game's id.
-                RewriteAction::KeepRenumbered
-            }
-        })?;
+            },
+            compression_level,
+        )?;
 
         Ok(())
     }
@@ -703,32 +734,37 @@ impl Storage {
         &mut self,
         deleted: &HashSet<CbdbGameId>,
     ) -> Result<HashMap<CbdbGameId, CbdbGameId>> {
-        let games = self.read_all_games()?;
-
-        self.rewrite_pair(&games, |g| {
-            if deleted.contains(&g.id) {
-                RewriteAction::Drop
-            } else {
-                RewriteAction::KeepRenumbered
-            }
-        })
+        // Nothing is re-encoded (survivors are copied as stored), so the
+        // level is never used.
+        self.rewrite_pair(
+            |id| {
+                if deleted.contains(&id) {
+                    RewriteAction::Drop
+                } else {
+                    RewriteAction::KeepRenumbered
+                }
+            },
+            DEFAULT_ZSTD_LEVEL,
+        )
     }
 
+    /// Reads one game. Opens both files for this single read; loops that
+    /// read many games should hold a [`GameReader`] instead.
     pub fn read_game(&self, id: CbdbGameId) -> Result<Option<StoredGame>> {
-        let count = self.game_count()?;
-        if id.0 >= count {
-            return Ok(None);
-        }
+        self.reader()?.read_game(id)
+    }
 
-        let slot = id.0 as u64 * IDX_ENTRY_SIZE + format::HEADER_SIZE as u64;
-        let mut idx_file = File::open(&self.idx_path)?;
-        idx_file.seek(SeekFrom::Start(slot))?;
-
-        let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
-        idx_file.read_exact(&mut entry)?;
-        let (data_offset, game_hash) = decode_idx_entry(&entry, id.0 as usize)?;
-
-        Self::read_game_at(&self.data_path, data_offset, game_hash)
+    /// Opens both files once for a run of random-access reads (book scans,
+    /// position-search and mask-candidate verification). The reader sees
+    /// the games that existed when it was opened.
+    pub(crate) fn reader(&self) -> Result<GameReader> {
+        let idx = File::open(&self.idx_path)?;
+        let count = Self::idx_entry_count(idx.metadata()?.len()) as u32;
+        Ok(GameReader {
+            idx,
+            dat: File::open(&self.data_path)?,
+            count,
+        })
     }
 
     /// Opens a sequential scan over every stored game, reading one game at a
@@ -774,6 +810,10 @@ impl Storage {
         })
     }
 
+    /// Every game in memory at once. Test-only: production paths stream
+    /// (see [`Self::iter_all_games`]) because this materializes the whole
+    /// database.
+    #[cfg(test)]
     pub fn read_all_games(&self) -> Result<Vec<StoredGame>> {
         let mut games = Vec::new();
         for game in Self::open_stored_games_iter(&self.data_path, &self.idx_path)? {
@@ -795,16 +835,36 @@ impl Storage {
             next_id: 0,
         })
     }
+}
 
-    fn read_game_at(
-        data_path: &PathBuf,
-        offset: u64,
-        game_hash: u64,
-    ) -> Result<Option<StoredGame>> {
-        let mut data_file = File::open(data_path)?;
-        data_file.seek(SeekFrom::Start(offset))?;
-        let (id, initial_fen, moves) =
-            decode_record(&mut data_file, &format!("game record at offset {offset}"))?.ok_or_else(
+/// Random-access reader over the games pair that keeps both files open
+/// across reads (see [`Storage::reader`]). Each read is two seeks and two or
+/// three reads; [`Storage::read_game`] additionally opens and closes both
+/// files every time.
+pub(crate) struct GameReader {
+    idx: File,
+    dat: File,
+    count: u32,
+}
+
+impl GameReader {
+    /// Reads game `id`, or `None` when the id is past the end.
+    pub(crate) fn read_game(&mut self, id: CbdbGameId) -> Result<Option<StoredGame>> {
+        if id.0 >= self.count {
+            return Ok(None);
+        }
+
+        let slot = id.0 as u64 * IDX_ENTRY_SIZE + format::HEADER_SIZE as u64;
+        self.idx.seek(SeekFrom::Start(slot))?;
+        let mut entry = [0u8; IDX_ENTRY_SIZE as usize];
+        self.idx.read_exact(&mut entry)?;
+        let (offset, game_hash) = decode_idx_entry(&entry, id.0 as usize)?;
+
+        self.dat.seek(SeekFrom::Start(offset))?;
+        // Most records (framing + payload) fit one small buffered read.
+        let mut data = BufReader::with_capacity(1024, &mut self.dat);
+        let (_, initial_fen, moves) =
+            decode_record(&mut data, &format!("game record at offset {offset}"))?.ok_or_else(
                 || {
                     crate::ChessBrowserError::DatabaseCorrupt(format!(
                         "games.dat has no record at offset {offset}"
@@ -818,6 +878,56 @@ impl Storage {
             moves,
         }))
     }
+}
+
+/// Reads one record's stored bytes (framing + stored payload) into `buf`
+/// without decompressing, validating its flags, lengths and CRC.
+fn read_stored_record<R: Read>(data: &mut R, buf: &mut Vec<u8>, context: &str) -> Result<()> {
+    buf.clear();
+    buf.resize(record::FIXED_PREFIX, 0);
+    data.read_exact(buf)?;
+    let flag = buf[4];
+    let payload_len = u32::from_le_bytes(buf[9..13].try_into().unwrap()) as usize;
+    let stored_len = u32::from_le_bytes(buf[13..17].try_into().unwrap()) as usize;
+    let expected_crc = u64::from_le_bytes(buf[17..25].try_into().unwrap());
+    if flag & !record::FLAG_ZSTD != 0 {
+        return Err(ChessBrowserError::DatabaseCorrupt(format!(
+            "{context}: unknown record flags {flag:#04x}"
+        )));
+    }
+    if flag & record::FLAG_ZSTD == 0 && stored_len != payload_len {
+        return Err(ChessBrowserError::DatabaseCorrupt(format!(
+            "{context}: uncompressed record has mismatched lengths"
+        )));
+    }
+    buf.resize(record::FIXED_PREFIX + stored_len, 0);
+    data.read_exact(&mut buf[record::FIXED_PREFIX..])?;
+    if record_crc(buf) != expected_crc {
+        return Err(ChessBrowserError::DatabaseCorrupt(format!(
+            "{context}: record checksum mismatch (data is corrupted)"
+        )));
+    }
+    Ok(())
+}
+
+/// The CRC a record's framing should carry: xxh3-64 over the fixed fields
+/// before the CRC slot plus the stored payload (see `encode_record`).
+fn record_crc(record: &[u8]) -> u64 {
+    let mut crc = Xxh3::new();
+    crc.update(&record[..record::FIXED_PREFIX - 8]);
+    crc.update(&record[record::FIXED_PREFIX..]);
+    crc.digest()
+}
+
+/// Rewrites a stored record's game id in place, re-sealing its CRC. A
+/// no-op (bytes untouched) when the id is unchanged.
+fn set_record_id(record: &mut [u8], id: CbdbGameId) {
+    if record[0..4] == id.0.to_le_bytes() {
+        return;
+    }
+    record[0..4].copy_from_slice(&id.0.to_le_bytes());
+    let crc = record_crc(record);
+    record[record::FIXED_PREFIX - 8..record::FIXED_PREFIX].copy_from_slice(&crc.to_le_bytes());
 }
 
 /// Sequential reader over every game in a database, yielding one
@@ -1158,7 +1268,7 @@ mod tests {
         // Rewrite with the full long mainline through rewrite_game so both
         // encode paths are exercised, then verify byte-level compression.
         storage
-            .rewrite_game(CbdbGameId(0), STD_FEN, &moves, 0xBB)
+            .rewrite_game(CbdbGameId(0), STD_FEN, &moves, 0xBB, DEFAULT_ZSTD_LEVEL)
             .unwrap();
         let game = storage.read_game(CbdbGameId(0)).unwrap().unwrap();
         assert_eq!(game.game_hash, 0xBB);
@@ -1228,7 +1338,7 @@ mod tests {
         let long_fen = format!("{STD_FEN}{}", "x".repeat(300));
         appender_write(&mut storage, &[(CbdbGameId(0), 0x1111)]);
         storage
-            .rewrite_game(CbdbGameId(0), &long_fen, &[], 0x2222)
+            .rewrite_game(CbdbGameId(0), &long_fen, &[], 0x2222, DEFAULT_ZSTD_LEVEL)
             .unwrap();
 
         let data_path = path.join("games.dat");
@@ -1349,6 +1459,112 @@ mod tests {
             ])
         );
         assert_eq!(storage.game_count().unwrap(), 3);
+
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    /// Byte range of each record in `games.dat`, in id order.
+    fn record_bytes(path: &Path) -> Vec<Vec<u8>> {
+        let data = std::fs::read(path.join("games.dat")).unwrap();
+        let idx = std::fs::read(path.join("games.idx")).unwrap();
+        let offsets: Vec<usize> = idx[format::HEADER_SIZE..]
+            .as_chunks::<{ IDX_ENTRY_SIZE as usize }>()
+            .0
+            .iter()
+            .enumerate()
+            .map(|(slot, entry)| decode_idx_entry(entry, slot).unwrap().0 as usize)
+            .collect();
+        offsets
+            .iter()
+            .enumerate()
+            .map(|(i, &start)| data[start..offsets.get(i + 1).copied().unwrap_or(data.len())].to_vec())
+            .collect()
+    }
+
+    fn long_moves(n: usize) -> Vec<String> {
+        (0..n)
+            .map(|i| if i % 2 == 0 { "g1f3" } else { "g8f6" }.to_string())
+            .collect()
+    }
+
+    /// Rewrites copy untouched records as stored (no decompress/re-encode,
+    /// so their import-time level survives) and encode only the replaced
+    /// record, at the level they are given.
+    #[test]
+    fn rewrite_copies_untouched_records_verbatim() {
+        let path = temp_path();
+        let mut storage = Storage::open(&path).unwrap();
+        let moves = long_moves(300);
+        {
+            let mut appender = storage.begin_append_with_compression(19).unwrap();
+            let game_moves: Vec<GameMove> =
+                moves.iter().map(|uci| GameMove { uci: uci.clone() }).collect();
+            for (id, hash) in [(0, 0xA0), (1, 0xA1), (2, 0xA2)] {
+                appender
+                    .write_game(CbdbGameId(id), STD_FEN, &game_moves, hash)
+                    .unwrap();
+            }
+            appender.finish().unwrap();
+        }
+        let before = record_bytes(&path);
+
+        let edited = long_moves(200);
+        storage
+            .rewrite_game(CbdbGameId(1), STD_FEN, &edited, 0xB1, 1)
+            .unwrap();
+        let after = record_bytes(&path);
+        assert_eq!(after[0], before[0]);
+        assert_eq!(after[2], before[2]);
+        let mut expected = Vec::new();
+        encode_record(&mut expected, CbdbGameId(1), STD_FEN, &edited, 1);
+        assert_eq!(after[1], expected, "edited record is encoded at the given level");
+
+        // Purge: survivors keep their payload bytes; a renumbered one only
+        // has its id (and CRC) patched, and still reads back intact.
+        let remap = storage
+            .purge_games(&HashSet::from([CbdbGameId(0)]))
+            .unwrap();
+        assert_eq!(remap[&CbdbGameId(2)], CbdbGameId(1));
+        let purged = record_bytes(&path);
+        assert_eq!(purged.len(), 2);
+        assert_eq!(purged[1][4..17], before[2][4..17]);
+        assert_eq!(purged[1][record::FIXED_PREFIX..], before[2][record::FIXED_PREFIX..]);
+        assert_eq!(purged[1][0..4], 1u32.to_le_bytes());
+
+        let mut reader = storage.reader().unwrap();
+        let game = reader.read_game(CbdbGameId(1)).unwrap().unwrap();
+        assert_eq!(game.moves, moves);
+        assert_eq!(game.game_hash, 0xA2);
+        let game = reader.read_game(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(game.moves, edited);
+        assert!(reader.read_game(CbdbGameId(2)).unwrap().is_none());
+
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    /// A corrupted record fails the rewrite instead of being copied on.
+    #[test]
+    fn rewrite_refuses_to_copy_a_corrupt_record() {
+        let path = temp_path();
+        let mut storage = Storage::open(&path).unwrap();
+        appender_write(
+            &mut storage,
+            &[(CbdbGameId(0), 0x1), (CbdbGameId(1), 0x2)],
+        );
+        let data_path = path.join("games.dat");
+        let mut bytes = std::fs::read(&data_path).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 0xFF;
+        std::fs::write(&data_path, &bytes).unwrap();
+
+        let err = storage
+            .rewrite_game(CbdbGameId(0), STD_FEN, &[], 0x3, DEFAULT_ZSTD_LEVEL)
+            .unwrap_err();
+        assert!(
+            matches!(err, crate::ChessBrowserError::DatabaseCorrupt(_)),
+            "unexpected error: {err}"
+        );
+        assert_eq!(std::fs::read(&data_path).unwrap(), bytes, "original left in place");
 
         let _ = std::fs::remove_dir_all(&path);
     }

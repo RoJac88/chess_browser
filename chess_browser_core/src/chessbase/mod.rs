@@ -28,7 +28,7 @@ pub enum ChessbaseFormat {
     /// game blobs in `.cbg`.
     Classic,
     /// 2CBH (ChessBase 17+): fewer files, modern caching. Placeholder —
-    /// detection is implemented but opening returns `IncompatibleVersion`.
+    /// detection is implemented but opening returns `InvalidFormat`.
     TwoCbh,
 }
 
@@ -131,10 +131,13 @@ impl ChessbaseDb {
                 })?;
                 Ok(Self::Classic(classic::ClassicDb::open(&stem)?))
             }
-            Some(ChessbaseFormat::TwoCbh) => Err(ChessBrowserError::IncompatibleVersion {
-                found: 2,
-                supported: 1,
-            }),
+            // Not a version of our own format, so not `IncompatibleVersion`:
+            // frontends read that as "created by a newer Chess Browser".
+            Some(ChessbaseFormat::TwoCbh) => Err(ChessBrowserError::InvalidFormat(
+                "2CBH databases (ChessBase 17 and later) are not supported yet; \
+                 save the database as CBH or export it to PGN in ChessBase first"
+                    .into(),
+            )),
             None => Err(ChessBrowserError::DatabaseMissing(format!(
                 "Not a ChessBase database: {}",
                 path.display()

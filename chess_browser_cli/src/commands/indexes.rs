@@ -13,6 +13,20 @@ fn index_arg_to_db_index(index: IndexArg) -> chess_browser_core::DbIndex {
     }
 }
 
+/// Merges the segments a rebuild or purge just flushed (one per flush, so
+/// hundreds on large databases), which every exact lookup would otherwise
+/// probe. Best effort: the rebuilt index is complete either way.
+fn compact_after_rebuild(db: &mut Database) {
+    let segments_before = db.index_segment_counts();
+    if segments_before.iter().all(|&count| count <= 1) {
+        return;
+    }
+    println!("Compacting indexes");
+    if let Err(error) = db.compact_indexes(None) {
+        eprintln!("warning: index compaction failed ({error}); run `compact` to retry");
+    }
+}
+
 pub(crate) fn run_reindex(db_path: &Path, index: Option<IndexArg>, force: bool) -> Result<()> {
     let mut db = Database::open_writer(db_path.to_path_buf())?;
 
@@ -30,6 +44,7 @@ pub(crate) fn run_reindex(db_path: &Path, index: Option<IndexArg>, force: bool) 
             for target in rebuilt {
                 println!("Rebuilt {} index", target.directory_name());
             }
+            compact_after_rebuild(&mut db);
             return Ok(());
         }
         let targets = db.dirty_indexes();
@@ -46,6 +61,7 @@ pub(crate) fn run_reindex(db_path: &Path, index: Option<IndexArg>, force: bool) 
         for target in rebuilt {
             println!("Rebuilt {} index", target.directory_name());
         }
+        compact_after_rebuild(&mut db);
         return Ok(());
     };
 
@@ -66,6 +82,7 @@ pub(crate) fn run_reindex(db_path: &Path, index: Option<IndexArg>, force: bool) 
     db.reindex_forced(target)?;
     finish_rebuild_progress();
     println!("Rebuilt {} index", target.directory_name());
+    compact_after_rebuild(&mut db);
     Ok(())
 }
 
@@ -89,6 +106,7 @@ pub(crate) fn run_purge(db_path: &Path, yes: bool) -> Result<()> {
     let purged = db.purge_deleted()?;
     finish_rebuild_progress();
     println!("Purged {purged} game(s).");
+    compact_after_rebuild(&mut db);
     Ok(())
 }
 

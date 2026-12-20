@@ -232,6 +232,13 @@ pub enum RawHeader {
 /// every legacy version seen in the wild (1–3) differs from
 /// [`LAYOUT_EPOCH`], so a well-formed v4 header cannot collide with them.
 ///
+/// Any other value at offset 4 (above [`LEGACY_MAX_VERSION`]) can only come
+/// from a newer build's layout epoch, so it is reported as
+/// `IncompatibleVersion` instead of being mistaken for a legacy file — callers
+/// treat legacy files as droppable, and must never drop a newer one. For the
+/// same reason the next layout epoch must skip 2 and 3: those values are
+/// indistinguishable from the legacy v2/v3 flat headers.
+///
 /// Returns `InvalidFormat` when the stream is too short or carries a foreign
 /// magic value.
 pub fn peek_header<R: Read>(reader: &mut R) -> Result<RawHeader> {
@@ -264,6 +271,11 @@ pub fn peek_header<R: Read>(reader: &mut R) -> Result<RawHeader> {
 
     if looks_v4 {
         Ok(RawHeader::Current(Header::decode(&buf)?))
+    } else if legacy_version > LEGACY_MAX_VERSION {
+        Err(ChessBrowserError::IncompatibleVersion {
+            found: legacy_version,
+            supported: MAX_SUPPORTED_EPOCH,
+        })
     } else {
         Ok(RawHeader::Legacy {
             version: legacy_version,
@@ -362,6 +374,27 @@ mod tests {
             peek_header(&mut Cursor::new(current)).unwrap(),
             RawHeader::Current(Header::new(component::MASK_INDEX).sealed(42))
         );
+    }
+
+    #[test]
+    fn peek_reports_unknown_header_word_as_newer_not_legacy() {
+        // A word at offset 4 above the legacy range can only be a layout
+        // epoch this build does not know; callers drop legacy files, so it
+        // must never be classified as one.
+        for word in [LEGACY_MAX_VERSION + 1, 7, u16::MAX] {
+            let mut buf = Vec::new();
+            buf.extend_from_slice(&MAGIC);
+            buf.extend_from_slice(&word.to_le_bytes());
+            buf.extend_from_slice(&0u16.to_le_bytes());
+            buf.extend_from_slice(&[0u8; 40]);
+            match peek_header(&mut Cursor::new(buf)) {
+                Err(ChessBrowserError::IncompatibleVersion { found, supported }) => {
+                    assert_eq!(found, word);
+                    assert!(found > supported);
+                }
+                other => panic!("word {word}: expected IncompatibleVersion, got {other:?}"),
+            }
+        }
     }
 
     #[test]

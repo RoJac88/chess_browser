@@ -182,6 +182,9 @@ impl Database {
         // commit second, journal commit last. The journaled tags and
         // annotation payload let recovery replay the SQLite side if a crash
         // lands between the binary swap and the metadata commit.
+        // A rewritten record is encoded like a fresh import into this
+        // database; every other record keeps its stored bytes.
+        let compression_level = self.effective_compression_level()?;
         let txn = journal::next_txn_id(&self.metadata_db)?;
         journal::scoped(
             self.path.clone(),
@@ -197,7 +200,13 @@ impl Database {
                 let mut binaries_len: Option<(u64, u64)> = None;
                 if mainline_changed || position_changed {
                     self.storage
-                        .rewrite_game(id, effective_fen, &new_mainline, new_hash)?;
+                        .rewrite_game(
+                            id,
+                            effective_fen,
+                            &new_mainline,
+                            new_hash,
+                            compression_level,
+                        )?;
                     // Incremental maintenance: the game is queued for delta
                     // re-indexing and tombstoned so stale postings vanish from
                     // queries immediately. No full rebuild marker.

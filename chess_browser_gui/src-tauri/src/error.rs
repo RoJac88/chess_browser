@@ -61,6 +61,16 @@ pub fn cmd_error(e: chess_browser_core::ChessBrowserError) -> CommandError {
             "cancelled",
             "Query superseded by a newer request",
         ),
+        // Every producer reports the on-disk version against what this build
+        // supports on the same axis, so `found > supported` means a newer
+        // build wrote it: an app update opens it, a migration never will.
+        ChessBrowserError::IncompatibleVersion { found, supported } if found > supported => {
+            CommandError::new(
+                "newer_version",
+                "This database was created by a newer version of Chess Browser. \
+                 Update Chess Browser to open it.",
+            )
+        }
         ChessBrowserError::IncompatibleVersion { found, supported } => CommandError::new(
             "incompatible_version",
             format!(

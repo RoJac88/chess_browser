@@ -229,7 +229,8 @@ fn file_size(db_path: &Path, name: &str) -> u64 {
 
 /// Walks `games.dat` record prefixes to compute exact compression stats.
 /// Returns `None` for legacy (pre-v4) databases whose records lack the
-/// framing fields.
+/// framing fields, and for files a newer build wrote (their framing is not
+/// ours to guess at).
 fn compression_stats(db_path: &Path) -> Result<Option<CompressionStats>> {
     use std::io::{BufReader, Read, Seek, SeekFrom};
 
@@ -240,13 +241,18 @@ fn compression_stats(db_path: &Path) -> Result<Option<CompressionStats>> {
         return Ok(None);
     }
     let mut file = BufReader::new(std::fs::File::open(&dat_path)?);
-    match format::peek_header(&mut file)? {
-        crate::format::RawHeader::Current(header)
+    match format::peek_header(&mut file) {
+        Ok(crate::format::RawHeader::Current(header))
             if header.component_id == format::component::STORAGE_DATA =>
         {
-            header.ensure_current()?;
+            match header.ensure_current() {
+                Ok(()) => {}
+                Err(crate::ChessBrowserError::IncompatibleVersion { .. }) => return Ok(None),
+                Err(e) => return Err(e),
+            }
         }
-        _ => return Ok(None),
+        Ok(_) | Err(crate::ChessBrowserError::IncompatibleVersion { .. }) => return Ok(None),
+        Err(e) => return Err(e),
     }
     file.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
 
