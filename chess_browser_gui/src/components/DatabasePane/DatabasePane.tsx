@@ -4,6 +4,7 @@ import type { EntityEntry, GameFilter, OpenDatabase } from "../../commands";
 import {
 	cancelIndexRebuild,
 	createGameAnalysisTask,
+	createMaintenanceTask,
 	type EngineConfig,
 	extractError,
 } from "../../commands";
@@ -21,7 +22,7 @@ import {
 } from "../../lib/playlist";
 import { showError } from "../../notify";
 import { useConfig } from "../../stores/configStore";
-import { useTasks } from "../../stores/tasksStore";
+import { openTasksTab, useTasks } from "../../stores/tasksStore";
 import {
 	applyColumnDefaults,
 	loadActiveTab,
@@ -33,6 +34,7 @@ import { getWindowKind } from "../../windowKind";
 import { ROW_HEIGHT } from "../DataTable";
 import { DEFAULT_COLUMNS, GamesTable } from "../GamesTable";
 import { PropertiesDialog } from "../PropertiesDialog";
+import { PurgeDialog } from "../PurgeDialog";
 import { SettingsModal } from "../SettingsModal";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { LoadingState } from "../ui/LoadingState";
@@ -43,6 +45,7 @@ import type { DatabaseTab } from "./DatabaseTabs";
 import { DatabaseTrackersDialog } from "./DatabaseTrackersDialog";
 import { DbEmptyContextMenu } from "./DbEmptyContextMenu";
 import { DbEntityTab } from "./DbEntityTab";
+import { DbGamesContextMenu } from "./DbGamesContextMenu";
 import { DbPickers } from "./DbPickers";
 import { DbStatusBanners } from "./DbStatusBanners";
 import { FilterDialog } from "./FilterDialog";
@@ -83,7 +86,14 @@ export function DatabasePane(props: DatabasePaneProps) {
 		x: number;
 		y: number;
 	} | null>(null);
+	const [gamesContextMenu, setGamesContextMenu] = createSignal<{
+		x: number;
+		y: number;
+		/** The right-clicked game. */
+		id: number;
+	} | null>(null);
 	const [propertiesOpen, setPropertiesOpen] = createSignal(false);
+	const [purgeOpen, setPurgeOpen] = createSignal(false);
 	const [trackersOpen, setTrackersOpen] = createSignal(false);
 	const [trackersSettingsOpen, setTrackersSettingsOpen] = createSignal(false);
 
@@ -208,7 +218,32 @@ export function DatabasePane(props: DatabasePaneProps) {
 	const handleEmptyContextMenu = (e: MouseEvent) => {
 		if ((e.target as HTMLElement).closest(".data-table__row")) return;
 		e.preventDefault();
+		setGamesContextMenu(null);
 		setEmptyContextMenu({ x: e.clientX, y: e.clientY });
+	};
+
+	/** Right-click on a game; the table has already made it part of the
+	 * selection, so the menu's items act on the selection. */
+	const handleGameContextMenu = (id: number, e: MouseEvent) => {
+		setEmptyContextMenu(null);
+		setGamesContextMenu({ x: e.clientX, y: e.clientY, id });
+	};
+
+	const selectAllGames = () => {
+		selection.setAllMatching({
+			filterSnapshot: query.activeFilter(),
+			snapshotTotal: query.totalCount(),
+		});
+		selection.handleSelectionChange(new Set(), null);
+	};
+
+	const handlePurgeConfirm = () => {
+		setPurgeOpen(false);
+		createMaintenanceTask("purge", props.database.path)
+			.then(() => openTasksTab())
+			.catch((e) =>
+				showError("Could not start purge", extractError(e).message),
+			);
 	};
 
 	const handleCreate = () => {
@@ -399,19 +434,14 @@ export function DatabasePane(props: DatabasePaneProps) {
 										selection.lastClickedIndex(),
 									);
 								}}
-								onSelectAll={() => {
-									selection.setAllMatching({
-										filterSnapshot: query.activeFilter(),
-										snapshotTotal: query.totalCount(),
-									});
-									selection.handleSelectionChange(new Set(), null);
-								}}
+								onSelectAll={selectAllGames}
 								onColumnResize={handleColumnResize}
 								onColumnReorder={handleColumnReorder}
 								onActivate={handleActivate}
 								onDeleteKey={deletion.handleDeleteKey}
 								onCopyKey={clipboard.handleCopy}
 								onPasteKey={clipboard.handlePaste}
+								onRowContextMenu={handleGameContextMenu}
 								transfer={transfers.transferSource()}
 								onDragOver={(e) => {
 									e.preventDefault();
@@ -475,12 +505,58 @@ export function DatabasePane(props: DatabasePaneProps) {
 							{(menu) => (
 								<DbEmptyContextMenu
 									menu={menu()}
-									allowGameItems={!isChessbase()}
-									dispatch={dispatch}
+									writable={!isChessbase()}
+									isAppClipboard={!!props.isAppClipboard}
+									canPurge={
+										props.database.kind === "chess_browser" &&
+										!props.isAppClipboard
+									}
+									canTrack={trackers.canTrack()}
+									totalCount={query.totalCount()}
+									filterActive={query.filterActive()}
+									onNewGame={handleCreate}
+									onPaste={() => void clipboard.handlePaste()}
+									onSelectAll={selectAllGames}
+									onFilter={() => setFilterOpen(true)}
+									onClearFilter={() => query.setActiveFilter({})}
+									onImport={transfers.openImportPicker}
+									onPurge={() => setPurgeOpen(true)}
+									onTrackers={() => setTrackersOpen(true)}
+									onClearAppClipboard={clipboard.handleClearAppClipboard}
 									onProperties={() => setPropertiesOpen(true)}
 									onClose={() => setEmptyContextMenu(null)}
 								/>
 							)}
+						</Show>
+						<Show when={gamesContextMenu()}>
+							{(menu) => (
+								<DbGamesContextMenu
+									menu={menu()}
+									count={selection.selectedCount()}
+									deleted={!!query.findLoadedGame(menu().id)?.game.deleted}
+									writable={!isChessbase()}
+									isAppClipboard={!!props.isAppClipboard}
+									restoreMode={selection.restoreMode()}
+									canAnalyze={canAnalyze()}
+									busy={deletion.deleting() || clipboard.moving()}
+									onOpen={() => handleActivate(menu().id)}
+									onCopy={() => void clipboard.handleCopy()}
+									onAppend={() => void clipboard.handleAppendToAppClipboard()}
+									onMoveToSystem={() => void clipboard.handleMoveToSystem()}
+									onPaste={() => void clipboard.handlePaste()}
+									onExport={transfers.openExportPicker}
+									onAnalyze={openAnalyze}
+									onDelete={() => void deletion.handleDelete()}
+									onClose={() => setGamesContextMenu(null)}
+								/>
+							)}
+						</Show>
+						<Show when={purgeOpen()}>
+							<PurgeDialog
+								dbName={props.database.name}
+								onConfirm={handlePurgeConfirm}
+								onCancel={() => setPurgeOpen(false)}
+							/>
 						</Show>
 						<Show when={analyzeOpen()}>
 							<AnalyzeGamesDialog

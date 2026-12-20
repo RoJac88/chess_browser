@@ -73,6 +73,11 @@ interface DataTableProps<T, K extends string | number> {
 	onDeleteKey?: () => void;
 	onCopyKey?: () => void;
 	onPasteKey?: () => void;
+	/**
+	 * Right-click on a row. A row outside the selection becomes the whole
+	 * selection first, so the menu acts on what was clicked.
+	 */
+	onRowContextMenu?: (key: K, index: number, e: MouseEvent) => void;
 	onDragStart?: (row: T, key: K, e: DragEvent) => void;
 	onDragOver?: (e: DragEvent) => void;
 	onDrop?: (e: DragEvent) => void;
@@ -517,6 +522,17 @@ export function DataTable<T, K extends string | number>(
 		run: () => props.onDeleteKey?.(),
 	});
 
+	const handleRowContextMenu = (key: K, index: number, e: MouseEvent) => {
+		if (!props.onRowContextMenu) return;
+		e.preventDefault();
+		containerRef?.focus();
+		if (!isRowSelected(key)) {
+			setLastExtendIndex(null);
+			props.onSelectionChange(new Set<K>([key]), index);
+		}
+		props.onRowContextMenu(key, index, e);
+	};
+
 	const handleContainerClick = (e: MouseEvent) => {
 		const target = e.target as HTMLElement;
 		if (
@@ -726,6 +742,9 @@ export function DataTable<T, K extends string | number>(
 										draggable={props.onDragStart != null}
 										onClick={(e) => handleRowClick(key, row.index, e)}
 										onDblClick={() => dispatch("table.activate", key)}
+										onContextMenu={(e) =>
+											handleRowContextMenu(key, row.index, e)
+										}
 										onDragStart={(e) => props.onDragStart?.(data, key, e)}
 									>
 										<For each={props.columns}>
