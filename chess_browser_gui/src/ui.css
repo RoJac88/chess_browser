@@ -666,7 +666,8 @@
 
 /* --- Context menu --- */
 .context-menu {
-	position: fixed;
+	/* Placed by the Popper positioner in ui/ContextMenu.tsx. */
+	position: relative;
 	background: var(--color-bg-secondary);
 	border: 1px solid var(--color-border);
 	border-radius: var(--border-radius);
