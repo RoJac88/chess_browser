@@ -941,11 +941,28 @@ fn run_maintenance(kind: MaintenanceKind, path: &str, ctx: &TaskContext) -> Resu
             })));
             let count = db.purge_deleted().map_err(|e| e.to_string())?;
             db.set_rebuild_observer(None);
+            compact_after_rebuild(&mut db, ctx);
             ctx.bump_generation();
             ctx.emit_changed(path);
             serde_json::to_value(count).map_err(|e| format!("Serialization failed: {e}"))
         }
     }
+}
+
+/// Merges the segments an explicit rebuild or purge just flushed. Large
+/// rebuilds leave one segment per flush (hundreds on multi-million-game
+/// databases), and every exact lookup probes each segment's filter, so
+/// queries stay slow until the index is merged. Best effort: the rebuilt
+/// segments are already complete, so a failed or cancelled merge leaves a
+/// valid (just slower) index rather than failing the task.
+fn compact_after_rebuild(db: &mut chess_browser_core::Database, ctx: &TaskContext) {
+    let cancel = ctx.cancel_flag();
+    if cancel.load(Ordering::Relaxed) || db.index_segment_counts().iter().all(|&n| n <= 1) {
+        return;
+    }
+    ctx.report_indeterminate("Compacting indexes…");
+    let mut observer = operation_observer(ctx, "Compacting");
+    let _ = db.compact_indexes_with_progress(Some(&cancel), Some(&mut observer));
 }
 
 fn run_reindex_task(path: &str, ctx: &TaskContext) -> Result<Vec<String>, String> {
@@ -978,6 +995,9 @@ fn run_reindex_task(path: &str, ctx: &TaskContext) -> Result<Vec<String>, String
         });
     db.set_rebuild_observer(None);
     let rebuilt = outcome?;
+    if !rebuilt.is_empty() {
+        compact_after_rebuild(&mut db, ctx);
+    }
     ctx.bump_generation();
     ctx.emit_changed(path);
     Ok(rebuilt)
@@ -1014,6 +1034,9 @@ fn run_build_single_task(
         .map(|_| vec![index.directory_name().to_string()]);
     db.set_rebuild_observer(None);
     let rebuilt = outcome?;
+    if !rebuilt.is_empty() {
+        compact_after_rebuild(&mut db, ctx);
+    }
     ctx.bump_generation();
     ctx.emit_changed(path);
     Ok(rebuilt)
@@ -1052,6 +1075,9 @@ fn run_build_indexes_task(path: &str, ctx: &TaskContext) -> Result<Vec<String>, 
         });
     db.set_rebuild_observer(None);
     let rebuilt = outcome?;
+    if !rebuilt.is_empty() {
+        compact_after_rebuild(&mut db, ctx);
+    }
     ctx.bump_generation();
     ctx.emit_changed(path);
     Ok(rebuilt)

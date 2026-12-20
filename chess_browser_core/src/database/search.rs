@@ -108,47 +108,14 @@ impl Database {
         self.verify_mask_candidates(candidates, constraints, early_exit_per_game, on_match)
     }
 
-    /// Intersects the per-key game-id lists of the mask index. Every list is
-    /// ascending and duplicate-free, so the intersection keeps ids from the
-    /// smallest list that appear in all others.
+    /// The games whose mask-index sets hold every constrained key.
     fn mask_candidate_ids(&mut self, constraints: &[MaskConstraint]) -> Result<Vec<u32>> {
         let keys: Vec<u64> = constraints
             .iter()
             .map(|c| piece_square_key(c.piece, c.color, c.square))
             .collect();
-
         let tombstones = self.tombstone_filter()?;
-        let mut lists: Vec<Vec<u32>> = Vec::with_capacity(keys.len());
-        for &key in &keys {
-            let stream = crate::index_maintenance::FilteredIds::new(
-                self.mask_index.stream_ids(key)?,
-                tombstones.clone(),
-            );
-            lists.push(
-                stream
-                    .map(|item| item.map(|(_, id)| id))
-                    .collect::<Result<Vec<u32>>>()?,
-            );
-            if lists.last().is_some_and(Vec::is_empty) {
-                return Ok(Vec::new());
-            }
-        }
-        // Ids ascend within a segment but not across segments, and segments
-        // can overlap after parallel rebuilds; normalize before intersecting.
-        for list in &mut lists {
-            list.sort_unstable();
-            list.dedup();
-        }
-
-        lists.sort_by_key(|l| l.len());
-        let mut candidates: Vec<u32> = lists[0].clone();
-        for other in &lists[1..] {
-            candidates.retain(|id| other.binary_search(id).is_ok());
-            if candidates.is_empty() {
-                break;
-            }
-        }
-        Ok(candidates)
+        self.mask_index.games_with_all_keys(&keys, tombstones.as_ref())
     }
 
     /// Replays candidate games in id order, emitting a match for every ply
@@ -161,21 +128,25 @@ impl Database {
         early_exit_per_game: bool,
         on_match: &mut dyn FnMut(PositionMatch) -> Result<()>,
     ) -> Result<()> {
+        // One query (served by the partial `idx_metadata_deleted` index)
+        // instead of a metadata lookup per candidate.
+        let deleted = self.metadata_db.deleted_ids()?;
+        let mut games = self.storage.reader()?;
         for game_id in candidates {
-            if self.metadata_db.is_deleted(game_id)? {
+            if deleted.contains(&game_id) {
                 continue;
             }
-            let Some(game) = self.storage.read_game(CbdbGameId(game_id))? else {
+            let Some(game) = games.read_record(CbdbGameId(game_id))? else {
                 continue;
             };
 
-            let mut board = BoardState::new(Some(&game.initial_fen))?;
+            let mut board = game.start_board()?;
             let emit = |ply: u32, on_match: &mut dyn FnMut(PositionMatch) -> Result<()>| {
                 on_match(PositionMatch {
                     game_id: CbdbGameId(game_id),
                     ply,
                     game_hash: game.game_hash,
-                    initial_fen: game.initial_fen.clone(),
+                    initial_fen: game.initial_fen().to_owned(),
                 })
             };
 
@@ -185,10 +156,10 @@ impl Database {
                     continue;
                 }
             }
-            for (i, uci) in game.moves.iter().enumerate() {
-                board.apply_uci(uci)?;
+            for ply in 0..game.move_count() {
+                game.apply(&mut board, ply)?;
                 if Self::constraints_satisfied(&board, constraints) {
-                    emit((i + 1) as u32, on_match)?;
+                    emit((ply + 1) as u32, on_match)?;
                     if early_exit_per_game {
                         break;
                     }
@@ -215,20 +186,19 @@ impl Database {
         hash: u64,
         results: &mut Vec<PositionMatch>,
     ) -> Result<()> {
+        let mut games = self.storage.reader()?;
         for posting in chunk {
-            let Some(stored_game) = self.storage.read_game(posting.game_id)? else {
+            let Some(game) = games.read_record(posting.game_id)? else {
                 continue;
             };
-            let Some(ply) =
-                super::book::first_match_ply(&stored_game.initial_fen, &stored_game.moves, hash)
-            else {
+            let Some(ply) = super::book::first_match_ply(&game, hash) else {
                 continue;
             };
             results.push(PositionMatch {
                 game_id: posting.game_id,
                 ply,
-                game_hash: stored_game.game_hash,
-                initial_fen: stored_game.initial_fen.clone(),
+                game_hash: game.game_hash,
+                initial_fen: game.initial_fen().to_owned(),
             });
         }
         Ok(())

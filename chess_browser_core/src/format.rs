@@ -30,10 +30,13 @@ pub const LAYOUT_EPOCH: u16 = 1;
 /// Highest layout epoch this build understands.
 pub const MAX_SUPPORTED_EPOCH: u16 = LAYOUT_EPOCH;
 
-/// User-facing format era. v4 introduces the self-describing header,
+/// User-facing format era. v4 introduced the self-describing header,
 /// per-record checksums, optional zstd record compression and independent
-/// component versioning.
-pub const CURRENT_VERSION: u16 = 4;
+/// component versioning; v5 compact game records that edits relocate
+/// (`games.dat`/`games.idx` v2), the exact index v3 (single-game table,
+/// stored next moves) and `games.facts`. `migrate` converts the games pair
+/// of a v4 database; the derived files follow on their own.
+pub const CURRENT_VERSION: u16 = 5;
 
 /// Last format version written with the flat 8-byte header.
 pub const LEGACY_MAX_VERSION: u16 = 3;
@@ -54,6 +57,8 @@ pub mod component {
     pub const EXACT_INDEX: u16 = 2;
     /// Piece-square mask index segments (`mask/seg_*.{dat,idx}`).
     pub const MASK_INDEX: u16 = 3;
+    /// `games.facts` — per-game facts derived from `metadata.db`.
+    pub const GAME_FACTS: u16 = 4;
 
     /// Human-readable name for reports and error messages.
     #[allow(dead_code)] // consumed by `verify` reporting
@@ -63,6 +68,7 @@ pub mod component {
             STORAGE_INDEX => "games.idx",
             EXACT_INDEX => "positions index",
             MASK_INDEX => "mask index",
+            GAME_FACTS => "games.facts",
             _ => "unknown component",
         }
     }
@@ -74,15 +80,25 @@ pub mod component {
 pub mod component_version {
     use super::component;
 
-    /// Record framing with CRC-64 and optional zstd compression.
-    pub const STORAGE_DATA: u16 = 1;
-    /// 32-byte header + 24-byte CRC'd entries.
-    pub const STORAGE_INDEX: u16 = 1;
-    /// v2 segment headers with sealed payload checksums, deduplicated
-    /// delta-varint game-id groups (no ply) and 12-byte index entries.
-    pub const EXACT_INDEX: u16 = 2;
-    /// v4 segment headers with sealed payload checksums.
-    pub const MASK_INDEX: u16 = 1;
+    /// v2: records with 2-byte move codes, no stored standard start, a
+    /// varint length and a CRC-32 seeded with the game id; records may sit
+    /// anywhere and dead ones may remain (`games.idx` decides).
+    /// (v1: CRC-64 framing with id and lengths, UCI text, optional zstd,
+    /// records contiguous in id order.)
+    pub const STORAGE_DATA: u16 = 2;
+    /// v2: 32-byte header + 24-byte CRC'd entries, authoritative for record
+    /// placement. (v1: same entries, offsets ascending in id order.)
+    pub const STORAGE_INDEX: u16 = 2;
+    /// v3: single-game positions in a packed `(key, game id)` table,
+    /// shared positions as posting groups that carry each game's next
+    /// move, both behind bucket directories; no key filter.
+    /// (v2: front-coded index, id-only groups, bloom filter sidecar.)
+    pub const EXACT_INDEX: u16 = 3;
+    /// v2: one compressed game-id set per key (arrays, bitmaps or runs per
+    /// 65,536-id chunk). (v1: delta-varint id lists.)
+    pub const MASK_INDEX: u16 = 2;
+    /// Generation and row count, then 8-byte rows.
+    pub const GAME_FACTS: u16 = 1;
 
     /// Latest version for a component id. Unknown ids yield `None`.
     pub fn current(component_id: u16) -> Option<u16> {
@@ -91,6 +107,7 @@ pub mod component_version {
             component::STORAGE_INDEX => Some(STORAGE_INDEX),
             component::EXACT_INDEX => Some(EXACT_INDEX),
             component::MASK_INDEX => Some(MASK_INDEX),
+            component::GAME_FACTS => Some(GAME_FACTS),
             _ => None,
         }
     }
@@ -232,6 +249,13 @@ pub enum RawHeader {
 /// every legacy version seen in the wild (1–3) differs from
 /// [`LAYOUT_EPOCH`], so a well-formed v4 header cannot collide with them.
 ///
+/// Any other value at offset 4 (above [`LEGACY_MAX_VERSION`]) can only come
+/// from a newer build's layout epoch, so it is reported as
+/// `IncompatibleVersion` instead of being mistaken for a legacy file — callers
+/// treat legacy files as droppable, and must never drop a newer one. For the
+/// same reason the next layout epoch must skip 2 and 3: those values are
+/// indistinguishable from the legacy v2/v3 flat headers.
+///
 /// Returns `InvalidFormat` when the stream is too short or carries a foreign
 /// magic value.
 pub fn peek_header<R: Read>(reader: &mut R) -> Result<RawHeader> {
@@ -264,6 +288,11 @@ pub fn peek_header<R: Read>(reader: &mut R) -> Result<RawHeader> {
 
     if looks_v4 {
         Ok(RawHeader::Current(Header::decode(&buf)?))
+    } else if legacy_version > LEGACY_MAX_VERSION {
+        Err(ChessBrowserError::IncompatibleVersion {
+            found: legacy_version,
+            supported: MAX_SUPPORTED_EPOCH,
+        })
     } else {
         Ok(RawHeader::Legacy {
             version: legacy_version,
@@ -283,6 +312,7 @@ mod tests {
             component::STORAGE_INDEX,
             component::EXACT_INDEX,
             component::MASK_INDEX,
+            component::GAME_FACTS,
         ] {
             let header = Header::new(id);
             assert_eq!(
@@ -362,6 +392,27 @@ mod tests {
             peek_header(&mut Cursor::new(current)).unwrap(),
             RawHeader::Current(Header::new(component::MASK_INDEX).sealed(42))
         );
+    }
+
+    #[test]
+    fn peek_reports_unknown_header_word_as_newer_not_legacy() {
+        // A word at offset 4 above the legacy range can only be a layout
+        // epoch this build does not know; callers drop legacy files, so it
+        // must never be classified as one.
+        for word in [LEGACY_MAX_VERSION + 1, 7, u16::MAX] {
+            let mut buf = Vec::new();
+            buf.extend_from_slice(&MAGIC);
+            buf.extend_from_slice(&word.to_le_bytes());
+            buf.extend_from_slice(&0u16.to_le_bytes());
+            buf.extend_from_slice(&[0u8; 40]);
+            match peek_header(&mut Cursor::new(buf)) {
+                Err(ChessBrowserError::IncompatibleVersion { found, supported }) => {
+                    assert_eq!(found, word);
+                    assert!(found > supported);
+                }
+                other => panic!("word {word}: expected IncompatibleVersion, got {other:?}"),
+            }
+        }
     }
 
     #[test]

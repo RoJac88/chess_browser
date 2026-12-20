@@ -267,13 +267,7 @@ impl Database {
                     self.metadata_db.restore(id.0)?;
                 }
 
-                let compression_level = match config.options.compression_level {
-                    Some(level) => level,
-                    None => self.effective_compression_level()?,
-                };
-                let mut appender = self
-                    .storage
-                    .begin_append_with_compression(compression_level)?;
+                let mut appender = self.storage.begin_append()?;
 
                 for (i, game) in new_games.iter().enumerate() {
                     if cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
@@ -305,7 +299,7 @@ impl Database {
                     games_added += 1;
 
                     let (mut game_exact, mut game_mask) =
-                        position_postings_from_replayed(&game.replay, game_id);
+                        position_postings_from_replayed(&game.replay, &game.moves, game_id);
                     if !config.options.defer.defer_positions() {
                         exact_postings.append(&mut game_exact);
                     }
@@ -443,8 +437,7 @@ impl Database {
     }
 
     /// Like [`Self::ingest_pgn_text_with_options_progress`] with default
-    /// options: the import uses the database's stored per-database
-    /// compression default.
+    /// options.
     pub fn ingest_pgn_text_with_progress<F>(
         &mut self,
         text: &str,
@@ -474,8 +467,7 @@ impl Database {
     /// and the file joins the ingested-files registry. `None` leaves the
     /// pasted games unattributed and registers nothing.
     ///
-    /// `options` carries the tunables (`None` compression level = the
-    /// database's stored per-database default).
+    /// `options` carries the import tunables.
     pub fn ingest_pgn_text_with_options_progress<F>(
         &mut self,
         text: &str,

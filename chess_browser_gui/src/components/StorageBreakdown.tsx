@@ -1,7 +1,6 @@
 import { For, Show } from "solid-js";
-import type { CompressionStats, StorageEntry } from "../commands";
-import { formatBytes } from "../utils";
-import { Meter } from "./ui/Meter";
+import type { GamesFileStats, StorageEntry } from "../commands";
+import { formatBytes, pluralize } from "../utils";
 import "./StorageBreakdown.css";
 
 const STORAGE_COLORS: Record<string, string> = {
@@ -29,7 +28,8 @@ interface StorageSegment {
 
 interface StorageBreakdownProps {
 	entries: StorageEntry[];
-	compression: CompressionStats | null;
+	/** Record stats from the deep checks; `null` until they land. */
+	gamesFile: GamesFileStats | null;
 }
 
 function formatPercent(percent: number): string {
@@ -66,9 +66,9 @@ export function StorageBreakdown(props: StorageBreakdownProps) {
 		});
 	};
 
-	const compression = (): CompressionStats | null =>
-		props.compression !== null && props.compression.records > 0
-			? props.compression
+	const gamesFile = (): GamesFileStats | null =>
+		props.gamesFile !== null && props.gamesFile.records > 0
+			? props.gamesFile
 			: null;
 
 	const ariaLabel = () =>
@@ -138,28 +138,28 @@ export function StorageBreakdown(props: StorageBreakdownProps) {
 					)}
 				</For>
 			</div>
-			<Show when={compression()}>
-				{(c) => (
-					<div class="storage-breakdown__compression">
-						<div class="storage-breakdown__compression-header">
-							<span>Compression</span>
-							<span>{c().ratioPercent}%</span>
+			<Show when={gamesFile()}>
+				{(g) => (
+					<div class="storage-breakdown__records">
+						<div class="storage-breakdown__records-header">
+							<span>Game records</span>
+							<span>{formatBytes(g().recordBytes / g().records)} per game</span>
 						</div>
-						<Meter
-							kind="meter"
-							size="sm"
-							tone="success"
-							value={Math.min(100, c().ratioPercent)}
-							minValue={0}
-							maxValue={100}
-							label={`Compression ${c().ratioPercent}%`}
-							class="storage-breakdown__compression-meter"
-						/>
-						<p class="storage-breakdown__compression-note">
-							{c().compressedRecords.toLocaleString()}/
-							{c().records.toLocaleString()} records compressed ·{" "}
-							{formatBytes(c().savedBytes)} saved
+						<p class="storage-breakdown__records-note">
+							{g().records.toLocaleString()} {pluralize(g().records, "record")}{" "}
+							in {formatBytes(g().recordBytes)}
+							<Show when={g().customStartRecords > 0}>
+								{" "}
+								· {g().customStartRecords.toLocaleString()} from a custom
+								starting position
+							</Show>
 						</p>
+						<Show when={g().reclaimableBytes > 0}>
+							<p class="storage-breakdown__records-note">
+								{formatBytes(g().reclaimableBytes)} left behind by edits. Vacuum
+								reclaims it.
+							</p>
+						</Show>
 					</div>
 				)}
 			</Show>

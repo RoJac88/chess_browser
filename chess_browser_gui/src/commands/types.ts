@@ -3,7 +3,6 @@ import type {
 	CommandError,
 	CommentTag,
 	ComponentVersionDto as ComponentVersion,
-	CompressionStatsDto as CompressionStats,
 	ConfigDiagnostic,
 	ConfigLoadStatus,
 	EngineLineDto as EngineLine,
@@ -11,6 +10,7 @@ import type {
 	StorageEntryDto as FileSizeEntry,
 	FilterCoverageDto as FilterCoverage,
 	FsEntry,
+	GamesFileStatsDto as GamesFileStats,
 	ImportedFileDto as ImportedFileInfo,
 	IndexDto as IndexInfo,
 	IntegrityProblemDto as IntegrityProblem,
@@ -43,7 +43,6 @@ export type {
 	ClipboardWriteBackDto as ClipboardWriteBack,
 	CommentTag,
 	ComponentVersionDto as ComponentVersion,
-	CompressionStatsDto as CompressionStats,
 	ConfigDiagnostic,
 	ConfigLoadStatus,
 	CopyGamesPgnDto as CopyGamesPgnResult,
@@ -69,6 +68,7 @@ export type {
 	GameFiltersDto_Serialize as TrackerFilters,
 	GameIdsPageDto,
 	GameRecordDto as GameRecord,
+	GamesFileStatsDto as GamesFileStats,
 	GamesPageDto as GamesPage,
 	GameTreeNode,
 	GameViewData,
@@ -429,7 +429,8 @@ export interface FileProperties {
 	components: ComponentVersion[];
 	deletedGames: number;
 	storage: StorageEntry[];
-	compression: CompressionStats | null;
+	/** What `games.dat` holds; filled by the deep checks only. */
+	gamesFile: GamesFileStats | null;
 	/** Games queued for incremental re-indexing. */
 	pendingEdits: number;
 	tombstones: number;

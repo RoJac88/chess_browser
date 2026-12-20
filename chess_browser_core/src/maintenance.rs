@@ -7,15 +7,14 @@
 //! * the standard [`DatabaseStatus`] snapshot (which carries the
 //!   attribution-ledger presence of every imported source file),
 //! * a storage breakdown per component,
-//! * exact compression statistics (from record framing headers only — no
-//!   decompression),
+//! * `games.dat` statistics, including the space edits left reclaimable,
 //! * incremental-maintenance state (pending edit queue, tombstones),
 //! * any pending cross-file journal transaction awaiting recovery,
 //! * key-filter coverage per index,
 //! * a quick structural integrity check.
 //!
-//! Everything is read-only; the one caveat is that the compression scan does
-//! a sequential pass over `games.dat` record prefixes (25 bytes per game).
+//! Everything is read-only; the one caveat is that the `games.dat` scan
+//! reads every game record.
 
 use std::path::Path;
 
@@ -23,42 +22,27 @@ use serde::Serialize;
 
 use crate::{DatabaseStatus, Result, format, index_maintenance, journal::Journal, verify};
 
-/// Exact per-record compression accounting derived from the framing headers.
+/// What `games.dat` holds, from a walk over every record `games.idx`
+/// points at.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-pub struct CompressionStats {
-    /// Total game records found in `games.dat`.
+pub struct GamesFileStats {
+    /// Game records (one per game).
     pub records: u64,
-    /// Records stored with zstd payload compression.
-    pub compressed_records: u64,
-    /// Sum of on-disk payload bytes (`stored_len`), excluding framing.
-    pub stored_bytes: u64,
-    /// Sum of uncompressed payload bytes (`payload_len`).
-    pub uncompressed_bytes: u64,
-}
-
-impl CompressionStats {
-    /// Bytes saved by compression; zero when nothing is compressed. Exact,
-    /// because the framing stores both lengths side by side.
-    pub fn saved_bytes(&self) -> u64 {
-        self.uncompressed_bytes.saturating_sub(self.stored_bytes)
-    }
-
-    /// Saved fraction of the uncompressed payload size, e.g. `0.72` means
-    /// 72 % saved. Zero when there is no compressed data.
-    pub fn ratio(&self) -> f64 {
-        if self.uncompressed_bytes == 0 {
-            0.0
-        } else {
-            self.saved_bytes() as f64 / self.uncompressed_bytes as f64
-        }
-    }
+    /// Bytes those records take.
+    pub record_bytes: u64,
+    /// Bytes no game points at any more: records that edits replaced.
+    /// Vacuuming or purging deleted games reclaims them.
+    pub reclaimable_bytes: u64,
+    /// Records of games with their own starting position.
+    pub custom_start_records: u64,
 }
 
 /// A cross-file transaction found unfinished in `ops.journal`.
 #[derive(Debug, Clone, Serialize)]
 pub struct PendingJournal {
     pub txn: u64,
-    /// Operation kind: `ingest`, `edit`, or `purge`.
+    /// Operation kind: `ingest`, `edit`, `edit-relocate`, `rewrite-pair`,
+    /// or `purge` (written by older builds).
     pub op: String,
 }
 
@@ -93,7 +77,7 @@ pub struct MaintenanceReport {
     /// Per-component sizes, largest role first: games pair, metadata, then
     /// each index directory.
     pub storage: Vec<StorageEntry>,
-    pub compression: Option<CompressionStats>,
+    pub games_file: Option<GamesFileStats>,
     /// Games queued for incremental re-indexing.
     pub pending_edits: u64,
     /// Tombstoned game ids awaiting physical pruning by compaction.
@@ -110,7 +94,7 @@ pub fn maintenance_report(db_path: &Path) -> Result<MaintenanceReport> {
 
 /// Like [`maintenance_report`] but skips everything that can block on slow
 /// I/O so interactive callers (the GUI properties dialog) can render
-/// instantly: the exact compression stats over `games.dat` and the
+/// instantly: the record scan over `games.dat` and the
 /// structural integrity pass over `games.idx` and the index segments. Fetch
 /// the heavy checks with [`maintenance_deep_checks`]; the per-file game
 /// presence is part of the snapshot already, computed from the attribution
@@ -123,7 +107,7 @@ pub fn maintenance_report_quick(db_path: &Path) -> Result<MaintenanceReport> {
 /// deferred/progressive rendering.
 #[derive(Debug, Clone, Serialize)]
 pub struct DeepChecks {
-    pub compression: Option<CompressionStats>,
+    pub games_file: Option<GamesFileStats>,
     pub integrity: QuickIntegrity,
 }
 
@@ -131,7 +115,7 @@ pub struct DeepChecks {
 /// safe while other processes browse.
 pub fn maintenance_deep_checks(db_path: &Path) -> Result<DeepChecks> {
     Ok(DeepChecks {
-        compression: compression_stats(db_path)?,
+        games_file: games_file_stats(db_path)?,
         integrity: {
             let problems = verify::structural_problems(db_path);
             QuickIntegrity {
@@ -153,10 +137,10 @@ fn build_report(db_path: &Path, deep: bool) -> Result<MaintenanceReport> {
         op: entry.op,
     });
     let filters = filter_coverage(db_path);
-    let (compression, integrity) = if deep {
+    let (games_file, integrity) = if deep {
         let problems = verify::structural_problems(db_path);
         (
-            compression_stats(db_path)?,
+            games_file_stats(db_path)?,
             QuickIntegrity {
                 ok: problems.is_empty(),
                 problems,
@@ -175,7 +159,7 @@ fn build_report(db_path: &Path, deep: bool) -> Result<MaintenanceReport> {
     Ok(MaintenanceReport {
         status,
         storage,
-        compression,
+        games_file,
         pending_edits,
         tombstones,
         journal,
@@ -198,6 +182,7 @@ fn storage_breakdown(db_path: &Path) -> Vec<StorageEntry> {
     };
     push_file("games.dat");
     push_file("games.idx");
+    push_file(crate::facts::FILE_NAME);
     // Fold SQLite sidecar files into their database line so users see one
     // number for "metadata".
     let mut meta_size = file_size(db_path, "metadata.db");
@@ -227,61 +212,43 @@ fn file_size(db_path: &Path, name: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// Walks `games.dat` record prefixes to compute exact compression stats.
-/// Returns `None` for legacy (pre-v4) databases whose records lack the
-/// framing fields.
-fn compression_stats(db_path: &Path) -> Result<Option<CompressionStats>> {
-    use std::io::{BufReader, Read, Seek, SeekFrom};
-
-    const FIXED_PREFIX: usize = 25; // must match storage::record::FIXED_PREFIX
-
-    let dat_path = db_path.join("games.dat");
-    if !dat_path.is_file() {
+/// Walks every game record to account for `games.dat`. Returns `None` for
+/// databases whose games pair this build does not read (legacy, older or
+/// newer component versions): their records are not ours to decode.
+pub(crate) fn games_file_stats(db_path: &Path) -> Result<Option<GamesFileStats>> {
+    if !db_path.join("games.dat").is_file() {
         return Ok(None);
     }
-    let mut file = BufReader::new(std::fs::File::open(&dat_path)?);
-    match format::peek_header(&mut file)? {
-        crate::format::RawHeader::Current(header)
-            if header.component_id == format::component::STORAGE_DATA =>
-        {
-            header.ensure_current()?;
-        }
-        _ => return Ok(None),
-    }
-    file.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
-
-    let mut stats = CompressionStats::default();
-    loop {
-        let mut prefix = [0u8; FIXED_PREFIX];
-        match file.read_exact(&mut prefix) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            Err(e) => return Err(e.into()),
-        }
-        // Layout mirrors storage.rs: id u32 | flags u8 | fen_len u16 |
-        // move_count u16 | payload_len u32 | stored_len u32 | crc u64.
-        let flag = prefix[4];
-        let payload_len = u32::from_le_bytes(prefix[9..13].try_into().unwrap()) as u64;
-        let stored_len = u32::from_le_bytes(prefix[13..17].try_into().unwrap()) as u64;
+    let storage = match crate::storage::Storage::open_existing(db_path) {
+        Ok(storage) => storage,
+        Err(crate::ChessBrowserError::IncompatibleVersion { .. }) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mut stats = GamesFileStats::default();
+    let mut records = storage.records(
+        crate::types::CbdbGameId(0),
+        crate::types::CbdbGameId(u32::MAX),
+    )?;
+    while let Some(record) = records.next() {
+        let record = record?;
         stats.records += 1;
-        if flag & crate::storage::record_flag_zstd() != 0 {
-            stats.compressed_records += 1;
+        stats.record_bytes += records.last_extent().1;
+        if record.fen.is_some() {
+            stats.custom_start_records += 1;
         }
-        stats.uncompressed_bytes += payload_len;
-        stats.stored_bytes += stored_len;
-
-        // Skip the stored payload without reading it into memory.
-        use std::io::Seek;
-        file.seek(SeekFrom::Current(stored_len as i64))?;
     }
+    let payload = file_size(db_path, "games.dat").saturating_sub(format::HEADER_SIZE as u64);
+    stats.reclaimable_bytes = payload.saturating_sub(stats.record_bytes);
     Ok(Some(stats))
 }
 
 /// Counts segments and filter sidecars per index directory from the files on
 /// disk (manifest-agnostic, so it also works on databases that fail to open).
+/// Only the mask index uses filters: exact segments answer misses from
+/// their own bucket directory.
 fn filter_coverage(db_path: &Path) -> Vec<FilterCoverage> {
     let mut out = Vec::new();
-    for (dir_name, label) in [("positions", "positions"), ("mask", "mask")] {
+    for (dir_name, label) in [("mask", "mask")] {
         let dir = db_path.join(dir_name);
         if !dir.is_dir() {
             continue;
@@ -349,7 +316,7 @@ mod tests {
 
     #[test]
     fn fresh_v4_database_reports_complete_snapshot() {
-        let db_path = build_db(200, 2); // long mainlines force compression
+        let db_path = build_db(200, 2);
         let report = maintenance_report(&db_path).unwrap();
 
         assert_eq!(report.status.game_count, 2);
@@ -362,12 +329,14 @@ mod tests {
             assert!(names.contains(&expected), "missing {expected} in {names:?}");
         }
 
-        // Long repetitive games compress; stats are exact.
-        let stats = report.compression.expect("compression stats");
+        // Two coded 200-ply records; nothing to reclaim.
+        let stats = report.games_file.expect("games file stats");
         assert_eq!(stats.records, 2);
-        assert_eq!(stats.compressed_records, 2);
-        assert!(stats.saved_bytes() > 0);
-        assert!(stats.ratio() > 0.3, "ratio {}", stats.ratio());
+        assert_eq!(stats.custom_start_records, 0);
+        assert_eq!(stats.reclaimable_bytes, 0);
+        let dat = std::fs::metadata(db_path.join("games.dat")).unwrap().len();
+        assert_eq!(stats.record_bytes, dat - format::HEADER_SIZE as u64);
+        assert!(stats.record_bytes < 2 * 420, "{}", stats.record_bytes);
 
         // Nothing pending, nothing broken.
         assert_eq!(report.pending_edits, 0);
@@ -375,7 +344,8 @@ mod tests {
         assert!(report.journal.is_none());
         assert!(report.integrity.ok, "{:?}", report.integrity.problems);
 
-        // Both segments carry filters after import.
+        // The mask segment carries its filter after import.
+        assert_eq!(report.filters.len(), 1);
         for coverage in &report.filters {
             assert_eq!(coverage.segments_with_filter, coverage.total_segments);
             assert!(coverage.total_segments >= 1);
@@ -389,7 +359,7 @@ mod tests {
         let db_path = build_db(200, 2);
 
         let quick = maintenance_report_quick(&db_path).unwrap();
-        assert!(quick.compression.is_none());
+        assert!(quick.games_file.is_none());
         assert!(quick.integrity.ok);
         assert!(quick.integrity.problems.is_empty());
         // The stat/metadata side of the snapshot is complete.
@@ -399,14 +369,13 @@ mod tests {
         assert_eq!(quick.storage.len(), 5);
 
         let deep = maintenance_deep_checks(&db_path).unwrap();
-        let compression = deep.compression.expect("compression stats");
-        assert_eq!(compression.records, 2);
-        assert!(compression.compressed_records > 0);
+        let games_file = deep.games_file.expect("games file stats");
+        assert_eq!(games_file.records, 2);
         assert!(deep.integrity.ok, "{:?}", deep.integrity.problems);
 
         // The full report agrees with quick + deep.
         let full = maintenance_report(&db_path).unwrap();
-        assert_eq!(full.compression, deep.compression);
+        assert_eq!(full.games_file, deep.games_file);
         assert_eq!(full.integrity.problems, deep.integrity.problems);
 
         let _ = std::fs::remove_dir_all(&db_path);
@@ -437,12 +406,14 @@ mod tests {
         let report = maintenance_report(&db_path).unwrap();
         assert_eq!(report.pending_edits, 1);
         assert_eq!(report.tombstones, 1);
+        // The edited game's first record is left behind for compaction.
+        assert!(report.games_file.unwrap().reclaimable_bytes > 0);
 
         let _ = std::fs::remove_dir_all(&db_path);
     }
 
     #[test]
-    fn legacy_database_reports_no_compression_and_integrity_problem() {
+    fn legacy_database_reports_no_games_stats_and_integrity_problem() {
         // Hand-build a minimal v3-style directory.
         let dir = std::env::temp_dir().join(format!("maint_legacy_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -456,7 +427,7 @@ mod tests {
         std::fs::write(dir.join("metadata.db"), []).unwrap();
 
         let report = maintenance_report(&dir).unwrap();
-        assert!(report.compression.is_none());
+        assert!(report.games_file.is_none());
         assert!(!report.integrity.ok);
         assert!(
             report

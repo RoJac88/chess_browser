@@ -5,11 +5,9 @@ import type { DeepChecks, FileProperties, FileSizeEntry } from "../commands";
 import {
 	createMaintenanceTask,
 	extractError,
-	getCompressionLevel,
 	getDbDeepProperties,
 	getFileProperties,
 	type MaintenanceTaskKind,
-	setCompressionLevel,
 	type Task,
 } from "../commands";
 import { useTauriEvent } from "../lib/composables";
@@ -23,7 +21,6 @@ import { Skeleton, SkeletonText } from "./ui/Skeleton";
 import { StatusMessage } from "./ui/StatusMessage";
 import "./PropertiesDialog.css";
 import { PropertiesAssociatedFiles } from "./PropertiesDialog/PropertiesAssociatedFiles";
-import { PropertiesCompression } from "./PropertiesDialog/PropertiesCompression";
 import { PropertiesImportedFiles } from "./PropertiesDialog/PropertiesImportedFiles";
 import { PropertiesIndexes } from "./PropertiesDialog/PropertiesIndexes";
 import { PropertiesMaintenance } from "./PropertiesDialog/PropertiesMaintenance";
@@ -41,17 +38,7 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 	const [data, setData] = createSignal<FileProperties | null>(null);
 	const [error, setError] = createSignal<string | null>(null);
 	/**
-	 * Per-database default compression level for imports. `null` = not
-	 * customized (the built-in default of 3 applies). Unknown while loading.
-	 */
-	const [storedLevel, setStoredLevel] = createSignal<number | null | undefined>(
-		undefined,
-	);
-	const [levelSaving, setLevelSaving] = createSignal(false);
-	/** The level the slider shows: the stored default, else the built-in 3. */
-	const sliderLevel = () => storedLevel() ?? 3;
-	/**
-	 * Deferred heavy checks (exact compression stats, structural integrity,
+	 * Deferred heavy checks (game record stats, structural integrity,
 	 * source-file stats). Null while they run — the instant snapshot renders
 	 * without them.
 	 */
@@ -76,7 +63,7 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 	};
 
 	/**
-	 * Deferred heavy checks; fills in the Storage compression bar and the
+	 * Deferred heavy checks; fills in the Storage game records line and the
 	 * integrity warning once the scans complete. Per-source file stats
 	 * (existence, size, modification) land with them.
 	 */
@@ -89,7 +76,7 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 			})
 			.catch(() => {
 				if (generation !== deepGeneration) return;
-				setDeep({ compression: null, integrityProblems: [], sources: [] });
+				setDeep({ gamesFile: null, integrityProblems: [], sources: [] });
 			});
 	};
 
@@ -102,9 +89,6 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 			// arrives with the instant snapshot already.
 			if (properties.entryType === "database") {
 				loadDeep();
-				getCompressionLevel(props.path)
-					.then((level) => setStoredLevel(level))
-					.catch(() => setStoredLevel(null));
 			}
 		} catch (e) {
 			return setError(extractError(e).message);
@@ -136,40 +120,10 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 			);
 	};
 
-	/** Persists the slider position; rolls back visually on failure. */
-	const changeCompressionLevel = (level: number) => {
-		const previous = storedLevel() ?? null;
-		setStoredLevel(level);
-		setLevelSaving(true);
-		setCompressionLevel(props.path, level)
-			.then((effective) => setStoredLevel(effective))
-			.catch((e) => {
-				setStoredLevel(previous);
-				showError(
-					"Could not change compression level",
-					extractError(e).message,
-				);
-			})
-			.finally(() => setLevelSaving(false));
-	};
-
-	/** Clears the stored default so the built-in level applies again. */
-	const resetCompressionLevel = () => {
-		setStoredLevel(null);
-		setLevelSaving(true);
-		setCompressionLevel(props.path, null)
-			.then((level) => setStoredLevel(level))
-			.catch((e) => {
-				setStoredLevel(3);
-				showError("Could not reset compression level", extractError(e).message);
-			})
-			.finally(() => setLevelSaving(false));
-	};
-
-	/** Compression stats for the Storage section, once the deep check lands. */
-	const deepCompression = () => {
-		const compression = deep()?.compression;
-		return compression && compression.records > 0 ? compression : null;
+	/** Game record stats for the Storage section, once the deep check lands. */
+	const deepGamesFile = () => {
+		const stats = deep()?.gamesFile;
+		return stats && stats.records > 0 ? stats : null;
 	};
 
 	/**
@@ -288,7 +242,7 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 										<PropertiesStorageSection
 											p={p()}
 											deep={deep()}
-											deepCompression={deepCompression()}
+											gamesFile={deepGamesFile()}
 										/>
 
 										<div class="properties-dialog__split">
@@ -304,17 +258,6 @@ export function PropertiesDialog(props: PropertiesDialogProps) {
 												startTask={startTask}
 											/>
 										</div>
-
-										<Show when={p().entryType === "database"}>
-											<PropertiesCompression
-												storedLevel={storedLevel()}
-												sliderLevel={sliderLevel()}
-												levelSaving={levelSaving()}
-												setStoredLevel={setStoredLevel}
-												changeCompressionLevel={changeCompressionLevel}
-												resetCompressionLevel={resetCompressionLevel}
-											/>
-										</Show>
 
 										<PropertiesMaintenance
 											p={p()}

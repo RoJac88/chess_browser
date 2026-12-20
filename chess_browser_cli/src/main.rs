@@ -16,9 +16,8 @@ fn main() -> ExitCode {
         Command::Import {
             db_path,
             pgn_file,
-            compression_level,
             defer_indexes,
-        } => commands::games::run_import(&db_path, pgn_file, compression_level, defer_indexes),
+        } => commands::games::run_import(&db_path, pgn_file, defer_indexes),
         Command::List { db_path } => commands::games::run_list(&db_path),
         Command::Show { db_path, id } => commands::games::run_show(&db_path, id),
         Command::QueryPosition { db_path, fen } => {
@@ -50,9 +49,6 @@ fn main() -> ExitCode {
             index,
             force,
         } => commands::indexes::run_reindex(&db_path, index, force),
-        Command::SetCompressionLevel { db_path, level } => {
-            commands::indexes::run_set_compression_level(&db_path, level)
-        }
         Command::Tracker { command } => match command {
             crate::cli::TrackerCommand::Create {
                 name,

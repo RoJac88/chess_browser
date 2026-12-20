@@ -86,12 +86,12 @@ pub(crate) fn run_migrate(db_path: &Path, dry_run_flag: bool) -> Result<()> {
                 "  Game records re-framed: {}",
                 report.game_records_rewritten
             );
-            println!("  Segment files reheaded: {}", report.files_rewritten);
+            println!("  Other files rewritten:  {}", report.files_rewritten);
             println!(
                 "  Bytes written:          {}",
                 format_bytes(report.bytes_written)
             );
-            println!("Index contents are unchanged; no rebuild is needed.");
+            println!("Search indexes in an older format are rebuilt on first use.");
         }
     }
     Ok(())
@@ -130,15 +130,6 @@ pub(crate) fn run_status(db_path: &Path, json: bool) -> Result<()> {
         println!("Games: {}", status.game_count);
     }
     println!("Imported files: {}", status.imported_files.len());
-    println!(
-        "Import compression level: {}{}",
-        status.compression_level_default,
-        if status.compression_level_default == 3 {
-            " (built-in default)"
-        } else {
-            " (database default)"
-        }
-    );
     for file in &status.imported_files {
         println!("  {}", describe_imported_file(file));
     }
@@ -154,15 +145,20 @@ pub(crate) fn run_status(db_path: &Path, json: bool) -> Result<()> {
         format_bytes(status.total_size_bytes)
     );
 
-    if let Some(stats) = &report.compression {
+    if let Some(stats) = &report.games_file {
         println!();
         println!(
-            "Compression: {}/{} record(s) compressed, saved {} ({:.0}%)",
-            stats.compressed_records,
+            "Game records: {} in {} ({} with their own start position)",
             stats.records,
-            format_bytes(stats.saved_bytes()),
-            stats.ratio() * 100.0
+            format_bytes(stats.record_bytes),
+            stats.custom_start_records
         );
+        if stats.reclaimable_bytes > 0 {
+            println!(
+                "  {} left by edits; `vacuum` reclaims it",
+                format_bytes(stats.reclaimable_bytes)
+            );
+        }
     }
 
     println!();

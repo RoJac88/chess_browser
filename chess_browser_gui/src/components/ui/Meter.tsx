@@ -4,12 +4,11 @@ import { For, type JSX, Show } from "solid-js";
 import "./Meter.css";
 
 /**
- * Shared bar-gauge primitive for the whole app: one track style (taken from
- * the database-properties compression bar, the meter with the clearest
- * begin/end and empty state) with two semantics.
+ * Shared bar-gauge primitive for the whole app: one track style (with a
+ * clear begin/end and empty state) with two semantics.
  *
  * - `kind="meter"` renders Kobalte's `Meter` (`role="meter"`) for static
- *   gauges: result distributions, compression ratios.
+ *   gauges: result distributions, ratios.
  * - `kind="progress"` renders Kobalte's `Progress` (`role="progressbar"`)
  *   for ongoing operations, with optional indeterminate animation.
  *
@@ -52,7 +51,7 @@ export interface MeterProps {
 	segments?: MeterSegment[];
 	/** Progress-only: sliding fill for unknown totals. */
 	indeterminate?: boolean;
-	/** Accessible name, e.g. `"Compression 42%"`. */
+	/** Accessible name, e.g. `"White wins 42%"`. */
 	label?: string;
 	getValueLabel?: (params: MeterValueLabelParams) => string;
 	class?: string;

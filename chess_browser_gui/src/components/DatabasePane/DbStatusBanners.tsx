@@ -53,7 +53,8 @@ export function DbStatusBanners(props: DbStatusBannersProps) {
 			</Show>
 			<Show
 				when={
-					props.isOldCbdb || props.loadError?.code === "incompatible_version"
+					(props.isOldCbdb && props.loadError?.code !== "newer_version") ||
+					props.loadError?.code === "incompatible_version"
 				}
 			>
 				<StatusMessage
@@ -119,6 +120,7 @@ export function DbStatusBanners(props: DbStatusBannersProps) {
 /** Maps error codes to banner titles for the generic load-error banner. */
 export function openErrorTitle(code: string): string {
 	if (code === "incompatible_version") return "Incompatible database";
+	if (code === "newer_version") return "Created by a newer version";
 	if (code === "database_not_found") return "Database deleted";
 	if (code === "database_moved") return "Database moved";
 	return "Could not open database";

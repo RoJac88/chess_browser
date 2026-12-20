@@ -91,14 +91,6 @@ impl Database {
             imported_files,
             total_size_bytes: crate::storage::dir_size(db_path),
             indexes,
-            compression_level_default: match &metadata {
-                Some(db) => db
-                    .db_setting(crate::metadata_db::DB_SETTING_COMPRESSION_LEVEL)?
-                    .and_then(|value| value.parse::<i32>().ok())
-                    .filter(|level| (1..=22).contains(level))
-                    .unwrap_or(crate::storage::DEFAULT_ZSTD_LEVEL),
-                None => crate::storage::DEFAULT_ZSTD_LEVEL,
-            },
         })
     }
 
@@ -226,6 +218,15 @@ impl Database {
         Ok(files)
     }
 
+    /// Segment count of each board-search index, `[positions, mask]`. More
+    /// than one means [`Self::compact_indexes`] has work to do.
+    pub fn index_segment_counts(&self) -> [usize; 2] {
+        [
+            self.position_index.segment_count(),
+            self.mask_index.segment_count(),
+        ]
+    }
+
     /// Compacts both position indexes once all batches have been appended.
     /// Should be called once at the end of a multi-file import (or when the
     /// user cancels — it still compacts whatever was already committed).
@@ -309,6 +310,12 @@ impl Database {
                 };
                 let merged = match $index.compact_with_progress(cancel, skip, Some(&mut mapper)) {
                     Ok(merged) => merged,
+                    // A cancelled merge deletes only its own partial output;
+                    // the old segments and manifest are untouched and still
+                    // valid, so the index must not be thrown away for it.
+                    Err(error) if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) => {
+                        return Err(error);
+                    }
                     Err(error) => {
                         Self::write_index_dirty_marker(&db_path, IndexKind::Exact)?;
                         Self::write_index_dirty_marker(&db_path, IndexKind::Mask)?;
@@ -353,15 +360,19 @@ impl Database {
         })
     }
 
-    /// Reclaims free pages inside `metadata.db`. Returns the bytes reclaimed
-    /// (an approximation while SQLite's WAL files are involved).
-    pub fn vacuum(&self) -> Result<u64> {
+    /// Reclaims free space: the records in `games.dat` that edits replaced
+    /// (see [`Database::compact_games`]) and the free pages inside
+    /// `metadata.db`. Returns the bytes reclaimed (an approximation while
+    /// SQLite's WAL files are involved).
+    pub fn vacuum(&mut self) -> Result<u64> {
         self.vacuum_with_cancel(None)
     }
 
-    /// Like [`Self::vacuum`] but aborts cleanly when `cancel` is set.
-    pub fn vacuum_with_cancel(&self, cancel: Option<Arc<AtomicBool>>) -> Result<u64> {
+    /// Like [`Self::vacuum`] but aborts cleanly when `cancel` is set (the
+    /// `games.dat` rewrite runs first and is not interrupted).
+    pub fn vacuum_with_cancel(&mut self, cancel: Option<Arc<AtomicBool>>) -> Result<u64> {
         self.ensure_writable()?;
+        let games_reclaimed = self.compact_games()?;
         let size = |name: &str| {
             std::fs::metadata(self.path.join(name))
                 .map(|m| m.len())
@@ -370,7 +381,7 @@ impl Database {
         let before = size("metadata.db") + size("metadata.db-wal") + size("metadata.db-shm");
         self.metadata_db.vacuum_with_cancel(cancel)?;
         let after = size("metadata.db") + size("metadata.db-wal") + size("metadata.db-shm");
-        Ok(before.saturating_sub(after))
+        Ok(games_reclaimed + before.saturating_sub(after))
     }
 }
 

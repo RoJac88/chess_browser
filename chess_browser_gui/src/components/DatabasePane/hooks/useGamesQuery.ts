@@ -511,7 +511,8 @@ export function useGamesQuery(
 				if (
 					queryGen === queryGeneration &&
 					(commandError.code === "database_not_found" ||
-						commandError.code === "incompatible_version")
+						commandError.code === "incompatible_version" ||
+						commandError.code === "newer_version")
 				) {
 					reportOpenError(commandError);
 				}

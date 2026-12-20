@@ -21,13 +21,17 @@ pub mod uci;
 pub mod verify;
 
 pub(crate) mod board;
+pub(crate) mod facts;
 pub(crate) mod filter_tree;
 pub(crate) mod format;
 pub(crate) mod games_checkpoint;
 pub(crate) mod index_maintenance;
 pub(crate) mod journal;
 pub(crate) mod lock;
+pub(crate) mod metadata_codec;
 pub(crate) mod metadata_db;
+pub(crate) mod metadata_rebuild;
+pub(crate) mod move_code;
 pub(crate) mod pgn;
 pub(crate) mod pgn_filter;
 pub(crate) mod pgn_writer;
@@ -90,7 +94,7 @@ pub use game_view::{
     validate_annotated_move, validate_annotated_sequence,
 };
 pub use maintenance::{
-    CompressionStats, DeepChecks, FilterCoverage, MaintenanceReport, PendingJournal,
+    DeepChecks, FilterCoverage, GamesFileStats, MaintenanceReport, PendingJournal,
     QuickIntegrity, StorageEntry, maintenance_deep_checks, maintenance_report,
     maintenance_report_quick,
 };

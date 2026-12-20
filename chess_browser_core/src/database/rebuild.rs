@@ -3,6 +3,8 @@
 
 use super::*;
 use super::ingest::PROGRESS_INTERVAL;
+use crate::move_code;
+use crate::position_index::exact_postings;
 
 const EXACT_REBUILD_FLUSH_POSTINGS: usize = 4_000_000;
 /// Upper bound on mask postings buffered before a flush. Mask postings are
@@ -16,11 +18,12 @@ const MASK_REBUILD_FLUSH_POSTINGS: usize = 16_000_000;
 const PARALLEL_REBUILD_MIN_GAMES: u64 = 50_000;
 /// Cap on concurrent replay workers during index rebuilds.
 const REBUILD_MAX_WORKERS: usize = 8;
-/// Large databases deliberately retain their flushed segments: merging
-/// dozens of segments immediately after replay can take longer than the
-/// rebuild itself, while streaming queries remain correct. Deduplicated mask
-/// segments are small, so this threshold stays low enough that typical
-/// rebuilds compact down to one segment.
+/// Rebuilds compact inline only up to this many segments: merging dozens
+/// right after replay can take longer than the rebuild itself, and lazy
+/// rebuilds run on the open path where that delay would block the user.
+/// Explicit rebuilds (GUI maintenance tasks, CLI `reindex`/`purge`) follow up
+/// with a full `compact_indexes` pass instead, since every exact lookup
+/// probes each segment's filter and many segments keep queries slow.
 const MAX_SEGMENTS_TO_COMPACT_AFTER_REBUILD: usize = 24;
 
 /// Postings per header-fetch chunk when converting position matches: bounds
@@ -62,6 +65,7 @@ impl MaskKeySet {
 
 pub(crate) fn position_postings_from_replayed(
     replay: &pgn::ReplayData,
+    moves: &[pgn::GameMove],
     game_id: CbdbGameId,
 ) -> (Vec<ExactPosting>, Vec<MaskPosting>) {
     // One posting per distinct position the game reaches: repetitions and
@@ -69,12 +73,13 @@ pub(crate) fn position_postings_from_replayed(
     let mut hashes: Vec<u64> = Vec::with_capacity(replay.positions.len() + 1);
     hashes.push(replay.initial_hash);
     hashes.extend(replay.positions.iter().map(|(hash, _)| *hash));
-    hashes.sort_unstable();
-    hashes.dedup();
-    let exact: Vec<ExactPosting> = hashes
-        .into_iter()
-        .map(|hash| ExactPosting { hash, game_id })
-        .collect();
+    let mut exact: Vec<ExactPosting> = Vec::with_capacity(hashes.len());
+    exact_postings(
+        &hashes,
+        |ply| moves.get(ply).map_or(move_code::UNKNOWN, |m| move_code::from_uci(&m.uci)),
+        game_id,
+        &mut exact,
+    );
 
     // The mask index stores one entry per distinct piece-square key ever seen
     // in the game, not one per (ply, piece): a rook that never moves would
@@ -93,13 +98,13 @@ pub(crate) fn position_postings_from_replayed(
 /// position and the game's deduplicated mask keys, mirroring what live
 /// ingestion indexes.
 pub(crate) fn push_game_postings(
-    game: &StoredGame,
+    game: &GameRecord,
     exact: &mut Vec<ExactPosting>,
     mask: &mut Vec<MaskPosting>,
     rebuild_exact: bool,
     rebuild_mask: bool,
 ) -> Result<()> {
-    let mut board = BoardState::new(Some(&game.initial_fen))?;
+    let mut board = game.start_board()?;
     let mut seen = MaskKeySet::default();
     let mut hashes: Vec<u64> = Vec::new();
     if rebuild_exact {
@@ -111,8 +116,8 @@ pub(crate) fn push_game_postings(
         }
     }
 
-    for uci in &game.moves {
-        board.apply_uci(uci)?;
+    for ply in 0..game.move_count() {
+        game.apply(&mut board, ply)?;
         if rebuild_exact {
             hashes.push(board.hash());
         }
@@ -123,13 +128,7 @@ pub(crate) fn push_game_postings(
         }
     }
     if rebuild_exact {
-        hashes.sort_unstable();
-        hashes.dedup();
-        exact.extend(
-            hashes
-                .into_iter()
-                .map(|hash| ExactPosting { hash, game_id: game.id }),
-        );
+        exact_postings(&hashes, |ply| game.code(ply), game.id, exact);
     }
     if rebuild_mask {
         mask.extend(seen.postings(game.id));
@@ -168,7 +167,7 @@ struct RebuildState<'a> {
 /// cancellation elsewhere); failures are reported as [`RebuildBatch::
 /// WorkerFailed`].
 fn rebuild_worker(
-    games: StoredGameRangeIter,
+    games: RecordIter,
     opts: RebuildOptions,
     cancel: Arc<AtomicBool>,
     games_done: Arc<AtomicU64>,
@@ -474,7 +473,7 @@ impl Database {
         let mut exact_postings: Vec<ExactPosting> = Vec::new();
         let mut mask_postings: Vec<MaskPosting> = Vec::new();
 
-        for game in self.storage.iter_all_games()? {
+        for game in self.storage.records(CbdbGameId(0), CbdbGameId(u32::MAX))? {
             let g = game?;
             push_game_postings(
                 &g,
@@ -549,7 +548,7 @@ impl Database {
             let games_done = Arc::clone(&games_done);
             let games = self
                 .storage
-                .iter_game_range(CbdbGameId(start as u32), CbdbGameId(end as u32))?;
+                .records(CbdbGameId(start as u32), CbdbGameId(end as u32))?;
             handles.push(
                 std::thread::Builder::new()
                     .name(format!("cbdb-index-{worker}"))
@@ -838,6 +837,7 @@ impl Database {
         let mut mask_postings: Vec<MaskPosting> = Vec::new();
         let mut segments_flushed: u32 = 0;
         let mut done = 0u64;
+        let mut games = self.storage.reader()?;
 
         for &id in ids {
             if cancelled(&cancel) {
@@ -845,7 +845,7 @@ impl Database {
                     "Index update cancelled".into(),
                 ));
             }
-            let game = self.storage.read_game(CbdbGameId(id))?.ok_or_else(|| {
+            let game = games.read_record(CbdbGameId(id))?.ok_or_else(|| {
                 crate::ChessBrowserError::DatabaseCorrupt(format!(
                     "queued game {id} is missing from games.dat"
                 ))

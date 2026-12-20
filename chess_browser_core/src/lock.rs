@@ -44,6 +44,28 @@ impl DbLock {
         Ok(Self { file, exclusive })
     }
 
+    /// Takes the exclusive lock without waiting: fails with
+    /// [`crate::ChessBrowserError::DatabaseAccess`] while any other handle,
+    /// reader or writer, has the database open.
+    pub fn try_acquire_exclusive(db_path: &Path) -> Result<Self> {
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(db_path.join("db.lock"))?;
+        if file.try_lock_exclusive().is_err() {
+            return Err(crate::ChessBrowserError::DatabaseAccess(format!(
+                "{} is open elsewhere; close it and try again",
+                db_path.display()
+            )));
+        }
+        Ok(Self {
+            file,
+            exclusive: true,
+        })
+    }
+
     pub fn is_exclusive(&self) -> bool {
         self.exclusive
     }
