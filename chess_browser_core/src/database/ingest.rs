@@ -305,7 +305,7 @@ impl Database {
                     games_added += 1;
 
                     let (mut game_exact, mut game_mask) =
-                        position_postings_from_replayed(&game.replay, game_id);
+                        position_postings_from_replayed(&game.replay, &game.moves, game_id);
                     if !config.options.defer.defer_positions() {
                         exact_postings.append(&mut game_exact);
                     }

@@ -3231,14 +3231,17 @@ mod tests {
             ExactPosting {
                 hash: 10,
                 game_id: CbdbGameId(1),
+                next: 0,
             },
             ExactPosting {
                 hash: 20,
                 game_id: CbdbGameId(2),
+                next: 0,
             },
             ExactPosting {
                 hash: 10,
                 game_id: CbdbGameId(3),
+                next: 0,
             },
         ];
         exact.append_exact_segment(&mut seg_a).unwrap();
@@ -3246,10 +3249,12 @@ mod tests {
             ExactPosting {
                 hash: 10,
                 game_id: CbdbGameId(4),
+                next: 0,
             },
             ExactPosting {
                 hash: 30,
                 game_id: CbdbGameId(5),
+                next: 0,
             },
         ];
         exact.append_exact_segment(&mut seg_b).unwrap();
@@ -3917,9 +3922,9 @@ mod maintenance_actions_tests {
         let _ = std::fs::remove_dir_all(&db_path);
     }
 
-    /// Compaction also regenerates key filters missing from older segments;
+    /// Compaction also regenerates mask filters missing from older segments;
     /// queries treat a missing filter as permissive, so this is a pure
-    /// performance repair.
+    /// performance repair. Exact segments have no filter at all.
     #[test]
     fn compact_backfills_missing_key_filters() {
         let db_path = temp_db();
@@ -3941,18 +3946,18 @@ mod maintenance_actions_tests {
                 }
             }
         }
-        assert_eq!(removed, 2);
+        assert_eq!(removed, 1);
 
         let report = db.compact_indexes(None).unwrap();
         assert!(report.indexes.iter().all(|i| !i.merged));
         assert_eq!(report.filters_backfilled, removed);
 
-        for dir in ["positions", "mask"] {
+        for (dir, expected) in [("positions", false), ("mask", true)] {
             let has_flt = std::fs::read_dir(db_path.join(dir))
                 .unwrap()
                 .flatten()
                 .any(|e| e.path().extension().and_then(|x| x.to_str()) == Some("flt"));
-            assert!(has_flt, "{dir} still lacks a key filter");
+            assert_eq!(has_flt, expected, "{dir} key filter");
         }
 
         // A second run has nothing left to backfill.

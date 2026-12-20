@@ -1,18 +1,26 @@
 //! Opening-book statistics: per-continuation aggregates for one position.
 //!
-//! The exact position index answers "which games contain this position"
-//! without scanning `games.dat`. This module streams those deduplicated
-//! game ids, replays each matched game's stored mainline up to the game's
-//! first occurrence of the position, and aggregates the move actually
-//! played from there: game counts, result distribution, the average rating
-//! of the players who played the move, and the FIDE performance rating.
+//! The exact position index answers "which games contain this position,
+//! and which move did each play from it" without scanning `games.dat`.
+//! This module streams those postings and aggregates the move played from
+//! each game's first occurrence of the position: game counts, result
+//! distribution, the average rating of the players who played the move,
+//! and the FIDE performance rating. Results, ratings and deletion flags
+//! come from `games.facts` (one array lookup per game), or from SQLite when
+//! that file is unavailable.
+//!
+//! Postings without a stored next move (single-game positions of a
+//! compacted segment, see `position_index::exact`) are resolved by
+//! replaying the game's mainline up to its first occurrence of the
+//! position, as are all postings when the stored moves cannot be trusted.
 //!
 //! The scan is deliberately *lenient*: unlike the search paths it never
 //! triggers [`Database::ensure_indexes_current`], so a dirty or partially
 //! updated index is browsed as-is instead of blocking on a full rebuild.
 //! Stale postings (games whose mainline changed since they were indexed)
-//! are dropped by the tombstone machinery when possible and by replay
-//! verification in all cases: a game whose replay never reaches the queried
+//! are dropped by the tombstone machinery when possible; when a full
+//! rebuild is pending, the stored next moves are ignored and every posting
+//! is verified by replay: a game whose replay never reaches the queried
 //! position hash is skipped.
 //!
 //! Counting semantics: a game that contains the position more than once
@@ -22,7 +30,7 @@
 //! not "number of occurrences"). Only mainline moves are aggregated:
 //! variations are not indexed.
 //!
-//! The replay cost scales with matched games, so large scans batch their
+//! The replay cost scales with replayed games, so large replays batch their
 //! metadata lookups (≤900-id `IN` queries) and fan the read/replay work out
 //! across worker threads above [`BOOK_SCAN_PARALLEL_MIN_POSTINGS`]; the
 //! coordinator dedups the streamed ids first, and the per-move tallies are
@@ -31,10 +39,14 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 
 use super::*;
+use crate::facts::Facts;
+use crate::metadata_db::BookGameMeta;
+use crate::position_index::move_code;
 
 /// Standard initial position FEN (mirrors the metadata classifier).
 pub const BOOK_START_FEN: &str =
@@ -196,9 +208,10 @@ pub struct BookIndexStatus {
     pub exact_segments: usize,
     /// Total game records in the database (including soft-deleted ones).
     pub game_count: u64,
-    /// True when the `START_FEN` fast path is usable (v5 columns backfilled).
-    /// When false the tab must show the hard-block backfill loader instead
-    /// of querying.
+    /// True when the starting position answers quickly: from the position
+    /// index's stored next moves (index usable, no rebuild pending) or from
+    /// the v5 start columns once backfilled. When false the tab must show
+    /// the hard-block backfill loader instead of querying.
     pub book_start_ready: bool,
 }
 
@@ -233,6 +246,26 @@ struct MoveAggregate {
 }
 
 impl MoveAggregate {
+    /// Counts one game that played this move.
+    fn tally(&mut self, meta: &BookGameMeta, white_to_move: bool) {
+        self.games += 1;
+        match meta.result {
+            Some(GameResult::WhiteWins) => self.white_wins += 1,
+            Some(GameResult::BlackWins) => self.black_wins += 1,
+            Some(GameResult::Draw) => self.draws += 1,
+            Some(GameResult::Unknown) | None => self.unknown += 1,
+        }
+        let mover_elo = if white_to_move {
+            meta.white_elo
+        } else {
+            meta.black_elo
+        };
+        if let Some(elo) = mover_elo {
+            self.rating_sum += elo as u64;
+            self.rated_games += 1;
+        }
+    }
+
     fn fold(&mut self, other: &Self) {
         self.games += other.games;
         self.white_wins += other.white_wins;
@@ -293,11 +326,14 @@ impl Database {
                 }
             }
         };
+        let index_serves_start =
+            matches!(state, BookIndexState::Ready | BookIndexState::Stale { .. });
         Ok(BookIndexStatus {
             state,
             exact_segments,
             game_count: self.storage.game_count()? as u64,
-            book_start_ready: self.metadata_db.book_start_ready().unwrap_or(false),
+            book_start_ready: index_serves_start
+                || self.metadata_db.book_start_ready().unwrap_or(false),
         })
     }
 
@@ -328,45 +364,116 @@ impl Database {
         let hash = query.hash();
         let white_to_move = query.turn_color() == Color::White;
 
-        // Fast path: the initial position never touches the position index
-        // or `games.dat`. One indexed `GROUP BY` over the v5 row columns.
+        // Stored next moves are trusted unless a full rebuild is pending:
+        // tombstones already hide the postings of games edited since.
+        let trust_next = self.position_index.segment_count() > 0
+            && !Self::index_is_dirty(&self.path, IndexKind::Exact);
+        let facts = self.book_facts();
+
+        // The v5 start columns answer the initial position with one indexed
+        // `GROUP BY`, without the position index or `games.dat`, and are
+        // never stale. The index is faster still when it is fully current
+        // (no edits waiting for re-indexing) and the facts are at hand.
         if fen == BOOK_START_FEN && self.metadata_db.book_start_ready().unwrap_or(false) {
-            check_cancelled(cancel)?;
-            let aggregates = self.book_start_aggregates(cancel)?;
-            return Ok(build_book_stats(
-                aggregates,
-                &query,
-                white_to_move,
-                max_moves,
-            ));
+            let index_current = trust_next
+                && facts.is_some()
+                && !crate::index_maintenance::has_pending(&self.path);
+            if !index_current {
+                check_cancelled(cancel)?;
+                let aggregates = self.book_start_aggregates(cancel)?;
+                return Ok(build_book_stats(
+                    aggregates,
+                    &query,
+                    white_to_move,
+                    max_moves,
+                ));
+            }
         }
-
         let postings = self.collect_book_postings_with_cancel(hash, cancel)?;
-        if postings.is_empty() {
-            return Ok(build_book_stats(
-                HashMap::new(),
-                &query,
-                white_to_move,
-                max_moves,
-            ));
+        let mut aggregates = HashMap::new();
+        let mut replay: Vec<u32> = Vec::new();
+        if trust_next {
+            // Postings with a stored move aggregate by code; the rest replay.
+            let rows = match &facts {
+                Some(_) => None,
+                None => {
+                    let mut coded: Vec<u32> = postings
+                        .iter()
+                        .filter(|&&(_, code)| code != move_code::UNKNOWN && code != move_code::END)
+                        .map(|&(id, _)| id)
+                        .collect();
+                    coded.sort_unstable();
+                    check_cancelled(cancel)?;
+                    Some(self.metadata_db.book_rows(&coded)?)
+                }
+            };
+            let meta_of = |id: u32| -> Option<BookGameMeta> {
+                match (&facts, &rows) {
+                    (Some(facts), _) => facts.get(id)?.book_meta(),
+                    (None, Some(rows)) => rows.get(&id).copied(),
+                    (None, None) => None,
+                }
+            };
+            let mut by_code: HashMap<u16, MoveAggregate> = HashMap::new();
+            for (index, &(id, code)) in postings.iter().enumerate() {
+                if index % (BOOK_SCAN_BATCH_SIZE * 16) == 0 {
+                    check_cancelled(cancel)?;
+                }
+                match code {
+                    move_code::UNKNOWN => replay.push(id),
+                    // The position is the game's last: no continuation.
+                    move_code::END => {}
+                    _ => {
+                        if let Some(meta) = meta_of(id).filter(|meta| !meta.deleted) {
+                            by_code.entry(code).or_default().tally(&meta, white_to_move);
+                        }
+                    }
+                }
+            }
+            for (code, aggregate) in by_code {
+                if let Some(uci) = move_code::to_uci(code) {
+                    aggregates.entry(uci).or_insert_with(MoveAggregate::default).fold(&aggregate);
+                }
+            }
+        } else {
+            replay.extend(postings.iter().map(|&(id, _)| id));
         }
 
-        let workers = BOOK_SCAN_MAX_WORKERS
-            .min(std::thread::available_parallelism().map_or(1, |n| n.get()));
-        let aggregates = if workers > 1 && postings.len() >= BOOK_SCAN_PARALLEL_MIN_POSTINGS {
-            self.scan_book_postings_parallel(&postings, hash, white_to_move, workers, cancel)?
-        } else {
-            replay_book_postings(
-                &self.storage,
-                &self.metadata_db,
-                &postings,
-                hash,
-                white_to_move,
-                cancel,
-            )?
-        };
+        if !replay.is_empty() {
+            let workers = BOOK_SCAN_MAX_WORKERS
+                .min(std::thread::available_parallelism().map_or(1, |n| n.get()));
+            let replayed = if workers > 1 && replay.len() >= BOOK_SCAN_PARALLEL_MIN_POSTINGS {
+                self.scan_book_postings_parallel(
+                    &replay,
+                    hash,
+                    white_to_move,
+                    workers,
+                    facts,
+                    cancel,
+                )?
+            } else {
+                replay_book_postings(
+                    &self.storage,
+                    &self.metadata_db,
+                    facts.as_deref(),
+                    &replay,
+                    hash,
+                    white_to_move,
+                    cancel,
+                )?
+            };
+            for (uci, aggregate) in replayed {
+                aggregates.entry(uci).or_default().fold(&aggregate);
+            }
+        }
 
         Ok(build_book_stats(aggregates, &query, white_to_move, max_moves))
+    }
+
+    /// The facts file for aggregation, built or extended first when
+    /// needed; `None` when it cannot be used (aggregation then asks SQLite).
+    fn book_facts(&self) -> Option<Arc<Facts>> {
+        crate::facts::open(&self.path, &self.metadata_db).ok().map(Arc::new)
     }
 
     /// Folds the indexed `book_start_rows` into per-move tallies. White is
@@ -460,7 +567,11 @@ impl Database {
     /// stale index may still list a game whose mainline changed.
     pub fn position_game_ids(&self, fen: &str, cancel: Option<&AtomicBool>) -> Result<Vec<u32>> {
         let hash = BoardState::new(Some(fen))?.hash();
-        self.collect_book_postings_with_cancel(hash, cancel)
+        Ok(self
+            .collect_book_postings_with_cancel(hash, cancel)?
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect())
     }
 
     /// Ids of every soft-deleted game.
@@ -471,6 +582,15 @@ impl Database {
     /// `(white_elo, black_elo)` of every non-deleted game among `ids`;
     /// unknown and soft-deleted ids are left out.
     pub fn game_ratings(&self, ids: &[u32]) -> Result<GameRatings> {
+        if let Some(facts) = self.book_facts() {
+            return Ok(ids
+                .iter()
+                .filter_map(|&id| {
+                    let meta = facts.get(id)?.book_meta()?;
+                    (!meta.deleted).then_some((id, (meta.white_elo, meta.black_elo)))
+                })
+                .collect());
+        }
         let mut sorted = ids.to_vec();
         sorted.sort_unstable();
         Ok(self
@@ -503,13 +623,15 @@ impl Database {
         Ok(Some(ReferenceGame::from_tags(id, &tags, continuation)))
     }
 
-    /// Streams the exact-index game ids for `hash` with tombstone filtering
-    /// and dedup. Index-only work: memory is one byte per game id.
+    /// Streams the exact-index postings for `hash` as `(game id, next move
+    /// code)`, with tombstone filtering and dedup (a game listed by several
+    /// segments keeps the first posting read). Index-only work: memory is
+    /// one byte per game id.
     fn collect_book_postings_with_cancel(
         &self,
         hash: u64,
         cancel: Option<&AtomicBool>,
-    ) -> Result<Vec<u32>> {
+    ) -> Result<Vec<(u32, u16)>> {
         let mut counted = vec![false; self.storage.game_count()? as usize];
         let mut ids = Vec::new();
         let tombstones = self.tombstone_filter()?;
@@ -527,7 +649,7 @@ impl Database {
                 continue;
             }
             counted[slot] = true;
-            ids.push(posting.game_id.0);
+            ids.push((posting.game_id.0, posting.next));
         }
         Ok(ids)
     }
@@ -543,6 +665,7 @@ impl Database {
         hash: u64,
         white_to_move: bool,
         workers: usize,
+        facts: Option<Arc<Facts>>,
         cancel: Option<&AtomicBool>,
     ) -> Result<HashMap<String, MoveAggregate>> {
         // A superseded scan aborts before spawning workers.
@@ -558,10 +681,13 @@ impl Database {
             let (batch_tx, batch_rx) = mpsc::channel::<Vec<u32>>();
             let result_tx = result_tx.clone();
             let path = self.path.clone();
+            let facts = facts.clone();
             handles.push(
                 std::thread::Builder::new()
                     .name(format!("cbdb-book-{worker}"))
-                    .spawn(move || book_scan_worker(path, batch_rx, result_tx, hash, white_to_move))?,
+                    .spawn(move || {
+                        book_scan_worker(path, facts, batch_rx, result_tx, hash, white_to_move)
+                    })?,
             );
             batch_txs.push(batch_tx);
         }
@@ -616,6 +742,7 @@ impl Database {
 /// stops.
 fn book_scan_worker(
     path: PathBuf,
+    facts: Option<Arc<Facts>>,
     rx: mpsc::Receiver<Vec<u32>>,
     tx: mpsc::Sender<Result<HashMap<String, MoveAggregate>>>,
     hash: u64,
@@ -636,7 +763,15 @@ fn book_scan_worker(
         }
     };
     for batch in rx {
-        match replay_book_postings(&storage, &metadata, &batch, hash, white_to_move, None) {
+        match replay_book_postings(
+            &storage,
+            &metadata,
+            facts.as_deref(),
+            &batch,
+            hash,
+            white_to_move,
+            None,
+        ) {
             Ok(partial) => {
                 if tx.send(Ok(partial)).is_err() {
                     return;
@@ -661,18 +796,24 @@ fn book_scan_worker(
 fn replay_book_postings(
     storage: &Storage,
     metadata: &MetadataDb,
+    facts: Option<&Facts>,
     ids: &[u32],
     hash: u64,
     white_to_move: bool,
     cancel: Option<&AtomicBool>,
 ) -> Result<HashMap<String, MoveAggregate>> {
-    let mut sorted: Vec<u32> = ids.to_vec();
-    sorted.sort_unstable();
     // Metadata fetch in ≤900-id chunks would hide cancellation for huge
     // posting lists; poll once up front (per-chunk polling happens below
     // via the per-game batch check).
     check_cancelled(cancel)?;
-    let meta = metadata.book_rows(&sorted)?;
+    let rows = match facts {
+        Some(_) => None,
+        None => {
+            let mut sorted: Vec<u32> = ids.to_vec();
+            sorted.sort_unstable();
+            Some(metadata.book_rows(&sorted)?)
+        }
+    };
 
     let mut aggregates: HashMap<String, MoveAggregate> = HashMap::new();
     // One pair of file handles for the whole batch instead of an open and
@@ -683,12 +824,14 @@ fn replay_book_postings(
             check_cancelled(cancel)?;
         }
         // Metadata first: missing or deleted games never cost a record read.
-        let Some(game_meta) = meta.get(&game_id) else {
+        let game_meta = match (facts, &rows) {
+            (Some(facts), _) => facts.get(game_id).and_then(|fact| fact.book_meta()),
+            (None, Some(rows)) => rows.get(&game_id).copied(),
+            (None, None) => None,
+        };
+        let Some(game_meta) = game_meta.filter(|meta| !meta.deleted) else {
             continue;
         };
-        if game_meta.deleted {
-            continue;
-        }
         let Some(game) = games.read_game(CbdbGameId(game_id))? else {
             continue;
         };
@@ -702,23 +845,10 @@ fn replay_book_postings(
             continue; // queried position is the game's final one: no continuation
         }
 
-        let aggregate = aggregates.entry(game.moves[ply as usize].clone()).or_default();
-        aggregate.games += 1;
-        match game_meta.result {
-            Some(GameResult::WhiteWins) => aggregate.white_wins += 1,
-            Some(GameResult::BlackWins) => aggregate.black_wins += 1,
-            Some(GameResult::Draw) => aggregate.draws += 1,
-            Some(GameResult::Unknown) | None => aggregate.unknown += 1,
-        }
-        let mover_elo = if white_to_move {
-            game_meta.white_elo
-        } else {
-            game_meta.black_elo
-        };
-        if let Some(elo) = mover_elo {
-            aggregate.rating_sum += elo as u64;
-            aggregate.rated_games += 1;
-        }
+        aggregates
+            .entry(game.moves[ply as usize].clone())
+            .or_default()
+            .tally(&game_meta, white_to_move);
     }
     Ok(aggregates)
 }
@@ -1232,24 +1362,235 @@ mod tests {
         let hash = query.hash();
         let postings = db.collect_book_postings_with_cancel(hash, None).unwrap();
         // No duplicate ids (dedup by first occurrence); the soft-deleted
-        // game is still indexed and only filtered out during replay.
-        let mut ids: Vec<u32> = postings.clone();
-        ids.sort_unstable();
-        ids.dedup();
-        assert_eq!(ids.len(), postings.len());
+        // game is still indexed and only filtered out during aggregation.
+        let ids: Vec<u32> = postings.iter().map(|&(id, _)| id).collect();
+        let mut unique = ids.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), ids.len());
         assert_eq!(postings.len(), 4);
+        // Appended segments store every posting's next move.
+        assert!(postings.iter().all(|&(_, code)| code != move_code::UNKNOWN));
 
         let sequential =
-            replay_book_postings(&db.storage, &db.metadata_db, &postings, hash, true, None).unwrap();
+            replay_book_postings(&db.storage, &db.metadata_db, None, &ids, hash, true, None)
+                .unwrap();
         let parallel = db
-            .scan_book_postings_parallel(&postings, hash, true, 4, None)
+            .scan_book_postings_parallel(&ids, hash, true, 4, None, None)
             .unwrap();
         assert_eq!(sequential, parallel);
+        let facts = db.book_facts().expect("facts");
+        let with_facts =
+            replay_book_postings(&db.storage, &db.metadata_db, Some(&facts), &ids, hash, true, None)
+                .unwrap();
+        assert_eq!(sequential, with_facts);
+        let parallel_with_facts = db
+            .scan_book_postings_parallel(&ids, hash, true, 4, Some(facts), None)
+            .unwrap();
+        assert_eq!(sequential, parallel_with_facts);
 
         // The merged aggregates must feed the same final stats either way.
         let via_stats = db.book_position_stats(START_FEN, 50).unwrap();
         assert_eq!(via_stats.total_games, 3);
         assert_eq!(via_stats.moves.len(), 2);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    /// Every distinct position the games of `pgn_games` reach (by FEN).
+    fn reached_fens(db: &Database) -> Vec<String> {
+        let mut fens = std::collections::BTreeSet::new();
+        for id in 0..db.storage.game_count().unwrap() {
+            let game = db.storage.read_game(CbdbGameId(id)).unwrap().unwrap();
+            let mut board = BoardState::new(Some(&game.initial_fen)).unwrap();
+            fens.insert(board.fen());
+            for uci in &game.moves {
+                board.apply_uci(uci).unwrap();
+                fens.insert(board.fen());
+            }
+        }
+        fens.into_iter().collect()
+    }
+
+    /// Book stats for every FEN, as comparable JSON.
+    fn stats_for(db: &Database, fens: &[String]) -> Vec<serde_json::Value> {
+        fens.iter()
+            .map(|fen| serde_json::to_value(db.book_position_stats(fen, 50).unwrap()).unwrap())
+            .collect()
+    }
+
+    /// The same stats with the stored next moves ignored: a rebuild
+    /// marker makes the scan verify every posting by replay.
+    fn replayed_stats_for(
+        db: &Database,
+        db_path: &Path,
+        fens: &[String],
+    ) -> Vec<serde_json::Value> {
+        Database::write_index_dirty_marker(db_path, IndexKind::Exact).unwrap();
+        let stats = stats_for(db, fens);
+        std::fs::remove_file(Database::specific_dirty_marker_path(db_path, IndexKind::Exact))
+            .unwrap();
+        stats
+    }
+
+    #[test]
+    fn stored_next_moves_match_replay_before_and_after_compaction() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        // Transpositions, a repetition (first occurrence wins), castling,
+        // a promotion, games ending in shared positions and a game that
+        // stops in the starting position's neighbourhood.
+        let games = [
+            ("A", Some(2400), Some(2300), "1-0", "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. O-O Nf6 1-0"),
+            ("B", Some(2100), None, "0-1", "1. Nf3 Nc6 2. e4 e5 3. Bc4 Nf6 0-1"),
+            ("C", None, Some(2500), "1/2-1/2", "1. Nf3 Nf6 2. Ng1 Ng8 3. e4 e5 4. Nf3 Nc6 1/2-1/2"),
+            ("D", Some(1900), Some(1950), "*", "1. e4 e5 *"),
+            (
+                "E",
+                Some(2000),
+                Some(2000),
+                "1-0",
+                "1. h4 g5 2. hxg5 h6 3. gxh6 Nf6 4. h7 Ng8 5. hxg8=Q Rxg8 1-0",
+            ),
+            ("F", Some(2200), Some(2210), "0-1", "1. d4 d5 2. c4 e6 0-1"),
+        ];
+        for (event, white, black, result, moves) in games {
+            let pgn = game_pgn(event, white, black, result, moves);
+            ingest(&mut db, &db_path, &format!("{event}.pgn"), &pgn);
+        }
+        db.delete_game(CbdbGameId(5)).unwrap();
+        assert!(db.position_index.segment_count() > 1);
+
+        let fens = reached_fens(&db);
+        let coded = stats_for(&db, &fens);
+        assert_eq!(coded, replayed_stats_for(&db, &db_path, &fens));
+
+        // Compaction drops the next moves of single-game positions; those
+        // are replayed, and the answers do not change.
+        let report = db.compact_indexes(None).unwrap();
+        assert!(report.indexes.iter().any(|index| index.merged));
+        assert_eq!(db.position_index.segment_count(), 1);
+        assert_eq!(stats_for(&db, &fens), coded);
+
+        // A game added after compaction makes a former single a group with
+        // one stored and one missing move.
+        let pgn = game_pgn("G", Some(2600), Some(2650), "1-0", "1. h4 g5 2. hxg5 h6 1-0");
+        ingest(&mut db, &db_path, "g.pgn", &pgn);
+        let fens = reached_fens(&db);
+        let coded = stats_for(&db, &fens);
+        assert_eq!(coded, replayed_stats_for(&db, &db_path, &fens));
+        db.compact_indexes(None).unwrap();
+        assert_eq!(stats_for(&db, &fens), coded);
+
+        db.close().unwrap();
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
+    /// Facts as the book reads them, against SQLite's answer for each id.
+    fn assert_facts_match_sqlite(db: &Database) {
+        let facts = crate::facts::open(&db.path, &db.metadata_db).unwrap();
+        let count = db.storage.game_count().unwrap();
+        let ids: Vec<u32> = (0..count).collect();
+        let rows = db.metadata_db.book_rows(&ids).unwrap();
+        for id in ids {
+            assert_eq!(
+                facts.get(id).and_then(|fact| fact.book_meta()),
+                rows.get(&id).copied(),
+                "game {id}"
+            );
+        }
+    }
+
+    fn facts_generation_on_disk(db_path: &Path) -> u64 {
+        let bytes = std::fs::read(db_path.join(crate::facts::FILE_NAME)).unwrap();
+        u64::from_le_bytes(bytes[32..40].try_into().unwrap())
+    }
+
+    #[test]
+    fn facts_follow_every_kind_of_metadata_change() {
+        let db_path = temp_db();
+        let mut db = Database::open(db_path.clone()).unwrap();
+        let pgn = game_pgn("A", Some(2400), Some(2300), "1-0", "1. e4 e5 1-0");
+        ingest(&mut db, &db_path, "a.pgn", &pgn);
+        let pgn = game_pgn("B", None, Some(2500), "0-1", "1. d4 d5 0-1");
+        ingest(&mut db, &db_path, "b.pgn", &pgn);
+        assert_facts_match_sqlite(&db);
+
+        // Imports append rows; the generation is untouched.
+        let generation = facts_generation_on_disk(&db_path);
+        let pgn = game_pgn("C", Some(1800), None, "1/2-1/2", "1. c4 c5 1/2-1/2");
+        ingest(&mut db, &db_path, "c.pgn", &pgn);
+        assert_facts_match_sqlite(&db);
+        assert_eq!(facts_generation_on_disk(&db_path), generation);
+
+        // Deletes, restores and tag edits patch their rows in place: the
+        // file is current right away, without a rebuild.
+        db.delete_games(&[CbdbGameId(0), CbdbGameId(2)]).unwrap();
+        let after_delete = facts_generation_on_disk(&db_path);
+        assert!(after_delete > generation);
+        assert_eq!(
+            crate::facts::current_generation(&db.path, &db.metadata_db),
+            Some(after_delete)
+        );
+        assert_facts_match_sqlite(&db);
+        db.restore_game(CbdbGameId(2)).unwrap();
+        assert_facts_match_sqlite(&db);
+
+        let game = db.get_game(CbdbGameId(1)).unwrap().unwrap();
+        let mut tags = game.tags.clone();
+        tags.result = Some(GameResult::Draw);
+        tags.white_elo = Some(2001);
+        let annotations = db.get_game_annotations(CbdbGameId(1)).unwrap().unwrap_or_else(|| {
+            crate::AnnotatedGame {
+                initial_comment: None,
+                initial_tags: Vec::new(),
+                moves: ["d2d4", "d7d5"]
+                    .iter()
+                    .zip(["d4", "d5"])
+                    .map(|(uci, san)| crate::AnnotatedMove {
+                        san: san.into(),
+                        uci: (*uci).into(),
+                        nags: vec![],
+                        comment: None,
+                        tags: vec![],
+                        variations: vec![],
+                    })
+                    .collect(),
+            }
+        });
+        db.save_game(CbdbGameId(1), &tags, &[], &annotations).unwrap();
+        assert_eq!(
+            crate::facts::current_generation(&db.path, &db.metadata_db),
+            Some(facts_generation_on_disk(&db_path))
+        );
+        assert_facts_match_sqlite(&db);
+        let stats = db.book_position_stats(START_FEN, 10).unwrap();
+        assert_eq!(move_by(&stats, "d4").draws, 1);
+
+        // A change no writer patches (here: straight SQL) is caught by the
+        // generation and answered by a rebuild.
+        db.metadata_db
+            .conn_for_tests()
+            .execute("UPDATE metadata SET result = 1 WHERE game_id = 1", [])
+            .unwrap();
+        assert_eq!(crate::facts::current_generation(&db.path, &db.metadata_db), None);
+        assert_facts_match_sqlite(&db);
+        let stats = db.book_position_stats(START_FEN, 10).unwrap();
+        assert_eq!(move_by(&stats, "d4").white_wins, 1);
+
+        // Purge renumbers every id: the file goes and comes back right.
+        db.delete_game(CbdbGameId(0)).unwrap();
+        db.purge_deleted().unwrap();
+        assert!(!db_path.join(crate::facts::FILE_NAME).exists());
+        assert_facts_match_sqlite(&db);
+
+        // A damaged file is rebuilt, never trusted.
+        let path = db_path.join(crate::facts::FILE_NAME);
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes.truncate(bytes.len() - 3);
+        std::fs::write(&path, &bytes).unwrap();
+        assert_facts_match_sqlite(&db);
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
@@ -1314,28 +1655,36 @@ mod tests {
         db.delete_game(CbdbGameId(2)).unwrap();
 
         assert!(db.book_index_status().unwrap().book_start_ready);
-        let fast = db.book_position_stats(START_FEN, 50).unwrap();
+        let query = BoardState::new(Some(START_FEN)).unwrap();
+        let fast = build_book_stats(db.book_start_aggregates(None).unwrap(), &query, true, 50);
         assert_eq!(fast.total_games, 2);
         assert_eq!(move_by(&fast, "e4").games, 2);
         assert_eq!(move_by(&fast, "e4").avg_rating, Some(1950));
         assert_eq!(fast.white_wins, 1);
         assert_eq!(fast.black_wins, 1);
 
-        // Force the slow path by clearing the backfill marker and confirm
-        // the replay scan agrees exactly (fresh index: no staleness).
+        // A current index answers from its stored next moves, and with the
+        // backfill marker cleared and a rebuild pending, the replay scan
+        // answers; both agree exactly with the v5 columns.
+        let indexed = db.book_position_stats(START_FEN, 50).unwrap();
         db.metadata_db.clear_book_start_backfilled().unwrap();
         // New databases are born backfilled, so removing the marker is the
-        // only way to exercise the legacy path here.
+        // only way to exercise the legacy path here. A usable index still
+        // serves the starting position quickly.
+        assert!(db.book_index_status().unwrap().book_start_ready);
+        Database::write_index_dirty_marker(&db_path, IndexKind::Exact).unwrap();
         assert!(!db.book_index_status().unwrap().book_start_ready);
         let slow = db.book_position_stats(START_FEN, 50).unwrap();
-        assert_eq!(slow.total_games, fast.total_games);
-        assert_eq!(slow.white_wins, fast.white_wins);
-        assert_eq!(slow.draws, fast.draws);
-        assert_eq!(slow.black_wins, fast.black_wins);
-        assert_eq!(slow.unknown, fast.unknown);
-        assert_eq!(slow.avg_rating, fast.avg_rating);
-        for m in &fast.moves {
-            assert_eq!(move_by(&slow, &m.san).games, m.games);
+        for other in [&indexed, &slow] {
+            assert_eq!(other.total_games, fast.total_games);
+            assert_eq!(other.white_wins, fast.white_wins);
+            assert_eq!(other.draws, fast.draws);
+            assert_eq!(other.black_wins, fast.black_wins);
+            assert_eq!(other.unknown, fast.unknown);
+            assert_eq!(other.avg_rating, fast.avg_rating);
+            for m in &fast.moves {
+                assert_eq!(move_by(other, &m.san).games, m.games);
+            }
         }
 
         db.close().unwrap();
@@ -1357,11 +1706,11 @@ mod tests {
             .update_book_start_batch(&[(0, false, None)])
             .unwrap();
         db.metadata_db.clear_book_start_backfilled().unwrap();
-        assert!(!db.book_index_status().unwrap().book_start_ready);
+        assert!(!db.metadata_db.book_start_ready().unwrap());
 
         let done = db.backfill_book_start(None, |_, _| {}).unwrap();
         assert_eq!(done, 1);
-        assert!(db.book_index_status().unwrap().book_start_ready);
+        assert!(db.metadata_db.book_start_ready().unwrap());
         let stats = db.book_position_stats(START_FEN, 10).unwrap();
         assert_eq!(stats.total_games, 1);
         assert_eq!(move_by(&stats, "e4").games, 1);
@@ -1421,12 +1770,12 @@ mod tests {
             .backfill_book_start(Some(&cancel), |_, _| {})
             .unwrap_err();
         assert!(matches!(err, crate::ChessBrowserError::Cancelled));
-        assert!(!db.book_index_status().unwrap().book_start_ready);
+        assert!(!db.metadata_db.book_start_ready().unwrap());
 
         // A retry without cancel completes and marks ready.
         let done = db.backfill_book_start(None, |_, _| {}).unwrap();
         assert_eq!(done, 2);
-        assert!(db.book_index_status().unwrap().book_start_ready);
+        assert!(db.metadata_db.book_start_ready().unwrap());
         let stats = db.book_position_stats(START_FEN, 10).unwrap();
         assert_eq!(stats.total_games, 2);
 

@@ -63,6 +63,7 @@ pub(crate) type BookStartRow = (String, Option<GameResult>, Option<u16>);
 
 /// Soft-delete flag, result and Elo of one game, exactly as opening-book
 /// aggregation needs them (see [`MetadataDb::book_rows`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BookGameMeta {
     pub deleted: bool,
     pub result: Option<GameResult>,
@@ -370,6 +371,29 @@ impl MetadataDb {
                 PRIMARY KEY (game_id, tracker_id)
             );
             CREATE INDEX IF NOT EXISTS idx_game_trackers_tracker ON game_trackers(tracker_id);",
+        )?;
+
+        // Generation counter behind `games.facts` (see `crate::facts`):
+        // every change to a column the facts file mirrors, and every row
+        // deletion, bumps it, whichever code (or build) made the change.
+        // Inserts are not tracked: ids only grow, so the facts file sees
+        // new games by its row count. Created idempotently on every open;
+        // older builds that open the file still run the triggers.
+        conn.execute_batch(
+            "INSERT OR IGNORE INTO db_settings (key, value) VALUES ('facts.gen', '1');
+             CREATE TRIGGER IF NOT EXISTS facts_gen_on_update
+             AFTER UPDATE OF game_id, deleted, result, white_elo, black_elo, date_year ON metadata
+             WHEN OLD.game_id IS NOT NEW.game_id OR OLD.deleted IS NOT NEW.deleted
+               OR OLD.result IS NOT NEW.result OR OLD.white_elo IS NOT NEW.white_elo
+               OR OLD.black_elo IS NOT NEW.black_elo OR OLD.date_year IS NOT NEW.date_year
+             BEGIN
+               UPDATE db_settings SET value = CAST(value AS INTEGER) + 1 WHERE key = 'facts.gen';
+             END;
+             CREATE TRIGGER IF NOT EXISTS facts_gen_on_delete
+             AFTER DELETE ON metadata
+             BEGIN
+               UPDATE db_settings SET value = CAST(value AS INTEGER) + 1 WHERE key = 'facts.gen';
+             END;",
         )?;
 
         // Databases created after v5 start life backfilled (empty is
@@ -924,6 +948,102 @@ impl MetadataDb {
                         white_elo: row.get::<_, Option<i64>>(3)?.map(|v| v as u16),
                         black_elo: row.get::<_, Option<i64>>(4)?.map(|v| v as u16),
                     },
+                );
+            }
+        }
+        Ok(out)
+    }
+
+    /// Raw connection, for tests that change rows behind the API's back.
+    #[cfg(test)]
+    pub(crate) fn conn_for_tests(&self) -> &Connection {
+        &self.conn
+    }
+
+    /// The `facts.gen` counter (see [`crate::facts`]); `None` if missing.
+    pub(crate) fn facts_generation(&self) -> Result<Option<u64>> {
+        Ok(self
+            .db_setting("facts.gen")?
+            .and_then(|value| value.trim().parse().ok()))
+    }
+
+    /// One past the highest game id (0 when empty).
+    pub(crate) fn next_game_id(&self) -> Result<u64> {
+        let max: Option<i64> =
+            self.conn
+                .query_row("SELECT MAX(game_id) FROM metadata", [], |row| row.get(0))?;
+        Ok(max.map_or(0, |max| max.max(-1) as u64 + 1))
+    }
+
+    /// Visits the facts of every game with id `from` or above, ascending,
+    /// and returns the `facts.gen` value they reflect: both are read in one
+    /// transaction, so a concurrent change cannot slip between them.
+    pub(crate) fn facts_rows_from(
+        &self,
+        from: u32,
+        mut visit: impl FnMut(u32, crate::facts::Fact) -> Result<()>,
+    ) -> Result<Option<u64>> {
+        // A savepoint, so this also works inside a caller's transaction.
+        self.conn.execute_batch("SAVEPOINT facts_read")?;
+        let result = (|| {
+            let generation = self.facts_generation()?;
+            let mut stmt = self.conn.prepare(
+                "SELECT game_id, deleted, result, white_elo, black_elo, date_year
+                 FROM metadata WHERE game_id >= ?1 ORDER BY game_id",
+            )?;
+            let mut rows = stmt.query(params![i64::from(from)])?;
+            while let Some(row) = rows.next()? {
+                let id: i64 = row.get(0)?;
+                let Ok(id) = u32::try_from(id) else {
+                    continue;
+                };
+                visit(
+                    id,
+                    crate::facts::Fact::from_columns(
+                        row.get::<_, i64>(1)? != 0,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ),
+                )?;
+            }
+            Ok(generation)
+        })();
+        let _ = self.conn.execute_batch(if result.is_ok() {
+            "RELEASE facts_read"
+        } else {
+            "ROLLBACK TO facts_read; RELEASE facts_read"
+        });
+        result
+    }
+
+    /// The facts of the given games; ids without a row are absent.
+    pub(crate) fn facts_rows_for(&self, ids: &[u32]) -> Result<HashMap<u32, crate::facts::Fact>> {
+        const CHUNK: usize = 900; // stay under SQLite's bound-parameter limit
+        let mut out = HashMap::with_capacity(ids.len());
+        for chunk in ids.chunks(CHUNK) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "SELECT game_id, deleted, result, white_elo, black_elo, date_year \
+                 FROM metadata WHERE game_id IN ({placeholders})"
+            );
+            let mut stmt = self.conn.prepare_cached(&sql)?;
+            let params = chunk.iter().map(|&id| i64::from(id));
+            let mut rows = stmt.query(rusqlite::params_from_iter(params))?;
+            while let Some(row) = rows.next()? {
+                let id: i64 = row.get(0)?;
+                out.insert(
+                    id as u32,
+                    crate::facts::Fact::from_columns(
+                        row.get::<_, i64>(1)? != 0,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ),
                 );
             }
         }

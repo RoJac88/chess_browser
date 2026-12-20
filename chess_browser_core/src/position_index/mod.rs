@@ -3,10 +3,14 @@ use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
 use crate::{Result, format, types::CbdbGameId};
+
+mod exact;
+pub(crate) use exact::move_code;
 
 type SegmentId = u32;
 
@@ -26,9 +30,8 @@ impl IndexKind {
     }
 }
 
-/// Exact v2 `.idx` payloads are blocked and front-coded (see
-/// [`exact_idx`]); groups are extent-delimited, so no flat entry layout
-/// remains for the exact index.
+/// Exact segments use their own layout (see [`exact`]); only mask segments
+/// keep flat index entries.
 const MASK_IDX_ENTRY_SIZE: usize = 10; // key u16 + offset u32 + count u32
 
 /// Progress tracker for segment merges. Counts distinct key groups against a
@@ -198,47 +201,15 @@ fn backend_from_file(file: File, len: u64) -> DataBackend {
     DataBackend::Buffered(BufReader::new(file))
 }
 
-/// Per-segment key filters (`seg_NNNNN.flt`): exact segments carry a bloom
-/// filter over their position hashes; mask segments carry a 768-bit presence
-/// bitmap over piece-square keys (no false positives — there are only 768
-/// distinct keys).
+/// Per-segment key filters (`seg_NNNNN.flt`): mask segments carry a 768-bit
+/// presence bitmap over piece-square keys (no false positives — there are
+/// only 768 distinct keys). Exact segments need no filter: their bucket
+/// directory answers a miss in one or two cache lines.
 mod segment_filter {
     use super::*;
 
-    pub(crate) const EXACT_BLOOM_K: u32 = 4;
-
     pub(crate) fn path_for(dir: &Path, seg_id: SegmentId) -> PathBuf {
         dir.join(format!("seg_{seg_id:05}.flt"))
-    }
-
-    /// Builds a bloom filter over `keys` (10 bits/key, k=4 → ≈1.2% FPR).
-    /// A false positive only costs one failed `.idx` binary search, so the
-    /// filter trades a slightly higher FPR than the old 12-bit layout for
-    /// ~17% fewer bytes; `m` is used directly (no power-of-two rounding —
-    /// the bitmap indexes `hash % m`, which works for any width).
-    pub(crate) fn build_exact(keys: &[u64]) -> Vec<u8> {
-        let n = keys.len().max(1);
-        let m_bits = (n as u64 * 10).max(1024);
-        // m need not be a power of two; the bitmap just rounds up to whole
-        // bytes (bit indexes are taken modulo m_bits, so every index stays
-        // inside the buffer).
-        let m_bytes = m_bits.div_ceil(8) as usize;
-        let mut bits = vec![0u8; m_bytes];
-        for &key in keys {
-            let le = key.to_le_bytes();
-            let h1 = xxh3_64(&le);
-            let h2 = xxhash_rust::xxh3::xxh3_64_with_seed(&le, 0x9E37_79B9_7F4A_7C15);
-            for i in 0..EXACT_BLOOM_K as u64 {
-                let idx = (h1.wrapping_add(i.wrapping_mul(h2))) % m_bits;
-                bits[(idx / 8) as usize] |= 1 << (idx % 8);
-            }
-        }
-        let mut out = Vec::with_capacity(m_bytes + 12);
-        out.extend_from_slice(b"BF1");
-        out.extend_from_slice(&(m_bits as u32).to_le_bytes());
-        out.extend_from_slice(&EXACT_BLOOM_K.to_le_bytes());
-        out.extend_from_slice(&bits);
-        out
     }
 
     pub(crate) fn build_mask_bitmap(keys: &[u64]) -> Vec<u8> {
@@ -254,397 +225,21 @@ mod segment_filter {
         out
     }
 
-    /// Returns false when the filter proves the key cannot be present.
-    /// Missing/unreadable filters are permissive.
-    ///
-    /// Exact filters are memory-mapped rather than read: a probe touches
-    /// only its `k` bit positions, while the file holds 10 bits per key of
-    /// the whole segment (hundreds of MB on a compacted multi-million-game
-    /// index). The mapping lives for this one probe, so no handle outlives
-    /// the query.
-    pub(crate) fn allows(dir: &Path, seg_id: SegmentId, kind: IndexKind, key: u64) -> bool {
-        let path = path_for(dir, seg_id);
-        match kind {
-            IndexKind::Exact => {
-                let Ok(file) = File::open(&path) else {
-                    return true;
-                };
-                // Safety: segment filters are immutable once written (they
-                // are replaced by atomic rename, never rewritten in place),
-                // so the mapped bytes cannot change under the probe.
-                match unsafe { memmap2::Mmap::map(&file) } {
-                    Ok(map) => exact_allows(&map, key),
-                    Err(_) => true,
-                }
-            }
-            IndexKind::Mask => {
-                let Ok(bytes) = std::fs::read(&path) else {
-                    return true;
-                };
-                if bytes.len() < 99 || &bytes[0..3] != b"MB1" || key >= 768 {
-                    return true;
-                }
-                bytes[3 + (key / 8) as usize] & (1 << (key % 8)) != 0
-            }
-        }
-    }
-
-    /// Bloom probe over the bytes of a `BF1` filter. Malformed filters
-    /// (truncated, zero-width, or claiming more bits than they hold) are
-    /// permissive rather than a panic or a false negative.
-    pub(crate) fn exact_allows(bytes: &[u8], key: u64) -> bool {
-        if bytes.len() < 11 || &bytes[0..3] != b"BF1" {
+    /// Returns false when the mask bitmap proves the key cannot be present.
+    /// Missing, unreadable or malformed filters are permissive.
+    pub(crate) fn mask_allows(dir: &Path, seg_id: SegmentId, key: u64) -> bool {
+        let Ok(bytes) = std::fs::read(path_for(dir, seg_id)) else {
+            return true;
+        };
+        if bytes.len() < 99 || &bytes[0..3] != b"MB1" || key >= 768 {
             return true;
         }
-        let m_bits = u32::from_le_bytes(bytes[3..7].try_into().unwrap()) as u64;
-        let k = bytes[7] as u64;
-        if m_bits == 0 || 11 + m_bits.div_ceil(8) > bytes.len() as u64 {
-            return true;
-        }
-        let le = key.to_le_bytes();
-        let h1 = xxh3_64(&le);
-        let h2 = xxhash_rust::xxh3::xxh3_64_with_seed(&le, 0x9E37_79B9_7F4A_7C15);
-        for i in 0..k {
-            let idx = (h1.wrapping_add(i.wrapping_mul(h2))) % m_bits;
-            if bytes[11 + (idx / 8) as usize] & (1 << (idx % 8)) == 0 {
-                return false;
-            }
-        }
-        true
+        bytes[3 + (key / 8) as usize] & (1 << (key % 8)) != 0
     }
 
     pub(crate) fn write(dir: &Path, seg_id: SegmentId, bytes: &[u8]) -> Result<()> {
         crate::storage::atomic_write(&path_for(dir, seg_id), bytes)?;
         Ok(())
-    }
-}
-
-/// Blocked, front-coded `.idx` payload for exact segments (component
-/// version 2). Sorted `(key, group offset)` pairs are grouped into blocks
-/// of [`EXACT_IDX_BLOCK_STRIDE`] entries, each entry stored as a
-/// delta-varint pair relative to its predecessor. Blocks are followed by a
-/// fence table (one entry per block: its first key, its first group's
-/// `.dat` offset and the block's own byte offset) and a fixed footer, so
-/// lookups binary-search the small fence table and then linearly decode a
-/// single block. Payload layout:
-///
-/// ```text
-/// [block 0] [block 1] ... [block n-1]
-/// [fence 0] ... [fence n-1]     16 B each
-/// [footer]                      12 B: stride, fence count, entry total
-/// ```
-mod exact_idx {
-    use super::*;
-
-    pub(crate) const BLOCK_STRIDE: u32 = 128;
-    pub(crate) const FENCE_SIZE: usize = 16; // base key u64 + group offset u32 + block offset u32
-    pub(crate) const FOOTER_SIZE: usize = 12; // stride u32 + fence count u32 + entry total u32
-
-    /// Parsed footer of a blocked `.idx` payload.
-    #[derive(Clone, Copy)]
-    pub(crate) struct Footer {
-        pub fence_count: u32,
-        pub total_entries: u32,
-    }
-
-    /// Reads and validates the footer at the end of an `.idx` payload of
-    /// `idx_len` bytes (header included). Returns `None` for an empty
-    /// index.
-    pub(crate) fn read_footer<R: Read + Seek>(
-        reader: &mut R,
-        idx_len: u64,
-    ) -> Result<Option<Footer>> {
-        let payload_len = idx_len - format::HEADER_SIZE as u64;
-        if payload_len < FOOTER_SIZE as u64 {
-            return Ok(None);
-        }
-        reader.seek(SeekFrom::Start(idx_len - FOOTER_SIZE as u64))?;
-        let mut buf = [0u8; FOOTER_SIZE];
-        reader.read_exact(&mut buf)?;
-        let stride = u32::from_le_bytes(buf[0..4].try_into().unwrap());
-        let fence_count = u32::from_le_bytes(buf[4..8].try_into().unwrap());
-        let total_entries = u32::from_le_bytes(buf[8..12].try_into().unwrap());
-        if stride != BLOCK_STRIDE {
-            return Err(crate::ChessBrowserError::DatabaseCorrupt(format!(
-                "exact index uses unsupported block stride {stride}"
-            )));
-        }
-        if fence_count == 0 {
-            return Ok(None);
-        }
-        let expected_blocks = total_entries.div_ceil(BLOCK_STRIDE);
-        if fence_count != expected_blocks {
-            return Err(crate::ChessBrowserError::DatabaseCorrupt(
-                "exact index fence count does not match its entry total".into(),
-            ));
-        }
-        Ok(Some(Footer {
-            fence_count,
-            total_entries,
-        }))
-    }
-
-    /// Byte offset where the fence table starts (absolute in the file).
-    pub(crate) fn fence_table_start(idx_len: u64, fence_count: u32) -> u64 {
-        idx_len - FOOTER_SIZE as u64 - fence_count as u64 * FENCE_SIZE as u64
-    }
-
-    /// Reads one fence record: `(base key, first group's .dat offset,
-    /// block's byte offset in the payload)`.
-    pub(crate) fn read_fence<R: Read + Seek>(
-        reader: &mut R,
-        fence_table_start: u64,
-        index: u32,
-    ) -> Result<(u64, u64, u64)> {
-        reader.seek(SeekFrom::Start(
-            fence_table_start + index as u64 * FENCE_SIZE as u64,
-        ))?;
-        let mut buf = [0u8; FENCE_SIZE];
-        reader.read_exact(&mut buf)?;
-        Ok((
-            u64::from_le_bytes(buf[0..8].try_into().unwrap()),
-            u32::from_le_bytes(buf[8..12].try_into().unwrap()) as u64,
-            u32::from_le_bytes(buf[12..16].try_into().unwrap()) as u64,
-        ))
-    }
-
-    /// Incremental builder producing the full `.idx` payload bytes. Keys
-    /// must be pushed in ascending order with non-decreasing group offsets.
-    pub(crate) struct Builder {
-        blocks: Vec<u8>,
-        block: Vec<u8>,
-        block_entries: u32,
-        prev_key: u64,
-        prev_offset: u64,
-        fences: Vec<(u64, u32, u32)>,
-        total: u32,
-    }
-
-    impl Builder {
-        pub(crate) fn new() -> Self {
-            Self {
-                blocks: Vec::new(),
-                block: Vec::new(),
-                block_entries: 0,
-                prev_key: 0,
-                prev_offset: 0,
-                fences: Vec::new(),
-                total: 0,
-            }
-        }
-
-        pub(crate) fn push(&mut self, key: u64, offset: u64) {
-            if self.block_entries == 0 {
-                self.fences
-                    .push((key, offset as u32, self.blocks.len() as u32));
-                self.prev_key = key;
-                self.prev_offset = offset;
-            }
-            // Writes into a Vec cannot fail; varint encoding of ascending
-            // deltas is well-defined for wrapping subtraction.
-            let _ = write_varint_u64(&mut self.block, key.wrapping_sub(self.prev_key));
-            let _ = write_varint_u64(&mut self.block, offset.wrapping_sub(self.prev_offset));
-            self.prev_key = key;
-            self.prev_offset = offset;
-            self.block_entries += 1;
-            self.total += 1;
-            if self.block_entries == BLOCK_STRIDE {
-                self.flush_block();
-            }
-        }
-
-        fn flush_block(&mut self) {
-            self.blocks.append(&mut self.block);
-            self.block_entries = 0;
-        }
-
-        pub(crate) fn finish(mut self) -> Vec<u8> {
-            if self.block_entries > 0 {
-                self.flush_block();
-            }
-            let mut out = std::mem::take(&mut self.blocks);
-            for &(base_key, group_offset, block_offset) in &self.fences {
-                out.extend_from_slice(&base_key.to_le_bytes());
-                out.extend_from_slice(&group_offset.to_le_bytes());
-                out.extend_from_slice(&block_offset.to_le_bytes());
-            }
-            out.extend_from_slice(&BLOCK_STRIDE.to_le_bytes());
-            out.extend_from_slice(&(self.fences.len() as u32).to_le_bytes());
-            out.extend_from_slice(&self.total.to_le_bytes());
-            out
-        }
-    }
-
-    /// Locates `key` in a blocked `.idx` payload of `idx_len` bytes.
-    /// Returns the group's `.dat` offset plus the offset where the group
-    /// ends (`None` for the final entry, whose extent runs to the `.dat`
-    /// EOF).
-    pub(crate) fn locate<R: Read + Seek>(
-        reader: &mut R,
-        idx_len: u64,
-        key: u64,
-    ) -> Result<Option<(u64, Option<u64>)>> {
-        let Some(footer) = read_footer(reader, idx_len)? else {
-            return Ok(None);
-        };
-        let fence_table_start = fence_table_start(idx_len, footer.fence_count);
-
-        // Binary search the fences for the last block whose base key is
-        // <= the target.
-        let mut lo = 0u32;
-        let mut hi = footer.fence_count;
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            let (base_key, _, _) = read_fence(reader, fence_table_start, mid)?;
-            if base_key <= key {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        if lo == 0 {
-            return Ok(None); // key is below every block's base key
-        }
-        let block = lo - 1;
-        let (base_key, base_offset, block_offset) =
-            read_fence(reader, fence_table_start, block)?;
-        let block_end = if block + 1 < footer.fence_count {
-            read_fence(reader, fence_table_start, block + 1)?.2
-        } else {
-            // The last block ends where the fence table begins (the fence
-            // offsets are payload-relative, the table position is absolute).
-            fence_table_start - format::HEADER_SIZE as u64
-        };
-
-        // Decode the block, accumulating key and offset deltas, until the
-        // key is matched, passed, or the block ends. Block offsets are
-        // payload-relative; seeks are absolute in the file. Reading from
-        // the byte slice consumes it, so no manual cursor bumps are needed.
-        reader.seek(SeekFrom::Start(format::HEADER_SIZE as u64 + block_offset))?;
-        let span = (block_end - block_offset) as usize;
-        let mut buf = vec![0u8; span];
-        reader.read_exact(&mut buf)?;
-        let mut slice: &[u8] = &buf;
-        let mut acc_key = base_key;
-        let mut acc_offset = base_offset;
-        while !slice.is_empty() {
-            let (key_delta, _) = read_varint_u64_with_len(&mut slice)?;
-            let (offset_delta, _) = read_varint_u64_with_len(&mut slice)?;
-            acc_key = acc_key.wrapping_add(key_delta);
-            acc_offset = acc_offset.wrapping_add(offset_delta);
-            if acc_key == key {
-                // The group ends where the next entry's offset begins: the
-                // following entry in this block, the next block's first
-                // group (fence), or — for the very last entry — the `.dat`
-                // EOF.
-                let next = if !slice.is_empty() {
-                    let (_, _) = read_varint_u64_with_len(&mut slice)?;
-                    let (offset_delta, _) = read_varint_u64_with_len(&mut slice)?;
-                    Some(acc_offset.wrapping_add(offset_delta))
-                } else if block + 1 < footer.fence_count {
-                    Some(read_fence(reader, fence_table_start, block + 1)?.1)
-                } else {
-                    None
-                };
-                return Ok(Some((acc_offset, next)));
-            }
-            if acc_key > key {
-                break;
-            }
-        }
-        Ok(None)
-    }
-
-    /// Sequential decoder over every `(key, group offset)` pair of a
-    /// blocked `.idx` payload, in key order. Used by segment merges and
-    /// filter backfill.
-    pub(crate) struct Decoder<R: Read + Seek> {
-        inner: R,
-        footer: Footer,
-        fence_table_start: u64,
-        next_fence: u32,
-        /// Current block bytes and decode position.
-        block: Vec<u8>,
-        block_pos: usize,
-        block_entries_left: u32,
-        base_key: u64,
-        base_offset: u64,
-        acc_key: u64,
-        acc_offset: u64,
-        total_left: u32,
-    }
-
-    impl<R: Read + Seek> Decoder<R> {
-        pub(crate) fn new(mut inner: R, idx_len: u64) -> Result<Option<Self>> {
-            let Some(footer) = read_footer(&mut inner, idx_len)? else {
-                return Ok(None);
-            };
-            let fence_table_start = fence_table_start(idx_len, footer.fence_count);
-            let mut decoder = Self {
-                inner,
-                footer,
-                fence_table_start,
-                next_fence: 0,
-                block: Vec::new(),
-                block_pos: 0,
-                block_entries_left: 0,
-                base_key: 0,
-                base_offset: 0,
-                acc_key: 0,
-                acc_offset: 0,
-                total_left: footer.total_entries,
-            };
-            decoder.load_next_block()?;
-            Ok(Some(decoder))
-        }
-
-        /// Total `(key, offset)` pairs in the payload (from the footer).
-        pub(crate) fn total_entries(&self) -> u32 {
-            self.footer.total_entries
-        }
-
-        fn load_next_block(&mut self) -> Result<()> {
-            let (base_key, base_offset, block_offset) =
-                read_fence(&mut self.inner, self.fence_table_start, self.next_fence)?;
-            let block_end = if self.next_fence + 1 < self.footer.fence_count {
-                read_fence(&mut self.inner, self.fence_table_start, self.next_fence + 1)?.2
-            } else {
-                // Payload-relative end of the final block (see `locate`).
-                self.fence_table_start - format::HEADER_SIZE as u64
-            };
-            self.inner
-                .seek(SeekFrom::Start(format::HEADER_SIZE as u64 + block_offset))?;
-            let span = (block_end - block_offset) as usize;
-            self.block = vec![0u8; span];
-            self.inner.read_exact(&mut self.block)?;
-            self.block_pos = 0;
-            self.block_entries_left = BLOCK_STRIDE.min(self.total_left);
-            self.base_key = base_key;
-            self.base_offset = base_offset;
-            self.acc_key = base_key;
-            self.acc_offset = base_offset;
-            self.next_fence += 1;
-            Ok(())
-        }
-
-        /// Yields the next `(key, group offset)` pair, or `None` at the end.
-        pub(crate) fn next_entry(&mut self) -> Result<Option<(u64, u64)>> {
-            if self.total_left == 0 {
-                return Ok(None);
-            }
-            if self.block_entries_left == 0 {
-                self.load_next_block()?;
-            }
-            let mut slice: &[u8] = &self.block[self.block_pos..];
-            let (key_delta, len) = read_varint_u64_with_len(&mut slice)?;
-            let (offset_delta, len2) = read_varint_u64_with_len(&mut slice)?;
-            self.block_pos += len + len2;
-            self.block_entries_left -= 1;
-            self.total_left -= 1;
-            self.acc_key = self.acc_key.wrapping_add(key_delta);
-            self.acc_offset = self.acc_offset.wrapping_add(offset_delta);
-            Ok(Some((self.acc_key, self.acc_offset)))
-        }
     }
 }
 
@@ -663,11 +258,43 @@ fn seal_dat_segment(dat: BufWriter<HashingWriter<File>>, checksum: u64) -> Resul
 
 /// One distinct `(position hash, game)` pair to index. Positions reached
 /// more than once by the same game (repetitions, transpositions) collapse
-/// to a single posting; consumers that need a ply replay the game to its
-/// first occurrence of the hash.
+/// to a single posting, carrying the move the game played from its first
+/// occurrence of the position (see [`exact_postings`]).
 pub(crate) struct ExactPosting {
     pub hash: u64,
     pub game_id: CbdbGameId,
+    /// [`move_code`] of the next move, [`move_code::END`] when the game
+    /// ends in the position.
+    pub next: u16,
+}
+
+/// Appends one [`ExactPosting`] per distinct position of a game.
+/// `hashes[ply]` is the position after `ply` moves (`hashes[0]` the
+/// initial one) and `moves[ply]` the move played from it, so `hashes` has
+/// one more element than `moves`. A position reached several times keeps
+/// the move from its first occurrence, matching how replay-based consumers
+/// find it.
+pub(crate) fn exact_postings<'a>(
+    hashes: &[u64],
+    moves: impl Fn(usize) -> &'a str,
+    game_id: CbdbGameId,
+    out: &mut Vec<ExactPosting>,
+) {
+    let mut by_hash: Vec<(u64, usize)> = hashes.iter().copied().zip(0..).collect();
+    // Ties on the hash sort by ply, so the first of each run is the first
+    // occurrence.
+    by_hash.sort_unstable();
+    by_hash.dedup_by_key(|(hash, _)| *hash);
+    let last_ply = hashes.len().saturating_sub(1);
+    out.extend(by_hash.into_iter().map(|(hash, ply)| ExactPosting {
+        hash,
+        game_id,
+        next: if ply < last_ply {
+            move_code::from_uci(moves(ply))
+        } else {
+            move_code::END
+        },
+    }));
 }
 
 /// One deduplicated game id stored under a piece-square key. Mask groups are
@@ -745,13 +372,24 @@ pub struct PositionPosting {
     /// this to apply per-generation tombstones; consumers should not
     /// depend on it.
     pub(crate) segment: SegmentId,
+    /// [`move_code`] of the move the game played from its first occurrence
+    /// of the position; [`move_code::UNKNOWN`] when the segment does not
+    /// store it.
+    pub(crate) next: u16,
 }
+
+/// The mapped exact segments of one manifest generation.
+type ExactSnapshot = Arc<Vec<Arc<exact::Segment>>>;
 
 pub struct PositionIndex {
     dir: PathBuf,
     segments: Vec<SegmentId>,
     kind: IndexKind,
     repaired: bool,
+    /// Exact segments mapped on first query and kept for later ones.
+    /// Cleared whenever `segments` changes, and before this process
+    /// deletes segment files (Windows refuses to delete a mapped file).
+    exact_maps: Mutex<Option<ExactSnapshot>>,
 }
 
 /// How a segment's on-disk payload version relates to the running build.
@@ -766,34 +404,19 @@ enum SegmentVersion {
     Newer { found: u16 },
 }
 
-/// Where a segment cursor reads its `(key, group offset)` idx entries
-/// from: the blocked front-coded payload for exact segments, flat
-/// fixed-size entries for mask segments.
-enum EntrySource {
-    Exact(exact_idx::Decoder<BufReader<File>>),
-    Flat(BufReader<File>),
-}
-
-/// One resolved idx entry: key plus where its group lives in the `.dat`.
-/// The group's byte extent ends where the next entry's offset begins (at
-/// the `.dat` EOF for the final group), so exact entries need no count;
-/// `count` is the mask-only id tally (zero for exact).
+/// One mask idx entry: key plus where and how long its group is.
 #[derive(Clone, Copy)]
 struct SegmentEntry {
     key: u64,
-    extent: u64,
     count: u32,
 }
 
+/// Sequential reader over a mask segment, for merges.
 struct SegmentCursor {
-    entries: EntrySource,
+    entries: BufReader<File>,
     dat: BufReader<File>,
-    dat_len: u64,
     remaining_entries: usize,
     current: Option<SegmentEntry>,
-    /// Peeked next idx entry `(key, offset, count)`, held so the current
-    /// group's extent can end exactly where the next group begins.
-    pending: Option<(u64, u64, u32)>,
     segment: SegmentId,
 }
 
@@ -804,147 +427,57 @@ impl SegmentCursor {
         kind: IndexKind,
         segment: SegmentId,
     ) -> Result<Option<Self>> {
-        let mut idx_file = File::open(idx_path).map_err(|error| {
-            if error.kind() == std::io::ErrorKind::NotFound {
-                crate::ChessBrowserError::DatabaseCorrupt(format!(
-                    "Database index segment is missing: {}",
-                    idx_path.display()
-                ))
-            } else {
-                crate::ChessBrowserError::Io(error)
-            }
-        })?;
+        let open = |path: &Path| {
+            File::open(path).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    crate::ChessBrowserError::DatabaseCorrupt(format!(
+                        "Database index segment is missing: {}",
+                        path.display()
+                    ))
+                } else {
+                    crate::ChessBrowserError::Io(error)
+                }
+            })
+        };
+        let mut idx_file = open(idx_path)?;
         PositionIndex::check_header(&mut idx_file, "compact idx", kind)?;
         let idx_len = idx_file.metadata()?.len();
+        let entry_count =
+            (idx_len.saturating_sub(format::HEADER_SIZE as u64)) as usize / MASK_IDX_ENTRY_SIZE;
+        if entry_count == 0 {
+            return Ok(None);
+        }
 
-        let (entries, entry_count) = match kind {
-            IndexKind::Exact => {
-                let Some(decoder) = exact_idx::Decoder::new(BufReader::new(idx_file), idx_len)?
-                else {
-                    return Ok(None);
-                };
-                let total = decoder.total_entries() as usize;
-                (EntrySource::Exact(decoder), total)
-            }
-            IndexKind::Mask => {
-                let entry_count =
-                    (idx_len as usize - format::HEADER_SIZE) / MASK_IDX_ENTRY_SIZE;
-                if entry_count == 0 {
-                    return Ok(None);
-                }
-                (
-                    EntrySource::Flat(BufReader::new(idx_file)),
-                    entry_count,
-                )
-            }
-        };
-
-        let mut dat_file = File::open(dat_path).map_err(|error| {
-            if error.kind() == std::io::ErrorKind::NotFound {
-                crate::ChessBrowserError::DatabaseCorrupt(format!(
-                    "Database index segment is missing: {}",
-                    dat_path.display()
-                ))
-            } else {
-                crate::ChessBrowserError::Io(error)
-            }
-        })?;
+        let mut dat_file = open(dat_path)?;
         PositionIndex::check_header(&mut dat_file, "compact dat", kind)?;
-        let dat_len = dat_file.metadata()?.len();
 
         let mut cursor = Self {
-            entries,
+            entries: BufReader::new(idx_file),
             dat: BufReader::new(dat_file),
-            dat_len,
             remaining_entries: entry_count,
             current: None,
-            pending: None,
             segment,
         };
-        cursor.pending = cursor.read_entry()?;
         cursor.advance()?;
         Ok(Some(cursor))
     }
 
-    fn read_entry(&mut self) -> Result<Option<(u64, u64, u32)>> {
-        if self.remaining_entries == 0 {
-            return Ok(None);
-        }
-        let entry = match &mut self.entries {
-            EntrySource::Exact(decoder) => decoder
-                .next_entry()?
-                .map(|(key, offset)| (key, offset, 0u32)),
-            // Flat entries are the mask layout: key u16 + offset u32 + count u32.
-            EntrySource::Flat(idx) => {
-                let mut buf = [0u8; MASK_IDX_ENTRY_SIZE];
-                idx.read_exact(&mut buf)?;
-                Some((
-                    u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64,
-                    u32::from_le_bytes(buf[2..6].try_into().unwrap()) as u64,
-                    u32::from_le_bytes(buf[6..10].try_into().unwrap()),
-                ))
-            }
-        };
-        if entry.is_some() {
-            self.remaining_entries -= 1;
-        }
-        Ok(entry)
-    }
-
+    /// Moves to the next entry and positions the data reader at its group.
     fn advance(&mut self) -> Result<()> {
-        let Some((key, offset, count)) = self.pending.take() else {
+        if self.remaining_entries == 0 {
             self.current = None;
             return Ok(());
-        };
-        self.pending = self.read_entry()?;
-        let extent = match self.pending {
-            Some((_, next_offset, _)) => next_offset - offset,
-            None => self.dat_len.saturating_sub(offset),
-        };
-        self.dat.seek(SeekFrom::Start(offset))?;
-        self.current = Some(SegmentEntry { key, extent, count });
-        Ok(())
-    }
-
-    /// Decodes the current exact group and re-encodes it into `out` as a
-    /// continuation of the merged output group: deltas run relative to the
-    /// ids already written (`prev_out`), because each segment encodes its
-    /// group against its own first id. Optionally drops ids shadowed by a
-    /// tombstone generation (`valid_from` newer than this cursor's own
-    /// segment). Returns the bytes written.
-    fn copy_exact_group_merged(
-        &mut self,
-        out: &mut impl Write,
-        prev_out: &mut Option<u32>,
-        skip: Option<&std::collections::HashMap<u32, u32>>,
-    ) -> Result<u64> {
-        let extent = self.current.expect("cursor has a current group").extent;
-        let mut consumed = 0u64;
-        let mut written = 0u64;
-        let mut prev_in: Option<u32> = None;
-        while consumed < extent {
-            let (delta, len) = read_varint_with_len(&mut self.dat)?;
-            consumed += len as u64;
-            if consumed > extent {
-                return Err(crate::ChessBrowserError::DatabaseCorrupt(
-                    "exact index group overruns its recorded extent".into(),
-                ));
-            }
-            let id = prev_in.map_or(delta, |p| p.wrapping_add(delta));
-            prev_in = Some(id);
-            if skip.is_some_and(|map| {
-                map.get(&id)
-                    .is_some_and(|&valid_from| self.segment < valid_from)
-            }) {
-                continue;
-            }
-            written += match *prev_out {
-                None => write_varint(out, id)?,
-                Some(p) => write_varint(out, id - p)?,
-            } as u64;
-            *prev_out = Some(id);
         }
-        Ok(written)
+        // Flat entries: key u16 + offset u32 + count u32.
+        let mut buf = [0u8; MASK_IDX_ENTRY_SIZE];
+        self.entries.read_exact(&mut buf)?;
+        self.remaining_entries -= 1;
+        let key = u64::from(u16::from_le_bytes(buf[0..2].try_into().unwrap()));
+        let offset = u64::from(u32::from_le_bytes(buf[2..6].try_into().unwrap()));
+        let count = u32::from_le_bytes(buf[6..10].try_into().unwrap());
+        self.dat.seek(SeekFrom::Start(offset))?;
+        self.current = Some(SegmentEntry { key, count });
+        Ok(())
     }
 
     /// Decodes the current mask group's game ids into `out`. Ids are
@@ -982,6 +515,7 @@ impl PositionIndex {
             segments,
             kind,
             repaired: false,
+            exact_maps: Mutex::new(None),
         })
     }
 
@@ -1040,6 +574,7 @@ impl PositionIndex {
             segments,
             kind,
             repaired,
+            exact_maps: Mutex::new(None),
         };
         if repaired {
             index.write_manifest(&index.segments)?;
@@ -1210,10 +745,13 @@ impl PositionIndex {
 
             if let Some(stem) = path.file_stem() {
                 let stem_str = stem.to_string_lossy();
+                // Best effort: another process may still have an old
+                // segment mapped (Windows refuses to delete it then); the
+                // next open retries.
                 if let Some(id) = Self::parse_segment_name(&stem_str)
                     && !live_set.contains(&id)
                 {
-                    fs::remove_file(&path)?;
+                    let _ = fs::remove_file(&path);
                 }
             }
         }
@@ -1226,6 +764,7 @@ impl PositionIndex {
     /// append-only segment design cannot remove a game's old postings in
     /// place, so the whole index is rebuilt.
     pub fn reset(&mut self) -> Result<()> {
+        self.drop_exact_maps();
         for &id in &self.segments {
             let _ = fs::remove_file(self.segment_idx_path(id));
             let _ = fs::remove_file(self.segment_dat_path(id));
@@ -1239,9 +778,47 @@ impl PositionIndex {
     }
 
     fn finish_segment(&mut self, seg_id: SegmentId) -> Result<()> {
+        self.drop_exact_maps();
         self.segments.push(seg_id);
         self.write_manifest(&self.segments)?;
         Ok(())
+    }
+
+    /// Forgets the mapped exact segments; the next query maps the current
+    /// manifest's segments again.
+    fn drop_exact_maps(&self) {
+        *self.exact_maps.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    /// The mapped exact segments of the current manifest, mapping them on
+    /// first use. Every query of one generation shares the same maps.
+    fn exact_segments(&self) -> Result<ExactSnapshot> {
+        debug_assert_eq!(self.kind, IndexKind::Exact);
+        let mut guard = self.exact_maps.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(snapshot) = guard.as_ref() {
+            return Ok(Arc::clone(snapshot));
+        }
+        let open_all = |ids: &[SegmentId]| -> Result<Vec<Arc<exact::Segment>>> {
+            ids.iter()
+                .map(|&id| {
+                    exact::Segment::open(&self.segment_idx_path(id), &self.segment_dat_path(id), id)
+                        .map(Arc::new)
+                })
+                .collect()
+        };
+        let segments = match open_all(&self.segments) {
+            Ok(segments) => segments,
+            // Another reader may have merged the index since this handle
+            // read its manifest, deleting the segments it listed: serve the
+            // current manifest instead.
+            Err(error) => match Self::read_manifest(&self.dir) {
+                Ok(ids) if ids != self.segments => open_all(&ids).map_err(|_| error)?,
+                _ => return Err(error),
+            },
+        };
+        let snapshot = Arc::new(segments);
+        *guard = Some(Arc::clone(&snapshot));
+        Ok(snapshot)
     }
 
     /// Writes one segment: a `.dat` file produced by `build` plus an `.idx`
@@ -1273,14 +850,16 @@ impl PositionIndex {
 
     /// Appends a segment for the exact-position index. Postings are sorted
     /// by `(hash, game_id)` and duplicate `(hash, game_id)` pairs are
-    /// dropped; each hash group is stored as ascending delta-varint game
-    /// ids (no ply — consumers replay to the first occurrence).
+    /// dropped (the first one's next move is kept). Keys reached by one
+    /// game become singles, the rest posting groups; singles keep their
+    /// next move so a later merge loses nothing.
     pub fn append_exact_segment(&mut self, postings: &mut [ExactPosting]) -> Result<SegmentId> {
+        debug_assert_eq!(self.kind, IndexKind::Exact);
         postings.sort_unstable_by_key(|p| (p.hash, p.game_id.0));
 
         // Compact duplicates in place: the same (hash, game_id) can be
-        // pushed more than once when callers replay a game's positions
-        // without deduplicating.
+        // pushed more than once when callers replay a game twice (with the
+        // same next move both times).
         let mut unique = 0usize;
         for i in 1..postings.len() {
             if postings[i].hash != postings[unique].hash
@@ -1290,40 +869,45 @@ impl PositionIndex {
                 postings.swap(unique, i);
             }
         }
-        let n = if postings.is_empty() { 0 } else { unique + 1 };
+        let postings = &postings[..if postings.is_empty() { 0 } else { unique + 1 }];
+
+        let mut singles = 0u64;
+        let mut max_game_id = 0u32;
+        for (i, posting) in postings.iter().enumerate() {
+            let alone = (i == 0 || postings[i - 1].hash != posting.hash)
+                && postings.get(i + 1).is_none_or(|next| next.hash != posting.hash);
+            singles += u64::from(alone);
+            max_game_id = max_game_id.max(posting.game_id.0);
+        }
 
         let seg_id = self.next_segment_id();
-        self.write_segment(seg_id, |dat| {
-            let mut idx = exact_idx::Builder::new();
-            let mut offset: u64 = format::HEADER_SIZE as u64;
-            let mut i = 0;
-
-            while i < n {
-                let key = postings[i].hash;
-                let group_offset = offset;
-                let mut prev: Option<u32> = None;
-                while i < n && postings[i].hash == key {
-                    let id = postings[i].game_id.0;
-                    offset += match prev {
-                        None => write_varint(dat, id)?,
-                        Some(p) => write_varint(dat, id - p)?,
-                    } as u64;
-                    prev = Some(id);
-                    i += 1;
+        let written = (|| {
+            let mut writer = exact::SegmentWriter::create(
+                &self.dir,
+                seg_id,
+                exact::SegmentPlan {
+                    singles,
+                    max_game_id,
+                    single_codes: true,
+                },
+            )?;
+            let mut group: Vec<(u32, u16)> = Vec::new();
+            for run in postings.chunk_by(|a, b| a.hash == b.hash) {
+                if let [only] = run {
+                    writer.push_single(only.hash, only.game_id.0, only.next)?;
+                } else {
+                    group.clear();
+                    group.extend(run.iter().map(|p| (p.game_id.0, p.next)));
+                    writer.push_group(run[0].hash, &group)?;
                 }
-                if offset > u32::MAX as u64 {
-                    return Err(crate::ChessBrowserError::Other(
-                        "exact index segment exceeds the 4 GiB offset limit; \
-                         compact into smaller segments"
-                            .into(),
-                    ));
-                }
-                idx.push(key, group_offset);
             }
-
-            Ok(idx.finish())
-        })?;
-        self.write_filter_from_idx(seg_id, &self.segment_idx_path(seg_id))?;
+            writer.finish()
+        })();
+        if let Err(error) = written {
+            exact::remove_segment_files(&self.dir, seg_id);
+            return Err(error);
+        }
+        self.finish_segment(seg_id)?;
         Ok(seg_id)
     }
 
@@ -1380,6 +964,9 @@ impl PositionIndex {
     /// `.idx` file. Filters are optional: queries treat a missing file as an
     /// unconditional pass.
     fn write_filter_from_idx(&self, seg_id: SegmentId, idx_path: &Path) -> Result<()> {
+        if self.kind == IndexKind::Exact {
+            return Ok(());
+        }
         let mut file = File::open(idx_path)?;
         match format::peek_header(&mut file)? {
             format::RawHeader::Current(_) => {}
@@ -1387,38 +974,21 @@ impl PositionIndex {
         }
         let len = file.metadata()?.len();
         let mut reader = BufReader::new(file);
-        let keys: Vec<u64> = match self.kind {
-            IndexKind::Exact => {
-                let mut keys = Vec::new();
-                if let Some(mut decoder) = exact_idx::Decoder::new(reader, len)? {
-                    while let Some((key, _)) = decoder.next_entry()? {
-                        keys.push(key);
-                    }
-                }
-                keys
+        let payload_len = len.saturating_sub(format::HEADER_SIZE as u64);
+        if payload_len % MASK_IDX_ENTRY_SIZE as u64 != 0 {
+            return Ok(());
+        }
+        let count = payload_len / MASK_IDX_ENTRY_SIZE as u64;
+        reader.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
+        let mut keys = Vec::with_capacity(count as usize);
+        let mut buf = [0u8; MASK_IDX_ENTRY_SIZE];
+        for _ in 0..count {
+            if reader.read_exact(&mut buf).is_err() {
+                break;
             }
-            IndexKind::Mask => {
-                let payload_len = len.saturating_sub(format::HEADER_SIZE as u64);
-                if payload_len % MASK_IDX_ENTRY_SIZE as u64 != 0 {
-                    return Ok(());
-                }
-                let count = payload_len / MASK_IDX_ENTRY_SIZE as u64;
-                reader.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
-                let mut keys = Vec::with_capacity(count as usize);
-                let mut buf = [0u8; MASK_IDX_ENTRY_SIZE];
-                for _ in 0..count {
-                    if reader.read_exact(&mut buf).is_err() {
-                        break;
-                    }
-                    keys.push(u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64);
-                }
-                keys
-            }
-        };
-        let bytes = match self.kind {
-            IndexKind::Exact => segment_filter::build_exact(&keys),
-            IndexKind::Mask => segment_filter::build_mask_bitmap(&keys),
-        };
+            keys.push(u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64);
+        }
+        let bytes = segment_filter::build_mask_bitmap(&keys);
         segment_filter::write(&self.dir, seg_id, &bytes)
     }
 
@@ -1427,6 +997,9 @@ impl PositionIndex {
     /// pass, so backfilling is purely a performance repair and never affects
     /// results. Returns how many filters were written.
     pub fn backfill_filters(&self) -> Result<usize> {
+        if self.kind == IndexKind::Exact {
+            return Ok(0);
+        }
         let mut written = 0usize;
         for &seg_id in &self.segments {
             if !segment_filter::path_for(&self.dir, seg_id).exists() {
@@ -1477,17 +1050,21 @@ impl PositionIndex {
         let seg_id = self.next_segment_id();
         let idx_path = self.segment_idx_path(seg_id);
         let dat_path = self.segment_dat_path(seg_id);
-        let result = self.merge_segments_to(
-            seg_id,
-            &idx_path,
-            &dat_path,
-            cancel,
-            skip_game_ids,
-            progress,
-        );
+        let result = match self.kind {
+            IndexKind::Exact => {
+                self.merge_exact_segments_to(seg_id, cancel, skip_game_ids, progress)
+            }
+            IndexKind::Mask => self.merge_segments_to(
+                seg_id,
+                &idx_path,
+                &dat_path,
+                cancel,
+                skip_game_ids,
+                progress,
+            ),
+        };
         if let Err(error) = result {
-            let _ = fs::remove_file(&idx_path);
-            let _ = fs::remove_file(&dat_path);
+            exact::remove_segment_files(&self.dir, seg_id);
             return Err(error);
         }
 
@@ -1498,6 +1075,7 @@ impl PositionIndex {
         // after this point, old files are harmless orphans; if interrupted
         // before it, the old manifest still points to complete segments.
         let old_segments = self.segments.clone();
+        self.drop_exact_maps();
         self.segments.clear();
         self.segments.push(seg_id);
         self.write_manifest(&self.segments)?;
@@ -1505,6 +1083,7 @@ impl PositionIndex {
         for old_id in old_segments {
             let _ = fs::remove_file(self.segment_idx_path(old_id));
             let _ = fs::remove_file(self.segment_dat_path(old_id));
+            let _ = fs::remove_file(segment_filter::path_for(&self.dir, old_id));
         }
 
         Ok(true)
@@ -1535,38 +1114,21 @@ impl PositionIndex {
         // consumes exactly one group per loop iteration.
         let keys_total: u64 = cursors
             .iter()
-            .map(|cursor| cursor.remaining_entries as u64)
+            .map(|cursor| cursor.remaining_entries as u64 + 1)
             .sum();
         let mut progress = MergeProgress::new(keys_total, progress);
 
         let mut dat = BufWriter::new(HashingWriter::new(File::create(dat_path)?));
         Self::write_header(dat.get_mut(), self.kind)?;
-        let idx_entries = match self.kind {
-            IndexKind::Exact => {
-                let mut builder = exact_idx::Builder::new();
-                Self::merge_exact_cursors(
-                    cursors,
-                    &mut dat,
-                    &mut builder,
-                    cancel,
-                    skip_game_ids,
-                    &mut progress,
-                )?;
-                builder.finish()
-            }
-            IndexKind::Mask => {
-                let mut entries = Vec::new();
-                Self::merge_mask_cursors(
-                    cursors,
-                    &mut dat,
-                    &mut entries,
-                    cancel,
-                    skip_game_ids,
-                    &mut progress,
-                )?;
-                entries
-            }
-        };
+        let mut idx_entries = Vec::new();
+        Self::merge_mask_cursors(
+            cursors,
+            &mut dat,
+            &mut idx_entries,
+            cancel,
+            skip_game_ids,
+            &mut progress,
+        )?;
         progress.finish();
 
         let dat_checksum = dat.get_ref().checksum();
@@ -1580,55 +1142,116 @@ impl PositionIndex {
         Ok(())
     }
 
-    /// K-way merge for exact segments. Each segment encodes its group
-    /// against its own first id, so contributions are decoded and
-    /// re-encoded as one ascending delta-varint run per key (dropping
-    /// tombstoned ids when requested). Memory is bounded by the segment
-    /// count; the ids stream through one varint at a time.
-    fn merge_exact_cursors(
-        mut cursors: Vec<SegmentCursor>,
-        dat: &mut BufWriter<HashingWriter<File>>,
-        idx: &mut exact_idx::Builder,
+    /// K-way merge of every exact segment into the new segment `seg_id`.
+    /// Each key's postings are gathered from the segments holding it,
+    /// tombstoned ids dropped (`skip_game_ids`: game → first segment whose
+    /// postings for it are valid), and written as a single or a group.
+    /// Memory is bounded by the largest posting group (the start position's,
+    /// about 8 bytes per game), not by the index size. The output keeps no
+    /// single next moves; see [`exact`].
+    fn merge_exact_segments_to(
+        &self,
+        seg_id: SegmentId,
         cancel: Option<&AtomicBool>,
         skip_game_ids: Option<&std::collections::HashMap<u32, u32>>,
-        progress: &mut MergeProgress,
+        progress: Option<&mut dyn FnMut(u64, u64)>,
     ) -> Result<()> {
-        let mut output_offset = format::HEADER_SIZE as u64;
+        use std::cmp::Reverse;
+        use std::collections::BinaryHeap;
 
-        while let Some(first) = Self::min_cursor_key(&cursors) {
-            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-                return Err(crate::ChessBrowserError::Other(
-                    "Operation cancelled".into(),
-                ));
+        let segments = self.exact_segments()?;
+        let keys_total: u64 = segments
+            .iter()
+            .map(|segment| segment.single_count() + segment.multi_count())
+            .sum();
+        let mut progress = MergeProgress::new(keys_total, progress);
+
+        // A merged single comes from an input single or from a group that
+        // tombstones shrank to one game, so the inputs bound the count.
+        let mut writer = exact::SegmentWriter::create(
+            &self.dir,
+            seg_id,
+            exact::SegmentPlan {
+                singles: keys_total,
+                max_game_id: segments.iter().map(|s| s.max_game_id()).max().unwrap_or(0),
+                single_codes: false,
+            },
+        )?;
+
+        let mut cursors: Vec<exact::Cursor<'_>> = segments.iter().map(|s| s.cursor()).collect();
+        let mut heads: Vec<Option<(u64, exact::Hit)>> = Vec::with_capacity(cursors.len());
+        let mut heap = BinaryHeap::with_capacity(cursors.len());
+        for (index, cursor) in cursors.iter_mut().enumerate() {
+            let head = cursor.next_entry()?;
+            if let Some((key, _)) = head {
+                heap.push(Reverse((key, index)));
             }
-            let group_offset = output_offset;
-            // Each output group restarts its delta run: the first id is
-            // encoded absolute.
-            let mut prev_out: Option<u32> = None;
+            heads.push(head);
+        }
 
-            for cursor in &mut cursors {
-                if cursor.current.is_none_or(|entry| entry.key != first) {
-                    continue;
+        // (game id, code, segment id): the segment orders duplicate ids so
+        // the newest segment's posting wins.
+        let mut gathered: Vec<(u32, u16, SegmentId)> = Vec::new();
+        let mut group: Vec<(u32, u16)> = Vec::new();
+        let mut keys_done = 0u64;
+        while let Some(Reverse((key, _))) = heap.peek().copied() {
+            if keys_done.is_multiple_of(4096)
+                && cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
+            {
+                return Err(crate::ChessBrowserError::Other("Operation cancelled".into()));
+            }
+            gathered.clear();
+            while let Some(&Reverse((next_key, index))) = heap.peek() {
+                if next_key != key {
+                    break;
                 }
-                let written = cursor.copy_exact_group_merged(dat, &mut prev_out, skip_game_ids)?;
-                output_offset += written;
-                cursor.advance()?;
+                heap.pop();
+                let segment = &segments[index];
+                let keep = |id: u32| {
+                    skip_game_ids.is_none_or(|skip| {
+                        skip.get(&id).is_none_or(|&valid_from| segment.id() >= valid_from)
+                    })
+                };
+                match heads[index].take().map(|(_, hit)| hit) {
+                    Some(exact::Hit::Single { game_id, code }) => {
+                        if keep(game_id) {
+                            gathered.push((game_id, code, segment.id()));
+                        }
+                    }
+                    Some(exact::Hit::Multi { offset }) => {
+                        let mut reader = segment.group(offset)?;
+                        while let Some((game_id, code)) = reader.next_posting()? {
+                            if keep(game_id) {
+                                gathered.push((game_id, code, segment.id()));
+                            }
+                        }
+                    }
+                    None => {}
+                }
+                progress.tick();
+                keys_done += 1;
+                let head = cursors[index].next_entry()?;
+                if let Some((next, _)) = head {
+                    heap.push(Reverse((next, index)));
+                }
+                heads[index] = head;
             }
-            progress.tick();
 
-            if output_offset > u32::MAX as u64 {
-                return Err(crate::ChessBrowserError::Other(
-                    "exact index segment exceeds the 4 GiB offset limit; \
-                     compact into smaller segments"
-                        .into(),
-                ));
-            }
-            // Every id may have been tombstoned away: an empty group is
-            // simply omitted so the key is reported absent.
-            if output_offset > group_offset {
-                idx.push(first, group_offset);
+            // Newest segment first among equal ids, then keep the first.
+            gathered.sort_unstable_by_key(|&(id, _, segment)| (id, Reverse(segment)));
+            gathered.dedup_by_key(|&mut (id, _, _)| id);
+            match gathered.as_slice() {
+                [] => {} // every posting was tombstoned: the key is gone
+                &[(game_id, code, _)] => writer.push_single(key, game_id, code)?,
+                _ => {
+                    group.clear();
+                    group.extend(gathered.iter().map(|&(id, code, _)| (id, code)));
+                    writer.push_group(key, &group)?;
+                }
             }
         }
+        progress.finish();
+        writer.finish()?;
         Ok(())
     }
 
@@ -1706,21 +1329,28 @@ impl PositionIndex {
         self.segments.len()
     }
 
-    /// Exact-index lookup: streams the deduplicated game ids stored under
-    /// `hash`. Memory is bounded by the number of segments (one small run
-    /// descriptor each), never by the size of the id list itself.
+    /// Exact-index lookup: streams every `(game, next move)` posting stored
+    /// under `key`, segment by segment. Memory is bounded by the number of
+    /// segments; group ids are decoded as the stream advances.
     pub fn query_streaming(&self, key: u64) -> Result<PostingStream> {
-        debug_assert_eq!(self.kind, IndexKind::Exact);
-        let mut runs = Vec::new();
-
-        for &seg_id in &self.segments {
-            if let Some(run) = self.locate_key(seg_id, key)? {
-                runs.push(run);
+        let mut sources = Vec::new();
+        for segment in self.exact_segments()?.iter() {
+            match segment.lookup(key)? {
+                None => {}
+                Some(exact::Hit::Single { game_id, code }) => sources.push(PostingSource::Single(
+                    PositionPosting {
+                        game_id: CbdbGameId(game_id),
+                        segment: segment.id(),
+                        next: code,
+                    },
+                )),
+                Some(exact::Hit::Multi { offset }) => {
+                    sources.push(PostingSource::Group(segment.id(), segment.group(offset)?));
+                }
             }
         }
-
         Ok(PostingStream {
-            runs: runs.into_iter(),
+            sources: sources.into_iter(),
             current: None,
         })
     }
@@ -1754,9 +1384,9 @@ impl PositionIndex {
             return Ok(None);
         }
 
-        // Cheap negative lookups: a bloom/bitmap filter can prove absence
+        // Cheap negative lookups: the presence bitmap proves absence
         // without touching the index at all.
-        if !segment_filter::allows(&self.dir, seg_id, self.kind, key) {
+        if !segment_filter::mask_allows(&self.dir, seg_id, key) {
             return Ok(None);
         }
 
@@ -1768,112 +1398,74 @@ impl PositionIndex {
             return Ok(None);
         }
 
-        match self.kind {
-            IndexKind::Exact => {
-                // Blocked, front-coded layout: binary-search the fence
-                // table, then decode one block.
-                let mut reader = backend_from_file(idx_file, idx_len);
-                let Some((data_offset, next_offset)) =
-                    exact_idx::locate(&mut reader, idx_len, key)?
-                else {
-                    return Ok(None);
-                };
-                let bound = RunBound::Extent(match next_offset {
-                    Some(end) => end,
-                    None => fs::metadata(&dat_path)?.len(),
-                });
-                Ok(Some(PostingRun {
-                    dat_path,
-                    data_offset,
-                    bound,
-                    kind: self.kind,
-                    segment: seg_id,
-                }))
-            }
-            IndexKind::Mask => {
-                let entry_count = (idx_len as usize - format::HEADER_SIZE) / MASK_IDX_ENTRY_SIZE;
-                let mut reader = backend_from_file(idx_file, idx_len);
-                let header_offset = format::HEADER_SIZE as u64;
-                let mut lo = 0;
-                let mut hi = entry_count;
-                let mut buf = [0u8; MASK_IDX_ENTRY_SIZE];
+        let entry_count = (idx_len as usize - format::HEADER_SIZE) / MASK_IDX_ENTRY_SIZE;
+        let mut reader = backend_from_file(idx_file, idx_len);
+        let header_offset = format::HEADER_SIZE as u64;
+        let mut lo = 0;
+        let mut hi = entry_count;
+        let mut buf = [0u8; MASK_IDX_ENTRY_SIZE];
 
-                while lo < hi {
-                    let mid = (lo + hi) / 2;
-                    let offset = header_offset + (mid * MASK_IDX_ENTRY_SIZE) as u64;
-                    reader.seek(SeekFrom::Start(offset))?;
-                    reader.read_exact(&mut buf)?;
-                    let mid_key = u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64;
-                    if mid_key < key {
-                        lo = mid + 1;
-                    } else {
-                        hi = mid;
-                    }
-                }
-
-                if lo >= entry_count {
-                    return Ok(None);
-                }
-
-                let entry_offset = header_offset + (lo * MASK_IDX_ENTRY_SIZE) as u64;
-                reader.seek(SeekFrom::Start(entry_offset))?;
-                reader.read_exact(&mut buf)?;
-
-                let entry_key = u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64;
-                if entry_key != key {
-                    return Ok(None);
-                }
-
-                let data_offset = u32::from_le_bytes(buf[2..6].try_into().unwrap()) as u64;
-                let count = u32::from_le_bytes(buf[6..10].try_into().unwrap());
-
-                Ok(Some(PostingRun {
-                    dat_path,
-                    data_offset,
-                    bound: RunBound::Count(count),
-                    kind: self.kind,
-                    segment: seg_id,
-                }))
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            let offset = header_offset + (mid * MASK_IDX_ENTRY_SIZE) as u64;
+            reader.seek(SeekFrom::Start(offset))?;
+            reader.read_exact(&mut buf)?;
+            let mid_key = u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64;
+            if mid_key < key {
+                lo = mid + 1;
+            } else {
+                hi = mid;
             }
         }
+
+        if lo >= entry_count {
+            return Ok(None);
+        }
+
+        let entry_offset = header_offset + (lo * MASK_IDX_ENTRY_SIZE) as u64;
+        reader.seek(SeekFrom::Start(entry_offset))?;
+        reader.read_exact(&mut buf)?;
+
+        let entry_key = u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64;
+        if entry_key != key {
+            return Ok(None);
+        }
+
+        let data_offset = u32::from_le_bytes(buf[2..6].try_into().unwrap()) as u64;
+        let count = u32::from_le_bytes(buf[6..10].try_into().unwrap());
+
+        Ok(Some(PostingRun {
+            dat_path,
+            data_offset,
+            count,
+            kind: self.kind,
+            segment: seg_id,
+        }))
     }
 }
 
-/// How a posting run knows where to stop. Exact v2 groups are
-/// extent-delimited byte ranges; mask groups carry an id count.
-enum RunBound {
-    /// The group occupies `[data_offset, end)` in the segment's `.dat`.
-    Extent(u64),
-    /// Exactly this many delta-varint ids follow.
-    Count(u32),
-}
-
-/// One contiguous posting run for a key inside a segment's `.dat` file.
+/// One mask posting run: `count` delta-varint ids at `data_offset` in the
+/// segment's `.dat` file.
 struct PostingRun {
     dat_path: PathBuf,
     data_offset: u64,
-    bound: RunBound,
+    count: u32,
     kind: IndexKind,
     segment: SegmentId,
 }
 
-struct RunReader {
-    dat: BufReader<File>,
-    /// Absolute `.dat` position of the next varint.
-    pos: u64,
-    /// Absolute `.dat` position where the group ends.
-    end: u64,
-    prev: Option<u32>,
-    segment: SegmentId,
+/// Where an exact lookup's postings come from in one segment.
+enum PostingSource {
+    Single(PositionPosting),
+    Group(SegmentId, exact::GroupReader),
 }
 
-/// Lazy iterator over the game ids matching one exact key across all
-/// segments. Opens each segment's `.dat` only when its run is reached and
-/// decodes the delta-varint group sequentially, so peak memory does not
-/// grow with list size.
+/// Lazy iterator over the postings of one exact key across all segments.
+/// Groups are decoded sequentially from the mapped `.dat`, so peak memory
+/// does not grow with list size.
 pub struct PostingStream {
-    runs: std::vec::IntoIter<PostingRun>,
-    current: Option<RunReader>,
+    sources: std::vec::IntoIter<PostingSource>,
+    current: Option<(SegmentId, exact::GroupReader)>,
 }
 
 impl Iterator for PostingStream {
@@ -1881,59 +1473,25 @@ impl Iterator for PostingStream {
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
-            if self.current.is_none() {
-                let run = self.runs.next()?;
-                let RunBound::Extent(end) = run.bound else {
-                    return Some(Err(crate::ChessBrowserError::DatabaseCorrupt(
-                        "exact index lookup produced a count-bounded run".into(),
-                    )));
-                };
-                let mut dat_file = match File::open(&run.dat_path) {
-                    Ok(file) => file,
-                    Err(e) => return Some(Err(e.into())),
-                };
-                if let Err(e) = PositionIndex::check_header(&mut dat_file, "segment data", run.kind)
-                {
-                    return Some(Err(e));
-                }
-                let mut dat = BufReader::new(dat_file);
-                if let Err(e) = dat.seek(SeekFrom::Start(run.data_offset)) {
-                    return Some(Err(e.into()));
-                }
-                self.current = Some(RunReader {
-                    dat,
-                    pos: run.data_offset,
-                    end,
-                    prev: None,
-                    segment: run.segment,
-                });
-            }
-
-            let reader = self.current.as_mut().expect("run reader just assigned");
-            if reader.pos >= reader.end {
-                self.current = None;
-                continue;
-            }
-
-            match read_varint_with_len(&mut reader.dat) {
-                Ok((delta, len)) => {
-                    reader.pos += len as u64;
-                    if reader.pos > reader.end {
-                        return Some(Err(crate::ChessBrowserError::DatabaseCorrupt(
-                            "exact index group overruns its recorded extent".into(),
-                        )));
+            if let Some((segment, group)) = self.current.as_mut() {
+                match group.next_posting() {
+                    Ok(Some((game_id, next))) => {
+                        return Some(Ok(PositionPosting {
+                            game_id: CbdbGameId(game_id),
+                            segment: *segment,
+                            next,
+                        }));
                     }
-                    let id = reader.prev.map_or(delta, |p| p.wrapping_add(delta));
-                    reader.prev = Some(id);
-                    return Some(Ok(PositionPosting {
-                        game_id: CbdbGameId(id),
-                        segment: reader.segment,
-                    }));
+                    Ok(None) => self.current = None,
+                    Err(error) => {
+                        self.current = None;
+                        return Some(Err(error));
+                    }
                 }
-                Err(e) => {
-                    self.current = None;
-                    return Some(Err(e));
-                }
+            }
+            match self.sources.next()? {
+                PostingSource::Single(posting) => return Some(Ok(posting)),
+                PostingSource::Group(segment, group) => self.current = Some((segment, group)),
             }
         }
     }
@@ -1963,11 +1521,7 @@ impl Iterator for IdStream {
         loop {
             if self.current.is_none() {
                 let run = self.runs.next()?;
-                let RunBound::Count(count) = run.bound else {
-                    return Some(Err(crate::ChessBrowserError::DatabaseCorrupt(
-                        "mask index lookup produced an extent-bounded run".into(),
-                    )));
-                };
+                let count = run.count;
                 match open_run_backend(&run.dat_path, run.kind) {
                     Ok(dat) => {
                         self.current = Some(IdRunReader {
@@ -2074,6 +1628,7 @@ mod tests {
             let mut postings = vec![ExactPosting {
                 hash: 10,
                 game_id: CbdbGameId(game),
+                next: 0,
             }];
             index.append_exact_segment(&mut postings).unwrap();
         }
@@ -2147,10 +1702,12 @@ mod tests {
                 ExactPosting {
                     hash: 10,
                     game_id: CbdbGameId(segment),
+                    next: 0,
                 },
                 ExactPosting {
                     hash: 20,
                     game_id: CbdbGameId(segment),
+                    next: 0,
                 },
             ];
             index.append_exact_segment(&mut postings).unwrap();
@@ -2184,6 +1741,7 @@ mod tests {
             .map(|&id| ExactPosting {
                 hash: 5,
                 game_id: CbdbGameId(id),
+                next: 0,
             })
             .collect();
         index.append_exact_segment(&mut postings).unwrap();
@@ -2212,22 +1770,27 @@ mod tests {
             ExactPosting {
                 hash: 10,
                 game_id: CbdbGameId(0),
+                next: 0,
             },
             ExactPosting {
                 hash: 10,
                 game_id: CbdbGameId(0),
+                next: 0,
             },
             ExactPosting {
                 hash: 10,
                 game_id: CbdbGameId(7),
+                next: 0,
             },
             ExactPosting {
                 hash: 10,
                 game_id: CbdbGameId(7),
+                next: 0,
             },
             ExactPosting {
                 hash: 20,
                 game_id: CbdbGameId(0),
+                next: 0,
             },
         ];
         index.append_exact_segment(&mut postings).unwrap();
@@ -2249,6 +1812,7 @@ mod tests {
             let mut postings = vec![ExactPosting {
                 hash: segment as u64,
                 game_id: CbdbGameId(segment),
+                next: 0,
             }];
             index.append_exact_segment(&mut postings).unwrap();
         }
@@ -2276,6 +1840,7 @@ mod tests {
             let mut postings = vec![ExactPosting {
                 hash: 1,
                 game_id: CbdbGameId(1),
+                next: 0,
             }];
             index.append_exact_segment(&mut postings).unwrap();
 
@@ -2296,6 +1861,7 @@ mod tests {
         let mut postings = vec![ExactPosting {
             hash: 1,
             game_id: CbdbGameId(1),
+            next: 0,
         }];
         index.append_exact_segment(&mut postings).unwrap();
 
@@ -2324,6 +1890,7 @@ mod tests {
         let mut postings = vec![ExactPosting {
             hash: 1,
             game_id: CbdbGameId(1),
+            next: 0,
         }];
         index.append_exact_segment(&mut postings).unwrap();
         let orphan_idx = path.join("positions/seg_99999.idx");
@@ -2452,60 +2019,7 @@ mod tests {
 
 #[cfg(test)]
 mod segment_filter_tests {
-    use super::{IndexKind, segment_filter};
-
-    #[test]
-    fn exact_bloom_admits_inserted_and_rejects_absent() {
-        let dir = std::env::temp_dir().join(format!("cbdb_flt_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let keys: Vec<u64> = (0..1_000u64)
-            .map(|i| i.wrapping_mul(0x9E37_79B9_7F4A_7C15))
-            .collect();
-        let bytes = segment_filter::build_exact(&keys);
-        segment_filter::write(&dir, 0, &bytes).unwrap();
-
-        for &key in &keys {
-            assert!(segment_filter::allows(&dir, 0, IndexKind::Exact, key));
-        }
-        let mut false_positives = 0;
-        for i in 1_000u64..3_000u64 {
-            let key = i.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-            if segment_filter::allows(&dir, 0, IndexKind::Exact, key) {
-                false_positives += 1;
-            }
-        }
-        assert!(false_positives < 60, "FPR too high: {false_positives}/2000");
-
-        // Missing filter file is permissive.
-        assert!(segment_filter::allows(&dir, 99, IndexKind::Exact, keys[0]));
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn corrupt_exact_filters_are_permissive_not_panics() {
-        let keys: Vec<u64> = (0..64u64).collect();
-        let good = segment_filter::build_exact(&keys);
-
-        // Zero-width filter: `% m_bits` would divide by zero.
-        let mut zero = good.clone();
-        zero[3..7].copy_from_slice(&0u32.to_le_bytes());
-        // Claims more bits than the file holds: probes would index past it.
-        let mut oversized = good.clone();
-        oversized[3..7].copy_from_slice(&u32::MAX.to_le_bytes());
-        // Truncated bit array.
-        let truncated = good[..good.len() / 2].to_vec();
-
-        for (name, bytes) in [("zero", zero), ("oversized", oversized), ("truncated", truncated)] {
-            for key in 0..1_000u64 {
-                assert!(segment_filter::exact_allows(&bytes, key), "{name} filter, key {key}");
-            }
-        }
-        // The intact filter still answers from its bits.
-        assert!(keys.iter().all(|&key| segment_filter::exact_allows(&good, key)));
-    }
+    use super::segment_filter;
 
     #[test]
     fn short_mask_bitmap_is_permissive_not_a_panic() {
@@ -2515,7 +2029,7 @@ mod segment_filter_tests {
 
         let bytes = segment_filter::build_mask_bitmap(&[5]);
         segment_filter::write(&dir, 0, &bytes[..97]).unwrap();
-        assert!(segment_filter::allows(&dir, 0, IndexKind::Mask, 767));
+        assert!(segment_filter::mask_allows(&dir, 0, 767));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2531,134 +2045,61 @@ mod segment_filter_tests {
         for key in 0..768u64 {
             let expected = key == 5 || key == 300 || key == 767;
             assert_eq!(
-                segment_filter::allows(&dir, 0, IndexKind::Mask, key),
+                segment_filter::mask_allows(&dir, 0, key),
                 expected,
                 "key {key}"
             );
         }
         // Out-of-range keys are permissive (never valid anyway).
-        assert!(segment_filter::allows(&dir, 0, IndexKind::Mask, 800));
+        assert!(segment_filter::mask_allows(&dir, 0, 800));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
 #[cfg(test)]
-mod exact_idx_tests {
-    use super::exact_idx;
-    use super::format;
-    use std::io::{BufReader, Cursor};
+mod exact_snapshot_tests {
+    use super::*;
 
-    /// Ascending keys with realistic hash-like gaps: the blocked layout
-    /// delta-encodes sorted keys, so samples must be sorted.
-    fn sample_keys(n: u64) -> Vec<u64> {
-        let mut keys: Vec<u64> = (0..n)
-            .map(|i| i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 8)
-            .collect();
-        keys.sort_unstable();
-        keys
-    }
-
-    /// Builds a full "file" (32-byte header placeholder + payload).
-    fn build_payload(keys: &[u64]) -> Vec<u8> {
-        let mut builder = exact_idx::Builder::new();
-        let mut offset = format::HEADER_SIZE as u64;
-        for &key in keys {
-            builder.push(key, offset);
-            offset += (key % 7) + 1; // small varying group sizes
-        }
-        let mut full = vec![0u8; format::HEADER_SIZE];
-        full.extend_from_slice(&builder.finish());
-        full
-    }
-
-    #[test]
-    fn decoder_roundtrips_every_entry_across_blocks() {
-        let keys = sample_keys((exact_idx::BLOCK_STRIDE as u64) * 3 + 17);
-        let payload = build_payload(&keys);
-        let mut decoder = exact_idx::Decoder::new(
-            BufReader::new(Cursor::new(payload.clone())),
-            payload.len() as u64,
-        )
-        .unwrap()
-        .expect("payload has entries");
-        let mut roundtripped = Vec::new();
-        while let Some((key, _offset)) = decoder.next_entry().unwrap() {
-            roundtripped.push(key);
-        }
-        assert_eq!(roundtripped, keys);
-    }
-
-    #[test]
-    fn locate_finds_keys_across_block_boundaries() {
-        let keys = sample_keys((exact_idx::BLOCK_STRIDE as u64) * 2 + 5);
-        let payload = build_payload(&keys);
-        let payload_len = payload.len() as u64;
-
-        for (i, &key) in keys.iter().enumerate() {
-            let mut cursor = BufReader::new(Cursor::new(payload.clone()));
-            let (offset, next) = exact_idx::locate(&mut cursor, payload_len, key)
-                .unwrap()
-                .unwrap_or_else(|| panic!("key {key} not located"));
-            assert!(offset >= format::HEADER_SIZE as u64);
-            if i + 1 < keys.len() {
-                assert!(next.is_some(), "non-final key {key} must have a next offset");
-                assert!(next.unwrap() > offset);
-            } else {
-                assert!(next.is_none(), "final key {key} must have no next offset");
-            }
-        }
-
-        // Absent keys: between entries and above every entry.
-        for &absent in &[u64::MAX, keys[keys.len() - 1] + 1] {
-            let mut cursor = BufReader::new(Cursor::new(payload.clone()));
-            assert_eq!(
-                exact_idx::locate(&mut cursor, payload_len, absent).unwrap(),
-                None,
-                "absent key {absent}"
-            );
-        }
-        let between = keys[0] + 1;
-        if !keys.contains(&between) {
-            let mut cursor = BufReader::new(Cursor::new(payload.clone()));
-            assert_eq!(
-                exact_idx::locate(&mut cursor, payload_len, between).unwrap(),
-                None
-            );
+    fn posting(hash: u64, game: u32) -> ExactPosting {
+        ExactPosting {
+            hash,
+            game_id: CbdbGameId(game),
+            next: move_code::from_uci("e2e4"),
         }
     }
 
-    #[test]
-    fn empty_index_locates_nothing_and_decodes_nothing() {
-        let payload = {
-            let mut full = vec![0u8; format::HEADER_SIZE];
-            full.extend_from_slice(&exact_idx::Builder::new().finish());
-            full
-        };
-        let mut cursor = BufReader::new(Cursor::new(payload.clone()));
-        assert!(exact_idx::read_footer(&mut cursor, payload.len() as u64)
+    fn ids(index: &PositionIndex, key: u64) -> Vec<u32> {
+        let mut out: Vec<u32> = index
+            .query_streaming(key)
             .unwrap()
-            .is_none());
-        let mut cursor = BufReader::new(Cursor::new(payload.clone()));
-        assert_eq!(
-            exact_idx::locate(&mut cursor, payload.len() as u64, 42).unwrap(),
-            None
-        );
-        let decoder = exact_idx::Decoder::new(
-            BufReader::new(Cursor::new(payload.clone())),
-            payload.len() as u64,
-        )
-        .unwrap();
-        assert!(decoder.is_none());
+            .map(|p| p.unwrap().game_id.0)
+            .collect();
+        out.sort_unstable();
+        out
     }
 
     #[test]
-    fn corrupt_fence_count_is_rejected() {
-        let mut payload = build_payload(&sample_keys(10));
-        // Fence count lives in the footer's second u32; corrupt it.
-        let len = payload.len();
-        payload[len - 8..len - 4].copy_from_slice(&999u32.to_le_bytes());
-        let mut cursor = BufReader::new(Cursor::new(payload));
-        assert!(exact_idx::read_footer(&mut cursor, len as u64).is_err());
+    fn handle_follows_a_compaction_done_by_another_handle() {
+        let path = std::env::temp_dir().join(format!("cbdb_snapshot_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        let mut writer = PositionIndex::open(&path, "positions", IndexKind::Exact).unwrap();
+        writer.append_exact_segment(&mut [posting(7, 1), posting(9, 1)]).unwrap();
+        writer.append_exact_segment(&mut [posting(7, 2)]).unwrap();
+
+        // A second handle reads the manifest, then the first merges and
+        // deletes the segments it listed before it queries anything.
+        let reader = PositionIndex::open_existing(&path, "positions", IndexKind::Exact).unwrap();
+        assert!(writer.compact(None, None).unwrap());
+        assert_eq!(ids(&reader, 7), vec![1, 2]);
+        assert_eq!(ids(&reader, 9), vec![1]);
+        assert_eq!(ids(&writer, 7), vec![1, 2]);
+        // Compaction kept the group's codes; the single lost its own.
+        let codes: Vec<u16> = writer.query_streaming(9).unwrap().map(|p| p.unwrap().next).collect();
+        assert_eq!(codes, vec![move_code::UNKNOWN]);
+        let codes: Vec<u16> = writer.query_streaming(7).unwrap().map(|p| p.unwrap().next).collect();
+        assert_eq!(codes, vec![move_code::from_uci("e2e4"); 2]);
+        let _ = fs::remove_dir_all(&path);
     }
 }

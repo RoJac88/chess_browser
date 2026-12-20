@@ -30,10 +30,12 @@ pub const LAYOUT_EPOCH: u16 = 1;
 /// Highest layout epoch this build understands.
 pub const MAX_SUPPORTED_EPOCH: u16 = LAYOUT_EPOCH;
 
-/// User-facing format era. v4 introduces the self-describing header,
+/// User-facing format era. v4 introduced the self-describing header,
 /// per-record checksums, optional zstd record compression and independent
-/// component versioning.
-pub const CURRENT_VERSION: u16 = 4;
+/// component versioning; v5 the exact index v3 (single-game table, stored
+/// next moves) and `games.facts`. A v4 database becomes v5 by rebuilding
+/// its exact index, which happens on its own after the first open.
+pub const CURRENT_VERSION: u16 = 5;
 
 /// Last format version written with the flat 8-byte header.
 pub const LEGACY_MAX_VERSION: u16 = 3;
@@ -54,6 +56,8 @@ pub mod component {
     pub const EXACT_INDEX: u16 = 2;
     /// Piece-square mask index segments (`mask/seg_*.{dat,idx}`).
     pub const MASK_INDEX: u16 = 3;
+    /// `games.facts` — per-game facts derived from `metadata.db`.
+    pub const GAME_FACTS: u16 = 4;
 
     /// Human-readable name for reports and error messages.
     #[allow(dead_code)] // consumed by `verify` reporting
@@ -63,6 +67,7 @@ pub mod component {
             STORAGE_INDEX => "games.idx",
             EXACT_INDEX => "positions index",
             MASK_INDEX => "mask index",
+            GAME_FACTS => "games.facts",
             _ => "unknown component",
         }
     }
@@ -78,11 +83,15 @@ pub mod component_version {
     pub const STORAGE_DATA: u16 = 1;
     /// 32-byte header + 24-byte CRC'd entries.
     pub const STORAGE_INDEX: u16 = 1;
-    /// v2 segment headers with sealed payload checksums, deduplicated
-    /// delta-varint game-id groups (no ply) and 12-byte index entries.
-    pub const EXACT_INDEX: u16 = 2;
+    /// v3: single-game positions in a packed `(key, game id)` table,
+    /// shared positions as posting groups that carry each game's next
+    /// move, both behind bucket directories; no key filter.
+    /// (v2: front-coded index, id-only groups, bloom filter sidecar.)
+    pub const EXACT_INDEX: u16 = 3;
     /// v4 segment headers with sealed payload checksums.
     pub const MASK_INDEX: u16 = 1;
+    /// Generation and row count, then 8-byte rows.
+    pub const GAME_FACTS: u16 = 1;
 
     /// Latest version for a component id. Unknown ids yield `None`.
     pub fn current(component_id: u16) -> Option<u16> {
@@ -91,6 +100,7 @@ pub mod component_version {
             component::STORAGE_INDEX => Some(STORAGE_INDEX),
             component::EXACT_INDEX => Some(EXACT_INDEX),
             component::MASK_INDEX => Some(MASK_INDEX),
+            component::GAME_FACTS => Some(GAME_FACTS),
             _ => None,
         }
     }
@@ -295,6 +305,7 @@ mod tests {
             component::STORAGE_INDEX,
             component::EXACT_INDEX,
             component::MASK_INDEX,
+            component::GAME_FACTS,
         ] {
             let header = Header::new(id);
             assert_eq!(

@@ -3,6 +3,7 @@
 
 use super::*;
 use super::ingest::PROGRESS_INTERVAL;
+use crate::position_index::exact_postings;
 
 const EXACT_REBUILD_FLUSH_POSTINGS: usize = 4_000_000;
 /// Upper bound on mask postings buffered before a flush. Mask postings are
@@ -63,6 +64,7 @@ impl MaskKeySet {
 
 pub(crate) fn position_postings_from_replayed(
     replay: &pgn::ReplayData,
+    moves: &[pgn::GameMove],
     game_id: CbdbGameId,
 ) -> (Vec<ExactPosting>, Vec<MaskPosting>) {
     // One posting per distinct position the game reaches: repetitions and
@@ -70,12 +72,13 @@ pub(crate) fn position_postings_from_replayed(
     let mut hashes: Vec<u64> = Vec::with_capacity(replay.positions.len() + 1);
     hashes.push(replay.initial_hash);
     hashes.extend(replay.positions.iter().map(|(hash, _)| *hash));
-    hashes.sort_unstable();
-    hashes.dedup();
-    let exact: Vec<ExactPosting> = hashes
-        .into_iter()
-        .map(|hash| ExactPosting { hash, game_id })
-        .collect();
+    let mut exact: Vec<ExactPosting> = Vec::with_capacity(hashes.len());
+    exact_postings(
+        &hashes,
+        |ply| moves.get(ply).map_or("", |m| m.uci.as_str()),
+        game_id,
+        &mut exact,
+    );
 
     // The mask index stores one entry per distinct piece-square key ever seen
     // in the game, not one per (ply, piece): a rook that never moves would
@@ -124,13 +127,7 @@ pub(crate) fn push_game_postings(
         }
     }
     if rebuild_exact {
-        hashes.sort_unstable();
-        hashes.dedup();
-        exact.extend(
-            hashes
-                .into_iter()
-                .map(|hash| ExactPosting { hash, game_id: game.id }),
-        );
+        exact_postings(&hashes, |ply| game.moves[ply].as_str(), game.id, exact);
     }
     if rebuild_mask {
         mask.extend(seen.postings(game.id));

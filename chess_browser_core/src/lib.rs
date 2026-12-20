@@ -21,6 +21,7 @@ pub mod uci;
 pub mod verify;
 
 pub(crate) mod board;
+pub(crate) mod facts;
 pub(crate) mod filter_tree;
 pub(crate) mod format;
 pub(crate) mod games_checkpoint;

@@ -186,7 +186,8 @@ impl Database {
         // database; every other record keeps its stored bytes.
         let compression_level = self.effective_compression_level()?;
         let txn = journal::next_txn_id(&self.metadata_db)?;
-        journal::scoped(
+        let facts_before = crate::facts::current_generation(&self.path, &self.metadata_db);
+        let outcome = journal::scoped(
             self.path.clone(),
             txn,
             "edit",
@@ -274,9 +275,10 @@ impl Database {
 
                 Ok(())
             },
-        )?;
-
-        Ok(())
+        );
+        // The tags may carry a new result, rating or year.
+        crate::facts::patch(&self.path, &self.metadata_db, facts_before, &[id.0]);
+        outcome
     }
 
     /// Persists a brand-new game the user typed into the viewer (moves, tags,
@@ -338,12 +340,13 @@ impl Database {
             moves.push(pgn::GameMove { uci: uci.clone() });
         }
         // One exact posting per distinct position (repetitions collapse).
-        hashes.sort_unstable();
-        hashes.dedup();
-        let mut exact_postings: Vec<ExactPosting> = hashes
-            .into_iter()
-            .map(|hash| ExactPosting { hash, game_id })
-            .collect();
+        let mut exact_postings: Vec<ExactPosting> = Vec::with_capacity(hashes.len());
+        crate::position_index::exact_postings(
+            &hashes,
+            |ply| mainline[ply].as_str(),
+            game_id,
+            &mut exact_postings,
+        );
         let mut mask_postings = seen_keys.postings(game_id);
 
         let txn = journal::next_txn_id(&self.metadata_db)?;
@@ -440,30 +443,40 @@ impl Database {
     /// deleted game is a no-op. Use [`Database::purge_deleted`] to physically
     /// remove deleted games.
     pub fn delete_game(&self, id: CbdbGameId) -> Result<()> {
-        self.ensure_writable()?;
-        self.metadata_db.soft_delete(id.0)
+        self.delete_games(&[id]).map(|_| ())
     }
 
     pub fn delete_games(&self, ids: &[CbdbGameId]) -> Result<u32> {
         self.ensure_writable()?;
-        for id in ids {
-            self.delete_game(*id)?;
-        }
+        self.with_facts_patch(ids, |id| self.metadata_db.soft_delete(id))?;
         Ok(ids.len() as u32)
     }
 
     /// Clears the soft-delete flag so a deleted game is live again.
     pub fn restore_game(&self, id: CbdbGameId) -> Result<()> {
-        self.ensure_writable()?;
-        self.metadata_db.restore(id.0)
+        self.restore_games(&[id]).map(|_| ())
     }
 
     pub fn restore_games(&self, ids: &[CbdbGameId]) -> Result<u32> {
         self.ensure_writable()?;
-        for id in ids {
-            self.restore_game(*id)?;
-        }
+        self.with_facts_patch(ids, |id| self.metadata_db.restore(id))?;
         Ok(ids.len() as u32)
+    }
+
+    /// Runs `change` for each of `ids`, then brings their `games.facts`
+    /// rows up to date, so routine edits never leave the file for a full
+    /// rebuild. Rows are re-read from SQLite even when `change` fails
+    /// part way: whatever landed is mirrored.
+    fn with_facts_patch(
+        &self,
+        ids: &[CbdbGameId],
+        mut change: impl FnMut(u32) -> Result<()>,
+    ) -> Result<()> {
+        let before = crate::facts::current_generation(&self.path, &self.metadata_db);
+        let result = ids.iter().try_for_each(|id| change(id.0));
+        let raw: Vec<u32> = ids.iter().map(|id| id.0).collect();
+        crate::facts::patch(&self.path, &self.metadata_db, before, &raw);
+        result
     }
 
     /// Physically removes all soft-deleted games: the `games.dat` /
@@ -531,6 +544,9 @@ impl Database {
                 Ok(())
             },
         )?;
+        // Ids were renumbered: every row is stale, and the next reader
+        // rebuilds the file.
+        crate::facts::remove(&self.path);
         self.rebuild_indexes()?;
         let _ = std::fs::remove_file(self.dirty_marker_path());
 

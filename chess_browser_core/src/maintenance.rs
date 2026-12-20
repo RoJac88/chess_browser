@@ -198,6 +198,7 @@ fn storage_breakdown(db_path: &Path) -> Vec<StorageEntry> {
     };
     push_file("games.dat");
     push_file("games.idx");
+    push_file(crate::facts::FILE_NAME);
     // Fold SQLite sidecar files into their database line so users see one
     // number for "metadata".
     let mut meta_size = file_size(db_path, "metadata.db");
@@ -285,9 +286,11 @@ fn compression_stats(db_path: &Path) -> Result<Option<CompressionStats>> {
 
 /// Counts segments and filter sidecars per index directory from the files on
 /// disk (manifest-agnostic, so it also works on databases that fail to open).
+/// Only the mask index uses filters: exact segments answer misses from
+/// their own bucket directory.
 fn filter_coverage(db_path: &Path) -> Vec<FilterCoverage> {
     let mut out = Vec::new();
-    for (dir_name, label) in [("positions", "positions"), ("mask", "mask")] {
+    for (dir_name, label) in [("mask", "mask")] {
         let dir = db_path.join(dir_name);
         if !dir.is_dir() {
             continue;
@@ -381,7 +384,8 @@ mod tests {
         assert!(report.journal.is_none());
         assert!(report.integrity.ok, "{:?}", report.integrity.problems);
 
-        // Both segments carry filters after import.
+        // The mask segment carries its filter after import.
+        assert_eq!(report.filters.len(), 1);
         for coverage in &report.filters {
             assert_eq!(coverage.segments_with_filter, coverage.total_segments);
             assert!(coverage.total_segments >= 1);
