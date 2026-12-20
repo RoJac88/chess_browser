@@ -61,6 +61,7 @@ import { TabsBar } from "../ui/TabsBar";
 import { Toolbar } from "../ui/Toolbar";
 import "./ClipboardPane.css";
 import { type GameTransferPayload, readGameTransfer } from "../../gameTransfer";
+import { SystemClipboardContextMenu } from "./SystemClipboardContextMenu";
 
 export function ClipboardPane() {
 	const [db, setDb] = createSignal<ClipboardDb | null>(null);
@@ -84,6 +85,13 @@ export function ClipboardPane() {
 	const [deleting, setDeleting] = createSignal(false);
 	const [moving, setMoving] = createSignal(false);
 	const [transferPending, setTransferPending] = createSignal(false);
+	/** Open system-tab menu; `id` is the right-clicked game, absent on the
+	 * empty area. */
+	const [contextMenu, setContextMenu] = createSignal<{
+		x: number;
+		y: number;
+		id?: number;
+	} | null>(null);
 
 	let refreshGen = 0;
 	let lastSystemText = "";
@@ -180,6 +188,13 @@ export function ClipboardPane() {
 		setActivePane(pane as ClipboardPaneKind);
 		clearSelection();
 		setDeleteTarget(null);
+		setContextMenu(null);
+	};
+
+	const handleEmptyContextMenu = (e: MouseEvent) => {
+		if ((e.target as HTMLElement).closest(".data-table__row")) return;
+		e.preventDefault();
+		setContextMenu({ x: e.clientX, y: e.clientY });
 	};
 
 	createEffect(() => {
@@ -436,7 +451,10 @@ export function ClipboardPane() {
 							{statusText()}
 						</StatusMessage>
 					</Show>
-					<div class="clipboard-pane__table-area">
+					<div
+						class="clipboard-pane__table-area"
+						onContextMenu={handleEmptyContextMenu}
+					>
 						<Show when={loading()}>
 							<LoadingState label="Loading clipboard…" />
 						</Show>
@@ -456,6 +474,9 @@ export function ClipboardPane() {
 								onDeleteKey={handleDelete}
 								onCopyKey={() => {}}
 								onPasteKey={() => {}}
+								onRowContextMenu={(id, e) =>
+									setContextMenu({ x: e.clientX, y: e.clientY, id })
+								}
 								transfer={transferSource()}
 								onDragOver={(e) => {
 									e.preventDefault();
@@ -463,6 +484,28 @@ export function ClipboardPane() {
 								}}
 								onDrop={handleGameDrop}
 							/>
+						</Show>
+						<Show when={contextMenu()}>
+							{(menu) => (
+								<SystemClipboardContextMenu
+									menu={menu()}
+									count={menu().id === undefined ? 0 : selectedCount()}
+									totalCount={allGames().length}
+									busy={moving() || deleting()}
+									onOpen={() => {
+										const id = menu().id;
+										if (id !== undefined) handleActivate(id);
+									}}
+									onMove={() => void handleMove()}
+									onDelete={handleDelete}
+									onNewGame={handleNewGame}
+									onSelectAll={() =>
+										handleSelectionChange(new Set(sortedIds()), null)
+									}
+									onRefresh={() => void refresh()}
+									onClose={() => setContextMenu(null)}
+								/>
+							)}
 						</Show>
 						<Show when={deleteTarget()}>
 							<ConfirmDialog

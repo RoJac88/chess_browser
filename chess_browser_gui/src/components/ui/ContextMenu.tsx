@@ -1,6 +1,7 @@
 import { Popper } from "@kobalte/core/popper";
-import type { JSX } from "solid-js";
-import { createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import type { Component, JSX } from "solid-js";
+import { createMemo, createSignal, onCleanup, onMount, Show } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import { useAction } from "../../actions";
 
 interface ContextMenuProps {
@@ -66,4 +67,36 @@ export function ContextMenu(props: ContextMenuProps) {
 			</Popper.Positioner>
 		</Popper>
 	);
+}
+
+interface ContextMenuItemProps {
+	/** Leave out for a text-only item; the icon column keeps it aligned. */
+	icon?: Component<{ size?: number }>;
+	label: string;
+	onSelect: () => void;
+	disabled?: boolean;
+}
+
+/** One `.context-menu__item` button: icon, label and the action to run. */
+export function ContextMenuItem(props: ContextMenuItemProps) {
+	return (
+		<button
+			type="button"
+			class="context-menu__item"
+			disabled={props.disabled}
+			onClick={() => props.onSelect()}
+		>
+			<span class="context-menu__item-icon">
+				<Show when={props.icon}>
+					{(Icon) => <Dynamic component={Icon()} size={14} />}
+				</Show>
+			</span>
+			<span class="context-menu__item-label">{props.label}</span>
+		</button>
+	);
+}
+
+/** Hairline between groups of items. */
+export function ContextMenuSeparator() {
+	return <div class="context-menu__separator" />;
 }

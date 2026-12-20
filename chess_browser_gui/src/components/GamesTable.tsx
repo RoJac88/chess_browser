@@ -35,6 +35,7 @@ interface GamesTableProps {
 	onDeleteKey?: () => void;
 	onCopyKey?: () => void;
 	onPasteKey?: () => void;
+	onRowContextMenu?: (id: number, e: MouseEvent) => void;
 	transfer?: GameTransferPayload;
 	onDrop?: (e: DragEvent) => void;
 	onDragOver?: (e: DragEvent) => void;
@@ -107,6 +108,10 @@ export function GamesTable(props: GamesTableProps) {
 			onDeleteKey={props.onDeleteKey}
 			onCopyKey={props.onCopyKey}
 			onPasteKey={props.onPasteKey}
+			onRowContextMenu={
+				props.onRowContextMenu &&
+				((id, _index, e) => props.onRowContextMenu?.(id, e))
+			}
 			onDragStart={(_game, key, e) => {
 				if (!props.transfer) return;
 				const source = props.transfer.sources[0];
