@@ -18,11 +18,12 @@ mod tests {
 
     fn mask_query_ids(index: &PositionIndex, key: u64) -> Vec<CbdbGameId> {
         index
-            .stream_ids(key)
+            .key_set(key, None)
             .unwrap()
-            .map(|item| item.map(|(_, id)| CbdbGameId(id)))
-            .collect::<Result<Vec<_>>>()
-            .unwrap()
+            .to_vec()
+            .into_iter()
+            .map(CbdbGameId)
+            .collect()
     }
 
     fn search_by_position(db: &mut Database, fen: &str) -> Result<Vec<PositionMatch>> {
@@ -3455,13 +3456,7 @@ mod tests {
                 .collect();
             assert_eq!(collected, expected);
 
-            let streamed: Vec<u32> = mask
-                .stream_ids(key)
-                .unwrap()
-                .map(|item| item.map(|(_, id)| id))
-                .collect::<Result<Vec<_>>>()
-                .unwrap();
-            assert_eq!(streamed, collected);
+            assert_eq!(mask.games_with_all_keys(&[key], None).unwrap(), collected);
         }
         drop(mask);
 

@@ -27,6 +27,8 @@ name.cbdb/
 ├── db.lock                       cross-process reader/writer lock
 ├── indexes.lock                  advisory lock serializing rebuilds/migration
 ├── ops.journal                   (transient) intent journal, removed on commit
+├── metadata.db.tmp               (transient) migration's rebuilt metadata,
+│                                            renamed over metadata.db
 ├── ingested_files                (optional) imported-PGN hash/path registry
 ├── indexes.dirty                 (legacy full-rebuild marker, still honored)
 ├── positions.dirty               (optional per-index full-rebuild marker)
@@ -76,7 +78,7 @@ Component ids:
 | 0 | game data | `games.dat` | 2 |
 | 1 | game index | `games.idx` | 2 |
 | 2 | exact-position index | `positions/seg_*.{dat,idx}` | 3 |
-| 3 | mask index | `mask/seg_*.{dat,idx}` | 1 |
+| 3 | mask index | `mask/seg_*.{dat,idx}` | 2 |
 | 4 | game facts | `games.facts` | 1 |
 
 Two independent version axes exist:
@@ -221,10 +223,23 @@ change dedup semantics.
 * `metadata(game_id, white, black, white_elo, black_elo, event, site,
   date_year/month/day, round, result, moves, deleted, custom_tags,
   source_hash)` — one row per game. `custom_tags` (schema v1) stores
-  non-standard PGN tags losslessly as a JSON array of `[name, value]` pairs
-  in original file order, so round-tripping a database through export never
-  loses annotator tags, Elo variants, etc. Standard tags and `FEN` are
-  excluded because they are represented elsewhere. `source_hash` (schema v2)
+  non-standard PGN tags losslessly in original file order, so
+  round-tripping a database through export never loses annotator tags, Elo
+  variants, etc. Standard tags and `FEN` are excluded because they are
+  represented elsewhere. Since schema v7 the value is a BLOB of records
+  (`NULL` when there are none):
+
+  ```text
+  head   varint   (name code << 1) | numeric flag
+  name   name code 0: varint length + UTF-8 bytes;
+         otherwise the built-in name with that code (1 = ECO, 2 = Opening,
+         … — the frozen list in metadata_codec.rs, append only)
+  value  numeric flag set: varint of a canonical decimal (no sign, no
+         leading zero); otherwise varint length + UTF-8 bytes
+  ```
+
+  Schema v6 stored a JSON array of `[name, value]` pairs instead. Readers
+  accept both, telling them apart by SQLite storage class (TEXT vs BLOB). `source_hash` (schema v2)
   attributes the game to the registered import source whose bytes hashed
   (xxh3-64) to that value at import time; `NULL` means the game has no
   registered source — pasted or manually created games, games imported by a
@@ -239,7 +254,9 @@ change dedup semantics.
   The `ingested_files` text registry (below) remains the home of the source
   path and its import-time size/mtime; `sources` is the home of the game
   accounting.
-* `annotations(game_id, tree)` — optional annotation trees as JSON.
+* `annotations(game_id, tree)` — optional annotation trees: since schema
+  v7 a zstd frame of the tree's JSON (about 9× smaller), before that the
+  JSON text itself. Readers accept both.
 * `is_standard_start`, `first_move_uci` columns on `metadata` (schema v5)
   with the partial index `idx_metadata_book_start` (`WHERE deleted = 0`):
   the opening book answers start-position queries with one indexed
@@ -267,9 +284,15 @@ change dedup semantics.
   older builds and hand-written SQL. Inserts are not tracked: game ids only
   grow, so new rows are noticed by count.
 
-Schema evolution uses `PRAGMA user_version` (currently `6`) and idempotent
-`ALTER TABLE` migrations applied on every open. Metadata schema changes do not
-require a binary format change; they are tracked as their own component.
+Schema evolution uses `PRAGMA user_version` (currently `7`). Versions 1–6
+only add tables and columns: idempotent `ALTER TABLE` migrations apply them
+on every open. Version 7 changes how two payloads are encoded, which
+rewrites most rows, so it is never reached in place: a new database starts
+at 7, and `migrate` rebuilds an older file into a fresh one (see
+[Migrations](#migrations)). Until then a v6 file stays fully usable, since
+readers accept both encodings and writers always use the compact one, and
+opening never lowers the stamp. Metadata schema changes do not require a
+binary format change; they are tracked as their own component.
 The version is checked before any statement that writes: a `user_version`
 above the build's own fails the open with `IncompatibleVersion` and leaves
 the file untouched, so an older build never stamps its version over a newer
@@ -400,7 +423,7 @@ Two derived, append-only indexes:
   `(position, game)`: repetitions and in-game transpositions collapse into
   one entry, and no ply is stored.
 * **mask** (`mask/`) maps a compact piece/color/square key (only 768 distinct
-  values) to ascending, deduplicated delta-varint game ids. It answers "which
+  values) to a compressed set of game ids. It answers "which
   games ever reached this piece-square configuration"; candidate games are
   replayed lazily to verify same-position matches, streaming in id order.
 
@@ -477,17 +500,43 @@ Readers map each segment once per database handle and keep the maps for
 later queries; a handle drops its maps before it deletes segment files
 (compaction, reset), since Windows cannot delete a mapped file.
 
-### Mask segments
+### Mask segments (component version 2)
 
-* `seg_NNNNN.dat` — for each key (ascending): the game ids reaching it, as
-  one ascending delta-varint group (first id absolute).
-* `seg_NNNNN.idx` — sorted entries of `key u16 + offset u32 + count u32`
-  (10 B). Queries binary-search these.
+Each key maps to a set of game ids, split by the id's high 16 bits into
+chunks of 65,536 ids. Each chunk is stored as whichever container is
+smallest, Roaring-style: a sorted array of low halves (sparse chunks), a
+65,536-bit bitmap (dense chunks), or a list of runs (consecutive ids).
+Intersecting keys is then a merge of arrays or a word-wise AND of bitmaps,
+and union (compaction) works the same way.
+
+```text
+.dat  32-byte header, then one block per key (ascending):
+      containers u32
+      containers × (high u16 | kind u16 | games − 1 u16 | runs u16)
+      payloads, in directory order:
+        array   games × low u16, ascending
+        bitmap  1024 × u64
+        runs    runs × (start u16 | length − 1 u16)
+.idx  32-byte header, then one 24-byte entry per key (ascending):
+      key u16 | reserved u16 | games u32 | offset u64 | length u64
+```
+
+A container is runs when they take fewer bytes than both the array and the
+bitmap, otherwise an array when it is at most 8 KiB, otherwise a bitmap.
+Decoding validates container order, kinds, bounds, ascending arrays and
+counts. On a 2M-game sample of the reference database the compacted index
+went from 209 MB (v1: delta-varint id lists) to 129 MB, and selective
+multi-key queries got 8–25 % faster end to end (verification replay
+dominates broad ones).
+
 * `seg_NNNNN.flt` — optional presence bitmap (`MB1` magic, 96 bytes over
   the 768 possible keys), zero false positives. It proves absence before
   the `.idx` is touched; a missing or malformed filter is permissive.
   Filters are written with every new segment, refreshed when compaction
   merges segments, and backfilled by `compact` when missing.
+
+Mask v1 segments are dropped when the database opens and the index is
+rebuilt lazily, like any derived data of an older component version.
 
 ### Incremental maintenance
 
@@ -695,27 +744,37 @@ The migrator converts records without replaying games:
    dat + older idx", which the next run detects and heals by rebuilding the
    index from the new dat and the old hashes. On the reference database
    (9.8M games) `games.dat` shrinks from 3.16 GB to 1.63 GB.
-2. **Mask segments** (v3 only): each `.dat` streams verbatim under a new
-   sealed header; each `.idx` is reheaded with its entry offsets shifted by
-   +24 bytes to account for the larger header. Each stage is atomic and
-   idempotent.
-3. **Exact index** (v3 only): dropped and flagged stale (`positions.dirty`)
+2. **Index segments** (v3 only): legacy segments of both indexes are
+   dropped and the index flagged stale (`positions.dirty`, `mask.dirty`)
    instead of reheaded — derived data never justifies a byte-level
-   migration. The next board search rebuilds the index lazily from the
-   rewritten games pair. A v4 database's exact segments (component version
-   2) are dropped the same way when it is first opened after the migration.
-4. The checkpoint is rebuilt over the new pair.
+   migration. The next board search rebuilds them lazily from the
+   rewritten games pair. A v4 database's segments (exact component version
+   2, mask component version 1) are dropped the same way when it is first
+   opened after the migration.
+3. The checkpoint is rebuilt over the new pair.
+4. **`metadata.db`** below schema v7 is rebuilt: the old file is brought up
+   to schema v6 and its WAL checkpointed into it, then every table is
+   copied into `metadata.db.tmp` (custom tags and annotations converted
+   on the way, in chunks of 100,000 game ids with progress and
+   cancellation), the indexes are built, and the copy is fsynced and
+   renamed over the original once the old WAL is confirmed empty. Tables
+   this build does not know are copied from their own definitions. A run
+   that stops before the rename leaves the original untouched; the next
+   run deletes the leftover temp file. The new file has no free pages. On
+   the reference database `metadata.db` went from 4.32 GB to 2.71 GB in
+   about a minute: annotations 586 → 66 MB, custom tags 957 → 323 MB.
 
-Game ids do not change, so the mask index, `games.facts` and `metadata.db`
-stay valid as they are. The v4 → v5 conversion is the only step that reads
-v4 records; the rest of the code knows only the v5 layout.
+Migration replaces files, so it takes the exclusive database lock without
+waiting and fails while the database is open anywhere. Game ids do not
+change, so `games.facts` stays valid. The v4 → v5 conversion is the only
+step that reads v4 records; the rest of the code knows only the v5 layout.
 
 **Compatibility rules** (what each build does with files it did not write):
 
 | Found on open | Games pair | Index segments | `metadata.db` |
 | --- | --- | --- | --- |
-| Older (legacy v3) | `migrate` | dropped, rebuilt lazily | migrated in place |
-| Older component version | `migrate` | dropped, rebuilt lazily | migrated in place |
+| Older (legacy v3) | `migrate` | dropped, rebuilt lazily | upgraded on open to v6; `migrate` rebuilds |
+| Older component version | `migrate` | dropped, rebuilt lazily | upgraded on open to v6; `migrate` rebuilds |
 | Newer component version | open refused | open refused, files kept | open refused |
 | Unknown layout epoch | open refused | open refused, files kept | — |
 
@@ -760,19 +819,37 @@ Remaining ideas, roughly in order of expected value:
 
 - Elias–Fano coding of the exact singles table: about 4 bits per key less
   than the bucketed layout (≈ 6 % of the index), at some lookup cost.
+- Interned player, event and site names (`metadata` holding ids into a
+  names table): about 0.8 GB less on the reference database and much faster
+  substring filters, but name-sorted game lists need a names-first query
+  plan to stay fast. On a 2M-game sample a plain join made the first page
+  sorted by White 20× slower (0.2 s → 4.4 s), while walking names in order
+  made it 0.002 s, but only when most rows match the filter. Worth doing
+  together with a planner that picks between the two.
 - Hardened Windows story for concurrent rename/orphan cleanup.
 - Reader-writer fairness tuning (writer starvation guards) if long-running
   read sessions become common.
 
 ## Format Changelog
 
-### v5 — compact relocatable game records, exact index v3, games.facts
+### v5 — compact relocatable game records, exact index v3, mask index v2, games.facts, metadata v7
 
 Game data and game index component versions 1 → 2, exact-index component
-version 2 → 3, new component 4 (`games.facts`), format era 4 → 5. v4
-databases need `migrate` (the GUI's Upgrade format), which converts the
-games pair; the exact index is dropped as stale and rebuilt, and the facts
-file is built when first needed. v4 builds refuse v5 databases.
+version 2 → 3, mask-index component version 1 → 2, new component 4
+(`games.facts`), metadata schema 6 → 7, format era 4 → 5. v4 databases need
+`migrate` (the GUI's Upgrade format), which converts the games pair and
+rebuilds `metadata.db`; both indexes are dropped as stale and rebuilt, and
+the facts file is built when first needed. v4 builds refuse v5 databases.
+
+- **Mask index v2**: each key's game ids are a compressed set (per 65,536-id
+  chunk an array, a bitmap or runs) instead of a delta-varint list, so
+  multi-key queries intersect sets directly. 38 % smaller on a 2M-game
+  sample. See [Mask segments](#mask-segments-component-version-2).
+- **Metadata schema v7**: custom tags as compact records with built-in tag
+  names and numeric values, annotation trees as zstd-compressed JSON, and a
+  fresh file without free pages. 37 % smaller on the reference database.
+  Readers still accept v6 payloads, so a v6 file keeps working until it is
+  migrated.
 
 - **Compact game records**: two-byte move codes (UCI text only for moves
   without a code), no stored standard starting position, no stored game

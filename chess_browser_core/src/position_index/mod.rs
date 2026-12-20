@@ -10,7 +10,9 @@ use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 use crate::{Result, format, types::CbdbGameId};
 
 mod exact;
+mod mask;
 pub(crate) use exact::move_code;
+pub(crate) use mask::MaskSet;
 
 type SegmentId = u32;
 
@@ -30,9 +32,9 @@ impl IndexKind {
     }
 }
 
-/// Exact segments use their own layout (see [`exact`]); only mask segments
-/// keep flat index entries.
-const MASK_IDX_ENTRY_SIZE: usize = 10; // key u16 + offset u32 + count u32
+/// Exact and mask segments each have their own layout (see [`exact`] and
+/// [`mask`]).
+const MASK_IDX_ENTRY_SIZE: usize = mask::IDX_ENTRY_SIZE;
 
 /// Progress tracker for segment merges. Counts distinct key groups against a
 /// pre-computed total and invokes the observer at a bounded rate so the
@@ -100,105 +102,6 @@ impl<W: Write> Write for HashingWriter<W> {
     fn flush(&mut self) -> std::io::Result<()> {
         self.inner.flush()
     }
-}
-
-/// Read/Seek over a segment file, backed by an mmap when possible and by a
-/// buffered file handle otherwise. Query paths touch many small ranges, so
-/// avoiding per-lookup syscalls is a significant win at scale.
-enum DataBackend {
-    Mmap(MmapCursor),
-    Buffered(BufReader<File>),
-}
-
-struct MmapCursor {
-    map: std::sync::Arc<memmap2::Mmap>,
-    pos: u64,
-}
-
-impl Read for MmapCursor {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let end = (self.pos as usize + buf.len()).min(self.map.len());
-        if self.pos as usize >= end {
-            return Ok(0);
-        }
-        let n = end - self.pos as usize;
-        buf[..n].copy_from_slice(&self.map[self.pos as usize..end]);
-        self.pos += n as u64;
-        Ok(n)
-    }
-}
-
-impl Seek for MmapCursor {
-    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
-        let new = match pos {
-            SeekFrom::Start(p) => p as i64,
-            SeekFrom::Current(d) => self.pos as i64 + d,
-            SeekFrom::End(d) => self.map.len() as i64 + d,
-        };
-        self.pos = new.max(0) as u64;
-        Ok(self.pos)
-    }
-}
-
-impl Read for DataBackend {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        match self {
-            DataBackend::Mmap(c) => c.read(buf),
-            DataBackend::Buffered(r) => r.read(buf),
-        }
-    }
-}
-
-impl Seek for DataBackend {
-    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
-        match self {
-            DataBackend::Mmap(c) => c.seek(pos),
-            DataBackend::Buffered(r) => r.seek(pos),
-        }
-    }
-}
-
-/// Validates a `.dat` header and returns its read backend positioned at 0.
-fn open_run_backend(path: &Path, kind: IndexKind) -> Result<DataBackend> {
-    let mut file = File::open(path)?;
-    PositionIndex::check_header(&mut file, "segment data", kind)?;
-    drop(file);
-    Ok(open_backend(path))
-}
-
-fn open_backend(path: &Path) -> DataBackend {
-    match File::open(path).and_then(|file| {
-        let len = file.metadata()?.len();
-        // Tiny files gain nothing from mapping overhead.
-        if len < 64 * 1024 {
-            return Err(std::io::Error::other("too small to map"));
-        }
-        let mmap = unsafe { memmap2::Mmap::map(&file) }?;
-        Ok(std::sync::Arc::new(mmap))
-    }) {
-        Ok(map) => DataBackend::Mmap(MmapCursor { map, pos: 0 }),
-        Err(_) => DataBackend::Buffered(BufReader::new(
-            File::open(path).unwrap_or_else(|e| panic!("file vanished: {e}")),
-        )),
-    }
-}
-
-/// Read backend over an already-open segment file: mapped when the file is
-/// large enough to benefit, buffered otherwise. Key lookups binary-search a
-/// few bytes at scattered offsets; through a `BufReader` every seek refills
-/// an 8 KiB buffer, through a map it touches one page.
-fn backend_from_file(file: File, len: u64) -> DataBackend {
-    // Safety: sealed segment files are immutable — new segments get new
-    // ids and old ones are only deleted, never rewritten in place.
-    if len >= 64 * 1024
-        && let Ok(map) = unsafe { memmap2::Mmap::map(&file) }
-    {
-        return DataBackend::Mmap(MmapCursor {
-            map: std::sync::Arc::new(map),
-            pos: 0,
-        });
-    }
-    DataBackend::Buffered(BufReader::new(file))
 }
 
 /// Per-segment key filters (`seg_NNNNN.flt`): mask segments carry a 768-bit
@@ -404,19 +307,13 @@ enum SegmentVersion {
     Newer { found: u16 },
 }
 
-/// One mask idx entry: key plus where and how long its group is.
-#[derive(Clone, Copy)]
-struct SegmentEntry {
-    key: u64,
-    count: u32,
-}
-
-/// Sequential reader over a mask segment, for merges.
+/// Sequential reader over a mask segment's key blocks, for merges.
 struct SegmentCursor {
-    entries: BufReader<File>,
-    dat: BufReader<File>,
-    remaining_entries: usize,
-    current: Option<SegmentEntry>,
+    entries: Vec<mask::IdxEntry>,
+    next_entry: usize,
+    dat: File,
+    dat_path: PathBuf,
+    current: Option<mask::IdxEntry>,
     segment: SegmentId,
 }
 
@@ -441,57 +338,94 @@ impl SegmentCursor {
         };
         let mut idx_file = open(idx_path)?;
         PositionIndex::check_header(&mut idx_file, "compact idx", kind)?;
-        let idx_len = idx_file.metadata()?.len();
-        let entry_count =
-            (idx_len.saturating_sub(format::HEADER_SIZE as u64)) as usize / MASK_IDX_ENTRY_SIZE;
-        if entry_count == 0 {
+        let entries = read_mask_entries(&mut idx_file, idx_path)?;
+        if entries.is_empty() {
             return Ok(None);
         }
 
-        let mut dat_file = open(dat_path)?;
-        PositionIndex::check_header(&mut dat_file, "compact dat", kind)?;
+        let mut dat = open(dat_path)?;
+        PositionIndex::check_header(&mut dat, "compact dat", kind)?;
 
         let mut cursor = Self {
-            entries: BufReader::new(idx_file),
-            dat: BufReader::new(dat_file),
-            remaining_entries: entry_count,
+            entries,
+            next_entry: 0,
+            dat,
+            dat_path: dat_path.to_path_buf(),
             current: None,
             segment,
         };
-        cursor.advance()?;
+        cursor.advance();
         Ok(Some(cursor))
     }
 
-    /// Moves to the next entry and positions the data reader at its group.
-    fn advance(&mut self) -> Result<()> {
-        if self.remaining_entries == 0 {
-            self.current = None;
-            return Ok(());
-        }
-        // Flat entries: key u16 + offset u32 + count u32.
-        let mut buf = [0u8; MASK_IDX_ENTRY_SIZE];
-        self.entries.read_exact(&mut buf)?;
-        self.remaining_entries -= 1;
-        let key = u64::from(u16::from_le_bytes(buf[0..2].try_into().unwrap()));
-        let offset = u64::from(u32::from_le_bytes(buf[2..6].try_into().unwrap()));
-        let count = u32::from_le_bytes(buf[6..10].try_into().unwrap());
-        self.dat.seek(SeekFrom::Start(offset))?;
-        self.current = Some(SegmentEntry { key, count });
-        Ok(())
+    fn remaining_entries(&self) -> usize {
+        self.entries.len() - self.next_entry
     }
 
-    /// Decodes the current mask group's game ids into `out`. Ids are
-    /// ascending within the group.
-    fn read_mask_group_into(&mut self, out: &mut Vec<u32>) -> Result<()> {
-        let count = self.current.expect("cursor has a current group").count;
-        let mut prev: Option<u32> = None;
-        for _ in 0..count {
-            let delta = read_varint(&mut self.dat)?;
-            let id = prev.map_or(delta, |p| p.wrapping_add(delta));
-            prev = Some(id);
-            out.push(id);
+    fn advance(&mut self) {
+        self.current = self.entries.get(self.next_entry).copied();
+        self.next_entry += 1;
+    }
+
+    /// Decodes the current key's set.
+    fn read_set(&mut self) -> Result<MaskSet> {
+        let entry = self.current.expect("cursor has a current key");
+        read_mask_block(&mut self.dat, &self.dat_path, entry)
+    }
+}
+
+/// Reads every entry of a mask `.idx` whose header was just checked.
+fn read_mask_entries(idx_file: &mut File, idx_path: &Path) -> Result<Vec<mask::IdxEntry>> {
+    let mut bytes = Vec::new();
+    idx_file.seek(SeekFrom::Start(format::HEADER_SIZE as u64))?;
+    idx_file.read_to_end(&mut bytes)?;
+    if bytes.len() % MASK_IDX_ENTRY_SIZE != 0 {
+        return Err(crate::ChessBrowserError::DatabaseCorrupt(format!(
+            "{}: mask index has a partial entry",
+            idx_path.display()
+        )));
+    }
+    Ok(bytes
+        .as_chunks::<MASK_IDX_ENTRY_SIZE>()
+        .0
+        .iter()
+        .map(mask::parse_idx_entry)
+        .collect())
+}
+
+/// Reads and decodes one key block of a mask `.dat`.
+fn read_mask_block(dat: &mut File, dat_path: &Path, entry: mask::IdxEntry) -> Result<MaskSet> {
+    let corrupt = |what: &str| {
+        crate::ChessBrowserError::DatabaseCorrupt(format!("{}: {what}", dat_path.display()))
+    };
+    let length = usize::try_from(entry.length).map_err(|_| corrupt("mask block is too large"))?;
+    if entry.offset < format::HEADER_SIZE as u64 {
+        return Err(corrupt("mask block overlaps the header"));
+    }
+    let mut block = vec![0u8; length];
+    dat.seek(SeekFrom::Start(entry.offset))?;
+    dat.read_exact(&mut block).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            corrupt("mask block runs past the end of the file")
+        } else {
+            error.into()
         }
-        Ok(())
+    })?;
+    MaskSet::decode(&block, &|| format!("{} key {}", dat_path.display(), entry.key))
+}
+
+/// Drops the ids `skip` (game → first segment whose postings for it are
+/// valid) supersedes from `segment`'s set.
+fn drop_tombstoned(
+    set: &mut MaskSet,
+    segment: SegmentId,
+    skip: Option<&std::collections::HashMap<u32, u32>>,
+) {
+    let Some(skip) = skip else { return };
+    for (&id, &valid_from) in skip {
+        if segment < valid_from {
+            set.remove(id);
+        }
     }
 }
 
@@ -911,49 +845,40 @@ impl PositionIndex {
         Ok(seg_id)
     }
 
-    /// Appends a segment for the deduplicated piece-square mask index.
-    /// Postings are sorted by (key, game_id) and duplicate ids are dropped;
-    /// each key group is stored as ascending delta-varint game ids.
+    /// Appends a segment for the deduplicated piece-square mask index:
+    /// each key's games become one compressed set (see [`mask`]).
     pub fn append_mask_segment(&mut self, postings: &mut [MaskPosting]) -> Result<SegmentId> {
         postings.sort_unstable_by_key(|p| (p.key, p.game_id));
-
-        // Compact duplicates in place: the same (key, game_id) can be pushed
-        // more than once when callers replay a game's positions naively.
-        let mut unique = 0usize;
-        for i in 1..postings.len() {
-            if postings[i].key != postings[unique].key
-                || postings[i].game_id != postings[unique].game_id
-            {
-                unique += 1;
-                postings.swap(unique, i);
-            }
-        }
-        let n = if postings.is_empty() { 0 } else { unique + 1 };
 
         let seg_id = self.next_segment_id();
         self.write_segment(seg_id, |dat| {
             let mut idx_entries: Vec<u8> = Vec::new();
             let mut offset: u64 = format::HEADER_SIZE as u64;
+            let mut ids: Vec<u32> = Vec::new();
+            let mut block = Vec::new();
             let mut i = 0;
-
-            while i < n {
-                let key = postings[i].key as u64;
-                let group_offset = offset;
-                let mut count = 0u32;
-                let mut prev: Option<u32> = None;
-                while i < n && postings[i].key as u64 == key {
-                    let id = postings[i].game_id.0;
-                    offset += match prev {
-                        None => write_varint(dat, id)?,
-                        Some(p) => write_varint(dat, id - p)?,
-                    } as u64;
-                    prev = Some(id);
-                    count += 1;
+            while i < postings.len() {
+                let key = postings[i].key;
+                ids.clear();
+                while i < postings.len() && postings[i].key == key {
+                    // The same (key, game) can be pushed more than once
+                    // when callers replay a game's positions naively.
+                    if ids.last() != Some(&postings[i].game_id.0) {
+                        ids.push(postings[i].game_id.0);
+                    }
                     i += 1;
                 }
-                Self::push_mask_idx_entry(&mut idx_entries, key, group_offset, count);
+                block.clear();
+                MaskSet::from_sorted(&ids).encode(&mut block);
+                dat.write_all(&block)?;
+                idx_entries.extend_from_slice(&mask::idx_entry(
+                    key,
+                    ids.len() as u32,
+                    offset,
+                    block.len() as u64,
+                ));
+                offset += block.len() as u64;
             }
-
             Ok(idx_entries)
         })?;
         self.write_filter_from_idx(seg_id, &self.segment_idx_path(seg_id))?;
@@ -986,7 +911,7 @@ impl PositionIndex {
             if reader.read_exact(&mut buf).is_err() {
                 break;
             }
-            keys.push(u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64);
+            keys.push(u64::from(mask::parse_idx_entry(&buf).key));
         }
         let bytes = segment_filter::build_mask_bitmap(&keys);
         segment_filter::write(&self.dir, seg_id, &bytes)
@@ -1008,13 +933,6 @@ impl PositionIndex {
             }
         }
         Ok(written)
-    }
-
-    /// Mask idx entry: key `u16` + offset `u32` + count `u32`.
-    fn push_mask_idx_entry(buf: &mut Vec<u8>, key: u64, offset: u64, count: u32) {
-        buf.extend_from_slice(&(key as u16).to_le_bytes());
-        buf.extend_from_slice(&(offset as u32).to_le_bytes());
-        buf.extend_from_slice(&count.to_le_bytes());
     }
 
     /// Merges all segments into a single segment, reducing file-handle overhead
@@ -1114,7 +1032,7 @@ impl PositionIndex {
         // consumes exactly one group per loop iteration.
         let keys_total: u64 = cursors
             .iter()
-            .map(|cursor| cursor.remaining_entries as u64 + 1)
+            .map(|cursor| cursor.remaining_entries() as u64 + 1)
             .sum();
         let mut progress = MergeProgress::new(keys_total, progress);
 
@@ -1255,11 +1173,10 @@ impl PositionIndex {
         Ok(())
     }
 
-    /// K-way merge for mask segments. Game id ranges are not globally ordered
-    /// across segments (parallel rebuilds flush worker batches in arrival
-    /// order), so each key's contributions are gathered, sorted, deduplicated
-    /// and re-encoded as one ascending delta-varint group. Memory is bounded
-    /// by the largest single key group, not by the total index size.
+    /// K-way merge of mask segments: cursors advance in key order, each
+    /// key's sets are unioned (minus the ids `skip_game_ids` supersedes in
+    /// each segment) and written as one block. Memory is bounded by the
+    /// largest key's set, about a bit per game.
     fn merge_mask_cursors(
         mut cursors: Vec<SegmentCursor>,
         dat: &mut BufWriter<HashingWriter<File>>,
@@ -1268,51 +1185,41 @@ impl PositionIndex {
         skip_game_ids: Option<&std::collections::HashMap<u32, u32>>,
         progress: &mut MergeProgress,
     ) -> Result<()> {
-        let mut ids: Vec<u32> = Vec::new();
-        let mut postings_written = 0usize;
         let mut output_offset = format::HEADER_SIZE as u64;
+        let mut block = Vec::new();
 
         while let Some(first) = Self::min_cursor_key(&cursors) {
-            if postings_written.is_multiple_of(200_000)
-                && cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
-            {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
                 return Err(crate::ChessBrowserError::Other(
                     "Operation cancelled".into(),
                 ));
             }
 
-            ids.clear();
+            let mut merged = MaskSet::default();
             for cursor in &mut cursors {
-                if cursor.current.is_none_or(|entry| entry.key != first) {
+                if cursor.current.is_none_or(|entry| u64::from(entry.key) != first) {
                     continue;
                 }
-                postings_written += cursor.current.unwrap().count as usize;
-                cursor.read_mask_group_into(&mut ids)?;
-                // Generational tombstones: drop this segment's ids that a
-                // newer delta segment already supersedes.
-                if let Some(skip) = skip_game_ids {
-                    let segment = cursor.segment;
-                    ids.retain(|id| skip.get(id).is_none_or(|&valid_from| segment >= valid_from));
-                }
-                cursor.advance()?;
+                let mut set = cursor.read_set()?;
+                drop_tombstoned(&mut set, cursor.segment, skip_game_ids);
+                merged.union_with(set);
+                cursor.advance();
             }
             progress.tick();
-            ids.sort_unstable();
-            ids.dedup();
-
-            let group_offset = output_offset;
-            let mut prev: Option<u32> = None;
-            for &id in &ids {
-                output_offset += match prev {
-                    None => write_varint(dat, id)?,
-                    Some(p) => write_varint(dat, id - p)?,
-                } as u64;
-                prev = Some(id);
+            if merged.is_empty() {
+                continue;
             }
 
-            let mut entry = Vec::with_capacity(MASK_IDX_ENTRY_SIZE);
-            Self::push_mask_idx_entry(&mut entry, first, group_offset, ids.len() as u32);
-            idx.write_all(&entry)?;
+            block.clear();
+            merged.encode(&mut block);
+            dat.write_all(&block)?;
+            idx.write_all(&mask::idx_entry(
+                first as u16,
+                merged.len() as u32,
+                output_offset,
+                block.len() as u64,
+            ))?;
+            output_offset += block.len() as u64;
         }
         Ok(())
     }
@@ -1320,7 +1227,7 @@ impl PositionIndex {
     fn min_cursor_key(cursors: &[SegmentCursor]) -> Option<u64> {
         cursors
             .iter()
-            .filter_map(|cursor| cursor.current.map(|entry| entry.key))
+            .filter_map(|cursor| cursor.current.map(|entry| u64::from(entry.key)))
             .min()
     }
 
@@ -1355,28 +1262,57 @@ impl PositionIndex {
         })
     }
 
-    /// Streams the deduplicated game ids stored under a mask key without
-    /// collecting them; peak memory is one varint at a time plus the run
-    /// descriptors.
-    pub fn stream_ids(&self, key: u64) -> Result<IdStream> {
+    /// The games stored under a mask key across every segment, minus the
+    /// ids `skip` (game → first segment whose postings for it are valid)
+    /// supersedes in each.
+    pub(crate) fn key_set(
+        &self,
+        key: u64,
+        skip: Option<&std::collections::HashMap<u32, u32>>,
+    ) -> Result<MaskSet> {
         debug_assert_eq!(self.kind, IndexKind::Mask);
-        let mut runs = Vec::new();
-
+        let mut merged = MaskSet::default();
         for &seg_id in &self.segments {
-            if let Some(run) = self.locate_key(seg_id, key)? {
-                runs.push(run);
+            if let Some(mut set) = self.segment_key_set(seg_id, key)? {
+                drop_tombstoned(&mut set, seg_id, skip);
+                merged.union_with(set);
             }
         }
-
-        Ok(IdStream {
-            runs: runs.into_iter(),
-            current: None,
-        })
+        Ok(merged)
     }
 
-    /// Searches a segment's `.idx` for `key` and, if present, returns a
-    /// descriptor of the contiguous posting run in the segment's `.dat`.
-    fn locate_key(&self, seg_id: SegmentId, key: u64) -> Result<Option<PostingRun>> {
+    /// The games every key in `keys` was stored under (see
+    /// [`Self::key_set`]), ascending. Sets are intersected smallest first,
+    /// so a rare key bounds the work.
+    pub(crate) fn games_with_all_keys(
+        &self,
+        keys: &[u64],
+        skip: Option<&std::collections::HashMap<u32, u32>>,
+    ) -> Result<Vec<u32>> {
+        let mut sets = Vec::with_capacity(keys.len());
+        for &key in keys {
+            let set = self.key_set(key, skip)?;
+            if set.is_empty() {
+                return Ok(Vec::new());
+            }
+            sets.push(set);
+        }
+        sets.sort_by_key(MaskSet::len);
+        let mut sets = sets.into_iter();
+        let Some(mut common) = sets.next() else {
+            return Ok(Vec::new());
+        };
+        for set in sets {
+            common.intersect_with(&set);
+            if common.is_empty() {
+                break;
+            }
+        }
+        Ok(common.to_vec())
+    }
+
+    /// One segment's set for `key`, if the segment holds the key.
+    fn segment_key_set(&self, seg_id: SegmentId, key: u64) -> Result<Option<MaskSet>> {
         let idx_path = self.segment_idx_path(seg_id);
         let dat_path = self.segment_dat_path(seg_id);
 
@@ -1392,66 +1328,14 @@ impl PositionIndex {
 
         let mut idx_file = File::open(&idx_path)?;
         Self::check_header(&mut idx_file, "segment index", self.kind)?;
-
-        let idx_len = idx_file.metadata()?.len();
-        if idx_len == 0 {
+        let entries = read_mask_entries(&mut idx_file, &idx_path)?;
+        let Ok(at) = entries.binary_search_by_key(&key, |entry| u64::from(entry.key)) else {
             return Ok(None);
-        }
-
-        let entry_count = (idx_len as usize - format::HEADER_SIZE) / MASK_IDX_ENTRY_SIZE;
-        let mut reader = backend_from_file(idx_file, idx_len);
-        let header_offset = format::HEADER_SIZE as u64;
-        let mut lo = 0;
-        let mut hi = entry_count;
-        let mut buf = [0u8; MASK_IDX_ENTRY_SIZE];
-
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            let offset = header_offset + (mid * MASK_IDX_ENTRY_SIZE) as u64;
-            reader.seek(SeekFrom::Start(offset))?;
-            reader.read_exact(&mut buf)?;
-            let mid_key = u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64;
-            if mid_key < key {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-
-        if lo >= entry_count {
-            return Ok(None);
-        }
-
-        let entry_offset = header_offset + (lo * MASK_IDX_ENTRY_SIZE) as u64;
-        reader.seek(SeekFrom::Start(entry_offset))?;
-        reader.read_exact(&mut buf)?;
-
-        let entry_key = u16::from_le_bytes(buf[0..2].try_into().unwrap()) as u64;
-        if entry_key != key {
-            return Ok(None);
-        }
-
-        let data_offset = u32::from_le_bytes(buf[2..6].try_into().unwrap()) as u64;
-        let count = u32::from_le_bytes(buf[6..10].try_into().unwrap());
-
-        Ok(Some(PostingRun {
-            dat_path,
-            data_offset,
-            count,
-            kind: self.kind,
-            segment: seg_id,
-        }))
+        };
+        let mut dat = File::open(&dat_path)?;
+        Self::check_header(&mut dat, "segment data", self.kind)?;
+        read_mask_block(&mut dat, &dat_path, entries[at]).map(Some)
     }
-}
-
-/// One mask posting run: `count` delta-varint ids at `data_offset` in the
-/// segment's `.dat` file.
-struct PostingRun {
-    dat_path: PathBuf,
-    data_offset: u64,
-    count: u32,
-    kind: IndexKind,
-    segment: SegmentId,
 }
 
 /// Where an exact lookup's postings come from in one segment.
@@ -1497,77 +1381,6 @@ impl Iterator for PostingStream {
     }
 }
 
-/// Lazy iterator over the deduplicated game ids stored under one mask key
-/// across all segments. Each run's group is a delta-varint sequence that is
-/// decoded incrementally, so peak memory does not grow with list size.
-pub struct IdStream {
-    runs: std::vec::IntoIter<PostingRun>,
-    current: Option<IdRunReader>,
-}
-
-struct IdRunReader {
-    dat: DataBackend,
-    remaining: u32,
-    prev: Option<u32>,
-    segment: SegmentId,
-}
-
-impl Iterator for IdStream {
-    /// `(segment_id, game_id)` pairs; the segment supports per-generation
-    /// tombstone filtering upstream.
-    type Item = Result<(SegmentId, u32)>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        loop {
-            if self.current.is_none() {
-                let run = self.runs.next()?;
-                let count = run.count;
-                match open_run_backend(&run.dat_path, run.kind) {
-                    Ok(dat) => {
-                        self.current = Some(IdRunReader {
-                            dat,
-                            remaining: count,
-                            prev: None,
-                            segment: run.segment,
-                        })
-                    }
-                    Err(e) => return Some(Err(e)),
-                }
-                if let DataBackend::Mmap(cursor) = &mut self.current.as_mut().unwrap().dat {
-                    cursor.pos = run.data_offset;
-                } else if let Err(e) = self
-                    .current
-                    .as_mut()
-                    .unwrap()
-                    .dat
-                    .seek(SeekFrom::Start(run.data_offset))
-                {
-                    return Some(Err(e.into()));
-                }
-            }
-
-            let reader = self.current.as_mut().expect("run reader just assigned");
-            if reader.remaining == 0 {
-                self.current = None;
-                continue;
-            }
-
-            match read_varint(&mut reader.dat) {
-                Ok(delta) => {
-                    reader.remaining -= 1;
-                    let id = reader.prev.map_or(delta, |p| p.wrapping_add(delta));
-                    reader.prev = Some(id);
-                    return Some(Ok((reader.segment, id)));
-                }
-                Err(e) => {
-                    self.current = None;
-                    return Some(Err(e));
-                }
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1596,11 +1409,12 @@ mod tests {
 
     fn query_ids(index: &PositionIndex, key: u64) -> Vec<CbdbGameId> {
         index
-            .stream_ids(key)
+            .key_set(key, None)
             .unwrap()
-            .map(|item| item.map(|(_, id)| CbdbGameId(id)))
-            .collect::<Result<Vec<_>>>()
-            .unwrap()
+            .to_vec()
+            .into_iter()
+            .map(CbdbGameId)
+            .collect()
     }
 
     /// Rewrites one segment file's header as if a newer build wrote it.

@@ -94,8 +94,9 @@ pub mod component_version {
     /// move, both behind bucket directories; no key filter.
     /// (v2: front-coded index, id-only groups, bloom filter sidecar.)
     pub const EXACT_INDEX: u16 = 3;
-    /// v4 segment headers with sealed payload checksums.
-    pub const MASK_INDEX: u16 = 1;
+    /// v2: one compressed game-id set per key (arrays, bitmaps or runs per
+    /// 65,536-id chunk). (v1: delta-varint id lists.)
+    pub const MASK_INDEX: u16 = 2;
     /// Generation and row count, then 8-byte rows.
     pub const GAME_FACTS: u16 = 1;
 

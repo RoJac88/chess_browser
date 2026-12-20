@@ -23,7 +23,61 @@ use crate::types::*;
 /// fetch/cursor/dedup) and `game_trackers` (many-to-many "tracked by"
 /// attribution, independent of the file-source ledger). Independent of the
 /// binary format's component versions.
-pub(crate) const METADATA_SCHEMA_VERSION: i64 = 6;
+///
+/// v7 stores `custom_tags` and `annotations.tree` as compact BLOBs (see
+/// [`crate::metadata_codec`]). Unlike v1–v6 it is never reached in place:
+/// a new database starts at v7, and `migrate` rebuilds an older file into a
+/// fresh one (see [`crate::metadata_rebuild`]). Readers accept both
+/// encodings and writers always use the compact one, so a v6 file stays
+/// fully usable until it is rebuilt.
+pub(crate) const METADATA_SCHEMA_VERSION: i64 = 7;
+
+/// Newest version opening a database upgrades it to in place: v1–v6 only
+/// add tables and columns.
+const ADDITIVE_SCHEMA_VERSION: i64 = 6;
+
+/// Tables of a new database: the current column set of every v1–v6
+/// addition, in the order those additions append them. `IF NOT EXISTS`
+/// leaves older tables to [`MetadataDb::migrate`].
+const CREATE_TABLES_SQL: &str = "
+    CREATE TABLE IF NOT EXISTS metadata (
+        game_id           INTEGER PRIMARY KEY,
+        white             TEXT,
+        black             TEXT,
+        white_elo         INTEGER,
+        black_elo         INTEGER,
+        event             TEXT,
+        site              TEXT,
+        date_year         INTEGER,
+        date_month        INTEGER,
+        date_day          INTEGER,
+        round             TEXT,
+        result            INTEGER,
+        moves             INTEGER NOT NULL DEFAULT 0,
+        deleted           INTEGER NOT NULL DEFAULT 0,
+        custom_tags       BLOB,
+        source_hash       INTEGER,
+        is_standard_start INTEGER NOT NULL DEFAULT 0,
+        first_move_uci    TEXT
+    );
+    CREATE TABLE IF NOT EXISTS annotations (
+        game_id INTEGER PRIMARY KEY,
+        tree    BLOB NOT NULL,
+        FOREIGN KEY (game_id) REFERENCES metadata(game_id)
+    );";
+
+/// Query indexes, created after [`MetadataDb::migrate`] so legacy
+/// databases already have every column they cover.
+const CREATE_INDEXES_SQL: &str = "
+    CREATE INDEX IF NOT EXISTS idx_metadata_white ON metadata(white);
+    CREATE INDEX IF NOT EXISTS idx_metadata_black ON metadata(black);
+    CREATE INDEX IF NOT EXISTS idx_metadata_event ON metadata(event);
+    CREATE INDEX IF NOT EXISTS idx_metadata_white_elo ON metadata(white_elo);
+    CREATE INDEX IF NOT EXISTS idx_metadata_black_elo ON metadata(black_elo);
+    CREATE INDEX IF NOT EXISTS idx_metadata_date ON metadata(date_year, date_month, date_day);
+    CREATE INDEX IF NOT EXISTS idx_metadata_deleted ON metadata(game_id) WHERE deleted = 1;
+    CREATE INDEX IF NOT EXISTS idx_metadata_book_start
+        ON metadata(is_standard_start, first_move_uci) WHERE deleted = 0;";
 
 /// Standard initial position FEN shared by the book start-position fast
 /// path. Kept here (rather than importing the ChessBase decoder) so both
@@ -142,97 +196,77 @@ pub(crate) type SourceCountsRow = (u64, u64, u64, Option<u64>, bool);
 
 impl MetadataDb {
     pub fn open(db_path: &Path) -> Result<Self> {
-        let path = db_path.join("metadata.db");
-        let conn = Connection::open(&path)?;
-        conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
-        Self::check_schema_version(&conn)?;
-        conn.execute_batch("PRAGMA journal_mode=WAL;")?;
-        Self::ensure_ops_table(&conn)?;
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS metadata (
-                game_id    INTEGER PRIMARY KEY,
-                white      TEXT,
-                black      TEXT,
-                white_elo  INTEGER,
-                black_elo  INTEGER,
-                event      TEXT,
-                site       TEXT,
-                date_year  INTEGER,
-                date_month INTEGER,
-                date_day   INTEGER,
-                round      TEXT,
-                result     INTEGER,
-                moves      INTEGER NOT NULL DEFAULT 0,
-                deleted    INTEGER NOT NULL DEFAULT 0
-            );
-            CREATE TABLE IF NOT EXISTS annotations (
-                game_id  INTEGER PRIMARY KEY,
-                tree     TEXT NOT NULL,
-                FOREIGN KEY (game_id) REFERENCES metadata(game_id)
-            );",
-        )?;
-        Self::migrate(&conn)?;
-        // After `migrate` so legacy databases have the `deleted` column the
-        // partial tombstone index needs.
-        conn.execute_batch(
-            "CREATE INDEX IF NOT EXISTS idx_metadata_white ON metadata(white);
-             CREATE INDEX IF NOT EXISTS idx_metadata_black ON metadata(black);
-             CREATE INDEX IF NOT EXISTS idx_metadata_event ON metadata(event);
-             CREATE INDEX IF NOT EXISTS idx_metadata_white_elo ON metadata(white_elo);
-             CREATE INDEX IF NOT EXISTS idx_metadata_black_elo ON metadata(black_elo);
-             CREATE INDEX IF NOT EXISTS idx_metadata_date ON metadata(date_year, date_month, date_day);
-             CREATE INDEX IF NOT EXISTS idx_metadata_deleted ON metadata(game_id) WHERE deleted = 1;
-             CREATE INDEX IF NOT EXISTS idx_metadata_book_start ON metadata(is_standard_start, first_move_uci) WHERE deleted = 0;",
-        )?;
+        let conn = Connection::open(db_path.join("metadata.db"))?;
+        Self::init(&conn)?;
         Ok(Self { conn })
     }
 
     pub fn open_existing(db_path: &Path) -> Result<Self> {
         let path = db_path.join("metadata.db");
         let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        Self::init(&conn)?;
+        Ok(Self { conn })
+    }
+
+    /// Prepares a connection: refuses newer schemas, switches to WAL,
+    /// brings an older schema up to [`ADDITIVE_SCHEMA_VERSION`] and
+    /// recreates missing indexes. A database without tables starts at
+    /// [`METADATA_SCHEMA_VERSION`].
+    fn init(conn: &Connection) -> Result<()> {
         conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
-        Self::check_schema_version(&conn)?;
+        Self::check_schema_version(conn)?;
         conn.execute_batch("PRAGMA journal_mode=WAL;")?;
-        Self::ensure_ops_table(&conn)?;
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS metadata (
-                game_id INTEGER PRIMARY KEY, white TEXT, black TEXT, white_elo INTEGER,
-                black_elo INTEGER, event TEXT, site TEXT, date_year INTEGER,
-                date_month INTEGER, date_day INTEGER, round TEXT, result INTEGER,
-                moves INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0
-            );
-            CREATE TABLE IF NOT EXISTS annotations (
-                game_id INTEGER PRIMARY KEY,
-                tree TEXT NOT NULL,
-                FOREIGN KEY (game_id) REFERENCES metadata(game_id)
-            );",
-        )?;
-        Self::migrate(&conn)?;
+        let fresh = !Self::has_table(conn, "metadata")?;
+        Self::create_schema(conn)?;
         // Self-heal after `migrate` (legacy databases gain the `deleted`
         // column first): recreate the query indexes when missing. `IF NOT
         // EXISTS` is a cheap schema check on healthy databases, and after a
         // crash mid-bulk-import (indexes dropped outside a transaction) this
         // rebuilds them so the database opens fully indexed instead of
-        // scanning the metadata table for every query. Legacy databases
-        // missing indexes are repaired here too.
-        conn.execute_batch(
-            "CREATE INDEX IF NOT EXISTS idx_metadata_white ON metadata(white);
-             CREATE INDEX IF NOT EXISTS idx_metadata_black ON metadata(black);
-             CREATE INDEX IF NOT EXISTS idx_metadata_event ON metadata(event);
-             CREATE INDEX IF NOT EXISTS idx_metadata_white_elo ON metadata(white_elo);
-             CREATE INDEX IF NOT EXISTS idx_metadata_black_elo ON metadata(black_elo);
-             CREATE INDEX IF NOT EXISTS idx_metadata_date ON metadata(date_year, date_month, date_day);
-             CREATE INDEX IF NOT EXISTS idx_metadata_deleted ON metadata(game_id) WHERE deleted = 1;
-             CREATE INDEX IF NOT EXISTS idx_metadata_book_start ON metadata(is_standard_start, first_move_uci) WHERE deleted = 0;",
-        )?;
-        Ok(Self { conn })
+        // scanning the metadata table for every query.
+        Self::create_indexes(conn)?;
+        if fresh {
+            conn.execute_batch(&format!("PRAGMA user_version = {METADATA_SCHEMA_VERSION};"))?;
+        }
+        Ok(())
     }
+
+    fn has_table(conn: &Connection, name: &str) -> Result<bool> {
+        Ok(conn
+            .query_row(
+                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1",
+                params![name],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    /// Creates every table and trigger, or upgrades an older schema up to
+    /// [`ADDITIVE_SCHEMA_VERSION`]. Idempotent; indexes are separate (see
+    /// [`Self::create_indexes`]).
+    pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
+        Self::ensure_ops_table(conn)?;
+        conn.execute_batch(CREATE_TABLES_SQL)?;
+        Self::migrate(conn)
+    }
+
+    pub(crate) fn create_indexes(conn: &Connection) -> Result<()> {
+        conn.execute_batch(CREATE_INDEXES_SQL)?;
+        Ok(())
+    }
+
+    /// The schema version stamped on a connection's database.
+    pub(crate) fn schema_version(conn: &Connection) -> Result<i64> {
+        Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?)
+    }
+
     /// Refuses a `metadata.db` whose schema is newer than this build's.
     /// Runs before any statement that writes, so an older build never
     /// stamps its own `user_version` over a newer schema or "repairs"
     /// tables it does not know.
     fn check_schema_version(conn: &Connection) -> Result<()> {
-        let found: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let found = Self::schema_version(conn)?;
         if found > METADATA_SCHEMA_VERSION {
             return Err(ChessBrowserError::IncompatibleVersion {
                 found: u16::try_from(found).unwrap_or(u16::MAX),
@@ -406,18 +440,22 @@ impl MetadataDb {
             )?;
         }
 
-        conn.execute_batch(&format!("PRAGMA user_version = {METADATA_SCHEMA_VERSION};"))?;
+        // Never lowers a newer stamp: v7 is only ever set on a fresh or
+        // rebuilt file, and stays set.
+        if Self::schema_version(conn)? < ADDITIVE_SCHEMA_VERSION {
+            conn.execute_batch(&format!("PRAGMA user_version = {ADDITIVE_SCHEMA_VERSION};"))?;
+        }
         Ok(())
     }
 
-    /// Stores the opaque custom tag list (JSON array of [name, value]
-    /// pairs), replacing any previous value. An empty list clears the row
-    /// slot to NULL.
+    /// Stores the custom tag list (compact form, see
+    /// [`crate::metadata_codec`]), replacing any previous value. An empty
+    /// list clears the row slot to NULL.
     pub(crate) fn write_custom_tags(&self, game_id: u32, tags: &[(String, String)]) -> Result<()> {
         let value = if tags.is_empty() {
             None
         } else {
-            Some(serde_json::to_string(tags)?)
+            Some(crate::metadata_codec::encode_custom_tags(tags))
         };
         self.conn.execute(
             "UPDATE metadata SET custom_tags = ?1 WHERE game_id = ?2",
@@ -428,7 +466,7 @@ impl MetadataDb {
 
     /// The stored custom tag list, in original file order.
     pub(crate) fn get_custom_tags(&self, game_id: u32) -> Result<Vec<(String, String)>> {
-        let text: Option<Option<String>> = self
+        let value: Option<rusqlite::types::Value> = self
             .conn
             .query_row(
                 "SELECT custom_tags FROM metadata WHERE game_id = ?1",
@@ -436,9 +474,9 @@ impl MetadataDb {
                 |row| row.get(0),
             )
             .optional()?;
-        match text.flatten() {
+        match value {
             None => Ok(Vec::new()),
-            Some(json) => Ok(serde_json::from_str(&json)?),
+            Some(value) => crate::metadata_codec::custom_tags_from_sql((&value).into()),
         }
     }
 
@@ -1048,7 +1086,7 @@ impl MetadataDb {
     }
 
     pub fn write_annotations(&self, game_id: u32, annotations: &AnnotatedGame) -> Result<()> {
-        let tree = serde_json::to_string(annotations)?;
+        let tree = crate::metadata_codec::encode_annotations(annotations)?;
         self.conn
             .prepare_cached("INSERT OR REPLACE INTO annotations (game_id, tree) VALUES (?1, ?2)")?
             .execute(rusqlite::params![game_id, tree])?;
@@ -1072,16 +1110,7 @@ impl MetadataDb {
 
     /// Recreates the metadata indexes after a bulk insert.
     pub fn recreate_import_indexes(&self) -> Result<()> {
-        self.conn.execute_batch(
-            "CREATE INDEX IF NOT EXISTS idx_metadata_white ON metadata(white);
-             CREATE INDEX IF NOT EXISTS idx_metadata_black ON metadata(black);
-             CREATE INDEX IF NOT EXISTS idx_metadata_event ON metadata(event);
-             CREATE INDEX IF NOT EXISTS idx_metadata_white_elo ON metadata(white_elo);
-             CREATE INDEX IF NOT EXISTS idx_metadata_black_elo ON metadata(black_elo);
-             CREATE INDEX IF NOT EXISTS idx_metadata_date ON metadata(date_year, date_month, date_day);
-             CREATE INDEX IF NOT EXISTS idx_metadata_book_start ON metadata(is_standard_start, first_move_uci) WHERE deleted = 0;",
-        )?;
-        Ok(())
+        Self::create_indexes(&self.conn)
     }
 
     pub fn delete_annotations(&self, game_id: u32) -> Result<()> {
@@ -1098,11 +1127,9 @@ impl MetadataDb {
             .prepare("SELECT tree FROM annotations WHERE game_id = ?")?;
         let mut rows = stmt.query(rusqlite::params![game_id])?;
         match rows.next()? {
-            Some(row) => {
-                let tree: String = row.get(0)?;
-                let annotated: AnnotatedGame = serde_json::from_str(&tree)?;
-                Ok(Some(annotated))
-            }
+            Some(row) => Ok(Some(crate::metadata_codec::annotations_from_sql(
+                row.get_ref(0)?,
+            )?)),
             None => Ok(None),
         }
     }

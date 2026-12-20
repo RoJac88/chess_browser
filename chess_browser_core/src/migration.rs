@@ -8,12 +8,12 @@
 //! * `games.dat` is rewritten with current records (2-byte move codes, no
 //!   stored standard start, CRC-32 seeded with the game id), and `games.idx`
 //!   with the new offsets and the old hashes.
-//! * v3 only: every mask segment `.dat`/`.idx` swaps its flat 8-byte header
-//!   for the sealed 32-byte header; payloads are copied verbatim while their
-//!   checksum is computed. The legacy exact-position index is deleted and
-//!   flagged stale — the next board search rebuilds it from the games pair.
-//!   (v4 index segments need nothing here: game ids do not change, and an
-//!   exact index older than this build is dropped and rebuilt on open.)
+//! * v3 only: legacy index segments of either index are deleted and the
+//!   index flagged stale — the next board search rebuilds it from the games
+//!   pair. (v4 index segments need nothing here: game ids do not change, and
+//!   segments older than this build are dropped and rebuilt on open.)
+//! * `metadata.db` below schema v7 is rebuilt into a fresh file with compact
+//!   custom tags and annotations (see [`crate::metadata_rebuild`]).
 //!
 //! Steps are ordered so an interrupted run can simply be rerun (see the
 //! notes on each stage): temp files are rebuilt from scratch, renames
@@ -28,8 +28,7 @@ use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use xxhash_rust::xxh3::Xxh3;
-
+use crate::position_index::IndexKind;
 use crate::{ChessBrowserError, Result, format, types::CbdbGameId};
 
 /// Oldest legacy format version this migrator can upgrade.
@@ -49,7 +48,9 @@ pub struct MigrationPlan {
     pub files_to_rewrite: usize,
     /// Game records that will be re-framed (one per stored game).
     pub game_records: u64,
-    /// Bytes reclaimed or added across all rewrites (negative = growth).
+    /// Estimated size change of the games pair (negative = it shrinks).
+    /// The `metadata.db` rebuild, which also shrinks it, is not estimated:
+    /// that would mean reading every row.
     pub estimated_bytes_delta: i64,
 }
 
@@ -70,7 +71,8 @@ pub struct MigrationReport {
     pub files_scanned: usize,
     /// Games whose records were re-framed inside `games.dat`.
     pub game_records_rewritten: u64,
-    /// Segment/index files reheaded or rebuilt (excluding the games pair).
+    /// Other files rewritten (`metadata.db`; the games pair is counted in
+    /// `game_records_rewritten`).
     pub files_rewritten: usize,
     pub bytes_written: u64,
 }
@@ -166,6 +168,9 @@ pub fn migrate_with_observer(
             version: plan.from_version,
         });
     }
+    // Every stage replaces files under any open handle's feet; refuse while
+    // the database is open anywhere rather than wait.
+    let _db_lock = crate::lock::DbLock::try_acquire_exclusive(db_path)?;
 
     let mut report = MigrationReport {
         from_version: plan.from_version,
@@ -191,38 +196,34 @@ pub fn migrate_with_observer(
     report.game_records_rewritten += records;
     report.bytes_written += bytes;
 
-    // Stage 2 (v3 only): index segments. The legacy exact index is dropped
-    // and flagged stale (its payload differs from the current layout); mask
-    // segments are reheaded in place, independently atomically, so
-    // interruption anywhere is healed by rerunning.
+    // Stage 2 (v3 only): index segments. Legacy segments of either index
+    // are dropped and the index flagged for a rebuild: both payloads have
+    // changed since, and derived data never justifies a byte-level
+    // migration. (Current-header segments of older component versions are
+    // dropped by the next open the same way.)
     if cancelled() {
         return Err(ChessBrowserError::Other("Migration cancelled".into()));
     }
-    if legacy_segments(&exact_dir(db_path))? {
-        reset_exact_index(db_path)?;
-    }
-
-    let segment_paths = segment_files(&mask_dir(db_path))?;
-    let segment_total = segment_paths.len() as u64;
-    for (seen, path) in segment_paths.iter().enumerate() {
-        if cancelled() {
-            return Err(ChessBrowserError::Other("Migration cancelled".into()));
-        }
-        if let Some(progress) = progress.as_deref_mut() {
-            progress(
-                crate::OperationProgress::new("segments", "Reheading index segments")
-                    .with_counts(seen as u64, Some(segment_total)),
-            );
-        }
-        if rehead_segment(path)? {
-            report.files_rewritten += 1;
-            report.bytes_written += fs::metadata(path)?.len();
+    for kind in [IndexKind::Exact, IndexKind::Mask] {
+        if legacy_segments(&index_dir(db_path, kind))? {
+            reset_index(db_path, kind)?;
         }
     }
 
     // The pair was rewritten wholesale: install fresh checkpoint claims
     // (best-effort — a failure simply leaves the database without one).
     crate::games_checkpoint::rebuild(db_path);
+
+    // Stage 3: metadata.db into a fresh schema-v7 file. Last, so a games
+    // pair that cannot be migrated leaves the metadata untouched.
+    if crate::metadata_rebuild::needs_rebuild(db_path)? {
+        if cancelled() {
+            return Err(ChessBrowserError::Other("Migration cancelled".into()));
+        }
+        let rebuilt = crate::metadata_rebuild::rebuild(db_path, cancel, &mut progress)?;
+        report.files_rewritten += 1;
+        report.bytes_written += rebuilt.bytes_after;
+    }
 
     Ok(MigrationOutcome::Migrated(Box::new(report)))
 }
@@ -365,12 +366,18 @@ fn scan(db_path: &Path) -> Result<MigrationPlan> {
 
     let game_records = legacy_or_current_game_count(db_path)?;
 
-    for dir in [exact_dir(db_path), mask_dir(db_path)] {
-        for path in segment_files(&dir)? {
+    for kind in [IndexKind::Exact, IndexKind::Mask] {
+        for path in segment_files(&index_dir(db_path, kind))? {
             let state = classify(&path, None)?;
             note!(state);
         }
     }
+
+    note!(if crate::metadata_rebuild::needs_rebuild(db_path)? {
+        FileState::Older
+    } else {
+        FileState::Current
+    });
 
     if incompatible > 0 {
         return Err(ChessBrowserError::Other(format!(
@@ -386,12 +393,10 @@ fn scan(db_path: &Path) -> Result<MigrationPlan> {
         game_records,
         // Current records take about 170 bytes for an 80-ply game: about
         // half of a v4 record, and a v3 record plus 8 bytes per index entry.
-        // v3 segment headers grow by 24 bytes. Good enough for a dry run.
+        // Good enough for a dry run.
         estimated_bytes_delta: match dat_state {
             FileState::Older => -(game_records as i64 * 150),
-            FileState::Legacy => {
-                game_records as i64 * 8 + segment_files(&mask_dir(db_path))?.len() as i64 * 24
-            }
+            FileState::Legacy => game_records as i64 * 8,
             _ => 0,
         },
     })
@@ -945,126 +950,20 @@ pub(crate) mod v1 {
 }
 
 // ---------------------------------------------------------------------------
-// Stage 2: segment reheading
+// Stage 2: legacy index segments
 // ---------------------------------------------------------------------------
 
-/// Header growth when moving a segment from the flat 8-byte header to the
-/// 32-byte v4 header. Entry offsets in `.idx` payloads are absolute and
-/// must be shifted by this delta.
-const SEGMENT_HEADER_DELTA: u32 = (format::HEADER_SIZE - format::LEGACY_HEADER_SIZE) as u32;
-
-/// Deletes the exact-position index contents and flags the index stale so
-/// the next board search rebuilds it from the games pair. The v4 exact
-/// payload switched to deduplicated delta-varint game-id groups (component
-/// version 2) — derived data never justifies a byte-level migration, and
-/// the manifest/manifest-less open path treats the empty directory as a
-/// valid zero-segment index.
-fn reset_exact_index(db_path: &Path) -> Result<()> {
-    let dir = exact_dir(db_path);
+/// Deletes an index's segments and flags it stale, so the next search
+/// that needs it rebuilds it from the games pair. The open path treats
+/// the empty directory as a valid zero-segment index.
+fn reset_index(db_path: &Path, kind: IndexKind) -> Result<()> {
+    let dir = index_dir(db_path, kind);
     for path in segment_files(&dir)? {
         fs::remove_file(&path)?;
+        let _ = fs::remove_file(path.with_extension("flt"));
     }
     let _ = fs::remove_file(dir.join("manifest"));
-    crate::Database::write_index_dirty_marker(
-        db_path,
-        crate::position_index::IndexKind::Exact,
-    )
-}
-
-/// Swaps a legacy 8-byte segment header for the sealed 32-byte v4 header.
-/// `.dat` payloads are copied verbatim; `.idx` entries have their absolute
-/// data offsets shifted by [`SEGMENT_HEADER_DELTA`]. Returns true when the
-/// file changed. Idempotent: current files are left untouched, stale temps
-/// are removed first, so an interrupted rehead simply redoes itself.
-fn rehead_segment(path: &Path) -> Result<bool> {
-    let tmp = path.with_extension("mig.tmp");
-    let _ = fs::remove_file(&tmp);
-
-    let kind = segment_kind(path)?;
-    let is_idx = path.extension().and_then(|e| e.to_str()) == Some("idx");
-    let mut src = File::open(path)?;
-
-    match format::peek_header(&mut src)? {
-        format::RawHeader::Current(_) => return Ok(false),
-        format::RawHeader::Legacy { version } => {
-            if !(MIN_MIGRATABLE_VERSION..=format::LEGACY_MAX_VERSION).contains(&version) {
-                return Err(ChessBrowserError::Other(format!(
-                    "{} uses unsupported format v{version}",
-                    path.display()
-                )));
-            }
-            // peek_header may have read past the 8-byte legacy header;
-            // restart the payload copy exactly after it.
-            src.seek(SeekFrom::Start(format::LEGACY_HEADER_SIZE as u64))?;
-        }
-    }
-
-    let mut hasher = Xxh3::new();
-    let mut dst = BufWriter::new(File::create(&tmp)?);
-    let mut header = format::Header::new(kind);
-    header.flags |= format::flags::SEALED;
-    dst.write_all(&header.encode())?;
-
-    if is_idx {
-        // Rewrite entries one at a time, bumping the data-offset field.
-        let (entry_size, offset_at) = match kind {
-            format::component::EXACT_INDEX => (16usize, 8usize),
-            _ => (10usize, 2usize),
-        };
-        let mut entry = vec![0u8; entry_size];
-        loop {
-            match src.read_exact(&mut entry) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-                Err(e) => return Err(e.into()),
-            }
-            let old = u32::from_le_bytes(entry[offset_at..offset_at + 4].try_into().unwrap());
-            let new = old + SEGMENT_HEADER_DELTA;
-            entry[offset_at..offset_at + 4].copy_from_slice(&new.to_le_bytes());
-            hasher.update(&entry);
-            dst.write_all(&entry)?;
-        }
-    } else {
-        let mut buf = [0u8; 64 * 1024];
-        loop {
-            let n = src.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buf[..n]);
-            dst.write_all(&buf[..n])?;
-        }
-    }
-
-    dst.flush()?;
-    dst.get_ref().sync_all()?;
-    drop(dst);
-
-    // Patch the checksum into the reserved header copy on disk.
-    let mut out = fs::OpenOptions::new().write(true).open(&tmp)?;
-    out.seek(SeekFrom::Start(16))?;
-    out.write_all(&hasher.digest().to_le_bytes())?;
-    out.sync_all()?;
-    drop(out);
-
-    fs::rename(&tmp, path)?;
-    Ok(true)
-}
-
-/// Which index a segment file belongs to, from its parent directory name.
-fn segment_kind(path: &Path) -> Result<u16> {
-    let parent = path
-        .parent()
-        .and_then(|p| p.file_name())
-        .and_then(|n| n.to_str())
-        .unwrap_or_default();
-    match parent {
-        "positions" => Ok(format::component::EXACT_INDEX),
-        "mask" => Ok(format::component::MASK_INDEX),
-        other => Err(ChessBrowserError::DatabaseCorrupt(format!(
-            "segment lives in unexpected directory '{other}'"
-        ))),
-    }
+    crate::Database::write_index_dirty_marker(db_path, kind)
 }
 
 /// Every `seg_*.dat` / `seg_*.idx` file directly inside `dir`, sorted.
@@ -1094,12 +993,11 @@ fn games_dat(db_path: &Path) -> PathBuf {
     db_path.join("games.dat")
 }
 
-fn exact_dir(db_path: &Path) -> PathBuf {
-    db_path.join("positions")
-}
-
-fn mask_dir(db_path: &Path) -> PathBuf {
-    db_path.join("mask")
+fn index_dir(db_path: &Path, kind: IndexKind) -> PathBuf {
+    db_path.join(match kind {
+        IndexKind::Exact => "positions",
+        IndexKind::Mask => "mask",
+    })
 }
 
 #[cfg(test)]
@@ -1131,15 +1029,6 @@ mod tests {
     const STD_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
     const GAME1_MOVES: [&str; 2] = ["e2e4", "e7e5"];
     const GAME2_MOVES: [&str; 4] = ["d2d4", "d7d5", "c2c4", "e7e6"];
-
-    fn mask_query_ids(index: &crate::position_index::PositionIndex, key: u64) -> Vec<CbdbGameId> {
-        index
-            .stream_ids(key)
-            .unwrap()
-            .map(|item| item.map(|(_, id)| CbdbGameId(id)))
-            .collect::<crate::Result<Vec<_>>>()
-            .unwrap()
-    }
 
     /// A minimal v3 database fixture: a directory plus its metadata.
     struct V3Fixture {
@@ -1286,16 +1175,34 @@ mod tests {
         assert_eq!(exact.segment_count(), 0);
         drop(exact);
 
-        // Mask index still answers its key.
+        // So did the mask payload: dropped and flagged the same way.
+        assert!(fx.path.join("mask.dirty").is_file());
+        assert!(!fx.path.join("mask/seg_00000.dat").exists());
         let mask = crate::position_index::PositionIndex::open_existing(
             &fx.path,
             "mask",
             crate::position_index::IndexKind::Mask,
         )
         .unwrap();
-        assert_eq!(mask.segment_count(), 1);
-        let ids = mask_query_ids(&mask, 42);
-        assert_eq!(ids, vec![CbdbGameId(0), CbdbGameId(1)]);
+        assert_eq!(mask.segment_count(), 0);
+        drop(mask);
+
+        // A writer rebuilds both from the games pair on demand.
+        crate::metadata_db::MetadataDb::open(&fx.path).unwrap();
+        let mut db = crate::Database::open(fx.path.clone()).unwrap();
+        let e4 = crate::types::MaskConstraint {
+            piece: crate::types::PieceType::Pawn,
+            color: crate::types::Color::White,
+            square: crate::types::parse_square("e4").unwrap(),
+        };
+        let mut ids: Vec<CbdbGameId> = db
+            .search_by_mask(&[e4])
+            .unwrap()
+            .iter()
+            .map(|m| m.game_id)
+            .collect();
+        ids.dedup();
+        assert_eq!(ids, vec![CbdbGameId(0)]);
 
         let _ = fs::remove_dir_all(&fx.path);
     }
@@ -1336,37 +1243,6 @@ mod tests {
         assert_eq!(storage.game_count().unwrap(), 2);
         assert!(storage.has_game(1000).unwrap());
         assert!(storage.has_game(1001).unwrap());
-
-        let _ = fs::remove_dir_all(&fx.path);
-    }
-
-    #[test]
-    fn rehead_is_idempotent_and_seals_payloads() {
-        let fx = v3_fixture();
-        let seg = fx.path.join("mask/seg_00000.dat");
-
-        assert!(rehead_segment(&seg).unwrap());
-        assert!(!rehead_segment(&seg).unwrap()); // already current
-
-        let mut file = File::open(&seg).unwrap();
-        match format::peek_header(&mut file).unwrap() {
-            format::RawHeader::Current(header) => {
-                assert!(header.is_sealed());
-                assert_eq!(header.component_id, format::component::MASK_INDEX);
-                // Payload checksum must cover the original bytes.
-                let payload_len = fs::metadata(&seg).unwrap().len() - format::HEADER_SIZE as u64;
-                let mut hasher = Xxh3::new();
-                let mut buf = vec![0u8; 1024];
-                let mut remaining = payload_len;
-                while remaining > 0 {
-                    let n = file.read(&mut buf[..remaining.min(1024) as usize]).unwrap();
-                    hasher.update(&buf[..n]);
-                    remaining -= n as u64;
-                }
-                assert_eq!(header.payload_checksum, hasher.digest());
-            }
-            other => panic!("expected current header, got {other:?}"),
-        }
 
         let _ = fs::remove_dir_all(&fx.path);
     }
@@ -1454,7 +1330,8 @@ mod tests {
             fs::write(
                 &pgn,
                 format!(
-                    "[White \"A\"]\n[Black \"B\"]\n[Result \"1-0\"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n\n\
+                    "[White \"A\"]\n[Black \"B\"]\n[Result \"1-0\"]\n[ECO \"C44\"]\n\
+                     [Annotator \"Me\"]\n\n1. e4 {{best by test}} e5 2. Nf3 Nc6 1-0\n\n\
                      [White \"C\"]\n[Black \"D\"]\n[Result \"*\"]\n[SetUp \"1\"]\n\
                      [FEN \"4k3/8/8/8/8/8/4P3/4K3 w - - 0 1\"]\n\n1. e4 Kd7 *\n\n\
                      [White \"E\"]\n[Black \"F\"]\n[Result \"1/2-1/2\"]\n\n{long}1/2-1/2\n"
@@ -1464,6 +1341,7 @@ mod tests {
             assert_eq!(db.ingest_pgn(&pgn).unwrap().games_added, 3);
             db.close().unwrap();
         }
+        downgrade_metadata_to_v6(&path);
         let games = crate::storage::Storage::open_existing(&path)
             .unwrap()
             .read_all_games()
@@ -1484,6 +1362,53 @@ mod tests {
         fs::write(path.join("games.idx"), &idx).unwrap();
         crate::games_checkpoint::rebuild(&path);
         (path, games)
+    }
+
+    /// Rewrites the compact payloads the way schema v6 stored them (JSON
+    /// text) and stamps v6, as every database of the v4 era has it.
+    fn downgrade_metadata_to_v6(path: &Path) {
+        let db = crate::metadata_db::MetadataDb::open_existing(path).unwrap();
+        let conn = db.conn_for_tests();
+        let ids: Vec<u32> = conn
+            .prepare("SELECT game_id FROM metadata")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        for id in ids {
+            let tags = db.get_custom_tags(id).unwrap();
+            if !tags.is_empty() {
+                conn.execute(
+                    "UPDATE metadata SET custom_tags = ?1 WHERE game_id = ?2",
+                    rusqlite::params![serde_json::to_string(&tags).unwrap(), id],
+                )
+                .unwrap();
+            }
+            if let Some(tree) = db.get_annotations(id).unwrap() {
+                conn.execute(
+                    "UPDATE annotations SET tree = ?1 WHERE game_id = ?2",
+                    rusqlite::params![serde_json::to_string(&tree).unwrap(), id],
+                )
+                .unwrap();
+            }
+        }
+        conn.execute_batch("PRAGMA user_version = 6;").unwrap();
+    }
+
+    /// Storage classes of the two compact payload columns, for asserting
+    /// which form a database holds.
+    fn payload_types(path: &Path) -> Vec<String> {
+        let conn = rusqlite::Connection::open(path.join("metadata.db")).unwrap();
+        conn.prepare(
+            "SELECT typeof(custom_tags) FROM metadata WHERE custom_tags IS NOT NULL \
+             UNION ALL SELECT typeof(tree) FROM annotations",
+        )
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
     }
 
     fn assert_games_match(path: &Path, expected: &[crate::storage::StoredGame]) {
@@ -1514,9 +1439,13 @@ mod tests {
         };
         assert_eq!(report.from_version, 4);
         assert_eq!(report.game_records_rewritten, 3);
+        // metadata.db, rebuilt into schema v7.
+        assert_eq!(report.files_rewritten, 1);
         assert_eq!(detect_format_version(&path).unwrap(), format::CURRENT_VERSION);
         assert!(fs::metadata(games_dat(&path)).unwrap().len() < v4_len);
         assert_games_match(&path, &games);
+        assert!(!crate::metadata_rebuild::needs_rebuild(&path).unwrap());
+        assert_eq!(payload_types(&path), vec!["blob", "blob"]);
 
         // Ids are unchanged, so the indexes stay valid as they are.
         assert!(!path.join("positions.dirty").exists());
@@ -1526,12 +1455,64 @@ mod tests {
             .search_position_ids("4k3/8/8/8/4P3/8/8/4K3 b - - 0 1")
             .unwrap();
         assert_eq!(ids, vec![CbdbGameId(1)]);
+        assert_eq!(
+            db.custom_tags(CbdbGameId(0)).unwrap(),
+            vec![("ECO".into(), "C44".into()), ("Annotator".into(), "Me".into())]
+        );
+        let tree = db.get_game_annotations(CbdbGameId(0)).unwrap().unwrap();
+        assert_eq!(tree.moves[0].comment.as_deref(), Some("best by test"));
         drop(db);
 
         assert!(matches!(
             migrate(&path).unwrap(),
             MigrationOutcome::AlreadyCurrent { .. }
         ));
+        let _ = fs::remove_dir_all(&path);
+    }
+
+    /// A current games pair beside v6 metadata (written by a build of this
+    /// era before schema v7) only has its metadata rebuilt. Until then the
+    /// database opens and reads both payload forms.
+    #[test]
+    fn migrate_rebuilds_v6_metadata_beside_a_current_pair() {
+        let (path, _) = v4_fixture();
+        migrate(&path).unwrap();
+        downgrade_metadata_to_v6(&path);
+        assert_eq!(payload_types(&path), vec!["text", "text"]);
+        {
+            let db = crate::Database::open_existing(path.clone()).unwrap();
+            assert_eq!(db.custom_tags(CbdbGameId(0)).unwrap().len(), 2);
+            assert!(db.get_game_annotations(CbdbGameId(0)).unwrap().is_some());
+        }
+        assert!(crate::metadata_rebuild::needs_rebuild(&path).unwrap());
+        assert_eq!(dry_run(&path).unwrap().files_to_rewrite, 1);
+
+        let MigrationOutcome::Migrated(report) = migrate(&path).unwrap() else {
+            panic!("expected migration");
+        };
+        assert_eq!(report.game_records_rewritten, 0);
+        assert_eq!(report.files_rewritten, 1);
+        assert_eq!(payload_types(&path), vec!["blob", "blob"]);
+        assert!(crate::verify::verify(&path, true).unwrap().is_clean());
+        assert!(matches!(
+            migrate(&path).unwrap(),
+            MigrationOutcome::AlreadyCurrent { .. }
+        ));
+        let _ = fs::remove_dir_all(&path);
+    }
+
+    /// Migration replaces files, so it refuses to run under an open handle
+    /// instead of waiting for it.
+    #[test]
+    fn migrate_refuses_while_the_database_is_open() {
+        let (path, games) = v4_fixture();
+        let reader = crate::lock::DbLock::acquire(&path, false).unwrap();
+        let err = migrate(&path).unwrap_err();
+        assert!(matches!(err, ChessBrowserError::DatabaseAccess(_)), "{err}");
+        assert_eq!(detect_format_version(&path).unwrap(), 4);
+        drop(reader);
+        migrate(&path).unwrap();
+        assert_games_match(&path, &games);
         let _ = fs::remove_dir_all(&path);
     }
 

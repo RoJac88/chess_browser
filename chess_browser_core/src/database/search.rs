@@ -108,47 +108,14 @@ impl Database {
         self.verify_mask_candidates(candidates, constraints, early_exit_per_game, on_match)
     }
 
-    /// Intersects the per-key game-id lists of the mask index. Every list is
-    /// ascending and duplicate-free, so the intersection keeps ids from the
-    /// smallest list that appear in all others.
+    /// The games whose mask-index sets hold every constrained key.
     fn mask_candidate_ids(&mut self, constraints: &[MaskConstraint]) -> Result<Vec<u32>> {
         let keys: Vec<u64> = constraints
             .iter()
             .map(|c| piece_square_key(c.piece, c.color, c.square))
             .collect();
-
         let tombstones = self.tombstone_filter()?;
-        let mut lists: Vec<Vec<u32>> = Vec::with_capacity(keys.len());
-        for &key in &keys {
-            let stream = crate::index_maintenance::FilteredIds::new(
-                self.mask_index.stream_ids(key)?,
-                tombstones.clone(),
-            );
-            lists.push(
-                stream
-                    .map(|item| item.map(|(_, id)| id))
-                    .collect::<Result<Vec<u32>>>()?,
-            );
-            if lists.last().is_some_and(Vec::is_empty) {
-                return Ok(Vec::new());
-            }
-        }
-        // Ids ascend within a segment but not across segments, and segments
-        // can overlap after parallel rebuilds; normalize before intersecting.
-        for list in &mut lists {
-            list.sort_unstable();
-            list.dedup();
-        }
-
-        lists.sort_by_key(|l| l.len());
-        let mut candidates: Vec<u32> = lists[0].clone();
-        for other in &lists[1..] {
-            candidates.retain(|id| other.binary_search(id).is_ok());
-            if candidates.is_empty() {
-                break;
-            }
-        }
-        Ok(candidates)
+        self.mask_index.games_with_all_keys(&keys, tombstones.as_ref())
     }
 
     /// Replays candidate games in id order, emitting a match for every ply

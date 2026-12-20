@@ -86,12 +86,12 @@ pub(crate) fn run_migrate(db_path: &Path, dry_run_flag: bool) -> Result<()> {
                 "  Game records re-framed: {}",
                 report.game_records_rewritten
             );
-            println!("  Segment files reheaded: {}", report.files_rewritten);
+            println!("  Other files rewritten:  {}", report.files_rewritten);
             println!(
                 "  Bytes written:          {}",
                 format_bytes(report.bytes_written)
             );
-            println!("Index contents are unchanged; no rebuild is needed.");
+            println!("Search indexes in an older format are rebuilt on first use.");
         }
     }
     Ok(())

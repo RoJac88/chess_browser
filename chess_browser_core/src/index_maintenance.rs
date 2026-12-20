@@ -258,47 +258,6 @@ where
     }
 }
 
-/// Iterator adapter dropping tombstoned game ids from a mask id stream.
-/// Items are `(segment_id, game_id)`; an entry `game_id -> valid_from`
-/// in the tombstone map drops ids read from segments older than
-/// `valid_from`, so delta-segment postings survive their own tombstone.
-pub(crate) struct FilteredIds<I: Iterator<Item = crate::Result<(u32, u32)>>> {
-    inner: I,
-    skip: Option<std::collections::HashMap<u32, u32>>,
-}
-
-impl<I> FilteredIds<I>
-where
-    I: Iterator<Item = crate::Result<(u32, u32)>>,
-{
-    pub(crate) fn new(inner: I, skip: Option<std::collections::HashMap<u32, u32>>) -> Self {
-        Self { inner, skip }
-    }
-}
-
-impl<I> Iterator for FilteredIds<I>
-where
-    I: Iterator<Item = crate::Result<(u32, u32)>>,
-{
-    type Item = crate::Result<(u32, u32)>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        loop {
-            match self.inner.next()? {
-                Ok((segment, id)) => {
-                    let keep = self.skip.as_ref().is_none_or(|map| {
-                        map.get(&id).is_none_or(|&valid_from| segment >= valid_from)
-                    });
-                    if keep {
-                        return Some(Ok((segment, id)));
-                    }
-                }
-                Err(e) => return Some(Err(e)),
-            }
-        }
-    }
-}
-
 /// Removes both maintenance lists (used after full rebuilds that make them
 /// meaningless).
 pub(crate) fn clear_all(db_path: &Path) {
