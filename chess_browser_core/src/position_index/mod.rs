@@ -486,9 +486,18 @@ impl PositionIndex {
             }
         }
 
+        // Postings are about to disappear (or already have, with missing
+        // segment files): flag the index for a rebuild before touching
+        // anything. Every opener gets this, not just `Database`, so neither
+        // a crash nor a caller that ignores `was_repaired` (`verify`) can
+        // leave an incomplete index that reports itself up to date.
+        if repaired || stale {
+            crate::database::Database::write_index_dirty_marker(db_path, kind)?;
+        }
+
         // Payloads this build cannot decode because they predate it (e.g.
         // exact segments from before the deduplicated varint layout) are
-        // dropped wholesale: the index is derived data, so marking it dirty
+        // dropped wholesale: the index is derived data, so the dirty marker
         // triggers a lazy rebuild instead of failing the open.
         let segments: Vec<SegmentId> = if stale {
             for &id in &segments {
@@ -1481,6 +1490,8 @@ mod tests {
         let index = PositionIndex::open_existing(&path, "positions", IndexKind::Exact).unwrap();
         assert!(index.was_repaired());
         assert_eq!(index.segment_count(), 0);
+        assert!(crate::database::Database::index_is_dirty(&path, IndexKind::Exact));
+        assert!(!crate::database::Database::index_is_dirty(&path, IndexKind::Mask));
 
         let _ = fs::remove_dir_all(path);
     }
@@ -1637,6 +1648,7 @@ mod tests {
         let repaired = PositionIndex::open_existing(&path, "positions", IndexKind::Exact).unwrap();
         assert!(repaired.was_repaired());
         assert_eq!(repaired.segment_count(), 2);
+        assert!(crate::database::Database::index_is_dirty(&path, IndexKind::Exact));
         assert!(
             !fs::read_to_string(path.join("positions/manifest"))
                 .unwrap()
@@ -1690,6 +1702,7 @@ mod tests {
         let healed = PositionIndex::open_existing(&path, "positions", IndexKind::Exact).unwrap();
         assert!(healed.was_repaired());
         assert_eq!(healed.segment_count(), 0);
+        assert!(crate::database::Database::index_is_dirty(&path, IndexKind::Exact));
         assert!(!idx_path.exists());
         assert!(!path.join("positions/seg_00000.dat").exists());
         let manifest = fs::read_to_string(path.join("positions/manifest")).unwrap();

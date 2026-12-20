@@ -493,6 +493,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&db_path);
     }
 
+    /// Verifying a database whose index segments predate this build drops
+    /// them like any open does, and must leave the index flagged for a
+    /// rebuild rather than empty and "up to date" (searches would then
+    /// silently find nothing).
+    #[test]
+    fn verify_flags_dropped_stale_segments_for_rebuild() {
+        use crate::position_index::IndexKind;
+        let db_path = build_db();
+        assert!(!crate::Database::index_is_dirty(&db_path, IndexKind::Mask));
+        let segment = std::fs::read_dir(db_path.join("mask"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "idx"))
+            .unwrap();
+        let mut bytes = std::fs::read(&segment).unwrap();
+        let head: &[u8; format::HEADER_SIZE] = bytes[..format::HEADER_SIZE].try_into().unwrap();
+        let mut header = format::Header::decode(head).unwrap();
+        header.component_version -= 1;
+        bytes[..format::HEADER_SIZE].copy_from_slice(&header.encode());
+        std::fs::write(&segment, bytes).unwrap();
+
+        let report = verify(&db_path, false).unwrap();
+        assert!(report.is_clean(), "{:?}", report.failures());
+        assert!(!segment.exists());
+        assert!(crate::Database::index_is_dirty(&db_path, IndexKind::Mask));
+        assert!(!crate::Database::index_is_dirty(&db_path, IndexKind::Exact));
+
+        // The next writer rebuilds it and searches find the game again.
+        let mut db = crate::Database::open_writer(db_path.clone()).unwrap();
+        let e4 = crate::types::MaskConstraint {
+            piece: crate::types::PieceType::Pawn,
+            color: crate::types::Color::White,
+            square: crate::types::parse_square("e4").unwrap(),
+        };
+        assert!(!db.search_by_mask(&[e4]).unwrap().is_empty());
+        drop(db);
+        assert!(!crate::Database::index_is_dirty(&db_path, IndexKind::Mask));
+
+        let _ = std::fs::remove_dir_all(&db_path);
+    }
+
     #[test]
     fn deep_verify_catches_flipped_record_byte() {
         let db_path = build_db();

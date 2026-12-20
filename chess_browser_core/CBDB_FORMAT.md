@@ -603,7 +603,10 @@ index for rebuild. Segments whose payload version predates the current
 component version (readers of a newer build encountering, say, exact
 segments from the older per-occurrence encoding) are dropped wholesale the
 same way: the index is derived data, so the open succeeds and the next
-query rebuilds lazily from the games pair. Both the `.idx` and `.dat`
+query rebuilds lazily from the games pair. The rebuild marker is written
+before any segment is removed, by whoever opens the index (`verify`
+included), so neither a crash nor a caller that only reads can leave
+an emptied index that reports itself up to date. Both the `.idx` and `.dat`
 headers of every segment are classified before anything is touched: a
 segment written by a **newer** build (higher component version or an
 unknown layout epoch, in either file) fails the open with
