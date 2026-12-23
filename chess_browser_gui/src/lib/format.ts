@@ -1,5 +1,7 @@
 export function formatBytes(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
+	// Averages (e.g. bytes per game) arrive fractional; whole bytes only.
+	const whole = Math.round(bytes);
+	if (whole < 1024) return `${whole} B`;
 	const units = ["KB", "MB", "GB", "TB"];
 	let value = bytes;
 	let unit = -1;
