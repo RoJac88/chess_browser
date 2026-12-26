@@ -119,6 +119,15 @@ pub fn save_config(patch: ConfigPatch, app: tauri::AppHandle) -> Result<(), Comm
     Ok(())
 }
 
+/// The built-in keybindings. The loaded config already has them merged in,
+/// so the shortcut editor needs them separately to mark customized
+/// actions and to reset them.
+#[tauri::command]
+#[specta::specta]
+pub fn get_default_keybindings() -> HashMap<String, Vec<String>> {
+    config::default_keybindings()
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn save_keybindings(

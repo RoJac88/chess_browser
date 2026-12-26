@@ -189,6 +189,12 @@ export const commands = {
 	getStyleCatalog: () => __TAURI_INVOKE<StyleCatalog>("get_style_catalog"),
 	saveConfig: (patch: ConfigPatch_Deserialize) => typedError<null, CommandError>(__TAURI_INVOKE("save_config", { patch })),
 	saveKeybindings: (keybindings: { [key in string]: string[] }) => typedError<null, CommandError>(__TAURI_INVOKE("save_keybindings", { keybindings })),
+	/**
+	 *  The built-in keybindings. The loaded config already has them merged in,
+	 *  so the shortcut editor needs them separately to mark customized
+	 *  actions and to reset them.
+	 */
+	getDefaultKeybindings: () => __TAURI_INVOKE<{ [key in string]: string[] }>("get_default_keybindings"),
 	resolveFavorites: (paths: string[]) => typedError<FavoriteEntry[], CommandError>(__TAURI_INVOKE("resolve_favorites", { paths })),
 	resolvePinnedFolders: (paths: string[]) => typedError<PinnedFolderEntry[], CommandError>(__TAURI_INVOKE("resolve_pinned_folders", { paths })),
 	getFileProperties: (path: string) => typedError<FilePropertiesDto, CommandError>(__TAURI_INVOKE("get_file_properties", { path })),

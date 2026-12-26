@@ -186,6 +186,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         config::get_style_catalog,
         config::save_config,
         config::save_keybindings,
+        config::get_default_keybindings,
         filesystem::resolve_favorites,
         filesystem::resolve_pinned_folders,
         filesystem::get_file_properties,
