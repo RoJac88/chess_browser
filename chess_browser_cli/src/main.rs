@@ -28,6 +28,7 @@ fn main() -> ExitCode {
             fen,
             limit,
         } => commands::search::run_book(&db_path, fen, limit),
+        Command::Opening { input } => commands::openings::run_opening(&input.join(" ")),
         Command::QueryMask {
             db_path,
             constraints,

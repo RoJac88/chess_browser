@@ -11,6 +11,7 @@ pub mod game_view;
 pub mod import_pipeline;
 pub mod maintenance;
 pub mod migration;
+pub mod openings;
 pub mod paste;
 pub mod pgn_db;
 pub mod paths;
