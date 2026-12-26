@@ -89,6 +89,14 @@ pub enum Command {
         #[arg(long)]
         limit: Option<usize>,
     },
+    /// Name the opening of a move sequence or a position: its ECO code and
+    /// name, from the built-in table of named openings
+    Opening {
+        /// Moves from the starting position in SAN, with or without move
+        /// numbers (1. e4 c5 2. Nf3), or a FEN; quotes are optional
+        #[arg(required = true, num_args = 1..)]
+        input: Vec<String>,
+    },
     /// Query by piece-square mask (e.g. wNf3 bKg8)
     QueryMask {
         /// Path to the database directory

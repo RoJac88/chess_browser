@@ -37,6 +37,14 @@ impl BoardState {
         Ok(format!("{uci}"))
     }
 
+    /// Plays a SAN move, as [`Self::apply_san_with_uci`] does without
+    /// building its UCI text.
+    pub(crate) fn apply_san(&mut self, san: &str) -> Result<()> {
+        let m = san.parse::<San>()?.to_move(&self.chess)?;
+        self.chess.play_unchecked(m);
+        Ok(())
+    }
+
     pub fn apply_uci(&mut self, uci: &str) -> Result<()> {
         let um: UciMove = uci.parse()?;
         let m = um.to_move(&self.chess)?;

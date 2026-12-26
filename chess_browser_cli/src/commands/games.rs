@@ -99,6 +99,10 @@ pub(crate) fn run_show(db_path: &Path, id: u32) -> Result<()> {
 
     println!("Game {}:", game.id.0);
     println!("  Initial: {}", game.initial_fen);
+    println!(
+        "  Opening: {}",
+        crate::commands::openings::describe_game(&game.initial_fen, &game.moves)
+    );
     println!("  Moves ({} total):", game.moves.len());
 
     for (i, uci) in game.moves.iter().enumerate() {
