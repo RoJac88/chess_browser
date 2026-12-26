@@ -34,6 +34,7 @@ import {
 	FaSolidForwardStep,
 	FaSolidGear,
 	FaSolidHandPointer,
+	FaSolidKeyboard,
 	FaSolidListCheck,
 	FaSolidLock,
 	FaSolidMagnifyingGlass,
@@ -50,6 +51,7 @@ import {
 	FaSolidStar,
 	FaSolidTowerBroadcast,
 	FaSolidTrash,
+	FaSolidTriangleExclamation,
 	FaSolidWrench,
 	FaSolidXmark,
 } from "solid-icons/fa";
@@ -365,4 +367,16 @@ export function HandIcon(props: IconProps) {
 
 export function BoardEditorIcon(props: IconProps) {
 	return <FaSolidChessBoard {...props} />;
+}
+
+export function KeyboardIcon(props: IconProps) {
+	return <FaSolidKeyboard {...props} />;
+}
+
+export function AddIcon(props: IconProps) {
+	return <FaSolidPlus {...props} />;
+}
+
+export function WarningIcon(props: IconProps) {
+	return <FaSolidTriangleExclamation {...props} />;
 }

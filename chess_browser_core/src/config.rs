@@ -1970,9 +1970,14 @@ pub fn write_config_file_at(path: &Path, config: &Config) -> Result<(), String> 
 }
 
 
-/// Replaces the `[keybindings]` table in an existing file while preserving
-/// every other comment and byte of formatting (`toml_edit` round-trip,
-/// unlike the canonical full rewrite in [`write_config_file_at`]).
+/// Writes `keybindings` into the `[keybindings]` table of an existing file
+/// while preserving every comment and byte of formatting it can
+/// (`toml_edit` round-trip, unlike the canonical full rewrite in
+/// [`write_config_file_at`]). Entries are edited in place: unchanged ones
+/// are left untouched, changed ones keep their position and comments, new
+/// actions are appended in sorted order and actions missing from
+/// `keybindings` are removed. The shortcut editor saves on every edit, so
+/// a hand-maintained table must not be reordered or stripped each time.
 pub fn write_keybindings_preserving_comments(
     path: &Path,
     keybindings: HashMap<String, Vec<String>>,
@@ -1986,18 +1991,56 @@ pub fn write_keybindings_preserving_comments(
     let mut document = content
         .parse::<toml_edit::DocumentMut>()
         .map_err(|e| format!("Failed to parse config: {e}"))?;
-    let mut table = toml_edit::Table::new();
-    for (action, bindings) in keybindings {
+    if !document
+        .get("keybindings")
+        .is_some_and(toml_edit::Item::is_table)
+    {
+        document["keybindings"] = toml_edit::Item::Table(toml_edit::Table::new());
+    }
+    let table = document["keybindings"]
+        .as_table_mut()
+        .expect("[keybindings] was just ensured to be a table");
+
+    let removed: Vec<String> = table
+        .iter()
+        .map(|(action, _)| action.to_string())
+        .filter(|action| !keybindings.contains_key(action))
+        .collect();
+    for action in removed {
+        table.remove(&action);
+    }
+
+    let binding_array = |bindings: &[String]| {
         let mut values = toml_edit::Array::new();
         for binding in bindings {
-            values.push(binding);
+            values.push(binding.as_str());
         }
-        table.insert(
-            &action,
-            toml_edit::Item::Value(toml_edit::Value::Array(values)),
-        );
+        toml_edit::Value::Array(values)
+    };
+    let mut added: Vec<&String> = Vec::new();
+    for (action, bindings) in &keybindings {
+        let Some(item) = table.get_mut(action) else {
+            added.push(action);
+            continue;
+        };
+        let current: Option<Vec<&str>> = item
+            .as_array()
+            .and_then(|values| values.iter().map(toml_edit::Value::as_str).collect());
+        if current.is_some_and(|current| current.iter().eq(bindings.iter())) {
+            continue;
+        }
+        let mut value = binding_array(bindings);
+        // The value's decor holds a trailing `# comment` on its line.
+        if let Some(previous) = item.as_value() {
+            *value.decor_mut() = previous.decor().clone();
+        }
+        *item = toml_edit::Item::Value(value);
     }
-    document["keybindings"] = toml_edit::Item::Table(table);
+    added.sort();
+    for action in added {
+        table.insert(action, toml_edit::Item::Value(binding_array(&keybindings[action])));
+    }
+
     fs::write(path, document.to_string()).map_err(|e| format!("Failed to write config: {e}"))?;
     Ok(())
 }
@@ -2845,6 +2888,63 @@ mod tests {
             config.keybindings["explorer.select-previous"],
             ["ArrowUp", "K"]
         );
+    }
+
+    #[test]
+    fn keybinding_writes_edit_the_table_in_place() {
+        let path = test_config_path("keybindings-in-place");
+        fs::write(
+            &path,
+            "# my config\nfont_size = 1.1\n\n\
+             [keybindings]\n\
+             # navigation\n\
+             \"move.advance\" = [\"ArrowRight\", \"J\"] # vim-ish\n\
+             \"board.flip\" = [\"F\"]\n\
+             \"game.save\" = [\"Primary+S\"]\n\
+             \"stale.action\" = []\n\n\
+             [game_viewer]\n\
+             # keep me\n",
+        )
+        .unwrap();
+
+        let bindings = HashMap::from([
+            ("move.advance".to_string(), vec!["ArrowRight".to_string()]),
+            ("board.flip".to_string(), vec!["F".to_string()]),
+            ("game.save".to_string(), vec!["Primary+S".to_string()]),
+            ("engine.toggle".to_string(), vec!["L".to_string()]),
+            ("board.toggle-nav".to_string(), vec![]),
+        ]);
+        write_keybindings_preserving_comments(&path, bindings).unwrap();
+        let written = fs::read_to_string(&path).unwrap();
+        fs::remove_file(&path).ok();
+
+        assert_eq!(
+            written,
+            "# my config\nfont_size = 1.1\n\n\
+             [keybindings]\n\
+             # navigation\n\
+             \"move.advance\" = [\"ArrowRight\"] # vim-ish\n\
+             \"board.flip\" = [\"F\"]\n\
+             \"game.save\" = [\"Primary+S\"]\n\
+             \"board.toggle-nav\" = []\n\
+             \"engine.toggle\" = [\"L\"]\n\n\
+             [game_viewer]\n\
+             # keep me\n",
+        );
+    }
+
+    #[test]
+    fn keybinding_writes_add_a_missing_table() {
+        let path = test_config_path("keybindings-missing");
+        fs::write(&path, "font_size = 1.1\n").unwrap();
+        let bindings = HashMap::from([("board.flip".to_string(), vec!["F".to_string()])]);
+        write_keybindings_preserving_comments(&path, bindings).unwrap();
+        let written = fs::read_to_string(&path).unwrap();
+        fs::remove_file(&path).ok();
+
+        let (config, _, _) = parse_config(&written).expect("written config parses");
+        assert_eq!(config.font_size, Some(1.1));
+        assert_eq!(config.keybindings["board.flip"], ["F"]);
     }
 
     #[test]

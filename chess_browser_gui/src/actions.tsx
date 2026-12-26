@@ -2,12 +2,13 @@ import {
 	type Accessor,
 	createContext,
 	createEffect,
-	createSignal,
 	type JSX,
 	onCleanup,
 	onMount,
 	useContext,
 } from "solid-js";
+import { actionLayerRank } from "./keymap";
+import { normalizeBinding, normalizeTrigger } from "./lib/keybindings";
 
 export type ActionId = keyof typeof actionRegistry;
 
@@ -22,7 +23,7 @@ export const actionRegistry = {
 	"game.paste": { id: "game.paste", label: "Paste game or position" },
 	"game.undo": { id: "game.undo", label: "Undo" },
 	"game.redo": { id: "game.redo", label: "Redo" },
-	"game.play-pause": { id: "game.play-pause", label: "Play / Pause" },
+	"game.play-pause": { id: "game.play-pause", label: "Play or pause" },
 	"game.edit-metadata": { id: "game.edit-metadata", label: "Edit metadata" },
 	"game.set-position": { id: "game.set-position", label: "Set up position" },
 	"game.set-position-confirm": {
@@ -60,7 +61,7 @@ export const actionRegistry = {
 	},
 	"move.insert-engine-move": {
 		id: "move.insert-engine-move",
-		label: "Insert engine move (prompt)",
+		label: "Insert engine move",
 	},
 	"move.insert-engine-move-mainline": {
 		id: "move.insert-engine-move-mainline",
@@ -273,7 +274,7 @@ export const actionRegistry = {
 	"app.open-settings": { id: "app.open-settings", label: "Open settings" },
 	"app.toggle-keybindings": {
 		id: "app.toggle-keybindings",
-		label: "Toggle keybindings dialog",
+		label: "Show keyboard shortcuts",
 	},
 	"explorer.focus-address": {
 		id: "explorer.focus-address",
@@ -450,7 +451,6 @@ interface Registration {
 interface Actions {
 	register: (registration: Registration) => () => void;
 	dispatchAction: (id: ActionId, context?: unknown, event?: Event) => void;
-	registeredActions: Accessor<ActionId[]>;
 }
 
 const ActionsContext = createContext<Actions>();
@@ -459,48 +459,10 @@ function isExclusiveAction(id: ActionId): boolean {
 	return id.startsWith("dialog.");
 }
 
-function normalizedKey(key: string): string {
-	if (key === "Plus") return "+";
-	if (key === "Equals") return "=";
-	if (key === "Minus") return "-";
-	if (key === " ") return "Space";
-	if (key.length === 1) return key.toUpperCase();
-	return key;
-}
-
-export function normalizeTrigger(event: KeyboardEvent): string | null {
-	if (
-		event.isComposing ||
-		["Control", "Alt", "Shift", "Meta"].includes(event.key)
-	)
-		return null;
-	const parts: string[] = [];
-	if (event.ctrlKey) parts.push("Ctrl");
-	if (event.altKey) parts.push("Alt");
-	if (event.shiftKey) parts.push("Shift");
-	if (event.metaKey) parts.push("Meta");
-	parts.push(normalizedKey(event.key));
-	return parts.join("+");
-}
-
 function isEditableTarget(target: EventTarget | null): boolean {
 	if (!(target instanceof HTMLElement)) return false;
 	if (target.isContentEditable) return true;
 	return ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
-}
-
-function normalizeBinding(binding: string): string {
-	const primary = navigator.platform.toLowerCase().includes("mac")
-		? "Meta"
-		: "Ctrl";
-	const parts = binding
-		.split("+")
-		.map((part) => (part === "Primary" ? primary : part));
-	const key = parts.pop() ?? "";
-	const modifiers = ["Ctrl", "Alt", "Shift", "Meta"].filter((modifier) =>
-		parts.includes(modifier),
-	);
-	return [...modifiers, normalizedKey(key)].join("+");
 }
 
 export function ActionProvider(props: {
@@ -509,7 +471,6 @@ export function ActionProvider(props: {
 }) {
 	const registrations = new Set<Registration>();
 	let triggerMap = new Map<string, ActionId[]>();
-	const [registrationVersion, setRegistrationVersion] = createSignal(0);
 
 	createEffect(() => {
 		const overrides = props.keybindings() ?? {};
@@ -525,20 +486,9 @@ export function ActionProvider(props: {
 
 	const register = (registration: Registration) => {
 		registrations.add(registration);
-		setRegistrationVersion((version) => version + 1);
 		return () => {
 			registrations.delete(registration);
-			setRegistrationVersion((version) => version + 1);
 		};
-	};
-
-	const registeredActions = (): ActionId[] => {
-		registrationVersion();
-		const present = new Set<ActionId>();
-		for (const registration of registrations) present.add(registration.id);
-		return (Object.keys(actionRegistry) as ActionId[]).filter((id) =>
-			present.has(id),
-		);
 	};
 
 	/**
@@ -573,16 +523,27 @@ export function ActionProvider(props: {
 			const trigger = normalizeTrigger(event);
 			if (!trigger) return;
 			const editable = isEditableTarget(event.target);
-			let handled = false;
+			// One key can mean different things in nested contexts (next move
+			// on the board, next row in a focused list, next line in an open
+			// picker): of the actions this press reaches, only the innermost
+			// layer's run (see keymap.ts).
+			const reached: { registration: Registration; rank: number }[] = [];
 			for (const id of triggerMap.get(trigger) ?? []) {
+				const rank = actionLayerRank(id);
 				for (const registration of handlersFor(
 					id,
 					(r) =>
 						!(editable && !r.allowInEditable) && !(r.when && !r.when(event)),
 				)) {
-					registration.run();
-					handled ||= registration.preventDefault ?? true;
+					reached.push({ registration, rank });
 				}
+			}
+			const top = Math.max(...reached.map((entry) => entry.rank));
+			let handled = false;
+			for (const { registration, rank } of reached) {
+				if (rank !== top) continue;
+				registration.run();
+				handled ||= registration.preventDefault ?? true;
 			}
 			if (handled) event.preventDefault();
 		};
@@ -595,7 +556,6 @@ export function ActionProvider(props: {
 			value={{
 				register,
 				dispatchAction,
-				registeredActions,
 			}}
 		>
 			{props.children}
@@ -608,15 +568,6 @@ export function useAction(registration: Registration): void {
 	if (!actions)
 		throw new Error("useAction must be used within an ActionProvider");
 	onMount(() => onCleanup(actions.register(registration)));
-}
-
-export function useRegisteredActions(): Accessor<ActionId[]> {
-	const actions = useContext(ActionsContext);
-	if (!actions)
-		throw new Error(
-			"useRegisteredActions must be used within an ActionProvider",
-		);
-	return actions.registeredActions;
 }
 
 export function useDispatch(): (

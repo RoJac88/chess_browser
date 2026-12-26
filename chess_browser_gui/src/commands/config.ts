@@ -26,3 +26,17 @@ export function saveConfig(patch: ConfigPatch): Promise<void> {
 		silent: true,
 	}).then(() => {});
 }
+
+/** The built-in keybindings (the loaded config has them merged in). */
+export function getDefaultKeybindings(): Promise<Record<string, string[]>> {
+	return fromRaw(gen.getDefaultKeybindings());
+}
+
+/** Writes the whole `[keybindings]` table, keeping the file's comments. */
+export function saveKeybindings(
+	keybindings: Record<string, string[]>,
+): Promise<void> {
+	return fromResult(gen.saveKeybindings(keybindings), { silent: true }).then(
+		() => {},
+	);
+}

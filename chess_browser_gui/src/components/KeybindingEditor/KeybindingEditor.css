@@ -1,0 +1,241 @@
+/* Fills its container (a settings tab, a dialog body): the toolbar and
+   footer stay put while the list scrolls. */
+.keymap {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-md);
+	height: 100%;
+	min-height: 0;
+}
+
+.keymap__toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--spacing-sm);
+}
+
+.keymap__search {
+	flex: 1 1 200px;
+	min-width: 0;
+}
+
+.keymap__search-leading {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--spacing-sm);
+	padding-right: var(--spacing-xs);
+}
+
+.keymap__list {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	scrollbar-gutter: stable;
+}
+
+.keymap-group__rows {
+	display: flex;
+	flex-direction: column;
+}
+
+/* --- Rows --- */
+
+.keymap-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: var(--spacing-xs) var(--spacing-md);
+	min-height: var(--control-height-md);
+	padding: var(--spacing-2xs) var(--spacing-sm);
+	border-radius: var(--border-radius);
+}
+
+.keymap-row:hover,
+.keymap-row:focus-within,
+.keymap-row--capturing {
+	background: var(--color-bg-hover);
+}
+
+.keymap-row__text {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.keymap-row__label {
+	font-size: var(--text-body);
+	color: var(--color-text-primary);
+}
+
+.keymap-row__caption {
+	font-size: var(--text-caption);
+	color: var(--color-text-muted);
+}
+
+.keymap-row__caption--capturing {
+	color: var(--color-accent);
+}
+
+.keymap-row__keys {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--spacing-xs);
+}
+
+/* Shown on hover and focus, so unassigned rows read as empty. */
+.keymap-row__add {
+	opacity: 0;
+	transition: opacity var(--duration-fast);
+}
+
+.keymap-row:hover .keymap-row__add,
+.keymap-row:focus-within .keymap-row__add,
+.keymap-row__add.icon-button--active {
+	opacity: 1;
+}
+
+/* Hidden, not removed: keeps the keys column from shifting. */
+.keymap-row__reset--hidden {
+	visibility: hidden;
+}
+
+.keymap-row__conflict {
+	grid-column: 1 / -1;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--spacing-2xs) var(--spacing-sm);
+	font-size: var(--text-caption);
+	color: var(--color-text-warning);
+}
+
+/* --- Key chips --- */
+
+/* Just the key caps at rest; the frame shows on hover, on a conflict and
+   while a new shortcut is being typed. */
+.keymap-chip {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	border: 1px solid transparent;
+	border-radius: var(--border-radius);
+}
+
+.keymap-chip:hover,
+.keymap-chip:focus-within {
+	border-color: var(--color-border);
+}
+
+.keymap-chip .keymap-chip__keys {
+	min-height: var(--control-height-sm);
+	padding: 0 var(--spacing-2xs);
+	border: none;
+	font-weight: var(--font-weight-normal);
+}
+
+/* A badge on the chip's corner, so it takes no room in the row. */
+.keymap-chip .keymap-chip__remove {
+	position: absolute;
+	top: calc(-1 * var(--spacing-sm));
+	right: calc(-1 * var(--spacing-sm));
+	width: var(--spacing-lg);
+	height: var(--spacing-lg);
+	border: 1px solid var(--color-border);
+	border-radius: var(--border-radius-full);
+	background: var(--color-bg-surface);
+	opacity: 0;
+	pointer-events: none;
+}
+
+.keymap-chip:hover .keymap-chip__remove,
+.keymap-chip:focus-within .keymap-chip__remove {
+	opacity: 1;
+	pointer-events: auto;
+}
+
+.keymap-chip--conflict,
+.keymap-chip--conflict:hover {
+	border-color: var(--color-warning);
+}
+
+.keymap-chip--capturing,
+.keymap-chip--capturing:hover {
+	border-color: var(--color-accent);
+	box-shadow: var(--focus-ring);
+}
+
+.keymap-chip--pending {
+	gap: var(--spacing-2xs);
+	min-height: var(--control-height-sm);
+	padding: 0 var(--spacing-sm);
+}
+
+.keymap-chip__prompt {
+	font-size: var(--text-caption);
+	color: var(--color-text-secondary);
+}
+
+/* --- Key caps --- */
+
+.key-combo {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--spacing-2xs);
+	font-family: var(--font-family);
+	font-size: var(--text-caption);
+}
+
+.key-combo__key {
+	min-width: 1.75em;
+	padding: 0 var(--spacing-xs);
+	border: 1px solid var(--color-border);
+	border-bottom-width: 2px;
+	border-radius: var(--border-radius-sm);
+	background: var(--color-bg-primary);
+	color: var(--color-text-primary);
+	font-family: inherit;
+	font-size: inherit;
+	line-height: var(--leading-normal);
+	text-align: center;
+}
+
+/* --- Footer --- */
+
+.keymap__footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--spacing-md);
+	padding-top: var(--spacing-sm);
+	border-top: 1px solid var(--color-separator);
+	font-size: var(--text-caption);
+	color: var(--color-text-secondary);
+}
+
+.keymap__path {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.keymap__path code {
+	font-family: var(--font-family-mono);
+}
+
+/* --- F1 dialog --- */
+
+/* Fixed height, so the dialog does not resize as the search narrows the
+   list; the editor scrolls its own list. */
+.keymap-dialog {
+	height: min(640px, 80vh);
+}
+
+.keymap-dialog__body {
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}

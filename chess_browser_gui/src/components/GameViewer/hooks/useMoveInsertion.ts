@@ -233,10 +233,28 @@ export function useMoveInsertion(
 			handlePromotionSelect(promotion.role);
 		},
 	});
-	useAction({ id: "move.cancel-promotion", run: handlePromotionCancel });
-	useAction({ id: "move.cancel-insert", run: cancelInsertDialog });
-	useAction({ id: "move.insert-mainline", run: confirmInsertAsMainline });
-	useAction({ id: "move.insert-variation", run: confirmInsertAsVariation });
+	// Prompt keys: live only while their prompt is open, so a key bound to
+	// them does not shadow the board's keys the rest of the time.
+	useAction({
+		id: "move.cancel-promotion",
+		when: showPromotionDialog,
+		run: handlePromotionCancel,
+	});
+	useAction({
+		id: "move.cancel-insert",
+		when: showInsertDialog,
+		run: cancelInsertDialog,
+	});
+	useAction({
+		id: "move.insert-mainline",
+		when: showInsertDialog,
+		run: confirmInsertAsMainline,
+	});
+	useAction({
+		id: "move.insert-variation",
+		when: showInsertDialog,
+		run: confirmInsertAsVariation,
+	});
 	useAction({
 		id: "move.insert-engine-move-mainline",
 		run: () => void insertEngineMove("mainline"),
