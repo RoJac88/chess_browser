@@ -1080,6 +1080,11 @@ export type GameTreeNode = {
 	comment: string | null,
 	tags: CommentTag[],
 	children: GameTreeNode[],
+	/**
+	 *  The opening named at this node's position, if any (see
+	 *  [`crate::openings`]).
+	 */
+	opening: OpeningName | null,
 };
 
 export type GameViewData = {
@@ -1236,6 +1241,11 @@ export type MoveResult = {
 	is_checkmate: boolean,
 	legal_moves: { [key in string]: string[] },
 	san: string,
+	/**
+	 *  The opening named at the position after the move, if any (see
+	 *  [`crate::openings`]).
+	 */
+	opening: OpeningName | null,
 };
 
 /**
@@ -1243,6 +1253,15 @@ export type MoveResult = {
  *  * prompting for a reference database). Payload carries no data — JSON `null`. 
  */
 export type OpenSettings = null;
+
+/**
+ *  An opening's ECO code and name, as positions sent to the frontend carry
+ *  them (game tree nodes, move results, book moves).
+ */
+export type OpeningName = {
+	eco: string,
+	name: string,
+};
 
 /**  What the reference database knows about the analysed opening. */
 export type OpeningReport = {
@@ -1376,6 +1395,8 @@ export type PositionInfo = {
 	legal_moves: { [key in string]: string[] },
 	/**  True when [`BoardState::is_chess960_start`] holds for this position. */
 	is_chess960_start: boolean,
+	/**  The opening named at this position, if any (see [`crate::openings`]). */
+	opening: OpeningName | null,
 };
 
 export type ProviderDto = "lichess" | "chess_com";

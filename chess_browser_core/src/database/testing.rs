@@ -1608,6 +1608,7 @@ mod tests {
             comment: None,
             tags: vec![],
             children: vec![],
+            opening: None,
         });
 
         let ann = annotated_game_from_tree(view.initial_comment.clone(), &tree);

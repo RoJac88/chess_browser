@@ -85,6 +85,7 @@ import { InsertMoveDialog } from "./InsertMoveDialog";
 import { MoveContextMenu } from "./MoveContextMenu";
 import { MoveList } from "./MoveList";
 import { MoveNavigator } from "./MoveNavigator";
+import { OpeningLabel } from "./OpeningLabel";
 import { PasteConflictDialog } from "./PasteConflictDialog";
 import { PromotionDialog } from "./PromotionDialog";
 import { SaveGameDialog } from "./SaveGameDialog";
@@ -319,6 +320,13 @@ export function GameViewer(props: GameViewerProps) {
 				return gameStore.hasClocks();
 		}
 	});
+
+	// At the start of the game the header names the game's own opening;
+	// elsewhere, the opening of the position reached so far.
+	const headerOpening = () =>
+		gameStore.currentPath().length === 0
+			? gameStore.gameOpening()
+			: gameStore.currentOpening();
 
 	// A persisted "games" tab with no playlist (direct open, single-game
 	// database, expired key) falls back to notation; the tab bar hides Games.
@@ -867,6 +875,9 @@ export function GameViewer(props: GameViewerProps) {
 													: ""}
 												{gameStore.gameData()!.tags.date}
 											</div>
+											<Show when={headerOpening()}>
+												{(opening) => <OpeningLabel opening={opening()} />}
+											</Show>
 										</div>
 										<Show when={gameStore.gameData()!.initial_comment}>
 											<div

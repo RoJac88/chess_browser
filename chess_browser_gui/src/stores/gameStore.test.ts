@@ -21,6 +21,7 @@ function emptyTree(fen: string) {
 		comment: null,
 		tags: [],
 		children: [],
+		opening: null,
 	};
 }
 
@@ -56,6 +57,7 @@ function info(fen: string, is_chess960_start: boolean): PositionInfoDto {
 		is_checkmate: false,
 		legal_moves: {},
 		is_chess960_start,
+		opening: null,
 	};
 }
 
@@ -72,6 +74,7 @@ function moveNode(san: string, uci: string, children: GameTreeNode[] = []) {
 		comment: null,
 		tags: [],
 		children,
+		opening: null,
 	};
 }
 
