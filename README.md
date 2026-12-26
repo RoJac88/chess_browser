@@ -107,6 +107,7 @@ for large imports on a server, and for maintenance.
 ```sh
 chess_browser_cli import games.cbdb twic.pgn        # create or extend a database from a PGN file
 chess_browser_cli book games.cbdb "<FEN>"           # opening statistics for a position
+chess_browser_cli opening 1. e4 c5 2. Nf3 d6        # ECO code and name of some moves or a FEN
 chess_browser_cli query-mask games.cbdb wNe5 bNf6   # games where these pieces stood together
 chess_browser_cli status games.cbdb                 # size, health and index state
 chess_browser_cli verify --deep games.cbdb          # check every checksum
@@ -127,9 +128,9 @@ Nf3           226    11%     101/59/66   2272   2329
 c4            163     8%      73/44/46   2292   2349
 ```
 
-Run `chess_browser_cli --help`, or `--help` after any command, for the full list: `list`, `show`,
-`query-position`, `reindex`, `compact`, `vacuum`, `purge`, `migrate` and the `tracker`
-subcommands.
+Run `chess_browser_cli --help`, or `--help` after any command, for the full list: `list`, `show`
+(which also names the game's opening), `query-position`, `reindex`, `compact`, `vacuum`, `purge`,
+`migrate` and the `tracker` subcommands.
 
 ## Building from source
 
