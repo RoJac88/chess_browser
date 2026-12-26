@@ -13,6 +13,12 @@ export interface DbStatusBannersProps {
 	/** Closing the incompatible-version banner closes the whole window. */
 	onIncompatibleClose: () => void;
 	onDismissOldCbdb: () => void;
+	/** A cbdb with games stored before opening names were kept. */
+	openingsMissing: boolean;
+	/** Progress text of the running `classify-openings` task, if any. */
+	classifyProgress: string | null;
+	onClassifyOpenings: () => void;
+	onDismissOpeningsMissing: () => void;
 	pgnErrors: PgnParseError[];
 	onDismissPgnErrors: () => void;
 	loadError: CommandError | null;
@@ -22,8 +28,9 @@ export interface DbStatusBannersProps {
 }
 
 /** The pane's stacked status banners: index-rebuild progress, ChessBase
- * read-only notice, old-cbdb/incompatible-version danger banner, PGN
- * parse-error notice and the generic load-error banner. */
+ * read-only notice, old-cbdb/incompatible-version danger banner, the
+ * unclassified-openings notice, PGN parse-error notice and the generic
+ * load-error banner. */
 export function DbStatusBanners(props: DbStatusBannersProps) {
 	return (
 		<>
@@ -84,6 +91,32 @@ export function DbStatusBanners(props: DbStatusBannersProps) {
 					}
 				>
 					This database requires an upgrade to the current format.
+				</StatusMessage>
+			</Show>
+			<Show
+				when={props.openingsMissing && !props.isOldCbdb && !props.loadError}
+			>
+				<StatusMessage
+					variant="info"
+					class="status-message--standalone"
+					onDismiss={
+						props.classifyProgress ? undefined : props.onDismissOpeningsMissing
+					}
+					dismissLabel="Dismiss"
+					actions={
+						<Show when={!props.classifyProgress}>
+							<Button
+								variant="cancel"
+								size="sm"
+								onClick={props.onClassifyOpenings}
+							>
+								Classify openings
+							</Button>
+						</Show>
+					}
+				>
+					{props.classifyProgress ??
+						"Games stored before this version have no ECO code or opening yet. Classify them once to see and sort them all."}
 				</StatusMessage>
 			</Show>
 			<Show when={props.pgnErrors.length > 0}>

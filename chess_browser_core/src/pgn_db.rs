@@ -42,6 +42,7 @@ pub struct PgnListedGame {
     pub round: Option<String>,
     pub result: Option<GameResult>,
     pub moves: u32,
+    pub opening: Option<crate::openings::OpeningKey>,
 }
 
 /// One server-side page over the game catalog.
@@ -72,6 +73,8 @@ pub struct PgnGame {
     pub tags: GameTags,
     pub outcome: Option<GameResult>,
     pub moves: u32,
+    /// The game's opening, classified when the file is read.
+    pub opening: Option<crate::openings::OpeningKey>,
 }
 
 /// The fully editable payload of one game, as passed to [`PgnDatabase::save_game`].
@@ -298,6 +301,7 @@ impl PgnDatabase {
                 tags: g.tags,
                 outcome: g.outcome,
                 moves: g.moves,
+                opening: g.opening,
             });
         }
 
@@ -386,7 +390,7 @@ impl PgnDatabase {
         let mut matched = 0u32;
         let mut keyed: Vec<(SortKey, u32)> = Vec::new();
         for (i, game) in self.games.iter().enumerate() {
-            if !filter.matches(&game.tags, game.moves) {
+            if !filter.matches(&game.tags, game.moves, game.opening) {
                 continue;
             }
             matched += 1;
@@ -1126,6 +1130,8 @@ fn sort_key(sort: &str, index: u32, game: &PgnGame) -> SortKey {
         "black_elo" => SortKey::Num(tags.black_elo.map(u32::from)),
         "moves" => SortKey::Num(Some(game.moves)),
         "result" => SortKey::Text(tags.result.map(|r| r.as_pgn_str().to_string())),
+        // By ECO code, then name within a code, like the CBDB listing.
+        "eco" | "opening" => SortKey::Num(game.opening.map(crate::openings::OpeningKey::get)),
         // Unknown columns fall back to the date ordering, matching the CBDB
         // listing. A missing date sorts like an all-NULL tuple.
         _ => SortKey::Date(tags.date.unwrap_or(crate::types::GameDate {
@@ -1149,6 +1155,7 @@ fn listed_game(id: PgnGameIndex, g: &PgnGame) -> PgnListedGame {
         round: g.tags.round.clone(),
         result: g.tags.result,
         moves: g.moves,
+        opening: g.opening,
     }
 }
 
@@ -2674,6 +2681,7 @@ mod tests {
         let mut pgn_text = String::new();
         for (i, game) in games.iter().enumerate() {
             sql_db.append(i as u32, &game.tags, game.moves as u16).unwrap();
+            sql_db.update_opening_keys(&[(i as u32, game.opening())]).unwrap();
             pgn_text.push_str(&testgen::game_to_pgn(game));
         }
         let pgn_path = dir.path().join("parity.pgn");
@@ -2695,7 +2703,12 @@ mod tests {
             assert_eq!(listed.round.as_deref(), game.tags.round.as_deref());
             assert_eq!(listed.result, game.tags.result);
             assert_eq!(listed.date, game.tags.date);
+            assert_eq!(listed.opening, game.opening(), "game {i} opening");
         }
+        // The dataset reaches several openings, and some games none.
+        let openings: std::collections::HashSet<_> =
+            games.iter().map(testgen::CaseGame::opening).collect();
+        assert!(openings.len() > 5 && openings.contains(&None), "{openings:?}");
 
         let queries: Vec<_> = {
             let mut rng = XorShift::new(0xD1FF_3D00);

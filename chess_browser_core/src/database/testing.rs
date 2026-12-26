@@ -4346,7 +4346,7 @@ mod bulk_import_tests {
                 .unwrap(),
             15_000
         );
-        // `finish` recreated the six import indexes.
+        // `finish` recreated the import indexes.
         let names = metadata_index_names(&db_path);
         for expected in [
             "idx_metadata_black",
@@ -4355,6 +4355,7 @@ mod bulk_import_tests {
             "idx_metadata_date",
             "idx_metadata_deleted",
             "idx_metadata_event",
+            "idx_metadata_opening",
             "idx_metadata_white",
             "idx_metadata_white_elo",
         ] {
@@ -4425,8 +4426,11 @@ mod bulk_import_tests {
             session.abort();
         }
         // Committed batches survive the abort; the pending window does not.
+        // Every imported game is classified, so the opening index is back
+        // too.
         assert_eq!(db.game_count().unwrap(), 10_240);
-        assert_eq!(metadata_index_names(&db_path).len(), 8);
+        assert_eq!(metadata_index_names(&db_path).len(), 9);
+        assert!(db.openings_ready().unwrap());
 
         // Reopen and query: the database is fully usable.
         db.close().unwrap();
@@ -4451,7 +4455,7 @@ mod bulk_import_tests {
             .unwrap();
         session.abort();
         assert_eq!(db.game_count().unwrap(), 10_240);
-        assert_eq!(metadata_index_names(&db_path).len(), 8);
+        assert_eq!(metadata_index_names(&db_path).len(), 9);
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);
@@ -4933,7 +4937,7 @@ mod import_session_tests {
                 .map(|row| row.unwrap())
                 .collect()
         };
-        assert_eq!(names.len(), 8, "{names:?}");
+        assert_eq!(names.len(), 9, "{names:?}");
 
         db.close().unwrap();
         let _ = std::fs::remove_dir_all(&db_path);

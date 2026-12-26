@@ -36,6 +36,14 @@ export const commands = {
 	dateTo: string | null,
 	minMoves: number | null,
 	maxMoves: number | null,
+	/**
+	 *  First and last ECO code of a range (`B90`, `B99`); either may be
+	 *  left out. A code that does not parse imposes nothing.
+	 */
+	ecoFrom: string | null,
+	ecoTo: string | null,
+	/**  Text the opening's name must contain, ignoring case. */
+	opening: string | null,
 	boardMode: string | null,
 	boardFen: string | null,
 	boardPieces: BoardPieceDto[] | null,
@@ -58,6 +66,14 @@ export const commands = {
 	 *  board search retries from scratch.
 	 */
 	cancelIndexRebuild: (path: string) => typedError<boolean, CommandError>(__TAURI_INVOKE("cancel_index_rebuild", { path })),
+	/**
+	 *  Whether every game of the database at `path` has its opening, so the
+	 *  game list's opening columns are complete. False only for a CBDB whose
+	 *  games predate opening classification (or were classified with other
+	 *  opening data) until its `classify-openings` task runs; PGN files are
+	 *  classified as they are read and ChessBase files carry ECO codes.
+	 */
+	openingsReady: (path: string) => typedError<boolean, CommandError>(__TAURI_INVOKE("openings_ready", { path })),
 	/**
 	 *  Players tab rows. Returns the cached `Arc` directly instead of a cloned
 	 *  `Vec` so repeated tab activations stay allocation-free apart from JSON
@@ -951,6 +967,14 @@ export type FilterDto = {
 	dateTo: string | null,
 	minMoves: number | null,
 	maxMoves: number | null,
+	/**
+	 *  First and last ECO code of a range (`B90`, `B99`); either may be
+	 *  left out. A code that does not parse imposes nothing.
+	 */
+	ecoFrom: string | null,
+	ecoTo: string | null,
+	/**  Text the opening's name must contain, ignoring case. */
+	opening: string | null,
 	boardMode: string | null,
 	boardFen: string | null,
 	boardPieces: BoardPieceDto[] | null,
@@ -1041,6 +1065,13 @@ export type GameRecordDto = {
 	result: string,
 	moves: number,
 	deleted: boolean,
+	/**  ECO code of the game's opening (`B90`); empty without one. */
+	eco: string,
+	/**
+	 *  The opening's name; empty without one, and for ChessBase games,
+	 *  whose headers record the ECO code alone.
+	 */
+	opening: string,
 };
 
 /**

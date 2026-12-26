@@ -518,17 +518,19 @@ fn replay_edit_metadata(
         let tx = metadata.begin_transaction()?;
         let game_id_u32 = game_id as u32;
         metadata.update_tags(game_id_u32, &tags, moves_count as u16)?;
-        // Best-effort repair of the v5 book columns from the stored game;
-        // failures are harmless (the backfill task repairs them later).
+        // Best-effort repair of the columns derived from the stored game's
+        // moves; failures are harmless (the backfill tasks repair them later).
         if let Ok(storage) = crate::storage::Storage::open_existing(db_path)
             && let Ok(Some(game)) =
                 storage.read_game(crate::types::CbdbGameId(game_id_u32))
         {
-            let first = game.moves.first().map(|s| s.as_str());
-            let (is_standard, _) =
-                crate::metadata_db::book_start_for_game(&game.initial_fen, first);
-            let stored = if is_standard { first } else { None };
-            let _ = metadata.update_book_start_batch(&[(game_id_u32, is_standard, stored)]);
+            let columns = crate::metadata_db::MoveColumns::for_game(&game.initial_fen, &game.moves);
+            let _ = metadata.update_book_start_batch(&[(
+                game_id_u32,
+                columns.is_standard_start,
+                columns.first_move_uci,
+            )]);
+            let _ = metadata.update_opening_keys(&[(game_id_u32, columns.opening)]);
         }
         match annotations {
             Some(a) if !a.is_empty() => {

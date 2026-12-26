@@ -90,6 +90,11 @@ impl BoardState {
         }
     }
 
+    /// The occupied squares, one bit per square (a1 is bit 0).
+    pub fn occupied(&self) -> u64 {
+        self.chess.board().occupied().0
+    }
+
     pub fn hash(&self) -> u64 {
         self.chess
             .zobrist_hash::<shakmaty::zobrist::Zobrist64>(shakmaty::EnPassantMode::Legal)

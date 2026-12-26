@@ -220,6 +220,10 @@ pub enum MaintenanceKind {
     /// the `START_FEN` fast path. Legacy databases only; new databases are
     /// born backfilled.
     BuildBookCache,
+    /// Classifies the opening of every game stored before schema v8 (or
+    /// with other opening data), for the game list's opening columns.
+    /// New databases are born classified.
+    ClassifyOpenings,
     Purge,
 }
 
@@ -247,6 +251,9 @@ impl MaintenanceKind {
             MaintenanceKind::BuildMask => ("build-mask", "Build mask index", true),
             MaintenanceKind::BuildBookCache => {
                 ("build-book-cache", "Build book cache", true)
+            }
+            MaintenanceKind::ClassifyOpenings => {
+                ("classify-openings", "Classify openings", true)
             }
             MaintenanceKind::Purge => ("purge", "Purge deleted games", true),
         }
@@ -919,6 +926,11 @@ fn run_maintenance(kind: MaintenanceKind, path: &str, ctx: &TaskContext) -> Resu
             let count = run_build_book_cache_task(path, ctx)?;
             serde_json::to_value(count).map_err(|e| format!("Serialization failed: {e}"))
         }
+        MaintenanceKind::ClassifyOpenings => {
+            ensure_active()?;
+            let count = run_classify_openings_task(path, ctx)?;
+            serde_json::to_value(count).map_err(|e| format!("Serialization failed: {e}"))
+        }
         MaintenanceKind::Purge => {
             ensure_active()?;
             ctx.report_indeterminate("Purging deleted games…");
@@ -1100,6 +1112,31 @@ fn run_build_book_cache_task(path: &str, ctx: &TaskContext) -> Result<u64, Strin
                 games_done,
                 Some(games_total),
                 format!("Building book cache · {games_done} / {games_total} games"),
+            );
+        })
+        .map_err(|e| e.to_string())?;
+    ctx.bump_generation();
+    ctx.emit_changed(path);
+    Ok(done)
+}
+
+/// Classifies every stored game's opening (`classify-openings`
+/// maintenance task), then builds the index the game list sorts and filters
+/// by. Cancellation keeps the committed batches but leaves the database
+/// unclassified, so a retry runs the full pass.
+fn run_classify_openings_task(path: &str, ctx: &TaskContext) -> Result<u64, String> {
+    let cancel = ctx.cancel_flag();
+    let db = crate::maintenance::open_writer(path).map_err(|e| e.to_string())?;
+    let app = ctx.app_handle();
+    let shared = ctx.shared();
+    let done = db
+        .classify_openings(Some(cancel.as_ref()), |games_done, games_total| {
+            report_from_static(
+                &app,
+                &shared,
+                games_done,
+                Some(games_total),
+                format!("Classifying openings · {games_done} / {games_total} games"),
             );
         })
         .map_err(|e| e.to_string())?;
@@ -1291,6 +1328,7 @@ pub async fn create_maintenance_task(
         "build-positions" => MaintenanceKind::BuildPositions,
         "build-mask" => MaintenanceKind::BuildMask,
         "build-book-cache" => MaintenanceKind::BuildBookCache,
+        "classify-openings" => MaintenanceKind::ClassifyOpenings,
         "purge" => MaintenanceKind::Purge,
         other => {
             return Err(CommandError::new(

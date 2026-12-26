@@ -86,29 +86,7 @@ fn resolve_chessbase_ids(
     match selector {
         crate::dto::GameSelectorDto::Ids { ids } => Ok(ids.clone()),
         crate::dto::GameSelectorDto::AllMatching { filter, exclude_ids } => {
-            let empty_filter = crate::dto::FilterDto {
-                player: None,
-                white: None,
-                black: None,
-                ignore_colors: false,
-                white_min_elo: None,
-                white_max_elo: None,
-                black_min_elo: None,
-                black_max_elo: None,
-                min_rating_diff: None,
-                max_rating_diff: None,
-                event: None,
-                site: None,
-                round: None,
-                results: None,
-                date_from: None,
-                date_to: None,
-                min_moves: None,
-                max_moves: None,
-                board_mode: None,
-                board_fen: None,
-                board_pieces: None,
-            };
+            let empty_filter = crate::dto::FilterDto::default();
             let metadata = crate::dto::filter_to_metadata_query(
                 filter.as_deref().unwrap_or(&empty_filter),
             );

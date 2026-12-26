@@ -131,6 +131,22 @@ impl CbhEntry {
         if v == 255 { None } else { Some(v as u16 * 2) }
     }
 
+    /// ECO code, bytes 35-36 big-endian: bits 7-15 hold the code's number
+    /// plus one (A00 = 1 to E99 = 500, 0 = unset), bits 0-6 a ChessBase
+    /// sub-code, which is ignored. Numbered as [`crate::openings::parse_eco`]
+    /// does. Matches the ECO tags of the PGN exports of libcbh's test
+    /// databases (43 games); Chess960 games hold values past E99, which
+    /// read as unset.
+    pub fn eco(&self) -> Option<u16> {
+        let code = u16::from_be_bytes([self.raw[35], self.raw[36]]) >> 7;
+        code.checked_sub(1).filter(|&eco| eco < crate::openings::ECO_COUNT)
+    }
+
+    /// The opening this record's ECO code gives, as an ECO-only key.
+    pub fn opening(&self) -> Option<crate::openings::OpeningKey> {
+        self.eco().and_then(crate::openings::OpeningKey::eco_only)
+    }
+
     /// Moves count estimate stored in CBH? Deferred — use CBG.
     pub fn raw_bytes(&self) -> &[u8; CBH_ENTRY_SIZE] {
         &self.raw
@@ -182,6 +198,30 @@ pub fn read_cbh(path: &Path) -> Result<(CbhHeader, Vec<CbhEntry>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eco_decode() {
+        // Values from libcbh's test databases, whose PGN exports tag these
+        // games B51, A00, C42 and E21; the last two are a Chess960 game and
+        // one without a code.
+        let eco = |bytes: [u8; 2]| {
+            let mut raw = [0u8; 46];
+            raw[35..37].copy_from_slice(&bytes);
+            CbhEntry { raw }.eco().and_then(crate::openings::eco_code)
+        };
+        assert_eq!(eco([0x4c, 0x00]).as_deref(), Some("B51"));
+        assert_eq!(eco([0x00, 0x80]).as_deref(), Some("A00"));
+        assert_eq!(eco([0x79, 0x80]).as_deref(), Some("C42"));
+        assert_eq!(eco([0xd3, 0x00]).as_deref(), Some("E21"));
+        assert_eq!(eco([0xfe, 0x14]), None);
+        assert_eq!(eco([0x00, 0x00]), None);
+        // Sub-codes (bits 0-6) are ignored.
+        assert_eq!(eco([0x4c, 0x2a]).as_deref(), Some("B51"));
+        let mut raw = [0u8; 46];
+        raw[35..37].copy_from_slice(&[0x4c, 0x00]);
+        let key = CbhEntry { raw }.opening().unwrap();
+        assert_eq!((key.eco(), key.opening()), ("B51".into(), None));
+    }
 
     #[test]
     fn flags_decode() {

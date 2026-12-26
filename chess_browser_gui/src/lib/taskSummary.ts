@@ -85,6 +85,11 @@ export function summarizeTaskResult(task: Task): string | undefined {
 			if (Number.isNaN(count)) return undefined;
 			return `Book cache ready (${formatCount(count)} games).`;
 		}
+		case "classify-openings": {
+			const count = Number(result);
+			if (Number.isNaN(count)) return undefined;
+			return `Classified the openings of ${formatCount(count)} games.`;
+		}
 		case "tracker-run": {
 			const report = result as TrackerRunReport;
 			const outcome = report.outcome;

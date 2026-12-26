@@ -1,7 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
 
 use crate::ChessBrowserError;
 use crate::Result;
@@ -30,14 +32,23 @@ use crate::types::*;
 /// fresh one (see [`crate::metadata_rebuild`]). Readers accept both
 /// encodings and writers always use the compact one, so a v6 file stays
 /// fully usable until it is rebuilt.
-pub(crate) const METADATA_SCHEMA_VERSION: i64 = 7;
+///
+/// v8 adds the `opening_key` column (see [`crate::openings::OpeningKey`]):
+/// in place on a v7 file, and as part of the rebuild for older ones. A v6
+/// file gains the column too, so queries need no special case, but keeps
+/// its stamp until it is rebuilt.
+pub(crate) const METADATA_SCHEMA_VERSION: i64 = 8;
+
+/// The version a rebuild first reaches: files below it need
+/// [`crate::metadata_rebuild::rebuild`].
+pub(crate) const REBUILT_SCHEMA_VERSION: i64 = 7;
 
 /// Newest version opening a database upgrades it to in place: v1–v6 only
 /// add tables and columns.
 const ADDITIVE_SCHEMA_VERSION: i64 = 6;
 
-/// Tables of a new database: the current column set of every v1–v6
-/// addition, in the order those additions append them. `IF NOT EXISTS`
+/// Tables of a new database: the current column set of every addition, in
+/// the order those additions append them. `IF NOT EXISTS`
 /// leaves older tables to [`MetadataDb::migrate`].
 const CREATE_TABLES_SQL: &str = "
     CREATE TABLE IF NOT EXISTS metadata (
@@ -58,7 +69,8 @@ const CREATE_TABLES_SQL: &str = "
         custom_tags       BLOB,
         source_hash       INTEGER,
         is_standard_start INTEGER NOT NULL DEFAULT 0,
-        first_move_uci    TEXT
+        first_move_uci    TEXT,
+        opening_key       INTEGER
     );
     CREATE TABLE IF NOT EXISTS annotations (
         game_id INTEGER PRIMARY KEY,
@@ -97,6 +109,52 @@ pub(crate) fn book_start_for_game(initial_fen: &str, first_move_uci: Option<&str
     } else {
         (false, None)
     }
+}
+
+/// The `db_settings` key recording that every game has its `opening_key`.
+/// Its value is the [`crate::openings::data_fingerprint`] the games were
+/// classified with, so an updated data set shows as unclassified again.
+const OPENINGS_CLASSIFIED_KEY: &str = "openings.classified";
+
+/// Index behind sorting and ECO filters on the opening. Built once every
+/// game has a key (see [`MetadataDb::mark_openings_classified`]): on a
+/// database upgraded to v8 the column starts empty, and indexing millions
+/// of empty values when the file opens would only slow the open down.
+const OPENING_INDEX_SQL: &str =
+    "CREATE INDEX IF NOT EXISTS idx_metadata_opening ON metadata(opening_key);";
+
+/// Columns derived from a game's moves rather than its tags, written with
+/// its row: the move count, the book start-position columns (v5) and the
+/// opening (v8).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct MoveColumns<'a> {
+    pub moves: u16,
+    pub is_standard_start: bool,
+    /// Stored for standard starts only (see [`book_start_for_game`]).
+    pub first_move_uci: Option<&'a str>,
+    /// `None` when no position of the game is named.
+    pub opening: Option<crate::openings::OpeningKey>,
+}
+
+impl<'a> MoveColumns<'a> {
+    /// The columns of a game from its initial position and main-line moves
+    /// (UCI), replaying its opening to classify it.
+    pub fn for_game<S: AsRef<str>>(initial_fen: &str, moves: &'a [S]) -> Self {
+        let first = moves.first().map(AsRef::as_ref);
+        let (is_standard_start, _) = book_start_for_game(initial_fen, first);
+        Self {
+            moves: moves.len() as u16,
+            is_standard_start,
+            first_move_uci: if is_standard_start { first } else { None },
+            opening: crate::openings::classify_game_key(initial_fen, moves),
+        }
+    }
+}
+
+/// `opening_key` as stored: NULL for a game not classified yet (only rows
+/// from before v8), 0 for one without a named position.
+pub(crate) fn stored_opening(key: Option<crate::openings::OpeningKey>) -> i64 {
+    key.map_or(0, |key| i64::from(key.get()))
 }
 
 /// SQLite's default bound parameter limit is 999.
@@ -176,6 +234,9 @@ fn row_to_listed_game(row: &rusqlite::Row) -> rusqlite::Result<ListedGame> {
         result,
         moves: row.get::<_, i64>(12)? as u16,
         deleted: row.get::<_, i64>(13)? != 0,
+        opening: row
+            .get::<_, Option<i64>>(14)?
+            .and_then(crate::openings::OpeningKey::from_stored),
     })
 }
 
@@ -216,18 +277,28 @@ impl MetadataDb {
         conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
         Self::check_schema_version(conn)?;
         conn.execute_batch("PRAGMA journal_mode=WAL;")?;
+        // Reading the schema and upgrading it is one write transaction.
+        // Without it, two connections opening an older file at once (a
+        // window and a status query, say) both find a column missing, both
+        // add it, and the second fails. Now the second waits for the first
+        // (the busy timeout above) and finds the schema done.
+        let upgrade = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
         let fresh = !Self::has_table(conn, "metadata")?;
         Self::create_schema(conn)?;
+        if fresh {
+            conn.execute_batch(&format!("PRAGMA user_version = {METADATA_SCHEMA_VERSION};"))?;
+        }
+        upgrade.commit()?;
         // Self-heal after `migrate` (legacy databases gain the `deleted`
         // column first): recreate the query indexes when missing. `IF NOT
         // EXISTS` is a cheap schema check on healthy databases, and after a
         // crash mid-bulk-import (indexes dropped outside a transaction) this
         // rebuilds them so the database opens fully indexed instead of
         // scanning the metadata table for every query.
+        // Outside the transaction: `IF NOT EXISTS` already tolerates a
+        // concurrent opener, and a rebuild after a crashed import can take
+        // minutes.
         Self::create_indexes(conn)?;
-        if fresh {
-            conn.execute_batch(&format!("PRAGMA user_version = {METADATA_SCHEMA_VERSION};"))?;
-        }
         Ok(())
     }
 
@@ -253,6 +324,9 @@ impl MetadataDb {
 
     pub(crate) fn create_indexes(conn: &Connection) -> Result<()> {
         conn.execute_batch(CREATE_INDEXES_SQL)?;
+        if Self::openings_classified(conn)? {
+            conn.execute_batch(OPENING_INDEX_SQL)?;
+        }
         Ok(())
     }
 
@@ -427,9 +501,27 @@ impl MetadataDb {
              END;",
         )?;
 
+        // v8: the opening of each game (see `crate::openings::OpeningKey`),
+        // NULL until the game is classified. Every insert of this build
+        // carries it; rows from before v8 get it from the `classify-openings`
+        // maintenance task, which then sets `OPENINGS_CLASSIFIED_KEY`. A row
+        // inserted without it (by an older build, which can still open a v6
+        // file) clears that marker again.
+        if !columns.iter().any(|name| name == "opening_key") {
+            conn.execute_batch("ALTER TABLE metadata ADD COLUMN opening_key INTEGER;")?;
+        }
+        conn.execute_batch(&format!(
+            "CREATE TRIGGER IF NOT EXISTS openings_unclassified_on_insert
+             AFTER INSERT ON metadata WHEN NEW.opening_key IS NULL
+             BEGIN
+               DELETE FROM db_settings WHERE key = '{OPENINGS_CLASSIFIED_KEY}';
+             END;"
+        ))?;
+
         // Databases created after v5 start life backfilled (empty is
         // trivially ready; every later insert carries the columns). Legacy
         // databases keep marker absent until the backfill task completes.
+        // The same holds for the v8 opening column.
         let total: i64 = conn
             .query_row("SELECT COUNT(*) FROM metadata", [], |row| row.get(0))
             .unwrap_or(0);
@@ -438,12 +530,17 @@ impl MetadataDb {
                 "INSERT OR IGNORE INTO db_settings (key, value) VALUES ('book.start_backfilled', '1')",
                 [],
             )?;
+            Self::set_openings_classified(conn)?;
         }
 
         // Never lowers a newer stamp: v7 is only ever set on a fresh or
-        // rebuilt file, and stays set.
-        if Self::schema_version(conn)? < ADDITIVE_SCHEMA_VERSION {
+        // rebuilt file, and stays set. v8 only adds a column to v7, so a v7
+        // file moves up in place; older files reach v8 by the rebuild.
+        let version = Self::schema_version(conn)?;
+        if version < ADDITIVE_SCHEMA_VERSION {
             conn.execute_batch(&format!("PRAGMA user_version = {ADDITIVE_SCHEMA_VERSION};"))?;
+        } else if version == REBUILT_SCHEMA_VERSION {
+            conn.execute_batch(&format!("PRAGMA user_version = {METADATA_SCHEMA_VERSION};"))?;
         }
         Ok(())
     }
@@ -701,20 +798,20 @@ impl MetadataDb {
         Ok(())
     }
 
-    /// Batch insert carrying the book start-position columns. Production
-    /// ingest uses this; the legacy [`Self::batch_append`] delegates with
-    /// non-standard defaults for PGN/other callers that do not track them.
-    pub fn batch_append_with_book_start(
+    /// Batch insert carrying the columns derived from each game's moves.
+    /// Production ingest uses this; the legacy [`Self::batch_append`] leaves
+    /// them at their defaults for tests that do not track them.
+    pub(crate) fn batch_append_with_move_columns(
         &self,
-        entries: &[(u32, &GameTags, u16, bool, Option<&str>)],
+        entries: &[(u32, &GameTags, MoveColumns<'_>)],
     ) -> Result<()> {
         const BATCH_SIZE: usize = 50;
-        const COLS: usize = 15;
+        const COLS: usize = 16;
         let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
         let mut sql = String::with_capacity(1024);
         let mut batch_count = 0usize;
 
-        for &(game_id, tags, moves, is_standard_start, first_move_uci) in entries {
+        for &(game_id, tags, columns) in entries {
             let (date_year, date_month, date_day) = match &tags.date {
                 Some(gd) => (
                     gd.year.map(|v| v as i64),
@@ -725,7 +822,7 @@ impl MetadataDb {
             };
             if batch_count == 0 {
                 sql.push_str(
-                    "INSERT INTO metadata (game_id, white, black, white_elo, black_elo, event, site, date_year, date_month, date_day, round, result, moves, is_standard_start, first_move_uci) VALUES ",
+                    "INSERT INTO metadata (game_id, white, black, white_elo, black_elo, event, site, date_year, date_month, date_day, round, result, moves, is_standard_start, first_move_uci, opening_key) VALUES ",
                 );
             } else {
                 sql.push(',');
@@ -752,9 +849,10 @@ impl MetadataDb {
             params.push(Box::new(date_day));
             params.push(Box::new(tags.round.clone()));
             params.push(Box::new(encode_result(&tags.result)));
-            params.push(Box::new(moves));
-            params.push(Box::new(is_standard_start as i64));
-            params.push(Box::new(first_move_uci.map(|s| s.to_string())));
+            params.push(Box::new(columns.moves));
+            params.push(Box::new(columns.is_standard_start as i64));
+            params.push(Box::new(columns.first_move_uci.map(|s| s.to_string())));
+            params.push(Box::new(stored_opening(columns.opening)));
             batch_count += 1;
 
             if batch_count == BATCH_SIZE {
@@ -778,16 +876,14 @@ impl MetadataDb {
         Ok(())
     }
 
-    /// Replaces an existing game's metadata row including the book
-    /// start-position columns (edit path). The legacy [`Self::update_tags`]
+    /// Replaces an existing game's metadata row including the columns
+    /// derived from its moves (edit path). The legacy [`Self::update_tags`]
     /// keeps tags-only semantics for callers that do not track them.
-    pub fn update_tags_with_book_start(
+    pub(crate) fn update_tags_with_move_columns(
         &self,
         game_id: u32,
         tags: &GameTags,
-        moves: u16,
-        is_standard_start: bool,
-        first_move_uci: Option<&str>,
+        columns: MoveColumns<'_>,
     ) -> Result<()> {
         let (date_year, date_month, date_day) = match &tags.date {
             Some(gd) => (
@@ -803,8 +899,8 @@ impl MetadataDb {
              SET white = ?1, black = ?2, white_elo = ?3, black_elo = ?4,
                  event = ?5, site = ?6, date_year = ?7, date_month = ?8,
                  date_day = ?9, round = ?10, result = ?11, moves = ?12,
-                 is_standard_start = ?13, first_move_uci = ?14
-             WHERE game_id = ?15",
+                 is_standard_start = ?13, first_move_uci = ?14, opening_key = ?15
+             WHERE game_id = ?16",
         )?;
         stmt.execute(params![
             tags.white,
@@ -818,9 +914,10 @@ impl MetadataDb {
             date_day,
             tags.round,
             encode_result(&tags.result),
-            moves,
-            is_standard_start as i64,
-            first_move_uci,
+            columns.moves,
+            columns.is_standard_start as i64,
+            columns.first_move_uci,
+            stored_opening(columns.opening),
             game_id,
         ])?;
         Ok(())
@@ -877,6 +974,68 @@ impl MetadataDb {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// True when every game has its `opening_key`, classified with this
+    /// build's opening data. Until then, sorting and filtering by opening
+    /// leave out the games without one.
+    pub(crate) fn openings_ready(&self) -> Result<bool> {
+        Self::openings_classified(&self.conn)
+    }
+
+    fn openings_classified(conn: &Connection) -> Result<bool> {
+        let marker: Option<String> = conn
+            .query_row(
+                "SELECT value FROM db_settings WHERE key = ?1",
+                params![OPENINGS_CLASSIFIED_KEY],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(marker.as_deref() == Some(Self::openings_fingerprint().as_str()))
+    }
+
+    fn openings_fingerprint() -> String {
+        format!("{:016x}", crate::openings::data_fingerprint())
+    }
+
+    fn set_openings_classified(conn: &Connection) -> Result<()> {
+        conn.execute(
+            "INSERT OR REPLACE INTO db_settings (key, value) VALUES (?1, ?2)",
+            params![OPENINGS_CLASSIFIED_KEY, Self::openings_fingerprint()],
+        )?;
+        Ok(())
+    }
+
+    /// Records that every game has its opening key, and builds the index
+    /// behind sorting and filtering by it.
+    pub(crate) fn mark_openings_classified(&self) -> Result<()> {
+        self.conn.execute_batch(OPENING_INDEX_SQL)?;
+        Self::set_openings_classified(&self.conn)
+    }
+
+    /// Test helper: drops the classified marker, as on a database from
+    /// before v8.
+    #[cfg(test)]
+    pub(crate) fn clear_openings_classified(&self) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM db_settings WHERE key = ?1",
+            params![OPENINGS_CLASSIFIED_KEY],
+        )?;
+        Ok(())
+    }
+
+    /// Writes the opening keys of a batch of games (classification task).
+    pub(crate) fn update_opening_keys(
+        &self,
+        entries: &[(u32, Option<crate::openings::OpeningKey>)],
+    ) -> Result<()> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("UPDATE metadata SET opening_key = ?1 WHERE game_id = ?2")?;
+        for &(game_id, opening) in entries {
+            stmt.execute(params![stored_opening(opening), game_id])?;
+        }
+        Ok(())
     }
 
     pub(crate) fn mark_book_start_backfilled(&self) -> Result<()> {
@@ -1103,7 +1262,8 @@ impl MetadataDb {
              DROP INDEX IF EXISTS idx_metadata_white_elo;
              DROP INDEX IF EXISTS idx_metadata_black_elo;
              DROP INDEX IF EXISTS idx_metadata_date;
-             DROP INDEX IF EXISTS idx_metadata_book_start;",
+             DROP INDEX IF EXISTS idx_metadata_book_start;
+             DROP INDEX IF EXISTS idx_metadata_opening;",
         )?;
         Ok(())
     }
@@ -1755,7 +1915,7 @@ impl MetadataDb {
         let mut stmt = self.conn.prepare(
             "SELECT game_id, white, black, white_elo, black_elo,
                     event, site, date_year, date_month, date_day,
-                    round, result, moves, deleted
+                    round, result, moves, deleted, opening_key
              FROM metadata ORDER BY game_id",
         )?;
         let rows = stmt.query_map([], row_to_listed_game)?;
@@ -1808,7 +1968,7 @@ impl MetadataDb {
                     metadata.white_elo, metadata.black_elo, metadata.event, \
                     metadata.site, metadata.date_year, metadata.date_month, \
                     metadata.date_day, metadata.round, metadata.result, \
-                    metadata.moves, metadata.deleted \
+                    metadata.moves, metadata.deleted, metadata.opening_key \
              FROM {from_sql} \
              ORDER BY {}, metadata.game_id {direction} LIMIT ? OFFSET ?",
             ordered_expression(qualified_sort_expression(sort), direction)
@@ -2067,6 +2227,8 @@ fn qualified_sort_expression(sort: &str) -> &'static str {
         "result" => "metadata.result",
         "moves" => "metadata.moves",
         "round" => "metadata.round COLLATE NOCASE",
+        // One key orders both: by ECO code, then by name within a code.
+        "eco" | "opening" => "metadata.opening_key",
         _ => "metadata.date_year, metadata.date_month, metadata.date_day",
     }
 }
@@ -2155,6 +2317,114 @@ mod tests {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
         assert_eq!(version, newer, "an older build must not restamp the schema");
+    }
+
+    /// A metadata file as a build before v8 left it: games without an
+    /// `opening_key` column, stamped `version`.
+    fn pre_v8_file(version: i64) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let db = MetadataDb::open(dir.path()).unwrap();
+        db.append(0, &GameTags::default(), 0).unwrap();
+        db.conn_for_tests()
+            .execute_batch(&format!(
+                "DROP INDEX idx_metadata_opening;
+                 DROP TRIGGER openings_unclassified_on_insert;
+                 ALTER TABLE metadata DROP COLUMN opening_key;
+                 DELETE FROM db_settings WHERE key = '{OPENINGS_CLASSIFIED_KEY}';
+                 PRAGMA user_version = {version};"
+            ))
+            .unwrap();
+        dir
+    }
+
+    fn has_column(db: &MetadataDb, column: &str) -> bool {
+        db.conn_for_tests()
+            .prepare("PRAGMA table_info(metadata)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .any(|name| name.unwrap() == column)
+    }
+
+    fn has_index(db: &MetadataDb, name: &str) -> bool {
+        db.conn_for_tests()
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name = ?1",
+                params![name],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+            == 1
+    }
+
+    #[test]
+    fn a_v7_file_moves_to_v8_in_place() {
+        let dir = pre_v8_file(7);
+        let db = MetadataDb::open_existing(dir.path()).unwrap();
+        assert_eq!(MetadataDb::schema_version(db.conn_for_tests()).unwrap(), 8);
+        assert!(has_column(&db, "opening_key"));
+        // Its games still need classifying, and the index waits for that.
+        assert!(!db.openings_ready().unwrap());
+        assert!(!has_index(&db, "idx_metadata_opening"));
+        assert_eq!(db.list_all().unwrap()[0].opening, None);
+        assert!(!crate::metadata_rebuild::needs_rebuild(dir.path()).unwrap());
+
+        db.mark_openings_classified().unwrap();
+        assert!(db.openings_ready().unwrap());
+        assert!(has_index(&db, "idx_metadata_opening"));
+    }
+
+    #[test]
+    fn connections_opening_an_older_file_together_all_succeed() {
+        // A window opening a database while a status query opens it too:
+        // both upgrade the schema, and neither may fail for having found a
+        // column missing that the other has just added.
+        for _ in 0..20 {
+            let dir = pre_v8_file(7);
+            let start = std::sync::Barrier::new(4);
+            std::thread::scope(|scope| {
+                let opens: Vec<_> = (0..4)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            start.wait();
+                            MetadataDb::open_existing(dir.path()).map(|_| ())
+                        })
+                    })
+                    .collect();
+                for open in opens {
+                    open.join().unwrap().unwrap();
+                }
+            });
+            let db = MetadataDb::open_existing(dir.path()).unwrap();
+            assert_eq!(MetadataDb::schema_version(db.conn_for_tests()).unwrap(), 8);
+        }
+    }
+
+    #[test]
+    fn a_v6_file_gains_the_column_but_keeps_its_stamp() {
+        let dir = pre_v8_file(6);
+        let db = MetadataDb::open_existing(dir.path()).unwrap();
+        assert!(has_column(&db, "opening_key"));
+        assert_eq!(MetadataDb::schema_version(db.conn_for_tests()).unwrap(), 6);
+        drop(db);
+        assert!(crate::metadata_rebuild::needs_rebuild(dir.path()).unwrap());
+    }
+
+    #[test]
+    fn games_classified_with_other_opening_data_are_not_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = MetadataDb::open(dir.path()).unwrap();
+        assert!(db.openings_ready().unwrap());
+        db.conn_for_tests()
+            .execute(
+                "UPDATE db_settings SET value = 'an older data set' WHERE key = ?1",
+                params![OPENINGS_CLASSIFIED_KEY],
+            )
+            .unwrap();
+        assert!(!db.openings_ready().unwrap());
+        // An empty database is classified whatever data it last saw.
+        drop(db);
+        assert!(MetadataDb::open_existing(dir.path()).unwrap().openings_ready().unwrap());
     }
 
     fn sample_tags() -> GameTags {

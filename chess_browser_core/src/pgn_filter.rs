@@ -10,6 +10,7 @@
 //! the tag). See the `filter_tree` module docs for the full contract.
 
 use crate::filter_tree::{FilterBackend, GameFilter};
+use crate::openings::OpeningKey;
 use crate::types::{GameTags, MetadataQuery};
 
 /// A precompiled metadata filter evaluated against in-memory summaries.
@@ -25,8 +26,14 @@ impl PgnFilter {
         }
     }
 
-    pub fn matches(&self, tags: &GameTags, moves: u32) -> bool {
-        self.filter.matches(tags, moves)
+    pub fn matches(&self, tags: &GameTags, moves: u32, opening: Option<OpeningKey>) -> bool {
+        self.filter.matches(tags, moves, opening)
+    }
+
+    /// Evaluates only the opening filters (see
+    /// [`GameFilter::matches_opening`]).
+    pub fn matches_opening(&self, opening: Option<OpeningKey>) -> bool {
+        self.filter.matches_opening(opening)
     }
 }
 
@@ -43,6 +50,7 @@ mod tests {
         let db = MetadataDb::open(dir.path()).unwrap();
         for (i, game) in games.iter().enumerate() {
             db.append(i as u32, &game.tags, game.moves as u16).unwrap();
+            db.update_opening_keys(&[(i as u32, game.opening())]).unwrap();
         }
         (dir, db)
     }
@@ -80,19 +88,19 @@ mod tests {
             let expect_sql: Vec<u32> = games
                 .iter()
                 .enumerate()
-                .filter(|(_, g)| sql_tree.matches(&g.tags, g.moves))
+                .filter(|(_, g)| sql_tree.matches(&g.tags, g.moves, g.opening()))
                 .map(|(i, _)| i as u32)
                 .collect();
             let expect_mem: Vec<u32> = games
                 .iter()
                 .enumerate()
-                .filter(|(_, g)| mem_tree.matches(&g.tags, g.moves))
+                .filter(|(_, g)| mem_tree.matches(&g.tags, g.moves, g.opening()))
                 .map(|(i, _)| i as u32)
                 .collect();
             let pgn_ids: Vec<u32> = games
                 .iter()
                 .enumerate()
-                .filter(|(_, g)| pgn.matches(&g.tags, g.moves))
+                .filter(|(_, g)| pgn.matches(&g.tags, g.moves, g.opening()))
                 .map(|(i, _)| i as u32)
                 .collect();
 
@@ -145,7 +153,7 @@ mod tests {
             ..Default::default()
         };
         assert!(db.search(&q, None).unwrap().is_empty());
-        assert!(PgnFilter::from_query(&q).matches(&game.tags, game.moves));
+        assert!(PgnFilter::from_query(&q).matches(&game.tags, game.moves, game.opening()));
     }
 
     /// Pins documented divergence #2: `Some(RangeFilter { min: None,
@@ -168,7 +176,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(db.search(&q, None).unwrap().len(), 1);
-        assert!(!PgnFilter::from_query(&q).matches(&game.tags, game.moves));
+        assert!(!PgnFilter::from_query(&q).matches(&game.tags, game.moves, game.opening()));
     }
 
     /// Pins documented divergence #1's degenerate corner: a lower bound whose
@@ -195,6 +203,6 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(db.search(&q, None).unwrap().len(), 1);
-        assert!(!PgnFilter::from_query(&q).matches(&game.tags, game.moves));
+        assert!(!PgnFilter::from_query(&q).matches(&game.tags, game.moves, game.opening()));
     }
 }
