@@ -114,6 +114,10 @@ pub struct ListedGame<Id: GameId = CbdbGameId> {
     /// Soft-deleted games stay listed (callers render them struck through) but
     /// cannot be opened or edited; the PGN format never sets this.
     pub deleted: bool,
+    /// The game's opening, when it has a named one. Games in a CBDB from
+    /// before schema v8 have none until they are classified; CBH games carry
+    /// the ECO code from their header alone.
+    pub opening: Option<crate::openings::OpeningKey>,
 }
 
 /// Convenience alias for the CBDB listing type.
@@ -477,6 +481,11 @@ pub struct MetadataQuery {
     pub result: Option<GameResult>,
     pub round: Option<String>,
     pub moves: Option<RangeFilter<u32>>,
+    /// Inclusive range of ECO codes, numbered as
+    /// [`crate::openings::parse_eco`] does.
+    pub eco: Option<RangeFilter<u16>>,
+    /// Text the opening's name must contain, ignoring case.
+    pub opening: Option<String>,
 }
 
 /// Paging controls shared by the paged-listing entry points.
@@ -506,6 +515,8 @@ pub struct FilterSpec {
     pub result: Option<GameResult>,
     pub date: Option<RangeFilter<GameDate>>,
     pub moves: Option<RangeFilter<u32>>,
+    pub eco: Option<RangeFilter<u16>>,
+    pub opening: Option<String>,
 }
 
 impl FilterSpec {
@@ -525,6 +536,8 @@ impl FilterSpec {
             result: self.result,
             date: self.date,
             moves: self.moves,
+            eco: self.eco,
+            opening: non_empty(self.opening),
         }
     }
 }

@@ -21,7 +21,7 @@ use rusqlite::types::{Value, ValueRef};
 use rusqlite::{Connection, OpenFlags, params};
 
 use crate::metadata_codec;
-use crate::metadata_db::{METADATA_SCHEMA_VERSION, MetadataDb};
+use crate::metadata_db::{METADATA_SCHEMA_VERSION, MetadataDb, REBUILT_SCHEMA_VERSION};
 use crate::{ChessBrowserError, OperationProgress, Result};
 
 /// Game ids copied per statement: the unit of progress and cancellation.
@@ -42,7 +42,7 @@ pub(crate) fn needs_rebuild(db_path: &Path) -> Result<bool> {
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
-    Ok(MetadataDb::schema_version(&conn)? < METADATA_SCHEMA_VERSION)
+    Ok(MetadataDb::schema_version(&conn)? < REBUILT_SCHEMA_VERSION)
 }
 
 fn sidecars(path: &Path) -> [PathBuf; 3] {
@@ -383,6 +383,12 @@ mod tests {
         assert!(!dir.path().join("metadata.db.tmp").exists());
 
         let db = MetadataDb::open_existing(dir.path()).unwrap();
+        // The rebuild lands on the current schema, opening column included.
+        assert_eq!(
+            MetadataDb::schema_version(db.conn_for_tests()).unwrap(),
+            METADATA_SCHEMA_VERSION
+        );
+        assert_eq!(db.list_all().unwrap()[0].opening, None);
         let conn = db.conn_for_tests();
         for id in 0..250u32 {
             assert_eq!(
@@ -484,7 +490,7 @@ mod tests {
     }
 
     #[test]
-    fn new_databases_start_at_v7() {
+    fn new_databases_start_at_the_current_version() {
         let dir = tempfile::tempdir().unwrap();
         let db = MetadataDb::open(dir.path()).unwrap();
         assert_eq!(

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { GameTreeNode, OpeningName } from "../commands";
 import {
+	ecoBound,
+	ecoInput,
 	GAME_OPENING_MAX_PLIES,
 	mainlineOpening,
 	openingAlongPath,
@@ -83,5 +85,41 @@ describe("mainlineOpening", () => {
 		};
 		expect(mainlineOpening(build(GAME_OPENING_MAX_PLIES))).toEqual(late);
 		expect(mainlineOpening(build(GAME_OPENING_MAX_PLIES + 1))).toBeNull();
+	});
+});
+
+describe("ecoInput", () => {
+	it("keeps a code prefix, upper-cased", () => {
+		expect(ecoInput("b90")).toBe("B90");
+		expect(ecoInput("b")).toBe("B");
+		expect(ecoInput("B9")).toBe("B9");
+	});
+
+	it("drops what cannot be part of a code", () => {
+		expect(ecoInput("B901")).toBe("B90");
+		expect(ecoInput("B9x")).toBe("B9");
+		expect(ecoInput("F00")).toBe("");
+		expect(ecoInput("90")).toBe("");
+		expect(ecoInput("")).toBe("");
+	});
+});
+
+describe("ecoBound", () => {
+	it("widens a partial code to its range", () => {
+		expect(ecoBound("B", "from")).toBe("B00");
+		expect(ecoBound("B", "to")).toBe("B99");
+		expect(ecoBound("b9", "from")).toBe("B90");
+		expect(ecoBound("B9", "to")).toBe("B99");
+	});
+
+	it("keeps a full code", () => {
+		expect(ecoBound("C60", "from")).toBe("C60");
+		expect(ecoBound(" c60 ", "to")).toBe("C60");
+	});
+
+	it("is undefined without a code", () => {
+		expect(ecoBound("", "from")).toBeUndefined();
+		expect(ecoBound("  ", "to")).toBeUndefined();
+		expect(ecoBound("Z", "to")).toBeUndefined();
 	});
 });

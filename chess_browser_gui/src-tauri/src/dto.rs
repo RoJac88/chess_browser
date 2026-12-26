@@ -115,6 +115,11 @@ pub struct GameRecordDto {
     pub result: String,
     pub moves: u32,
     pub deleted: bool,
+    /// ECO code of the game's opening (`B90`); empty without one.
+    pub eco: String,
+    /// The opening's name; empty without one, and for ChessBase games,
+    /// whose headers record the ECO code alone.
+    pub opening: String,
 }
 
 #[derive(Deserialize, specta::Type)]
@@ -359,6 +364,7 @@ struct GameRow<'a> {
     result: &'a Option<GameResult>,
     moves: u32,
     deleted: bool,
+    opening: Option<chess_browser_core::openings::OpeningKey>,
 }
 
 impl<'a, Id: chess_browser_core::GameId> From<&'a ListedGame<Id>> for GameRow<'a> {
@@ -376,6 +382,7 @@ impl<'a, Id: chess_browser_core::GameId> From<&'a ListedGame<Id>> for GameRow<'a
             result: &g.result,
             moves: g.moves as u32,
             deleted: g.deleted,
+            opening: g.opening,
         }
     }
 }
@@ -395,6 +402,7 @@ impl<'a> From<&'a PgnListedGame> for GameRow<'a> {
             result: &g.result,
             moves: g.moves,
             deleted: false,
+            opening: g.opening,
         }
     }
 }
@@ -426,6 +434,12 @@ fn record_from_row(row: GameRow<'_>) -> GameRecordDto {
         result: game_result_str(row.result).to_string(),
         moves: row.moves,
         deleted: row.deleted,
+        eco: row.opening.map(|key| key.eco()).unwrap_or_default(),
+        opening: row
+            .opening
+            .and_then(|key| key.opening())
+            .map(|opening| opening.name.to_string())
+            .unwrap_or_default(),
     }
 }
 
@@ -467,6 +481,12 @@ pub struct FilterDto {
     pub date_to: Option<String>,
     pub min_moves: Option<i32>,
     pub max_moves: Option<i32>,
+    /// First and last ECO code of a range (`B90`, `B99`); either may be
+    /// left out. A code that does not parse imposes nothing.
+    pub eco_from: Option<String>,
+    pub eco_to: Option<String>,
+    /// Text the opening's name must contain, ignoring case.
+    pub opening: Option<String>,
     pub board_mode: Option<String>,
     pub board_fen: Option<String>,
     pub board_pieces: Option<Vec<BoardPieceDto>>,
@@ -520,6 +540,13 @@ pub fn filter_to_metadata_query(f: &FilterDto) -> chess_browser_core::MetadataQu
             min: range.min.and_then(clamp_u32),
             max: range.max.and_then(clamp_u32),
         }),
+        eco: {
+            let parse = |code: &Option<String>| {
+                code.as_deref().and_then(chess_browser_core::openings::parse_eco)
+            };
+            numeric_range(parse(&f.eco_from), parse(&f.eco_to))
+        },
+        opening: f.opening.clone(),
     }
     .into_metadata_query()
 }

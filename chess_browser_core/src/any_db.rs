@@ -154,6 +154,7 @@ impl AnyDatabase {
                         result: g.result,
                         moves: g.moves as u16,
                         deleted: false,
+                        opening: g.opening,
                     })
                     .collect();
                 Ok((u64::from(page.total), converted))
@@ -175,6 +176,7 @@ impl AnyDatabase {
                         result: g.result,
                         moves: g.moves,
                         deleted: g.deleted,
+                        opening: g.opening,
                     })
                     .collect();
                 Ok((total, converted))

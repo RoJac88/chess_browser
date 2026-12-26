@@ -352,6 +352,10 @@ export function DatabasePane(props: DatabasePaneProps) {
 				onMigrate={status.migrate}
 				onIncompatibleClose={props.onClose}
 				onDismissOldCbdb={status.dismissOldCbdb}
+				openingsMissing={status.openingsMissing()}
+				classifyProgress={status.classifyProgress()}
+				onClassifyOpenings={status.classifyOpenings}
+				onDismissOpeningsMissing={status.dismissOpeningsMissing}
 				pgnErrors={query.pgnErrors()}
 				onDismissPgnErrors={query.dismissPgnErrors}
 				loadError={query.loadError()}

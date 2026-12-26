@@ -226,7 +226,8 @@ impl Database {
         let mut games_added = 0u32;
         let mut exact_postings: Vec<ExactPosting> = Vec::new();
         let mut mask_postings: Vec<MaskPosting> = Vec::new();
-        let mut metadata_entries: Vec<(u32, &GameTags, u16, bool, Option<&str>)> = Vec::new();
+        let mut metadata_entries: Vec<(u32, &GameTags, crate::metadata_db::MoveColumns<'_>)> =
+            Vec::new();
         let mut annotation_entries: Vec<(u32, &AnnotatedGame)> = Vec::new();
         // Non-standard PGN tags per game, preserved losslessly for export.
         let mut custom_tag_entries: Vec<(u32, Vec<(String, String)>)> = Vec::new();
@@ -282,12 +283,22 @@ impl Database {
                     // Store the first move only for standard starts; other
                     // positions fall back to the replay scan.
                     let stored_first = if is_standard { first_uci } else { None };
+                    // The parser already hashed every position: naming the
+                    // opening is a few table lookups.
+                    let replay = &game.replay;
+                    let opening = crate::openings::classify_key(
+                        std::iter::once(replay.initial_hash)
+                            .chain(replay.positions.iter().map(|&(hash, _)| hash)),
+                    );
                     metadata_entries.push((
                         game_id.0,
                         &game.tags,
-                        game.moves.len() as u16,
-                        is_standard,
-                        stored_first,
+                        crate::metadata_db::MoveColumns {
+                            moves: game.moves.len() as u16,
+                            is_standard_start: is_standard,
+                            first_move_uci: stored_first,
+                            opening,
+                        },
                     ));
                     let customs = crate::types::split_custom_tags(&game.raw_tags);
                     if !customs.is_empty() {
@@ -338,7 +349,7 @@ impl Database {
                 if !config.bulk {
                     self.metadata_db.drop_import_indexes()?;
                 }
-                self.metadata_db.batch_append_with_book_start(&metadata_entries)?;
+                self.metadata_db.batch_append_with_move_columns(&metadata_entries)?;
                 if !config.bulk {
                     self.metadata_db.recreate_import_indexes()?;
                 }

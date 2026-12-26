@@ -50,8 +50,9 @@ on the engine at the bottom for a live evaluation, with its best move drawn on t
 
 ### Search for positions and piece patterns
 
-The filter dialog combines game details (players, ratings, event, dates, result) with board
-searches. An **exact** search finds every game that passed through a position, transpositions
+The filter dialog combines game details (players, ratings, event, opening, dates, result) with
+board searches. Every game is named from its moves with an ECO code and opening, shown, sorted
+and filtered like any other column. An **exact** search finds every game that passed through a position, transpositions
 included. A **mask** search finds games where a set of pieces stood on given squares at the same
 moment, whatever the rest of the board looked like: here, a knight on e5 against a knight on f6
 in a d4/d5 pawn structure.

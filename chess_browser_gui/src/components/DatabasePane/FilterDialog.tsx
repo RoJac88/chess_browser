@@ -1,6 +1,7 @@
 import { createEffect, createSignal, Show } from "solid-js";
 import type { GameFilter } from "../../commands";
 import { GAME_RESULTS } from "../../commands";
+import { ecoBound, ecoInput } from "../../lib/openings";
 import { ClearFilterIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { CheckboxRow } from "../ui/CheckboxRow";
@@ -37,6 +38,9 @@ interface FilterFormState {
 	resultAny: boolean;
 	minMoves: string;
 	maxMoves: string;
+	ecoFrom: string;
+	ecoTo: string;
+	opening: string;
 }
 
 interface FilterDialogProps {
@@ -69,6 +73,9 @@ function emptyState(): FilterFormState {
 		resultAny: false,
 		minMoves: "",
 		maxMoves: "",
+		ecoFrom: "",
+		ecoTo: "",
+		opening: "",
 	};
 }
 
@@ -95,6 +102,9 @@ function stateFromFilter(f: GameFilter): FilterFormState {
 		resultAny: (f.results ?? []).includes(GAME_RESULTS[3]),
 		minMoves: f.minMoves?.toString() ?? "",
 		maxMoves: f.maxMoves?.toString() ?? "",
+		ecoFrom: f.ecoFrom ?? "",
+		ecoTo: f.ecoTo ?? "",
+		opening: f.opening ?? "",
 	};
 }
 
@@ -133,6 +143,11 @@ function buildFilter(
 	if (!Number.isNaN(mm)) filter.minMoves = mm;
 	const mx = parseInt(state.maxMoves, 10);
 	if (!Number.isNaN(mx)) filter.maxMoves = mx;
+	const ecoFrom = ecoBound(state.ecoFrom, "from");
+	if (ecoFrom) filter.ecoFrom = ecoFrom;
+	const ecoTo = ecoBound(state.ecoTo, "to");
+	if (ecoTo) filter.ecoTo = ecoTo;
+	if (state.opening.trim()) filter.opening = state.opening.trim();
 	if (boardOutput) {
 		filter.boardMode = boardOutput.mode;
 		if (boardOutput.mode === "exact" && boardOutput.fen) {
@@ -297,6 +312,46 @@ export function FilterDialog(props: FilterDialogProps) {
 								value={s().round}
 								onChange={(v) => patch({ round: v })}
 								placeholder="Any"
+							/>
+						</div>
+					</Section>
+
+					<Section title="Opening">
+						<div class="filter-dialog__opening-row">
+							<FormField label="ECO" hint="B alone covers B00 to B99.">
+								<div class="form-range">
+									<TextInput
+										class="filter-dialog__eco-input"
+										value={s().ecoFrom}
+										placeholder="A00"
+										aria-label="First ECO code"
+										onInput={(e) => {
+											const value = ecoInput(e.currentTarget.value);
+											e.currentTarget.value = value;
+											patch({ ecoFrom: value });
+										}}
+									/>
+									<span class="form-range__separator" aria-hidden="true">
+										–
+									</span>
+									<TextInput
+										class="filter-dialog__eco-input"
+										value={s().ecoTo}
+										placeholder="E99"
+										aria-label="Last ECO code"
+										onInput={(e) => {
+											const value = ecoInput(e.currentTarget.value);
+											e.currentTarget.value = value;
+											patch({ ecoTo: value });
+										}}
+									/>
+								</div>
+							</FormField>
+							<LabeledTextField
+								label="Name"
+								value={s().opening}
+								onChange={(v) => patch({ opening: v })}
+								placeholder="Any, e.g. Najdorf"
 							/>
 						</div>
 					</Section>

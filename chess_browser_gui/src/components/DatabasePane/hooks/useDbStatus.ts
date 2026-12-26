@@ -7,14 +7,20 @@ import {
 	extractError,
 	getFileProperties,
 	listDirectory,
+	openingsReady,
 } from "../../../commands";
 import { useTauriEvent } from "../../../lib/composables";
 import { runGameTransferTask } from "../../../lib/gameTransferTasks";
 import { showError } from "../../../notify";
-import { isActiveStatus, openTasksTab } from "../../../stores/tasksStore";
+import {
+	isActiveStatus,
+	openTasksTab,
+	useTasks,
+} from "../../../stores/tasksStore";
 
 /** State behind the status banners that are not about loading: index
- * rebuild progress, the outdated-CBDB warning with its upgrade task, and
+ * rebuild progress, the outdated-CBDB warning with its upgrade task,
+ * classifying the openings of games stored before opening names, and
  * converting a read-only ChessBase database into a CBDB. */
 export function useDbStatus(props: {
 	database: OpenDatabase;
@@ -26,6 +32,8 @@ export function useDbStatus(props: {
 		total: number;
 	} | null>(null);
 	const [isOldCbdb, setIsOldCbdb] = createSignal(false);
+	const [openingsMissing, setOpeningsMissing] = createSignal(false);
+	const tasks = useTasks();
 
 	useTauriEvent(backendEvents.indexRebuildProgress, (progress) => {
 		if (progress.path === props.database.path) {
@@ -59,14 +67,57 @@ export function useDbStatus(props: {
 			});
 	});
 
+	/** Asks whether every game has its opening; PGN and ChessBase files
+	 * always do. */
+	const refreshOpenings = (path: string) => {
+		void openingsReady(path)
+			.then((ready) => {
+				if (props.database.path === path) setOpeningsMissing(!ready);
+			})
+			.catch(() => {
+				if (props.database.path === path) setOpeningsMissing(false);
+			});
+	};
+
+	createEffect(() => {
+		const path = props.database.path;
+		if (props.database.kind !== "chess_browser") {
+			setOpeningsMissing(false);
+			return;
+		}
+		refreshOpenings(path);
+	});
+
 	useTauriEvent(backendEvents.taskUpdated, (task) => {
 		if (task.targetPath !== props.database.path) return;
-		if (task.kind !== "migrate") return;
 		if (isActiveStatus(task.status)) return;
+		if (task.kind === "classify-openings") {
+			refreshOpenings(props.database.path);
+			return;
+		}
+		if (task.kind !== "migrate") return;
 		void getFileProperties(props.database.path)
 			.then((p) => setIsOldCbdb(p.formatVersion !== null && !p.formatCurrent))
 			.catch(() => {});
 	});
+
+	/** The running `classify-openings` task on this database, from any
+	 * window. */
+	const classifyTask = () =>
+		tasks
+			.tasks()
+			.find(
+				(task) =>
+					task.targetPath === props.database.path &&
+					task.kind === "classify-openings" &&
+					isActiveStatus(task.status),
+			);
+
+	const classifyOpenings = () => {
+		createMaintenanceTask("classify-openings", props.database.path).catch((e) =>
+			showError("Could not classify openings", extractError(e).message),
+		);
+	};
 
 	const migrate = () => {
 		createMaintenanceTask("migrate", props.database.path)
@@ -159,6 +210,13 @@ export function useDbStatus(props: {
 		isOldCbdb,
 		dismissOldCbdb: () => setIsOldCbdb(false),
 		migrate,
+		openingsMissing,
+		dismissOpeningsMissing: () => setOpeningsMissing(false),
+		classifyOpenings,
+		classifyProgress: () => {
+			const task = classifyTask();
+			return task ? (task.progress?.message ?? "Classifying openings…") : null;
+		},
 		convertToCbdb,
 	};
 }

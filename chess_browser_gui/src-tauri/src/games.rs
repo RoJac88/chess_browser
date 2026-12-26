@@ -444,6 +444,25 @@ pub async fn cancel_index_rebuild(
     Ok(false)
 }
 
+/// Whether every game of the database at `path` has its opening, so the
+/// game list's opening columns are complete. False only for a CBDB whose
+/// games predate opening classification (or were classified with other
+/// opening data) until its `classify-openings` task runs; PGN files are
+/// classified as they are read and ChessBase files carry ECO codes.
+#[tauri::command]
+#[specta::specta]
+pub async fn openings_ready(path: String) -> Result<bool, CommandError> {
+    if db_kind_for_path(&path) != DbKind::Cbdb {
+        return Ok(true);
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = Database::open_reader(Path::new(&path).to_path_buf()).map_err(cmd_error)?;
+        db.openings_ready().map_err(cmd_error)
+    })
+    .await
+    .map_err(task_panicked)?
+}
+
 /// Counts for a selection without materializing it: total size plus how many
 /// rows are deletable/restorable. All-matching selections are resolved with
 /// SQL COUNTs so multi-million-game selections stay cheap.

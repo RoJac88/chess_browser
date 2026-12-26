@@ -58,6 +58,8 @@ function makeGame(id: number, deleted = false): GameRecord {
 		result: "*",
 		moves: 40,
 		deleted,
+		eco: "",
+		opening: "",
 	};
 }
 

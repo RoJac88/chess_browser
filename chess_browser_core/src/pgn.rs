@@ -527,11 +527,22 @@ where
 }
 
 /// The data needed to render a PGN database list. This deliberately does not
-/// construct boards, UCI moves, annotations, hashes, or piece indexes.
+/// construct UCI moves, annotations or piece indexes; it hashes only the
+/// positions the opening classification looks at.
 pub(crate) struct GameSummary {
     pub tags: GameTags,
     pub outcome: Option<GameResult>,
     pub moves: u32,
+    pub opening: Option<crate::openings::OpeningKey>,
+}
+
+/// Movetext state of [`SummaryVisitor`]: the board, the main line's length
+/// so far, and the last named position within the opening search depth (as
+/// [`crate::openings::classify_hashes`] picks it).
+struct SummaryMoves {
+    board: BoardState,
+    plies: u32,
+    opening: Option<&'static crate::openings::Opening>,
 }
 
 #[derive(Default)]
@@ -547,7 +558,7 @@ struct SummaryVisitor {
 
 impl Visitor for SummaryVisitor {
     type Tags = SummaryTags;
-    type Movetext = (BoardState, u32);
+    type Movetext = SummaryMoves;
     type Output = Result<GameSummary>;
 
     fn begin_tags(&mut self) -> ControlFlow<Self::Output, Self::Tags> {
@@ -574,7 +585,11 @@ impl Visitor for SummaryVisitor {
     fn begin_movetext(&mut self, tags: Self::Tags) -> ControlFlow<Self::Output, Self::Movetext> {
         self.tags = tags.game_tags;
         match BoardState::new(tags.fen.as_deref()) {
-            Ok(board) => ControlFlow::Continue((board, 0)),
+            Ok(board) => ControlFlow::Continue(SummaryMoves {
+                opening: crate::openings::lookup(&board),
+                board,
+                plies: 0,
+            }),
             Err(error) => ControlFlow::Break(Err(ChessBrowserError::from(format!(
                 "Failed to initialize board from FEN: {error}"
             )))),
@@ -583,12 +598,17 @@ impl Visitor for SummaryVisitor {
 
     fn san(&mut self, moves: &mut Self::Movetext, san_plus: SanPlus) -> ControlFlow<Self::Output> {
         let san = san_plus.san.to_string();
-        if let Err(error) = moves.0.apply_san_with_uci(&san) {
+        if let Err(error) = moves.board.apply_san_with_uci(&san) {
             return ControlFlow::Break(Err(ChessBrowserError::from(format!(
                 "Failed to apply move: {error}"
             ))));
         }
-        moves.1 += 1;
+        moves.plies += 1;
+        if moves.plies as usize <= crate::openings::MAX_PLIES
+            && let Some(opening) = crate::openings::lookup(&moves.board)
+        {
+            moves.opening = Some(opening);
+        }
         ControlFlow::Continue(())
     }
 
@@ -605,7 +625,8 @@ impl Visitor for SummaryVisitor {
         Ok(GameSummary {
             tags: self.tags.clone(),
             outcome: self.outcome,
-            moves: moves.1,
+            moves: moves.plies,
+            opening: moves.opening.and_then(crate::openings::OpeningKey::of),
         })
     }
 }

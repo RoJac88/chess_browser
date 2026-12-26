@@ -526,6 +526,7 @@ impl Database {
 mod book;
 mod edit;
 mod ingest;
+mod openings;
 mod rebuild;
 mod search;
 pub mod selection;
