@@ -12,10 +12,12 @@ import {
 	ChessIcon,
 	DatabaseIcon,
 	EngineIcon,
+	KeyboardIcon,
 	PaletteIcon,
 	TrackersIcon,
 	WrenchIcon,
 } from "./icons";
+import { KeybindingEditor } from "./KeybindingEditor/KeybindingEditor";
 import { AppearanceTab } from "./SettingsModal/AppearanceTab";
 import { DatabasesTab } from "./SettingsModal/DatabasesTab";
 import { GameViewerTab } from "./SettingsModal/GameViewerTab";
@@ -34,7 +36,8 @@ export type SettingsTab =
 	| "engines"
 	| "gameViewer"
 	| "databases"
-	| "trackers";
+	| "trackers"
+	| "keyboard";
 
 const SETTINGS_TABS = [
 	{ id: "appearance", label: "Appearance", Icon: PaletteIcon },
@@ -43,6 +46,7 @@ const SETTINGS_TABS = [
 	{ id: "trackers", label: "Trackers", Icon: TrackersIcon },
 	{ id: "engines", label: "Engines", Icon: EngineIcon },
 	{ id: "gameViewer", label: "Game viewer", Icon: WrenchIcon },
+	{ id: "keyboard", label: "Shortcuts", Icon: KeyboardIcon },
 ] as const;
 
 export function SettingsModal(props: SettingsModalProps) {
@@ -391,6 +395,9 @@ export function SettingsModal(props: SettingsModalProps) {
 									handleDisableStockfishAutodetectChange
 								}
 							/>
+						</Show>
+						<Show when={activeTab() === "keyboard"}>
+							<KeybindingEditor />
 						</Show>
 						<Show
 							when={

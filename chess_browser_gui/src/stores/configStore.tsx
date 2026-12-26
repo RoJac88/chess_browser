@@ -14,7 +14,12 @@ import type {
 	ConfigLoadStatus,
 	ConfigPatch,
 } from "../commands";
-import { autodetectStockfish, getConfigStartup, saveConfig } from "../commands";
+import {
+	autodetectStockfish,
+	getConfigStartup,
+	saveConfig,
+	saveKeybindings as saveKeybindingsCommand,
+} from "../commands";
 import { useTauriEvent } from "../lib/composables";
 import { showSuccess } from "../notify";
 
@@ -24,6 +29,8 @@ export interface ConfigStoreValue {
 	diagnostics: Accessor<ConfigDiagnostic[]>;
 	loading: Accessor<boolean>;
 	save: (patch: ConfigPatch) => Promise<boolean>;
+	/** Replaces every keybinding, keeping the comments of config.toml. */
+	saveKeybindings: (keybindings: Record<string, string[]>) => Promise<boolean>;
 	update: (updater: (prev: Config) => Config) => void;
 }
 
@@ -103,6 +110,32 @@ export function createConfigStore(): ConfigStoreValue {
 		}
 	};
 
+	// Saves run one after another, so the file and the echoed events end on
+	// the latest table even when edits come faster than writes.
+	let keybindingWrites: Promise<unknown> = Promise.resolve();
+	const saveKeybindings = (
+		keybindings: Record<string, string[]>,
+	): Promise<boolean> => {
+		const prev = config();
+		if (!prev) return Promise.resolve(false);
+		setConfig({ ...prev, keybindings });
+		const write = keybindingWrites.then(() =>
+			saveKeybindingsCommand(keybindings).then(
+				() => true,
+				() => {
+					// Roll back only if no later edit replaced this one.
+					if (config()?.keybindings === keybindings)
+						setConfig((current) =>
+							current ? { ...current, keybindings: prev.keybindings } : current,
+						);
+					return false;
+				},
+			),
+		);
+		keybindingWrites = write;
+		return write;
+	};
+
 	// Live/cross-window sync: the event carries only the changed keys. The
 	// saving window already holds these values, so an all-equal patch leaves
 	// the store untouched — no refetch, no identity churn.
@@ -121,7 +154,15 @@ export function createConfigStore(): ConfigStoreValue {
 		setConfig(updater(prev));
 	};
 
-	return { config, loadStatus, diagnostics, loading, save, update };
+	return {
+		config,
+		loadStatus,
+		diagnostics,
+		loading,
+		save,
+		saveKeybindings,
+		update,
+	};
 }
 
 export function ConfigProvider(props: {

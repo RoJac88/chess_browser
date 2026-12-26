@@ -17,10 +17,10 @@ import {
 	NewGameIcon,
 	TasksIcon,
 } from "./components/icons";
+import { KeybindingsDialog } from "./components/KeybindingEditor/KeybindingsDialog";
 import { TasksPane } from "./components/TasksPane/TasksPane";
 import { Button } from "./components/ui/Button";
 import { ConfirmDialog } from "./components/ui/ConfirmDialog";
-import { KeybindingsDialog } from "./components/ui/KeybindingsDialog";
 import { TabsBar } from "./components/ui/TabsBar";
 import { useTauriEvent } from "./lib/composables";
 import {
