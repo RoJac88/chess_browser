@@ -20,6 +20,9 @@ pub struct GameTreeNode {
     pub comment: Option<String>,
     pub tags: Vec<crate::annotation::CommentTag>,
     pub children: Vec<GameTreeNode>,
+    /// The opening named at this node's position, if any (see
+    /// [`crate::openings`]).
+    pub opening: Option<crate::openings::OpeningName>,
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -247,6 +250,7 @@ fn build_tree_from_annotations(
         is_check: board.is_check(),
         is_checkmate: board.is_checkmate(),
         legal_moves: board.legal_moves_map(),
+        opening: crate::openings::name_at(&board),
         san: String::new(),
         uci: String::new(),
         nags: Vec::new(),
@@ -267,6 +271,7 @@ fn build_linear_tree(initial_fen: &str, ucis: &[String]) -> Result<GameTreeNode>
         is_check: board.is_check(),
         is_checkmate: board.is_checkmate(),
         legal_moves: board.legal_moves_map(),
+        opening: crate::openings::name_at(&board),
         san: String::new(),
         uci: String::new(),
         nags: Vec::new(),
@@ -311,6 +316,7 @@ fn build_mainline_children(
         is_check: board.is_check(),
         is_checkmate: board.is_checkmate(),
         legal_moves: board.legal_moves_map(),
+        opening: crate::openings::name_at(board),
         san,
         uci: uci.clone(),
         nags: ann.map(|a| a.nags.clone()).unwrap_or_default(),
@@ -351,6 +357,7 @@ fn build_linear_children(
         is_check: board.is_check(),
         is_checkmate: board.is_checkmate(),
         legal_moves: board.legal_moves_map(),
+        opening: crate::openings::name_at(board),
         san,
         uci: uci.clone(),
         nags: Vec::new(),
@@ -393,6 +400,7 @@ fn build_variation_chain(
         is_check: board.is_check(),
         is_checkmate: board.is_checkmate(),
         legal_moves: board.legal_moves_map(),
+        opening: crate::openings::name_at(board),
         san: first.san.clone(),
         uci: first.uci.clone(),
         nags: first.nags.clone(),
@@ -513,6 +521,32 @@ mod tests {
         };
 
         assert!(annotations_have_eval_tags(Some(&game)));
+    }
+
+    #[test]
+    fn tree_nodes_carry_the_opening_of_their_position() {
+        let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        let name = |node: &GameTreeNode| node.opening.as_ref().map(|o| o.name.clone());
+        let mv = |san: &str, uci: &str| AnnotatedMove {
+            san: san.into(),
+            uci: uci.into(),
+            ..annotated_move(Vec::new())
+        };
+
+        let linear = build_linear_tree(start, &["e2e4".into(), "c7c5".into()]).unwrap();
+        assert_eq!(name(&linear), None);
+        assert_eq!(name(&linear.children[0]).as_deref(), Some("King's Pawn Game"));
+        assert_eq!(name(&linear.children[0].children[0]).as_deref(), Some("Sicilian Defense"));
+
+        // 1. e4 (1. d4) e5: the variation is a sibling of 1. e4 and is named too.
+        let mut e4 = mv("e4", "e2e4");
+        e4.variations = vec![vec![mv("d4", "d2d4")]];
+        let tree =
+            build_tree_from_annotations(start, &["e2e4".into(), "e7e5".into()], &[e4, mv("e5", "e7e5")])
+                .unwrap();
+        assert_eq!(name(&tree.children[1]).as_deref(), Some("Queen's Pawn Game"));
+        let e5 = &tree.children[0].children[0];
+        assert_eq!(e5.opening.as_ref().map(|o| o.eco.as_str()), Some("C20"));
     }
 
     #[test]

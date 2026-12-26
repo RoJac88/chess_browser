@@ -175,6 +175,15 @@ export const DEFAULT_COLUMNS: ColumnDef[] = [
 	{ key: "date", label: "Date", width: 96, sortable: true, visible: true },
 	{ key: "result", label: "Result", width: 72, sortable: true, visible: true },
 	{ key: "moves", label: "Moves", width: 64, sortable: true, visible: true },
+	// Both sort by ECO code, then by name within a code.
+	{ key: "eco", label: "ECO", width: 56, sortable: true, visible: true },
+	{
+		key: "opening",
+		label: "Opening",
+		width: 220,
+		sortable: true,
+		visible: true,
+	},
 	{ key: "site", label: "Site", width: 140, sortable: true, visible: false },
 	{ key: "round", label: "Round", width: 64, sortable: true, visible: false },
 ];

@@ -235,6 +235,7 @@ impl ClassicDb {
             result: tags.result,
             moves,
             deleted: false,
+            opening: entry.opening(),
         })
     }
 }

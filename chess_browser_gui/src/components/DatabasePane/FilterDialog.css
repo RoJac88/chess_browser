@@ -18,6 +18,19 @@
 	min-height: var(--control-height-md);
 }
 
+/* The ECO range keeps the width of the numeric ranges; the name takes the
+   rest. */
+.filter-dialog__opening-row {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: var(--spacing-md) var(--spacing-lg);
+	align-items: start;
+}
+
+.filter-dialog__eco-input {
+	width: 80px;
+}
+
 .filter-dialog__date-row {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;

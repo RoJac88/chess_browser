@@ -120,6 +120,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         games::selection_stats,
         games::set_games_deleted,
         games::cancel_index_rebuild,
+        games::openings_ready,
         games::list_players,
         games::list_events,
         games::db_cache_info,

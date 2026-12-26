@@ -43,8 +43,11 @@
 //! substring matching with live `%`/`_` wildcards (SQLite's default folding is
 //! also ASCII-only), Elo/moves ranges rejecting missing values when bounded,
 //! the rating-difference dual-Elo presence guard, encoded-result equality
-//! (missing result never matches), and move-count ranges.
+//! (missing result never matches), move-count ranges, and the opening
+//! filters (ECO ranges and name matches over the game's
+//! [`OpeningKey`], which a game without a named opening never passes).
 
+use crate::openings::{ECO_COUNT, OpeningKey, keys_named_like};
 use crate::types::{Color, GameDate, GameResult, GameTags, MetadataQuery, RangeFilter};
 
 /// Which consumer a [`GameFilter`] will be evaluated by / generated for.
@@ -126,6 +129,14 @@ pub enum FilterNode {
     /// Inclusive range on the mainline ply count. Both backends treat this as
     /// a plain numeric range (the count is never missing).
     Moves(RangeFilter<u32>),
+    /// Inclusive range of ECO codes, as the `opening_key` values it spans
+    /// (see [`OpeningKey::eco_bounds`]). A game without an opening never
+    /// matches.
+    Eco { low: u32, high: u32 },
+    /// Openings whose name contains a pattern, ignoring case, as their keys
+    /// in ascending order (see [`keys_named_like`]). A game without a named
+    /// opening never matches, nor does one with an ECO code alone.
+    Opening(Vec<OpeningKey>),
 }
 
 /// An AND-combination of [`FilterNode`]s: the single representation of a
@@ -202,6 +213,16 @@ impl GameFilter {
         if let Some(range) = &query.moves {
             nodes.push(FilterNode::Moves(range.clone()));
         }
+        if let Some(range) = &query.eco {
+            let (low, high) = OpeningKey::eco_bounds(
+                range.min.unwrap_or(0),
+                range.max.unwrap_or(ECO_COUNT - 1),
+            );
+            nodes.push(FilterNode::Eco { low, high });
+        }
+        if let Some(pattern) = &query.opening {
+            nodes.push(FilterNode::Opening(keys_named_like(pattern)));
+        }
         if nodes.is_empty() {
             nodes.push(FilterNode::All);
         }
@@ -209,14 +230,21 @@ impl GameFilter {
     }
 
     /// Evaluates the AND-combination against in-memory tag summaries.
-    pub fn matches(&self, tags: &GameTags, moves: u32) -> bool {
-        self.nodes.iter().all(|node| node.matches(tags, moves))
+    pub fn matches(&self, tags: &GameTags, moves: u32, opening: Option<OpeningKey>) -> bool {
+        self.nodes.iter().all(|node| node.matches(tags, moves, opening))
+    }
+
+    /// Evaluates only the opening predicates ([`FilterNode::Eco`],
+    /// [`FilterNode::Opening`]), for callers that check the others their
+    /// own way.
+    pub fn matches_opening(&self, opening: Option<OpeningKey>) -> bool {
+        self.nodes.iter().all(|node| node.matches_opening(opening))
     }
 }
 
 impl FilterNode {
     /// Evaluates this single predicate.
-    pub fn matches(&self, tags: &GameTags, moves_count: u32) -> bool {
+    pub fn matches(&self, tags: &GameTags, moves_count: u32, opening: Option<OpeningKey>) -> bool {
         match self {
             FilterNode::All => true,
             FilterNode::Player { name, color } => {
@@ -270,6 +298,20 @@ impl FilterNode {
                 range.min.is_none_or(|min| moves_count >= min)
                     && range.max.is_none_or(|max| moves_count <= max)
             }
+            FilterNode::Eco { .. } | FilterNode::Opening(_) => self.matches_opening(opening),
+        }
+    }
+
+    /// Evaluates an opening predicate; every other node passes.
+    pub fn matches_opening(&self, opening: Option<OpeningKey>) -> bool {
+        match self {
+            FilterNode::Eco { low, high } => {
+                opening.is_some_and(|key| (*low..=*high).contains(&key.get()))
+            }
+            FilterNode::Opening(keys) => {
+                opening.is_some_and(|key| keys.binary_search(&key).is_ok())
+            }
+            _ => true,
         }
     }
 }
@@ -542,6 +584,23 @@ fn emit_node(node: &FilterNode, sql: &mut String, params: &mut SqlParams) {
             }
             if let Some(max) = range.max {
                 push_i64_cmp(sql, params, "moves", "<=", i64::from(max));
+            }
+        }
+        // NULL (not classified) and 0 (no named opening) fall below every
+        // bound.
+        FilterNode::Eco { low, high } => {
+            push_i64_cmp(sql, params, "opening_key", ">=", i64::from(*low));
+            push_i64_cmp(sql, params, "opening_key", "<=", i64::from(*high));
+        }
+        // The keys are integers this program computed, written as literals:
+        // a name can match thousands of openings, past SQLite's limit on
+        // bound parameters.
+        FilterNode::Opening(keys) => {
+            if keys.is_empty() {
+                sql.push_str(" AND 0");
+            } else {
+                let list: Vec<String> = keys.iter().map(|key| key.get().to_string()).collect();
+                sql.push_str(&format!(" AND opening_key IN ({})", list.join(",")));
             }
         }
     }
@@ -945,14 +1004,14 @@ mod tests {
             bounds: bounds.clone(),
             nulls_fail: false,
         }]);
-        assert!(memory.matches(&undated, 0));
+        assert!(memory.matches(&undated, 0, None));
 
         // SQL mode: NULL never satisfies a comparison.
         let sql_mode = node_filter(vec![FilterNode::Date {
             bounds,
             nulls_fail: true,
         }]);
-        assert!(!sql_mode.matches(&undated, 0));
+        assert!(!sql_mode.matches(&undated, 0, None));
     }
 
     #[test]
@@ -967,13 +1026,13 @@ mod tests {
             range: unbounded.clone(),
             unbounded_requires_value: true,
         }]);
-        assert!(!memory.matches(&no_elo, 0));
+        assert!(!memory.matches(&no_elo, 0, None));
 
         let sql_mode = node_filter(vec![FilterNode::WhiteElo {
             range: unbounded,
             unbounded_requires_value: false,
         }]);
-        assert!(sql_mode.matches(&no_elo, 0));
+        assert!(sql_mode.matches(&no_elo, 0, None));
     }
 
     #[test]
@@ -986,7 +1045,7 @@ mod tests {
                 pattern: needle.into(),
                 ignore_colors: false,
             }])
-            .matches(&tags, 0)
+            .matches(&tags, 0, None)
         };
         assert!(f("%"));
         assert!(f("_lic_")); // `_` fills in A…e around "lic"
@@ -1000,12 +1059,12 @@ mod tests {
             pattern: "_".into(),
             ignore_colors: false,
         }])
-        .matches(&empty_named, 0));
+        .matches(&empty_named, 0, None));
         assert!(node_filter(vec![FilterNode::White {
             pattern: "%".into(),
             ignore_colors: false,
         }])
-        .matches(&empty_named, 0));
+        .matches(&empty_named, 0, None));
     }
 }
 
@@ -1051,6 +1110,19 @@ pub(crate) mod testgen {
         pub tags: GameTags,
         pub moves: u32,
         pub movetext: String,
+    }
+
+    impl CaseGame {
+        /// The game's opening, classified from its movetext.
+        pub(crate) fn opening(&self) -> Option<OpeningKey> {
+            let mut board = crate::board::BoardState::new(None).ok()?;
+            let mut positions = vec![board.hash()];
+            for san in self.movetext.split_ascii_whitespace().filter(|t| !t.ends_with('.')) {
+                board.apply_san_with_uci(san).ok()?;
+                positions.push(board.hash());
+            }
+            crate::openings::classify_key(positions)
+        }
     }
 
     pub(crate) struct QueryCase {
@@ -1420,6 +1492,28 @@ pub(crate) mod testgen {
         Some(RangeFilter { min, max })
     }
 
+    /// Name needles: matching the dataset's Ruy Lopez lines at several
+    /// depths, other names, nothing, and the empty needle (any name).
+    const OPENING_NEEDLES: [&str; 7] =
+        ["ruy lopez", "Morphy", "KING'S", "English", "Sicilian", "no such opening", ""];
+
+    /// ECO ranges around the dataset's openings (B00, C20 to C77 and the
+    /// English and Bird lines), open-ended and empty ones included.
+    fn eco_range(rng: &mut XorShift) -> Option<RangeFilter<u16>> {
+        let eco = |code: &str| crate::openings::parse_eco(code);
+        let (min, max) = match rng.below(8) {
+            0 => (None, None),
+            1 => (eco("C60"), eco("C99")),
+            2 => (eco("C44"), None),
+            3 => (None, eco("C40")),
+            4 => (eco("B00"), eco("B00")),
+            5 => (eco("A00"), eco("A99")),
+            6 => (eco("D00"), eco("E99")),
+            _ => (eco("C70"), eco("C70")),
+        };
+        Some(RangeFilter { min, max })
+    }
+
     fn moves_range(rng: &mut XorShift) -> Option<RangeFilter<u32>> {
         let (min, max) = match rng.below(8) {
             0 => return None,
@@ -1518,6 +1612,9 @@ pub(crate) mod testgen {
     /// strings, wildcards, unicode, elo edges, boundary dates, partial ranges
     /// and move-count extremes.
     pub(crate) fn generate_queries(rng: &mut XorShift, count: usize) -> Vec<QueryCase> {
+        // The opening filters draw from their own stream, so adding them left
+        // every other part of the generated queries as it was.
+        let mut opening_rng = XorShift::new(0x0EC0_2026);
         let mut out = Vec::with_capacity(count);
         for _ in 0..count {
             let mut query = MetadataQuery::default();
@@ -1591,6 +1688,15 @@ pub(crate) mod testgen {
             if rng.percent_chance(40) {
                 label.push("moves");
                 query.moves = moves_range(rng);
+            }
+            if opening_rng.percent_chance(30) {
+                label.push("eco");
+                query.eco = eco_range(&mut opening_rng);
+            }
+            if opening_rng.percent_chance(25) {
+                label.push("opening~");
+                query.opening =
+                    Some(OPENING_NEEDLES[opening_rng.below(OPENING_NEEDLES.len())].to_string());
             }
 
             let safe = parity_safe(&query);

@@ -22,7 +22,13 @@ enum SortKey {
     Date(GameDate),
 }
 
-fn sort_key(sort: &str, idx: u32, tags: &crate::types::GameTags, moves: u32) -> SortKey {
+fn sort_key(
+    sort: &str,
+    idx: u32,
+    tags: &crate::types::GameTags,
+    moves: u32,
+    opening: Option<crate::openings::OpeningKey>,
+) -> SortKey {
     match sort {
         "id" => SortKey::Id(idx),
         "white" => SortKey::Text(tags.white.as_deref().map(str::to_ascii_lowercase)),
@@ -34,6 +40,7 @@ fn sort_key(sort: &str, idx: u32, tags: &crate::types::GameTags, moves: u32) -> 
         "black_elo" => SortKey::Num(tags.black_elo.map(u32::from)),
         "moves" => SortKey::Num(Some(moves)),
         "result" => SortKey::Text(tags.result.map(|r| r.as_pgn_str().to_string())),
+        "eco" | "opening" => SortKey::Num(opening.map(crate::openings::OpeningKey::get)),
         "date" => SortKey::Date(tags.date.unwrap_or(GameDate { year: None, month: None, day: None })),
         _ => SortKey::Date(tags.date.unwrap_or(GameDate { year: None, month: None, day: None })),
     }
@@ -53,6 +60,8 @@ fn is_empty_query(q: &MetadataQuery) -> bool {
         && q.result.is_none()
         && q.round.is_none()
         && q.moves.is_none()
+        && q.eco.is_none()
+        && q.opening.is_none()
 }
 
 impl ClassicDb {
@@ -124,11 +133,16 @@ impl ClassicDb {
                     (SortKey::Text(ev.map(|s| s.to_ascii_lowercase())), idx)
                 }).collect(),
                 "moves" => self.game_indices.par_iter().map(|&idx| (SortKey::Num(Some(0)), idx)).collect(),
+                "eco" | "opening" => self.game_indices.par_iter().map(|&idx| {
+                    let opening = self.cbh_entries[idx as usize].opening();
+                    (SortKey::Num(opening.map(crate::openings::OpeningKey::get)), idx)
+                }).collect(),
                 _ => {
                     // For other sorts, fallback to full tags (still cheaper than before for date/white etc)
                     self.game_indices.par_iter().filter_map(|&idx| {
                         let tags = self.tags_for(idx as usize)?;
-                        Some((sort_key(params.sort, idx, &tags, 0), idx))
+                        let opening = self.cbh_entries[idx as usize].opening();
+                        Some((sort_key(params.sort, idx, &tags, 0, opening), idx))
                     }).collect()
                 }
             };
@@ -191,14 +205,16 @@ impl ClassicDb {
                     if let Some(min) = range.min { if m < min { return None; } }
                     if let Some(max) = range.max { if m > max { return None; } }
                 }
+                let opening = entry.opening();
+                if !filter_clone.matches_opening(opening) { return None; }
                 if query_clone.white_elo.is_some() || query_clone.black_elo.is_some() || query_clone.rating_diff.is_some() {
                     let tags = self.tags_for(idx as usize)?;
-                    if !filter_clone.matches(&tags, 0) { return None; }
-                    let key = sort_key(params.sort, idx, &tags, 0);
+                    if !filter_clone.matches(&tags, 0, opening) { return None; }
+                    let key = sort_key(params.sort, idx, &tags, 0, opening);
                     return Some((key, idx));
                 }
                 let tags = self.tags_for(idx as usize)?;
-                let key = sort_key(params.sort, idx, &tags, 0);
+                let key = sort_key(params.sort, idx, &tags, 0, opening);
                 Some((key, idx))
             }).collect();
         }

@@ -151,6 +151,15 @@ export function setGamesDeleted(
 	);
 }
 
+/**
+ * Whether every game of a database has its opening. False for a cbdb whose
+ * games predate opening classification until its `classify-openings` task
+ * runs; always true for PGN and ChessBase files.
+ */
+export function openingsReady(path: string): Promise<boolean> {
+	return fromResult(gen.openingsReady(path), { silent: true });
+}
+
 // --- Book tab (opening explorer) ---
 
 /** How usable a cbdb's position index is for book queries right now. */

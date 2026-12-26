@@ -72,6 +72,7 @@ impl BoardState {
             is_checkmate: self.is_checkmate(),
             legal_moves: self.legal_moves_map(),
             san,
+            opening: crate::openings::name_at(self),
         })
     }
 
@@ -85,7 +86,13 @@ impl BoardState {
             is_checkmate: self.is_checkmate(),
             legal_moves: self.legal_moves_map(),
             is_chess960_start: self.is_chess960_start(),
+            opening: crate::openings::name_at(self),
         }
+    }
+
+    /// The occupied squares, one bit per square (a1 is bit 0).
+    pub fn occupied(&self) -> u64 {
+        self.chess.board().occupied().0
     }
 
     pub fn hash(&self) -> u64 {
@@ -383,6 +390,9 @@ pub struct MoveResult {
     pub is_checkmate: bool,
     pub legal_moves: HashMap<String, Vec<String>>,
     pub san: String,
+    /// The opening named at the position after the move, if any (see
+    /// [`crate::openings`]).
+    pub opening: Option<crate::openings::OpeningName>,
 }
 
 /// Static description of a position (no move applied): canonical FEN, side
@@ -397,6 +407,8 @@ pub struct PositionInfo {
     pub legal_moves: HashMap<String, Vec<String>>,
     /// True when [`BoardState::is_chess960_start`] holds for this position.
     pub is_chess960_start: bool,
+    /// The opening named at this position, if any (see [`crate::openings`]).
+    pub opening: Option<crate::openings::OpeningName>,
 }
 
 /// Engine intel for the Heumas suggester: the standing material threat

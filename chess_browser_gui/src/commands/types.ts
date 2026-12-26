@@ -79,6 +79,7 @@ export type {
 	MoveIntel,
 	MoveJudgement,
 	MoveResult as MoveResultDto,
+	OpeningName,
 	OpeningReport,
 	PasteOutcomeDto as PasteOutcome,
 	PasteResolveDto as PasteResolveResult,
@@ -127,6 +128,7 @@ export type MaintenanceTaskKind =
 	| "build-positions"
 	| "build-mask"
 	| "build-book-cache"
+	| "classify-openings"
 	| "purge";
 
 // --- Frontend-owned types (kept) -------------------------------------------
@@ -200,6 +202,11 @@ export interface GameFilter {
 	dateTo?: string;
 	minMoves?: number;
 	maxMoves?: number;
+	/** First and last ECO code of a range, e.g. `B90` and `B99`. */
+	ecoFrom?: string;
+	ecoTo?: string;
+	/** Text the opening's name must contain, ignoring case. */
+	opening?: string;
 	boardMode?: "exact" | "mask";
 	boardFen?: string;
 	boardPieces?: { piece: string; color: string; square: string }[];
