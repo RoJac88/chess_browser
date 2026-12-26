@@ -79,6 +79,7 @@ export type {
 	MoveIntel,
 	MoveJudgement,
 	MoveResult as MoveResultDto,
+	OpeningName,
 	OpeningReport,
 	PasteOutcomeDto as PasteOutcome,
 	PasteResolveDto as PasteResolveResult,

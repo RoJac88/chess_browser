@@ -32,6 +32,7 @@ import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
 import { LoadingState } from "../ui/LoadingState";
 import { ResultMeter } from "../ui/ResultMeter";
+import { OpeningLabel } from "./OpeningLabel";
 import "./BookTab.css";
 
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -442,6 +443,11 @@ export function BookTab(props: BookTabProps) {
 						View games
 					</Button>
 				</div>
+			</Show>
+			<Show when={gameStore.currentOpening()}>
+				{(opening) => (
+					<OpeningLabel opening={opening()} class="book-tab__opening" />
+				)}
 			</Show>
 			<Show when={noticeView()} keyed>
 				{(view) => (

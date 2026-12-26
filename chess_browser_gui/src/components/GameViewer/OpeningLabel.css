@@ -1,0 +1,22 @@
+.opening-label {
+	display: flex;
+	align-items: baseline;
+	gap: var(--spacing-xs);
+	min-width: 0;
+	font-size: var(--text-caption);
+	color: var(--color-text-secondary);
+}
+
+.opening-label__eco {
+	flex-shrink: 0;
+	font-weight: var(--font-weight-medium);
+	font-variant-numeric: tabular-nums;
+	color: var(--color-text-primary);
+}
+
+.opening-label__name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}

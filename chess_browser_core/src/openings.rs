@@ -68,6 +68,28 @@ impl Opening {
     }
 }
 
+/// An opening's ECO code and name, as positions sent to the frontend carry
+/// them (game tree nodes, move results, book moves).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+pub struct OpeningName {
+    pub eco: String,
+    pub name: String,
+}
+
+impl From<&Opening> for OpeningName {
+    fn from(opening: &Opening) -> Self {
+        Self {
+            eco: opening.eco.to_owned(),
+            name: opening.name.to_owned(),
+        }
+    }
+}
+
+/// The [`OpeningName`] of this exact position, if it is named.
+pub fn name_at(board: &BoardState) -> Option<OpeningName> {
+    lookup(board).map(OpeningName::from)
+}
+
 /// The opening a game was classified as, and where it was reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Classification {

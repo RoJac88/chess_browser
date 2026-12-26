@@ -121,6 +121,10 @@
 	font-weight: var(--font-weight-semibold);
 }
 
+.book-tab__opening {
+	padding: 0 var(--spacing-sm);
+}
+
 .book-tab__games {
 	display: flex;
 	align-items: baseline;

@@ -14,6 +14,7 @@ import type {
 	GameTreeNode,
 	GameViewData,
 	MoveResultDto,
+	OpeningName,
 	PositionInfoDto,
 } from "../commands";
 import { INITIAL_FEN } from "../lib/chess/fen";
@@ -22,6 +23,7 @@ import {
 	drawingShapesToTags,
 	tagsToDrawingShapes,
 } from "../lib/drawingAnnotations";
+import { mainlineOpening, openingAlongPath } from "../lib/openings";
 import { timeControlFromTags } from "../lib/timeControl";
 
 export interface HistoryEntry {
@@ -72,6 +74,11 @@ export interface GameStoreValue {
 	currentDrawingTags: Accessor<CommentTag[]>;
 	currentDrawingShapes: Accessor<DrawShape[]>;
 	currentLastMove: Accessor<[string, string] | null>;
+	/** The opening of the current position: the last named position on the
+	 * path to it, or `null` before the first one. */
+	currentOpening: Accessor<OpeningName | null>;
+	/** The game's own opening, named by its main line. */
+	gameOpening: Accessor<OpeningName | null>;
 	canGoBack: Accessor<boolean>;
 	canGoForward: Accessor<boolean>;
 	currentVariationDepth: Accessor<number>;
@@ -226,6 +233,14 @@ export function createGameStore(): GameStoreValue {
 		if (!uci || uci.length < 4) return null;
 		return [uci.substring(0, 2), uci.substring(2, 4)];
 	});
+	const currentOpening = createMemo(() => {
+		const data = gameData();
+		return data ? openingAlongPath(data.tree, currentPath()) : null;
+	});
+	const gameOpening = createMemo(() => {
+		const data = gameData();
+		return data ? mainlineOpening(data.tree) : null;
+	});
 	const canGoBack = createMemo(() => currentPath().length > 0);
 	const canGoForward = createMemo(
 		() => (currentNode()?.children.length ?? 0) > 0,
@@ -316,6 +331,7 @@ export function createGameStore(): GameStoreValue {
 			comment: null,
 			tags: [],
 			children: [],
+			opening: result.opening,
 		};
 	}
 
@@ -382,6 +398,7 @@ export function createGameStore(): GameStoreValue {
 					comment: null,
 					tags: [],
 					children: [],
+					opening: info.opening,
 				};
 				const customTags: [string, string][] = [
 					...(prev.tags.custom_tags ?? []),
@@ -626,6 +643,8 @@ export function createGameStore(): GameStoreValue {
 		currentDrawingTags,
 		currentDrawingShapes,
 		currentLastMove,
+		currentOpening,
+		gameOpening,
 		canGoBack,
 		canGoForward,
 		currentVariationDepth,
