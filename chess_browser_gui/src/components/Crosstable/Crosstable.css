@@ -1,0 +1,228 @@
+.crosstable {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+	background: var(--color-bg-surface);
+}
+
+.crosstable__header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--spacing-sm) var(--spacing-lg);
+	padding: var(--spacing-md) var(--spacing-lg);
+	background: var(--color-bg-primary);
+	border-bottom: 1px solid var(--color-border);
+	flex-shrink: 0;
+}
+
+.crosstable__heading {
+	min-width: 0;
+}
+
+.crosstable__title {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-sm);
+	margin: 0;
+	font-size: var(--text-title);
+	font-weight: var(--font-weight-semibold);
+	line-height: var(--leading-tight);
+	color: var(--color-text-primary);
+}
+
+.crosstable__event {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.crosstable__facts {
+	margin: var(--spacing-xs) 0 0;
+	font-size: var(--text-body);
+	color: var(--color-text-secondary);
+}
+
+.crosstable__notice {
+	margin: var(--spacing-sm) var(--spacing-lg);
+	flex-shrink: 0;
+}
+
+.crosstable__error {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--spacing-md);
+}
+
+.crosstable__scroll {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+}
+
+.crosstable__footer {
+	padding: var(--spacing-xs) var(--spacing-lg);
+	background: var(--color-bg-secondary);
+	border-top: 1px solid var(--color-border);
+	font-size: var(--text-caption);
+	color: var(--color-text-secondary);
+	flex-shrink: 0;
+}
+
+.crosstable__section + .crosstable__section {
+	margin-top: var(--spacing-lg);
+}
+
+.crosstable__section-title {
+	position: sticky;
+	left: 0;
+	width: fit-content;
+	margin: 0;
+	padding: var(--spacing-md) var(--spacing-lg) var(--spacing-xs);
+	font-size: var(--text-heading);
+	font-weight: var(--font-weight-semibold);
+	color: var(--color-text-primary);
+}
+
+/* --- Table --- */
+
+/* Separate borders, because collapsed ones don't move with sticky cells. */
+.crosstable__table {
+	table-layout: fixed;
+	border-collapse: separate;
+	border-spacing: 0;
+	font-size: var(--text-body);
+	font-variant-numeric: tabular-nums;
+	color: var(--color-text-primary);
+}
+
+.crosstable__spacer {
+	padding: 0;
+}
+
+.crosstable__cell {
+	box-sizing: border-box;
+	height: 28px;
+	padding: 0 var(--spacing-sm);
+	border-bottom: 1px solid var(--color-border);
+	background: var(--crosstable-cell-background, var(--color-bg-surface));
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	text-align: left;
+	line-height: 1;
+}
+
+.crosstable__cell--right {
+	text-align: right;
+}
+
+.crosstable__cell--center {
+	padding: 0;
+	text-align: center;
+}
+
+.crosstable__cell--strong {
+	font-weight: var(--font-weight-bold);
+}
+
+.crosstable__cell--header {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	background: var(--color-bg-secondary);
+	color: var(--color-text-secondary);
+	font-size: var(--text-caption);
+	font-weight: var(--font-weight-semibold);
+}
+
+/* Rank and name stay in view when a wide table scrolls sideways. */
+.crosstable__cell--rank,
+.crosstable__cell--player {
+	position: sticky;
+	left: 0;
+}
+
+.crosstable__cell--rank {
+	color: var(--color-text-secondary);
+}
+
+.crosstable__cell--player {
+	left: var(--crosstable-rank-width);
+	border-right: 1px solid var(--color-border);
+}
+
+.crosstable__cell--header.crosstable__cell--rank,
+.crosstable__cell--header.crosstable__cell--player {
+	z-index: 2;
+}
+
+.crosstable__row:hover {
+	--crosstable-cell-background: var(--color-bg-hover);
+}
+
+/* The highlight is translucent and sticky cells must not be, so it is laid
+   over the surface color. */
+.crosstable__row--marked {
+	--crosstable-cell-background:
+		linear-gradient(
+			var(--color-selection-bg-soft),
+			var(--color-selection-bg-soft)
+		),
+		var(--color-bg-surface);
+}
+
+/* --- Results --- */
+
+.crosstable__result.btn {
+	min-width: 0;
+	min-height: 22px;
+	padding: 0 var(--spacing-xs);
+	gap: var(--spacing-xs);
+	color: var(--color-text-primary);
+	font-weight: var(--font-weight-normal);
+	line-height: 1;
+}
+
+.crosstable__result--win.btn {
+	font-weight: var(--font-weight-bold);
+}
+
+.crosstable__result--loss.btn {
+	color: var(--color-text-secondary);
+}
+
+.crosstable__result--seed.btn {
+	border-color: var(--color-accent);
+}
+
+.crosstable__opponent {
+	color: var(--color-text-secondary);
+	font-size: var(--text-caption);
+}
+
+.crosstable__colour {
+	width: 7px;
+	height: 7px;
+	border: 1px solid var(--color-text-secondary);
+	border-radius: var(--border-radius-sm);
+	flex-shrink: 0;
+}
+
+/* The pieces' own colors, whatever the theme. */
+.crosstable__colour--white {
+	background: #ffffff;
+}
+
+.crosstable__colour--black {
+	background: #202020;
+}
+
+.crosstable__self {
+	display: block;
+	height: 100%;
+	background: var(--color-border);
+}

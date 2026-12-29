@@ -7,6 +7,7 @@ import { applyBoardStyles } from "./boardStyles";
 import type { OpenDatabase } from "./commands";
 import { ensureAppClipboard, extractError, requestExit } from "./commands";
 import { ClipboardPane } from "./components/ClipboardPane/ClipboardPane";
+import { CrosstableWindow } from "./components/Crosstable/CrosstableWindow";
 import { DatabaseHeader } from "./components/DatabasePane/DatabaseHeader";
 import { DatabasePane } from "./components/DatabasePane/DatabasePane";
 import { FileExplorer } from "./components/FileExplorer";
@@ -25,6 +26,7 @@ import { ConfirmDialog } from "./components/ui/ConfirmDialog";
 import { TabsBar } from "./components/ui/TabsBar";
 import { useTauriEvent } from "./lib/composables";
 import {
+	getCrosstableParams,
 	getDatabaseWindowParams,
 	getGameViewerParams,
 	getNewGameViewerParams,
@@ -103,6 +105,7 @@ function AppContent() {
 
 	const newGameParams = getNewGameViewerParams();
 	const gameViewerParams = getGameViewerParams();
+	const crosstableParams = getCrosstableParams();
 	const dbWindowParams = getDatabaseWindowParams();
 
 	let configStatusShown = false;
@@ -195,6 +198,15 @@ function AppContent() {
 					pane={params.pane}
 					playlistKey={params.playlistKey}
 				/>
+				<WindowChrome />
+			</>
+		);
+	}
+
+	if (crosstableParams) {
+		return (
+			<>
+				<CrosstableWindow {...crosstableParams} />
 				<WindowChrome />
 			</>
 		);

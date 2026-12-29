@@ -6,6 +6,7 @@ import type {
 	BookIndexStatus,
 	BookPositionStats,
 	CopyGamesPgnResult,
+	Crosstable,
 	DbCacheInfo,
 	EntityEntry,
 	GameFilter,
@@ -45,6 +46,14 @@ export function listPlayers(path: string): Promise<EntityEntry[]> {
 
 export function listEvents(path: string): Promise<EntityEntry[]> {
 	return fromResult(gen.listEvents(path), { silent: true });
+}
+
+/** The crosstable of the tournament that a stored game belongs to. */
+export function loadCrosstable(
+	path: string,
+	gameId: number,
+): Promise<Crosstable> {
+	return fromResult(gen.loadCrosstable(path, gameId), { silent: true });
 }
 
 /** Shared entity-cache state for a database path (properties dialog). */

@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use chess_browser_core::crosstable::{Crosstable, crosstable};
 use tauri_specta::Event;
 use chess_browser_core::{CbdbGameId, CbhQueryable, Database, DbKind, EventEntry, MetadataQueryable, PgnQueryable, PlayerEntry, is_chessbase_path};
 use tauri::Manager;
@@ -727,6 +728,35 @@ pub async fn list_events(
     let entries = Arc::new(entries);
     state.entity_cache.store_events(&path, Arc::clone(&entries));
     Ok(entries)
+}
+
+/// The crosstable of the tournament the game belongs to, worked out from the
+/// games of the same event.
+#[tauri::command]
+#[specta::specta]
+pub async fn load_crosstable(
+    state: tauri::State<'_, crate::AppState>,
+    path: String,
+    game_id: u32,
+) -> Result<Crosstable, CommandError> {
+    let pgn_sessions = state.pgn_sessions.clone();
+    let chessbase_sessions = state.chessbase_sessions.clone();
+    let _permit = state
+        .page_permits
+        .acquire()
+        .await
+        .map_err(|e| CommandError::new("task_failed", format!("Semaphore closed: {e}")))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        match db_kind_for_path(&path) {
+            DbKind::Pgn => pgn_sessions.with(&path, |db| crosstable(db, game_id)),
+            DbKind::Cbh => chessbase_sessions.with(&path, |db| crosstable(db, game_id)),
+            DbKind::Cbdb => Database::open_reader(Path::new(&path).to_path_buf())
+                .and_then(|db| crosstable(&db, game_id)),
+        }
+        .map_err(cmd_error)
+    })
+    .await
+    .map_err(task_panicked)?
 }
 
 /// Reports what the shared entity cache currently stores for `path`. Pure

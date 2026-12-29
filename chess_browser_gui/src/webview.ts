@@ -2,6 +2,7 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import type { CloseRequestedEvent } from "@tauri-apps/api/window";
 import type { ClipboardPaneKind, DbKind, GameFilter } from "./commands";
 import { basename, hashString } from "./lib/path";
+import { showError } from "./notify";
 import { loadGameWindowSize } from "./utils";
 
 export function openGameWindow(
@@ -116,6 +117,29 @@ export function openNewGameWindow(target: NewGameTarget): void {
 	);
 }
 
+/** The URL part naming a database's format, empty for the app's own. */
+function formatParam(format: DbKind): string {
+	return format === "chess_browser" ? "" : `&format=${format}`;
+}
+
+/** Opens the crosstable of the tournament a game belongs to. */
+export function openCrosstableWindow(target: {
+	path: string;
+	format: DbKind;
+	gameId: number;
+}): void {
+	const db = encodeURIComponent(target.path);
+	openOrFocusWindow({
+		label: `crosstable-${hashString(target.path)}-${target.gameId}`,
+		url: `/index.html?db=${db}&crosstable=${target.gameId}${formatParam(target.format)}`,
+		title: "Crosstable",
+		width: 1000,
+		height: 700,
+		context: "openCrosstableWindow",
+		onError: (message) => showError("Could not open the crosstable", message),
+	});
+}
+
 /** Which stored game to open in its own window. */
 export type StoredGameTarget =
 	| {
@@ -140,12 +164,6 @@ export function openStoredGameWindow(target: StoredGameTarget): void {
 		);
 		return;
 	}
-	const format =
-		target.format === "chessbase"
-			? "&format=chessbase"
-			: target.format === "pgn"
-				? "&format=pgn"
-				: "";
 	const playlist =
 		target.kind === "database" && target.playlistKey
 			? `&playlist=${encodeURIComponent(target.playlistKey)}`
@@ -154,7 +172,7 @@ export function openStoredGameWindow(target: StoredGameTarget): void {
 		target.format === "pgn"
 			? `game-pgn-${hashString(target.path)}-${target.gameId}`
 			: `game-${target.gameId}`,
-		`/index.html?db=${encodeURIComponent(target.path)}&game=${target.gameId}${format}${playlist}`,
+		`/index.html?db=${encodeURIComponent(target.path)}&game=${target.gameId}${formatParam(target.format)}${playlist}`,
 		title,
 	);
 }

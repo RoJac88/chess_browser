@@ -3,6 +3,7 @@ import {
 	AnalyzeIcon,
 	ClipboardPlusIcon,
 	CopyIcon,
+	CrosstableIcon,
 	DatabaseExportIcon,
 	DeleteIcon,
 	MoveIcon,
@@ -30,6 +31,7 @@ interface DbGamesContextMenuProps {
 	canAnalyze: boolean;
 	busy: boolean;
 	onOpen: () => void;
+	onCrosstable: () => void;
 	onCopy: () => void;
 	onAppend: () => void;
 	onMoveToSystem: () => void;
@@ -59,6 +61,12 @@ export function DbGamesContextMenu(props: DbGamesContextMenuProps) {
 					label="Open"
 					disabled={props.deleted}
 					onSelect={run(props.onOpen)}
+				/>
+				<ContextMenuItem
+					icon={CrosstableIcon}
+					label="Crosstable"
+					disabled={props.deleted}
+					onSelect={run(props.onCrosstable)}
 				/>
 				<ContextMenuSeparator />
 			</Show>

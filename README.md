@@ -62,6 +62,9 @@ in a d4/d5 pawn structure.
 ### And more
 
 - **Multiple windows.** Open several databases and games side by side.
+- **Crosstables.** Right-click a game, or press `T`, to see the crosstable of its tournament.
+  Works in every database format; the app recognizes round robins, Swisses, matches and more from
+  the games themselves.
 - **Clipboard pane.** Copy games from anywhere, collect them in the app's clipboard, then paste
   them into another database. PGN or FEN on the system clipboard can be pasted straight into a game.
 - **Background tasks.** Imports, copies, analysis runs and maintenance run in the background with
