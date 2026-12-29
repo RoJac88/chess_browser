@@ -576,7 +576,7 @@ checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 
 [[package]]
 name = "chess_browser_cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chess_browser_core",
  "clap",
@@ -585,7 +585,7 @@ dependencies = [
 
 [[package]]
 name = "chess_browser_core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "etcetera",
@@ -614,7 +614,7 @@ dependencies = [
 
 [[package]]
 name = "chess_browser_gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",
