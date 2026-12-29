@@ -485,16 +485,17 @@ export function ClipboardPane() {
 								onDrop={handleGameDrop}
 							/>
 						</Show>
-						<Show when={contextMenu()}>
+						{/* Keyed: the items run after the menu has closed, when an
+						    accessor could no longer be read. */}
+						<Show when={contextMenu()} keyed>
 							{(menu) => (
 								<SystemClipboardContextMenu
-									menu={menu()}
-									count={menu().id === undefined ? 0 : selectedCount()}
+									menu={menu}
+									count={menu.id === undefined ? 0 : selectedCount()}
 									totalCount={allGames().length}
 									busy={moving() || deleting()}
 									onOpen={() => {
-										const id = menu().id;
-										if (id !== undefined) handleActivate(id);
+										if (menu.id !== undefined) handleActivate(menu.id);
 									}}
 									onMove={() => void handleMove()}
 									onDelete={handleDelete}

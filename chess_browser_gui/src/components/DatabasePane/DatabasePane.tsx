@@ -532,18 +532,20 @@ export function DatabasePane(props: DatabasePaneProps) {
 								/>
 							)}
 						</Show>
-						<Show when={gamesContextMenu()}>
+						{/* Keyed: the items run after the menu has closed, when an
+						    accessor could no longer be read. */}
+						<Show when={gamesContextMenu()} keyed>
 							{(menu) => (
 								<DbGamesContextMenu
-									menu={menu()}
+									menu={menu}
 									count={selection.selectedCount()}
-									deleted={!!query.findLoadedGame(menu().id)?.game.deleted}
+									deleted={!!query.findLoadedGame(menu.id)?.game.deleted}
 									writable={!isChessbase()}
 									isAppClipboard={!!props.isAppClipboard}
 									restoreMode={selection.restoreMode()}
 									canAnalyze={canAnalyze()}
 									busy={deletion.deleting() || clipboard.moving()}
-									onOpen={() => handleActivate(menu().id)}
+									onOpen={() => handleActivate(menu.id)}
 									onCopy={() => void clipboard.handleCopy()}
 									onAppend={() => void clipboard.handleAppendToAppClipboard()}
 									onMoveToSystem={() => void clipboard.handleMoveToSystem()}
