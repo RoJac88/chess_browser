@@ -724,6 +724,7 @@ config_pair! {
         board_animation_duration: Option<u32> : copy,
         #[serde(default)]
         disable_stockfish_autodetect: Option<bool> : copy,
+        check_for_updates: Option<bool> : copy,
         keybindings: HashMap<String, Vec<String>> : clone,
     }
 }
@@ -804,6 +805,7 @@ impl Default for Config {
             board_behavior: Some(BoardBehaviorConfig::default()),
             board_animation_duration: Some(150),
             disable_stockfish_autodetect: None,
+            check_for_updates: Some(true),
             keybindings: default_keybindings(),
         }
     }
@@ -1385,6 +1387,8 @@ pub struct ConfigPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disable_stockfish_autodetect: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub check_for_updates: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub keybindings: Option<HashMap<String, Vec<String>>>,
 }
 
@@ -1480,6 +1484,9 @@ pub fn apply_patch(config: &mut Config, patch: &ConfigPatch) {
     }
     if let Some(value) = patch.disable_stockfish_autodetect {
         config.disable_stockfish_autodetect = Some(value);
+    }
+    if let Some(value) = patch.check_for_updates {
+        config.check_for_updates = Some(value);
     }
     if let Some(value) = &patch.keybindings {
         config.keybindings = value.clone();
@@ -2219,6 +2226,7 @@ mod tests {
             board_behavior: None,
             board_animation_duration: Some(150),
             disable_stockfish_autodetect: None,
+            check_for_updates: Some(false),
             keybindings: HashMap::from([("game.save".into(), vec!["Primary+S".into()])]),
         }
     }
@@ -2371,6 +2379,24 @@ mod tests {
     fn config_defaults_write_eval_policy_to_never() {
         let config = Config::default();
         assert_eq!(config.write_eval_policy.as_deref(), Some("never"));
+    }
+
+    /// Config files written before the setting existed must get the default.
+    #[test]
+    fn update_checks_are_on_unless_turned_off() {
+        let parse = |content: &str| -> Config {
+            toml::from_str::<ConfigFile>(content)
+                .expect("parse config")
+                .into()
+        };
+        assert_eq!(parse("max_depth = 18\n").check_for_updates, Some(true));
+
+        let mut config = parse("");
+        let patch: ConfigPatch =
+            serde_json::from_str(r#"{ "checkForUpdates": false }"#).expect("parse patch");
+        apply_patch(&mut config, &patch);
+        let saved = toml::to_string(&ConfigFile::from(&config)).expect("serialize config");
+        assert_eq!(parse(&saved).check_for_updates, Some(false));
     }
 
     #[test]

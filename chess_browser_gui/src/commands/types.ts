@@ -29,6 +29,7 @@ export type { CommandError };
 // Engine game analysis (background task) shapes.
 export type {
 	AnnotatedMove as AnnotatedMoveDto,
+	AppUpdateDto as AppUpdate,
 	AssociationDto as TrackerAssociation,
 	BoardStateInfo,
 	BookIndexStateDto as BookIndexState,
@@ -111,6 +112,7 @@ export type {
 	TrackerSpecDto_Serialize as TrackerSpec,
 	TransferInspectionDto as TransferInspection,
 	UciOptionDto as UciOption,
+	UpdateProgressDto as UpdateProgress,
 	VariantDto as TrackerVariant,
 } from "../bindings";
 
@@ -296,6 +298,8 @@ export interface Config {
 	boardBehavior: BoardBehaviorConfig;
 	boardAnimationDuration: number;
 	disableStockfishAutodetect?: boolean | null;
+	/** Look for a new release at startup; anything but `false` is on. */
+	checkForUpdates?: boolean | null;
 	keybindings: Record<string, string[]>;
 }
 

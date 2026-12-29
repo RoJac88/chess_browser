@@ -256,6 +256,37 @@ export const commands = {
 	 *  page of past events. Backs the picker's "Past" tab.
 	 */
 	listTopBroadcasts: (page: number | null) => typedError<TopBroadcastsDto, CommandError>(__TAURI_INVOKE("list_top_broadcasts", { page })),
+	/**
+	 *  Looks for a release newer than the running app. `automatic` marks the
+	 *  check at startup, which development builds skip.
+	 */
+	checkForUpdate: (automatic: boolean) => typedError<{
+	version: string,
+	currentVersion: string,
+	/**  Plain-text summary of the release. */
+	notes: string | null,
+	releaseUrl: string,
+	/**
+	 *  False when this copy cannot replace itself (built from source, or
+	 *  repackaged by a distribution); the user has to download the release.
+	 */
+	canInstall: boolean,
+	/**  The update is already on disk and only a restart is missing. */
+	installed: boolean,
+} | null, CommandError>(__TAURI_INVOKE("check_for_update", { automatic })),
+	/**
+	 *  Downloads and installs the update found by the last check, then restarts
+	 *  the app. Fails with `update_blocked` while a game has unsaved changes or
+	 *  a task is running; calling it again resumes where it stopped.
+	 */
+	installUpdate: () => typedError<null, CommandError>(__TAURI_INVOKE("install_update")),
+	/**
+	 *  Stops the download of a running [`install_update`], which then fails with
+	 *  `cancelled`. Does nothing once the installer has started.
+	 */
+	cancelUpdateDownload: () => __TAURI_INVOKE<void>("cancel_update_download"),
+	/**  Mirrors a game window's unsaved state for [`install_update`]. */
+	setUnsavedChanges: (unsaved: boolean) => __TAURI_INVOKE<void>("set_unsaved_changes", { unsaved }),
 };
 
 /** Events */
@@ -274,6 +305,7 @@ export const events = {
 	indexRebuildProgress: makeEvent<IndexRebuildProgress>("index-rebuild-progress"),
 	taskRemoved: makeEvent<TaskRemoved>("task-removed"),
 	taskUpdated: makeEvent<TaskUpdated>("task-updated"),
+	updateProgress: makeEvent<UpdateProgress>("update-progress"),
 };
 
 /* Types */
@@ -307,6 +339,22 @@ export type AnnotatedMove = {
  *  * window may now close. Payload carries no data — JSON `null`. 
  */
 export type AppCloseRequested = null;
+
+/**  A release newer than the running app. */
+export type AppUpdateDto = {
+	version: string,
+	currentVersion: string,
+	/**  Plain-text summary of the release. */
+	notes: string | null,
+	releaseUrl: string,
+	/**
+	 *  False when this copy cannot replace itself (built from source, or
+	 *  repackaged by a distribution); the user has to download the release.
+	 */
+	canInstall: boolean,
+	/**  The update is already on disk and only a restart is missing. */
+	installed: boolean,
+};
 
 /**  Merge request from a game window: its current buffer plus the analysis. */
 export type ApplyAnalysisRequest = {
@@ -584,6 +632,7 @@ export type ConfigPatch_Deserialize = {
 	boardBehavior?: BoardBehaviorConfig | null,
 	boardAnimationDuration?: number | null,
 	disableStockfishAutodetect?: boolean | null,
+	checkForUpdates?: boolean | null,
 	keybindings?: { [key in string]: string[] } | null,
 };
 
@@ -624,6 +673,7 @@ export type ConfigPatch_Serialize = {
 	boardBehavior?: BoardBehaviorConfig | null,
 	boardAnimationDuration?: number | null,
 	disableStockfishAutodetect?: boolean | null,
+	checkForUpdates?: boolean | null,
 	keybindings?: { [key in string]: string[] } | null,
 };
 
@@ -678,6 +728,7 @@ export type Config_Deserialize = {
 	boardBehavior?: BoardBehaviorConfig | null,
 	boardAnimationDuration?: number | null,
 	disableStockfishAutodetect?: boolean | null,
+	checkForUpdates?: boolean | null,
 	keybindings?: { [key in string]: string[] },
 };
 
@@ -706,6 +757,7 @@ export type Config_Serialize = {
 	boardBehavior: BoardBehaviorConfig | null,
 	boardAnimationDuration: number | null,
 	disableStockfishAutodetect: boolean | null,
+	checkForUpdates: boolean | null,
 	keybindings: { [key in string]: string[] },
 };
 
@@ -1758,6 +1810,17 @@ export type UciOptionDto = {
 	min: number | null,
 	max: number | null,
 	vars: string[] | null,
+};
+
+export type UpdateProgress = UpdateProgressDto;
+
+/**  Progress of the app update being installed, throttled while it downloads.  */
+export type UpdateProgressDto = {
+	downloaded: number,
+	/**  Missing when the server does not announce a size. */
+	total: number | null,
+	/**  The download is complete and the installer is running. */
+	installing: boolean,
 };
 
 export type VariantDto = "standard" | "chess960" | "crazyhouse" | "antichess" | "atomic" | "horde" | "king_of_the_hill" | "racing_kings" | "three_check";

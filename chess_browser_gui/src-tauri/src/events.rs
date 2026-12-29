@@ -83,6 +83,22 @@ pub struct IndexRebuildFinishedDto {
 #[derive(Clone, Serialize, Deserialize, Type, Event)]
 pub struct IndexRebuildFinished(pub IndexRebuildFinishedDto);
 
+/** Progress of the app update being installed, throttled while it downloads. */
+#[derive(Clone, Serialize, Deserialize, Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProgressDto {
+	#[specta(type = specta_typescript::Number)]
+	pub downloaded: u64,
+	/// Missing when the server does not announce a size.
+	#[specta(type = Option<specta_typescript::Number>)]
+	pub total: Option<u64>,
+	/// The download is complete and the installer is running.
+	pub installing: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize, Type, Event)]
+pub struct UpdateProgress(pub UpdateProgressDto);
+
 // --- Frontend-emitted events ------------------------------------------------
 // No backend producer; the payload types live here only so both sides share
 // the generated shapes from `bindings.ts`.

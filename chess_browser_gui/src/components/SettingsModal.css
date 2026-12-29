@@ -80,6 +80,11 @@
 	color: var(--color-text-muted);
 }
 
+.settings-general__version-number {
+	font-size: var(--text-body);
+	color: var(--color-text-primary);
+}
+
 .settings-databases__row {
 	display: flex;
 	align-items: center;
