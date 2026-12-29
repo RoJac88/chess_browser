@@ -69,6 +69,8 @@ in a d4/d5 pawn structure.
 - **Board editor** for setting up positions, and **save, copy and paste** for whole games.
 - **Look and feel.** Light and dark themes (or follow the system), several board styles and piece
   sets, and an adjustable text and icon size.
+- **Updates.** The app checks GitHub for a new release when it starts and offers to install it. You
+  can turn this off in **Settings → General**.
 
 ## The `.cbdb` format
 
@@ -160,4 +162,5 @@ automatically) or add any UCI engine under **Settings → Engines**.
 | [`solid-chessboard`](solid-chessboard) | The chessboard component used by the app |
 
 Contributors: [`AGENTS.md`](AGENTS.md) lists the build, test and lint commands that must stay
-clean, and the frontend design rules.
+clean, and the frontend design rules. [`doc/releasing.md`](doc/releasing.md) explains how to
+publish a release.
