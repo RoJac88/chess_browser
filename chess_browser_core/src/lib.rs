@@ -2,6 +2,7 @@ pub mod annotation;
 pub mod any_db;
 pub mod chessbase;
 pub mod config;
+pub mod crosstable;
 pub mod database;
 pub mod db_traits;
 pub mod error;

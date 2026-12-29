@@ -233,6 +233,11 @@ const FIDE_DP_TABLE: [i32; 101] = [
     383, 401, 422, 444, 470, 501, 538, 589, 677, 800, // 0.91-1.00
 ];
 
+/// The FIDE rating difference `dp` for a score share `p` (0 to 1).
+pub(crate) fn fide_rating_difference(p: f64) -> i32 {
+    FIDE_DP_TABLE[((p * 100.0).round() as usize).min(FIDE_DP_TABLE.len() - 1)]
+}
+
 /// Running per-move tally while streaming postings.
 #[derive(Default, PartialEq, Eq, Debug)]
 struct MoveAggregate {
@@ -298,8 +303,7 @@ impl MoveAggregate {
             self.black_wins
         };
         let p = (mover_wins as f64 + 0.5 * self.draws as f64) / decided as f64;
-        let index = ((p * 100.0).round() as usize).min(FIDE_DP_TABLE.len() - 1);
-        Some(avg as i32 + FIDE_DP_TABLE[index])
+        Some(avg as i32 + fide_rating_difference(p))
     }
 }
 

@@ -213,6 +213,45 @@ impl ClassicDb {
         })
     }
 
+    /// The start date and format from the record's tournament entry.
+    pub(crate) fn tournament_details(
+        &self,
+        idx: usize,
+    ) -> (Option<String>, Option<crate::crosstable::TournamentFormat>) {
+        let Some(entry) = self.cbh_entries.get(idx) else {
+            return (None, None);
+        };
+        let id = entry.tournament_id();
+        let start = self
+            .tournaments
+            .date(id)
+            .filter(|date| date.year.is_some() && date.month.is_some() && date.day.is_some());
+        (start.map(|date| date.to_pgn_string()), self.tournaments.format(id))
+    }
+
+    /// The move count the listing shows (see [`Self::listed_game`]).
+    pub(crate) fn stored_moves(&self, idx: usize) -> u32 {
+        self.cbh_entries
+            .get(idx)
+            .and_then(CbhEntry::main_moves)
+            .map_or(0, u32::from)
+    }
+
+    /// Record ids of the games whose tournament entry has this name.
+    pub(crate) fn games_of_event(&self, event: &str) -> Vec<u32> {
+        let mut matches: HashMap<u32, bool> = HashMap::new();
+        self.game_indices
+            .iter()
+            .copied()
+            .filter(|&idx| {
+                let id = self.cbh_entries[idx as usize].tournament_id();
+                *matches
+                    .entry(id)
+                    .or_insert_with(|| self.tournaments.name(id) == Some(event))
+            })
+            .collect()
+    }
+
     pub fn listed_game(&self, idx: usize) -> Option<crate::types::CbhListedGame> {
         let entry = self.cbh_entries.get(idx)?;
         if !entry.is_game() || entry.is_deleted() {

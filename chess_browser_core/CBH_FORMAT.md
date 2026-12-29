@@ -23,6 +23,20 @@ Variations are decoded (they advance the move cipher, per the format) but are
 not emitted — mainline-only output, like the listing pipeline. Annotations
 that point at variation plies are therefore dropped, not misplaced.
 
+## Tournament type (`.cbt`)
+
+Offsets into the 99-byte tournament record:
+
+| Byte | Meaning |
+|---|---|
+| 83 | Low five bits: 2 match, 3 round robin, 4 Swiss, 5 team, 6 knockout, 7 simul, 8 Scheveningen. Bit `0x20`: blitz; bit `0x40`: rapid. |
+| 84 | Bit 0: team event. |
+| 89 | Number of rounds. |
+
+Types 2 to 5 and both time controls were seen in real files; 6 to 8 were not,
+and are taken from other descriptions of the format. The crosstable uses the
+type only as a hint, where the pairings leave the format open.
+
 ## Files used
 
 `cbh` (headers), `cbg` (moves), `cbp` (players), `cbt` (tournaments),

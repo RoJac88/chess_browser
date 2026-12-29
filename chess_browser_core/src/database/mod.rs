@@ -530,6 +530,7 @@ mod openings;
 mod rebuild;
 mod search;
 pub mod selection;
+pub(crate) use book::fide_rating_difference;
 pub use book::{
     BookIndexState, BookIndexStatus, BookMoveStats, BookPositionStats, GameRatings, ReferenceGame,
 };
@@ -588,6 +589,13 @@ pub(crate) fn game_deleted_error(id: CbdbGameId) -> crate::ChessBrowserError {
 // Capability traits — strict `GameId` delegates (no logic relocation).
 // The concrete methods stay in `search.rs` / `edit.rs`; these impls are thin
 // adaptors so generic callers can bound on `GameSource` etc.
+
+impl Database {
+    /// The metadata store, for building crosstables.
+    pub(crate) fn tournament_metadata(&self) -> &MetadataDb {
+        &self.metadata_db
+    }
+}
 
 impl crate::db_traits::sealed::Sealed for Database {}
 
