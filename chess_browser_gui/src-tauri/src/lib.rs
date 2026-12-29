@@ -36,6 +36,7 @@ mod pgn_session;
 mod tasks;
 mod tracker;
 mod tracker_dto;
+mod updates;
 
 /// Single-slot cache for expensive position-candidate scans, so paging a
 /// large filtered selection does not rescan index matches on every page.
@@ -82,6 +83,7 @@ pub struct AppState {
     pub tasks: TaskManager,
     /// Set once the user confirms quitting despite active tasks.
     pub force_exit: AtomicBool,
+    pub updates: updates::UpdateManager,
 }
 
 impl AppState {
@@ -210,6 +212,10 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         tracker::get_tracker_capabilities,
         tracker::list_broadcasts,
         tracker::list_top_broadcasts,
+        updates::check_for_update,
+        updates::install_update,
+        updates::cancel_update_download,
+        updates::set_unsaved_changes,
     ])
     .events(tauri_specta::collect_events![
         events::TaskUpdated,
@@ -225,8 +231,19 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         events::DatabasesChanged,
         events::OpenSettings,
         events::DatabaseOpenFailed,
+        events::UpdateProgress,
         analysis::GameAnalysisReady,
     ])
+}
+
+/// Stops every engine process before the app goes away.
+fn kill_engine_processes(state: &AppState) {
+    engine::kill_all_engines(&state.engine_tasks);
+    for (_, child) in state.analysis_engines.lock().unwrap().drain() {
+        if let Ok(mut child) = child.try_lock() {
+            let _ = child.start_kill();
+        }
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -235,6 +252,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(ext_drop::init())
         .invoke_handler(builder.invoke_handler())
         // Required before any typed emit/listen: mounts the event-name
@@ -255,6 +273,7 @@ pub fn run() {
                             .unwrap()
                             .remove(label);
                         engine::kill_engine(&app.state::<AppState>().engine_tasks, label);
+                        app.state::<AppState>().updates.window_destroyed(label);
                         // Nobody is left to receive a window analysis.
                         for task in app.state::<AppState>().tasks.cancel_window_analyses(label) {
                             let _ = events::TaskUpdated(task).emit(app);
@@ -291,19 +310,14 @@ pub fn run() {
             chessbase_sessions: chessbase_sessions::ChessbaseSessionCache::new(4),
             tasks: TaskManager::new(),
             force_exit: AtomicBool::new(false),
+            updates: updates::UpdateManager::default(),
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
-            let state = app_handle.state::<AppState>();
-            engine::kill_all_engines(&state.engine_tasks);
-            for (_, child) in state.analysis_engines.lock().unwrap().drain() {
-                if let Ok(mut child) = child.try_lock() {
-                    let _ = child.start_kill();
-                }
-            }
+            kill_engine_processes(&app_handle.state::<AppState>());
         }
     });
 }

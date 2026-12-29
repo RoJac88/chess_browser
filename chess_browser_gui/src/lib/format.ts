@@ -17,6 +17,15 @@ export function formatList(items: string[], limit = 2): string {
 	return `${items.slice(0, limit).join(", ")} +${items.length - limit} more`;
 }
 
+/** "12.3 MB of 109 MB", or only the first part while the total is unknown. */
+export function formatDownloadProgress(
+	downloaded: number,
+	total: number | null,
+): string {
+	const done = formatBytes(downloaded);
+	return total ? `${done} of ${formatBytes(total)}` : done;
+}
+
 // Keep legacy `formatBytes` simple variant for utils re-export if needed
 export function formatBytesSimple(bytes: number): string {
 	if (bytes < 1024) return `${bytes} B`;

@@ -19,6 +19,7 @@ import {
 } from "./components/icons";
 import { KeybindingsDialog } from "./components/KeybindingEditor/KeybindingsDialog";
 import { TasksPane } from "./components/TasksPane/TasksPane";
+import { UpdateDialog } from "./components/UpdateDialog";
 import { Button } from "./components/ui/Button";
 import { ConfirmDialog } from "./components/ui/ConfirmDialog";
 import { TabsBar } from "./components/ui/TabsBar";
@@ -38,6 +39,7 @@ import {
 } from "./stores/configStore";
 import { dropSnapshot } from "./stores/dbPaneCache";
 import { OPEN_TASKS_EVENT, TasksProvider, useTasks } from "./stores/tasksStore";
+import { checkForUpdateAtStartup } from "./stores/updates";
 import { applyPresentation } from "./uiPreferences";
 import { loadSidebarWidth } from "./utils";
 import {
@@ -87,6 +89,7 @@ function WindowChrome(props: { children?: JSX.Element }) {
 	return (
 		<>
 			<KeybindingsDialog />
+			<UpdateDialog />
 			{props.children}
 			<AppToasts />
 		</>
@@ -261,6 +264,15 @@ function AppContent() {
 		setMainTab(tab as MainTab);
 		persistMainTab(tab as MainTab);
 	};
+
+	// Once per start and only here: this code runs in the main window alone.
+	let updateCheckDone = false;
+	createEffect(() => {
+		const config = configStore.config();
+		if (!config || updateCheckDone) return;
+		updateCheckDone = true;
+		if (config.checkForUpdates !== false) void checkForUpdateAtStartup();
+	});
 
 	useTauriEvent(events.appCloseRequested, () => {
 		setCloseGuard(true);

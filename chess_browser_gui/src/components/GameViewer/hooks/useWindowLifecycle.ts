@@ -3,6 +3,7 @@ import {
 	extractError,
 	removeBoardState,
 	setBoardState,
+	setUnsavedChanges,
 } from "../../../commands";
 import { showError } from "../../../notify";
 import type { GameStoreValue } from "../../../stores/gameStore";
@@ -50,6 +51,12 @@ export function useWindowLifecycle(gameStore: GameStoreValue) {
 		if (label && fen) {
 			setBoardState(label, document.title, fen);
 		}
+	});
+
+	// An app update restarts without asking each window to close, so the
+	// updater reads the unsaved state from the backend instead.
+	createEffect(() => {
+		void setUnsavedChanges(gameStore.isDirty()).catch(() => {});
 	});
 
 	onMount(() => {

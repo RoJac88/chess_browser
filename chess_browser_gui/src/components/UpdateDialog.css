@@ -1,0 +1,20 @@
+/* Release notes are plain text written for this dialog. */
+.update-dialog__notes {
+	max-height: 40vh;
+	margin: 0 0 var(--spacing-md);
+	overflow-y: auto;
+	font-size: var(--text-body);
+	line-height: var(--leading-normal);
+	color: var(--color-text-primary);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.update-dialog__body > .status-message {
+	margin-top: var(--spacing-md);
+}
+
+/* Set apart from the two answers: it is the one that is remembered. */
+.update-dialog__skip {
+	margin-right: auto;
+}

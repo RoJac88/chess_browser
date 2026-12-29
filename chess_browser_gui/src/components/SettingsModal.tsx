@@ -12,6 +12,7 @@ import {
 	ChessIcon,
 	DatabaseIcon,
 	EngineIcon,
+	GearIcon,
 	KeyboardIcon,
 	PaletteIcon,
 	TrackersIcon,
@@ -21,6 +22,7 @@ import { KeybindingEditor } from "./KeybindingEditor/KeybindingEditor";
 import { AppearanceTab } from "./SettingsModal/AppearanceTab";
 import { DatabasesTab } from "./SettingsModal/DatabasesTab";
 import { GameViewerTab } from "./SettingsModal/GameViewerTab";
+import { GeneralTab } from "./SettingsModal/GeneralTab";
 import { TrackersTab } from "./SettingsModal/TrackersTab";
 import { Modal } from "./ui/Modal";
 import "./SettingsModal.css";
@@ -31,6 +33,7 @@ interface SettingsModalProps {
 }
 
 export type SettingsTab =
+	| "general"
 	| "appearance"
 	| "board"
 	| "engines"
@@ -40,6 +43,7 @@ export type SettingsTab =
 	| "keyboard";
 
 const SETTINGS_TABS = [
+	{ id: "general", label: "General", Icon: GearIcon },
 	{ id: "appearance", label: "Appearance", Icon: PaletteIcon },
 	{ id: "board", label: "Board & pieces", Icon: ChessIcon },
 	{ id: "databases", label: "Databases", Icon: DatabaseIcon },
@@ -69,7 +73,7 @@ export function SettingsModal(props: SettingsModalProps) {
 		null,
 	);
 	const [activeTab, setActiveTab] = createSignal<SettingsTab>(
-		props.initialTab ?? "appearance",
+		props.initialTab ?? "general",
 	);
 
 	const loading = () => configStore.loading() || catalogLoading();
@@ -218,6 +222,16 @@ export function SettingsModal(props: SettingsModalProps) {
 		);
 	};
 
+	const handleCheckForUpdatesChange = async (value: boolean) => {
+		const saved = await configStore.save({ checkForUpdates: value });
+		if (!saved) {
+			showError(
+				"Failed to save update checks",
+				"Configuration could not be persisted",
+			);
+		}
+	};
+
 	const handleDisableStockfishAutodetectChange = async (value: boolean) => {
 		const saved = await configStore.save({
 			disableStockfishAutodetect: value,
@@ -338,6 +352,14 @@ export function SettingsModal(props: SettingsModalProps) {
 					</div>
 
 					<div class="settings-modal__content" role="tabpanel">
+						<Show when={activeTab() === "general"}>
+							<GeneralTab
+								checkForUpdates={
+									configStore.config()?.checkForUpdates !== false
+								}
+								onCheckForUpdatesChange={handleCheckForUpdatesChange}
+							/>
+						</Show>
 						<Show when={activeTab() === "appearance"}>
 							<AppearanceTab
 								lightThemeOptions={lightThemeOptions()}

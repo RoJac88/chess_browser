@@ -25,6 +25,7 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 tauri-plugin-clipboard-manager = "2"
+tauri-plugin-updater = "2.14.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
@@ -51,8 +52,8 @@ tauri-specta = { version = "=2.0.0-rc.25", features = ["typescript", "derive"] }
 # `postMessageWithAdditionalObjects` + `ICoreWebView2File`. Versions must
 # stay aligned with the webview2-com that wry/tauri pull in.
 [target.'cfg(windows)'.dependencies]
-webview2-com = "0.38"
-windows = "0.61"
+webview2-com = "0.39"
+windows = "0.62"
 
 [lints]
 workspace = true
