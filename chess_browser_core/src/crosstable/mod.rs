@@ -10,16 +10,20 @@
 //! 2. [`players`] decides which names are the same person and drops copies
 //!    of the same game.
 //! 3. [`detect`] recognizes the format from who played whom.
-//! 4. [`table`] totals scores, ratings and tie-breaks.
+//! 4. [`table`] totals scores, ratings and tie-breaks. Team events are put
+//!    together into matches by [`teams`] first, and knockouts get their
+//!    stages from [`bracket`].
 //!
 //! Scores can differ from the official ones: byes, forfeits and games
 //! missing from the database are unknown here.
 
+mod bracket;
 mod detect;
 mod grouping;
 mod players;
 mod sources;
 mod table;
+mod teams;
 #[cfg(test)]
 mod tests;
 
@@ -49,6 +53,8 @@ pub struct TournamentGame {
     pub site: String,
     pub date: Option<GameDate>,
     pub round: Option<String>,
+    /// The board in a team match (`Board`).
+    pub board: Option<u32>,
     pub result: GameResult,
     pub moves: u32,
     /// The tournament's start date (`EventDate`), when complete.
@@ -85,6 +91,12 @@ pub enum CrosstableView {
     Swiss,
     /// Two players, game by game.
     Match,
+    /// The stages of a knockout, between players or teams.
+    Knockout,
+    /// Teams against teams.
+    TeamGrid,
+    /// Teams against rounds.
+    TeamRounds,
     /// Totals only; fits every tournament.
     Scores,
 }
@@ -122,7 +134,89 @@ pub struct CrosstableGame {
     pub round: Option<u32>,
 }
 
-/// One block of the grid view; indexes into [`Crosstable::players`].
+/// Several games between two sides, scored together. The sides are players,
+/// or teams in a team event.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Encounter {
+    /// Indexes into [`Crosstable::players`] or [`TeamTable::teams`].
+    pub sides: [u32; 2],
+    #[specta(type = (specta_typescript::Number, specta_typescript::Number))]
+    pub points: [f64; 2],
+    /// Indexes into [`Crosstable::games`], by board or in playing order.
+    pub games: Vec<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct KnockoutTie {
+    /// The winner comes first.
+    pub encounter: Encounter,
+    /// Index into [`Knockout::stages`].
+    pub stage: u32,
+    /// Whether a winner is known.
+    pub decided: bool,
+    /// Between two sides already beaten: a match for third or other places,
+    /// or the losers' side of a double elimination.
+    pub secondary: bool,
+    pub third_place: bool,
+    /// The tie the winner went on to, as an index into [`Knockout::ties`].
+    pub next: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Knockout {
+    /// Titles of the stages, first to last.
+    pub stages: Vec<String>,
+    /// By stage.
+    pub ties: Vec<KnockoutTie>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CrosstableTeam {
+    pub name: String,
+    pub wins: u32,
+    pub draws: u32,
+    pub losses: u32,
+    /// Two for a won match and one for a drawn one.
+    pub match_points: u32,
+    #[specta(type = specta_typescript::Number)]
+    pub board_points: f64,
+    /// The tie-break of Olympiads, which only suits a Swiss.
+    #[specta(type = specta_typescript::Number)]
+    pub sonneborn_berger: f64,
+    /// Indexes into [`Crosstable::players`], about in board order.
+    pub players: Vec<u32>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamMatch {
+    pub encounter: Encounter,
+    /// Counted from the order of play when the games number no rounds.
+    pub round: u32,
+}
+
+/// The matches of a team event.
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamTable {
+    /// How the teams were paired.
+    pub format: TournamentFormat,
+    /// Best first.
+    pub teams: Vec<CrosstableTeam>,
+    /// In playing order.
+    pub matches: Vec<TeamMatch>,
+    pub rounds: Vec<u32>,
+    /// Indexes into [`TeamTable::teams`]; empty when there are too many
+    /// teams for a grid.
+    pub sections: Vec<GridSection>,
+}
+
+/// One block of a grid view; indexes into [`Crosstable::players`] or, for
+/// teams, into [`TeamTable::teams`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GridSection {
@@ -144,7 +238,7 @@ pub struct Crosstable {
     pub default_view: CrosstableView,
     /// The views that make sense for these games, always with `Scores`.
     pub views: Vec<CrosstableView>,
-    /// By score, best first.
+    /// By score, best first; in a knockout by how far they got.
     pub players: Vec<CrosstablePlayer>,
     /// In playing order.
     pub games: Vec<CrosstableGame>,
@@ -152,6 +246,10 @@ pub struct Crosstable {
     pub rounds: Vec<u32>,
     /// Empty when the field is too large for a grid.
     pub sections: Vec<GridSection>,
+    /// The teams and their matches, when the games name the teams.
+    pub team_table: Option<TeamTable>,
+    /// The bracket of a knockout, between the teams if there are any.
+    pub knockout: Option<Knockout>,
     /// The game the table was opened from. A dropped copy counts as the game
     /// that was kept, which then carries the seed's id.
     pub seed_game: u32,

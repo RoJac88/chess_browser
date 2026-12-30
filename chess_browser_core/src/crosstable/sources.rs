@@ -66,6 +66,7 @@ fn from_tags(id: u32, tags: &GameTags, moves: u32) -> TournamentGame {
         site: tags.site.clone().unwrap_or_default(),
         date: tags.date,
         round: tags.round.clone(),
+        board: None,
         result: tags.result.unwrap_or(GameResult::Unknown),
         moves,
         event_date: None,
@@ -98,6 +99,7 @@ pub(crate) fn side_details<'a>(
                     .is_ok_and(|d| super::day_number(Some(d)).is_some());
                 game.event_date = complete.then(|| value.to_string());
             }
+            "Board" => game.board = value.trim().parse().ok(),
             "EventType" => game.declared = declared_format(value),
             _ => {}
         }
