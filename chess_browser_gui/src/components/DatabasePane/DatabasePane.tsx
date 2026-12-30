@@ -29,7 +29,11 @@ import {
 	loadLastOpenedDir,
 	saveActiveTab,
 } from "../../utils";
-import { openNewGameWindow, openStoredGameWindow } from "../../webview";
+import {
+	openCrosstableWindow,
+	openNewGameWindow,
+	openStoredGameWindow,
+} from "../../webview";
 import { getWindowKind } from "../../windowKind";
 import { ROW_HEIGHT } from "../DataTable";
 import { DEFAULT_COLUMNS, GamesTable } from "../GamesTable";
@@ -205,6 +209,20 @@ export function DatabasePane(props: DatabasePaneProps) {
 			.catch(() => openWithoutPlaylist());
 	};
 
+	const openCrosstable = (id: number) =>
+		openCrosstableWindow({
+			path: props.database.path,
+			format: props.database.kind,
+			gameId: id,
+		});
+
+	/** The one selected game, when a crosstable can be made for it. */
+	const crosstableGame = (): number | null => {
+		if (selection.allMatching() || selection.selectedCount() !== 1) return null;
+		const [id] = selection.selection();
+		return query.findLoadedGame(id)?.game.deleted ? null : id;
+	};
+
 	const handleOpenPlayer = (player: EntityEntry) => {
 		setActiveTab("games");
 		query.setActiveFilter({ player: player.name });
@@ -292,6 +310,14 @@ export function DatabasePane(props: DatabasePaneProps) {
 		id: "game.new-game",
 		run: () => {
 			if (getWindowKind() === "database") handleCreate();
+		},
+	});
+	useAction({
+		id: "db.open-crosstable",
+		when: () => crosstableGame() !== null,
+		run: () => {
+			const id = crosstableGame();
+			if (id !== null) openCrosstable(id);
 		},
 	});
 	useAction({
@@ -532,18 +558,21 @@ export function DatabasePane(props: DatabasePaneProps) {
 								/>
 							)}
 						</Show>
-						<Show when={gamesContextMenu()}>
+						{/* Keyed: the items run after the menu has closed, when an
+						    accessor could no longer be read. */}
+						<Show when={gamesContextMenu()} keyed>
 							{(menu) => (
 								<DbGamesContextMenu
-									menu={menu()}
+									menu={menu}
 									count={selection.selectedCount()}
-									deleted={!!query.findLoadedGame(menu().id)?.game.deleted}
+									deleted={!!query.findLoadedGame(menu.id)?.game.deleted}
 									writable={!isChessbase()}
 									isAppClipboard={!!props.isAppClipboard}
 									restoreMode={selection.restoreMode()}
 									canAnalyze={canAnalyze()}
 									busy={deletion.deleting() || clipboard.moving()}
-									onOpen={() => handleActivate(menu().id)}
+									onOpen={() => handleActivate(menu.id)}
+									onCrosstable={() => openCrosstable(menu.id)}
 									onCopy={() => void clipboard.handleCopy()}
 									onAppend={() => void clipboard.handleAppendToAppClipboard()}
 									onMoveToSystem={() => void clipboard.handleMoveToSystem()}

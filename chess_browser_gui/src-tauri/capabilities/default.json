@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capability for the main window",
-  "windows": ["main", "game-*", "db-*", "clipboard-db"],
+  "windows": ["main", "game-*", "db-*", "crosstable-*", "clipboard-db"],
   "permissions": [
     "core:default",
     "core:window:allow-create",

@@ -9,6 +9,7 @@ import { KeybindingEditor } from "./KeybindingEditor";
 const SUBTITLES: Record<WindowKind, string> = {
 	game: "The shortcuts of game windows. Changes are saved at once.",
 	database: "The shortcuts of database windows. Changes are saved at once.",
+	crosstable: "The shortcuts of crosstable windows. Changes are saved at once.",
 	main: "The shortcuts of the file explorer. Changes are saved at once.",
 };
 

@@ -83,6 +83,11 @@ export const commands = {
 	/**  Events tab rows. Same `Arc` rationale as [`list_players`]. */
 	listEvents: (path: string) => typedError<EventEntry[], CommandError>(__TAURI_INVOKE("list_events", { path })),
 	/**
+	 *  The crosstable of the tournament the game belongs to, worked out from the
+	 *  games of the same event.
+	 */
+	loadCrosstable: (path: string, gameId: number) => typedError<Crosstable, CommandError>(__TAURI_INVOKE("load_crosstable", { path, gameId })),
+	/**
 	 *  Reports what the shared entity cache currently stores for `path`. Pure
 	 *  state read, so no blocking task is needed. A missing slot reports the
 	 *  documented all-zeros "nothing cached" value.
@@ -788,6 +793,75 @@ export type CreateGameRequest = {
 	tags: SaveGameTagsDto,
 };
 
+export type Crosstable = {
+	/**  Empty when the games name no event. */
+	event: string,
+	site: string,
+	/**  PGN-style dates (`2013.03.15`, `??` for unknown parts). */
+	dateFrom: string | null,
+	dateTo: string | null,
+	format: TournamentFormat,
+	defaultView: CrosstableView,
+	/**  The views that make sense for these games, always with `Scores`. */
+	views: CrosstableView[],
+	/**  By score, best first. */
+	players: CrosstablePlayer[],
+	/**  In playing order. */
+	games: CrosstableGame[],
+	/**  Round numbers in order; empty when the games carry none. */
+	rounds: number[],
+	/**  Empty when the field is too large for a grid. */
+	sections: GridSection[],
+	/**
+	 *  The game the table was opened from. A dropped copy counts as the game
+	 *  that was kept, which then carries the seed's id.
+	 */
+	seedGame: number,
+	/**  Copies of the same game that were left out. */
+	duplicates: number,
+	/**  The games name no event, so they were grouped by place and date. */
+	unnamedEvent: boolean,
+	/**  This looks like a team event, but the games don't name the teams. */
+	teamsMissing: boolean,
+};
+
+export type CrosstableGame = {
+	id: number,
+	/**  Index into [`Crosstable::players`]. */
+	white: number,
+	/**  Index into [`Crosstable::players`]. */
+	black: number,
+	result: string,
+	round: number | null,
+};
+
+export type CrosstablePlayer = {
+	name: string,
+	elo: number | null,
+	team: string | null,
+	/**  Games with a result; the totals below cover these. */
+	games: number,
+	wins: number,
+	draws: number,
+	losses: number,
+	score: number,
+	/**  FIDE performance rating over the games against rated opponents. */
+	performance: number | null,
+	sonnebornBerger: number,
+	buchholz: number,
+};
+
+/**  A way to lay the table out. */
+export type CrosstableView = 
+/**  Players against players. */
+"grid" | 
+/**  Players against rounds. */
+"swiss" | 
+/**  Two players, game by game. */
+"match" | 
+/**  Totals only; fits every tournament. */
+"scores";
+
 export type DatabaseOpenFailed = DatabaseOpenFailedDto;
 
 /**  A database failed to open; the explorer marks the entry with the error.  */
@@ -1234,6 +1308,13 @@ export type GamesQueryDto = {
 	 *  the COUNT(*) on subsequent pages keeps deep paging cheap.
 	 */
 	includeTotal?: boolean,
+};
+
+/**  One block of the grid view; indexes into [`Crosstable::players`]. */
+export type GridSection = {
+	title: string | null,
+	rows: number[],
+	columns: number[],
 };
 
 export type ImportedFileDto = {
@@ -1710,6 +1791,15 @@ export type TopLevelGame = {
 	ply: number,
 	game: ReferenceGame,
 };
+
+/**  How a tournament was played. */
+export type TournamentFormat = "match" | "roundRobin" | 
+/**  Several round robins under one event name. */
+"groups" | 
+/**  Two sides, everyone meeting everyone of the other side. */
+"scheveningen" | "swiss" | "knockout" | 
+/**  Any event between teams. */
+"team" | "unknown";
 
 export type TrackerCapabilitiesDto = {
 	supportsIncremental: boolean,

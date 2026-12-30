@@ -41,7 +41,12 @@ export interface KeyContext {
 	spansOverlays?: boolean;
 }
 
-const ALL_WINDOWS: readonly WindowKind[] = ["main", "database", "game"];
+const ALL_WINDOWS: readonly WindowKind[] = [
+	"main",
+	"database",
+	"game",
+	"crosstable",
+];
 
 export const KEY_CONTEXTS = {
 	global: { label: "Every window", windows: ALL_WINDOWS, layer: "window" },
@@ -332,6 +337,7 @@ export const KEYMAP_GROUPS: readonly KeymapGroup[] = [
 					"db.clear-filter",
 					"db.import",
 					"db.export-selection",
+					"db.open-crosstable",
 					"db.append-to-app-clipboard",
 					"db.analyze-games",
 					"db.delete-games",

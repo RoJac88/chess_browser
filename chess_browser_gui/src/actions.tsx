@@ -374,6 +374,10 @@ export const actionRegistry = {
 	"db.focus-games": { id: "db.focus-games", label: "Focus game list" },
 	"db.toggle-filter": { id: "db.toggle-filter", label: "Toggle game filter" },
 	"db.clear-filter": { id: "db.clear-filter", label: "Clear game filter" },
+	"db.open-crosstable": {
+		id: "db.open-crosstable",
+		label: "Open crosstable",
+	},
 	"db.append-to-app-clipboard": {
 		id: "db.append-to-app-clipboard",
 		label: "Append to app clipboard",

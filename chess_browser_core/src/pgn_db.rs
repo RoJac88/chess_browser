@@ -357,6 +357,12 @@ impl PgnDatabase {
         self.games.len() as u32
     }
 
+    /// A game's standard tags and move count from the catalog, without
+    /// parsing its moves.
+    pub(crate) fn tags_and_moves(&self, index: u32) -> Option<(&GameTags, u32)> {
+        self.games.get(index as usize).map(|game| (&game.tags, game.moves))
+    }
+
     pub fn list_games(&self) -> Vec<PgnListedGame> {
         self.games
             .iter()

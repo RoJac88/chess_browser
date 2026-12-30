@@ -49,6 +49,7 @@ import {
 	FaSolidSliders,
 	FaSolidSort,
 	FaSolidStar,
+	FaSolidTable,
 	FaSolidTowerBroadcast,
 	FaSolidTrash,
 	FaSolidTriangleExclamation,
@@ -379,4 +380,8 @@ export function AddIcon(props: IconProps) {
 
 export function WarningIcon(props: IconProps) {
 	return <FaSolidTriangleExclamation {...props} />;
+}
+
+export function CrosstableIcon(props: IconProps) {
+	return <FaSolidTable {...props} />;
 }

@@ -8,6 +8,7 @@ use rusqlite::{
 use crate::ChessBrowserError;
 use crate::Result;
 use crate::annotation::AnnotatedGame;
+use crate::crosstable::{TournamentGame, TournamentSide};
 use crate::types::*;
 
 /// Current metadata schema version (`PRAGMA user_version`). v1 added the
@@ -1922,6 +1923,84 @@ impl MetadataDb {
         let mut games = Vec::new();
         for row in rows {
             games.push(row?);
+        }
+        Ok(games)
+    }
+
+    /// One game as the crosstable sees it; `None` for missing and deleted
+    /// games.
+    pub(crate) fn tournament_game(&self, game_id: u32) -> Result<Option<TournamentGame>> {
+        Ok(self
+            .tournament_games("game_id = ?1", params![game_id])?
+            .pop())
+    }
+
+    /// Every game with exactly this event name.
+    pub(crate) fn tournament_games_of_event(&self, event: &str) -> Result<Vec<TournamentGame>> {
+        self.tournament_games("event = ?1", params![event])
+    }
+
+    /// The games without a real event name played at `site` in any of the
+    /// given (year, month) pairs.
+    pub(crate) fn tournament_games_at(
+        &self,
+        site: &str,
+        months: &[(u16, u8)],
+    ) -> Result<Vec<TournamentGame>> {
+        let mut games = Vec::new();
+        for (year, month) in months {
+            // The unary plus keeps the planner on the date index, which is
+            // far more selective than any index on the other columns.
+            games.extend(self.tournament_games(
+                "date_year = ?1 AND date_month = ?2 AND +site = ?3",
+                params![year, month, site],
+            )?);
+        }
+        games.retain(|game| crate::crosstable::is_unnamed(&game.event));
+        Ok(games)
+    }
+
+    fn tournament_games(
+        &self,
+        condition: &str,
+        params: &[&dyn rusqlite::ToSql],
+    ) -> Result<Vec<TournamentGame>> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT game_id, white, black, white_elo, black_elo,
+                    event, site, date_year, date_month, date_day,
+                    round, result, moves, deleted, opening_key, custom_tags
+             FROM metadata WHERE {condition} AND deleted = 0",
+        ))?;
+        let mut rows = stmt.query(params)?;
+        let mut games = Vec::new();
+        while let Some(row) = rows.next()? {
+            let listed = row_to_listed_game(row)?;
+            let side = |name: Option<String>, elo| TournamentSide {
+                name: name.unwrap_or_default(),
+                elo,
+                ..Default::default()
+            };
+            let mut game = TournamentGame {
+                id: listed.id.0,
+                white: side(listed.white, listed.white_elo),
+                black: side(listed.black, listed.black_elo),
+                event: listed.event.unwrap_or_default(),
+                site: listed.site.unwrap_or_default(),
+                date: listed.date,
+                round: listed.round,
+                result: listed.result.unwrap_or(GameResult::Unknown),
+                moves: u32::from(listed.moves),
+                event_date: None,
+                declared: None,
+            };
+            // Unreadable extra tags cost the details they hold, not the table.
+            let tags =
+                crate::metadata_codec::custom_tags_from_sql(row.get_ref(15)?).unwrap_or_default();
+            crate::crosstable::side_details(
+                &mut game,
+                tags.iter().map(|(name, value)| (name.as_str(), value.as_str())),
+            );
+            games.push(game);
         }
         Ok(games)
     }

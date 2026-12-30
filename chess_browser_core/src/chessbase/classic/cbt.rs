@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use crate::crosstable::TournamentFormat;
 use crate::{ChessBrowserError, Result, types::GameDate};
 
 pub const CBT_HEADER_SIZE: usize = 28;
@@ -62,6 +63,25 @@ impl TournamentIndex {
         let bytes = &rec[49..49 + 30];
         let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
         std::str::from_utf8(&bytes[..end]).ok().map(|s| s.trim()).filter(|s| !s.is_empty())
+    }
+
+    /// The format from the record's type byte, whose low five bits hold it
+    /// (the others are the time control). The next byte flags team events.
+    /// See `CBH_FORMAT.md` for which values are confirmed.
+    pub fn format(&self, id: u32) -> Option<TournamentFormat> {
+        let rec = self.records.get(id as usize)?;
+        if rec[84] & 1 != 0 {
+            return Some(TournamentFormat::Team);
+        }
+        match rec[83] & 0x1f {
+            2 => Some(TournamentFormat::Match),
+            3 => Some(TournamentFormat::RoundRobin),
+            4 => Some(TournamentFormat::Swiss),
+            5 => Some(TournamentFormat::Team),
+            6 => Some(TournamentFormat::Knockout),
+            8 => Some(TournamentFormat::Scheveningen),
+            _ => None,
+        }
     }
 
     pub fn date(&self, id: u32) -> Option<GameDate> {

@@ -958,6 +958,7 @@ pub fn default_keybindings() -> HashMap<String, Vec<String>> {
     bind!("db.append-to-app-clipboard" => []);
     bind!("db.delete-games" => []);
     bind!("db.analyze-games" => []);
+    bind!("db.open-crosstable" => ["T"]);
     bind!("clipboard.move-games" => []);
     bind!("clipboard.clear-app-clipboard" => []);
     bind!("clipboard.delete-games" => []);
