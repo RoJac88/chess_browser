@@ -804,7 +804,7 @@ export type Crosstable = {
 	defaultView: CrosstableView,
 	/**  The views that make sense for these games, always with `Scores`. */
 	views: CrosstableView[],
-	/**  By score, best first. */
+	/**  By score, best first; in a knockout by how far they got. */
 	players: CrosstablePlayer[],
 	/**  In playing order. */
 	games: CrosstableGame[],
@@ -812,6 +812,10 @@ export type Crosstable = {
 	rounds: number[],
 	/**  Empty when the field is too large for a grid. */
 	sections: GridSection[],
+	/**  The teams and their matches, when the games name the teams. */
+	teamTable: TeamTable | null,
+	/**  The bracket of a knockout, between the teams if there are any. */
+	knockout: Knockout | null,
 	/**
 	 *  The game the table was opened from. A dropped copy counts as the game
 	 *  that was kept, which then carries the seed's id.
@@ -851,6 +855,20 @@ export type CrosstablePlayer = {
 	buchholz: number,
 };
 
+export type CrosstableTeam = {
+	name: string,
+	wins: number,
+	draws: number,
+	losses: number,
+	/**  Two for a won match and one for a drawn one. */
+	matchPoints: number,
+	boardPoints: number,
+	/**  The tie-break of Olympiads, which only suits a Swiss. */
+	sonnebornBerger: number,
+	/**  Indexes into [`Crosstable::players`], about in board order. */
+	players: number[],
+};
+
 /**  A way to lay the table out. */
 export type CrosstableView = 
 /**  Players against players. */
@@ -859,6 +877,12 @@ export type CrosstableView =
 "swiss" | 
 /**  Two players, game by game. */
 "match" | 
+/**  The stages of a knockout, between players or teams. */
+"knockout" | 
+/**  Teams against teams. */
+"teamGrid" | 
+/**  Teams against rounds. */
+"teamRounds" | 
 /**  Totals only; fits every tournament. */
 "scores";
 
@@ -922,6 +946,18 @@ export type DbCacheClearedDto = {
 export type DeepChecksDto = {
 	gamesFile: GamesFileStatsDto | null,
 	integrityProblems: IntegrityProblemDto[],
+};
+
+/**
+ *  Several games between two sides, scored together. The sides are players,
+ *  or teams in a team event.
+ */
+export type Encounter = {
+	/**  Indexes into [`Crosstable::players`] or [`TeamTable::teams`]. */
+	sides: [number, number],
+	points: [number, number],
+	/**  Indexes into [`Crosstable::games`], by board or in playing order. */
+	games: number[],
 };
 
 export type EngineConfig = EngineConfig_Serialize | EngineConfig_Deserialize;
@@ -1310,7 +1346,10 @@ export type GamesQueryDto = {
 	includeTotal?: boolean,
 };
 
-/**  One block of the grid view; indexes into [`Crosstable::players`]. */
+/**
+ *  One block of a grid view; indexes into [`Crosstable::players`] or, for
+ *  teams, into [`TeamTable::teams`].
+ */
 export type GridSection = {
 	title: string | null,
 	rows: number[],
@@ -1386,6 +1425,30 @@ export type IntegrityProblemDto = {
  *  values are small by construction (UCI defaults, user-set scalars).
  */
 export type JsonScalar = string | number | boolean;
+
+export type Knockout = {
+	/**  Titles of the stages, first to last. */
+	stages: string[],
+	/**  By stage. */
+	ties: KnockoutTie[],
+};
+
+export type KnockoutTie = {
+	/**  The winner comes first. */
+	encounter: Encounter,
+	/**  Index into [`Knockout::stages`]. */
+	stage: number,
+	/**  Whether a winner is known. */
+	decided: boolean,
+	/**
+	 *  Between two sides already beaten: a match for third or other places,
+	 *  or the losers' side of a double elimination.
+	 */
+	secondary: boolean,
+	thirdPlace: boolean,
+	/**  The tie the winner went on to, as an index into [`Knockout::ties`]. */
+	next: number | null,
+};
 
 /**  A move previously played in a reference position. */
 export type KnownMove = {
@@ -1767,6 +1830,28 @@ export type TaskTransferSourceDto = {
 
 /**  A background task changed (progress, status, result).  */
 export type TaskUpdated = TaskDto;
+
+export type TeamMatch = {
+	encounter: Encounter,
+	/**  Counted from the order of play when the games number no rounds. */
+	round: number,
+};
+
+/**  The matches of a team event. */
+export type TeamTable = {
+	/**  How the teams were paired. */
+	format: TournamentFormat,
+	/**  Best first. */
+	teams: CrosstableTeam[],
+	/**  In playing order. */
+	matches: TeamMatch[],
+	rounds: number[],
+	/**
+	 *  Indexes into [`TeamTable::teams`]; empty when there are too many
+	 *  teams for a grid.
+	 */
+	sections: GridSection[],
+};
 
 export type TimeControlDto = "ultra_bullet" | "bullet" | "blitz" | "rapid" | "classical" | "correspondence";
 

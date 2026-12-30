@@ -1,16 +1,31 @@
 import { describe, expect, it } from "vitest";
-import type { Crosstable, CrosstableGame } from "../commands";
+import type {
+	Crosstable,
+	CrosstableGame,
+	KnockoutTie,
+	TeamTable,
+} from "../commands";
 import {
 	describeBasis,
 	describeGame,
+	encounterOf,
 	formatDates,
+	formatLabel,
+	formatPoints,
 	formatScore,
 	formatTieBreak,
 	gamesByOpponent,
 	gamesByRound,
+	isLargeBracket,
 	largestCell,
+	layoutBracket,
+	matchesBy,
 	NO_ROUND,
+	openingStage,
 	pointsFor,
+	sideName,
+	teamBoards,
+	viewLabel,
 } from "./crosstable";
 
 const game = (
@@ -46,6 +61,8 @@ function tableOf(games: CrosstableGame[], names: string[]): Crosstable {
 		games,
 		rounds: [],
 		sections: [],
+		teamTable: null,
+		knockout: null,
 		seedGame: games[0]?.id ?? 0,
 		duplicates: 0,
 		unnamedEvent: false,
@@ -144,5 +161,176 @@ describe("texts", () => {
 		expect(describeBasis({ ...table, duplicates: 55 })).toContain(
 			"(55 duplicates left out)",
 		);
+	});
+});
+
+const tie = (
+	sides: [number, number],
+	stage: number,
+	next: number | null,
+	extra: Partial<KnockoutTie> = {},
+): KnockoutTie => ({
+	encounter: { sides, points: [2, 0], games: [] },
+	stage,
+	decided: true,
+	secondary: false,
+	thirdPlace: false,
+	next,
+	...extra,
+});
+
+describe("brackets", () => {
+	it("puts each tie between those that led to it", () => {
+		const { middle, rows } = layoutBracket([
+			tie([1, 2], 0, 1),
+			tie([0, 1], 1, null),
+			tie([0, 3], 0, 1),
+		]);
+		// The winner of the final came from the last tie, which goes on top.
+		expect(middle).toEqual([1.5, 1, 0.5]);
+		expect(rows).toBe(2);
+	});
+
+	it("keeps a bye level and loose ends below", () => {
+		const { middle, rows } = layoutBracket([
+			tie([0, 5], 0, 2),
+			tie([3, 4], 0, null),
+			tie([0, 1], 1, null),
+		]);
+		expect(middle).toEqual([0.5, 1.5, 0.5]);
+		expect(rows).toBe(2);
+	});
+
+	it("lists matches between losers below their stage", () => {
+		const { middle, rows } = layoutBracket([
+			tie([0, 3], 0, 2),
+			tie([1, 2], 0, 2),
+			tie([0, 1], 1, null),
+			tie([2, 3], 1, null, { secondary: true, thirdPlace: true }),
+		]);
+		expect(middle[2]).toBe(1);
+		// Clear of the final, with room for the heading.
+		expect(middle[3]).toBeGreaterThan(2);
+		expect(rows).toBeGreaterThanOrEqual(middle[3] + 0.5);
+	});
+});
+
+describe("large brackets", () => {
+	// 32 players: stages of 16, 8, 4, 2 and 1 ties.
+	const ties = [16, 8, 4, 2, 1].flatMap((count, stage) =>
+		Array.from({ length: count }, () => tie([0, 1], stage, null)),
+	);
+
+	it("open late enough to be surveyed", () => {
+		expect(openingStage(ties, 4)).toBe(1);
+		expect(openingStage(ties, 2)).toBe(1);
+		expect(openingStage(ties, 0)).toBe(0);
+		expect(isLargeBracket(ties)).toBe(true);
+		const late = ties.slice(16).map((item) => ({
+			...item,
+			stage: item.stage - 1,
+		}));
+		expect(isLargeBracket(late)).toBe(false);
+	});
+
+	it("open whole when many winners qualify", () => {
+		expect(openingStage(ties.slice(0, 16), 0)).toBe(0);
+		const qualifiers = [20, 10].flatMap((count, stage) =>
+			Array.from({ length: count }, () => tie([0, 1], stage, null)),
+		);
+		expect(openingStage(qualifiers, 1)).toBe(0);
+	});
+
+	it("are laid out from the stage they start at", () => {
+		const halves = [tie([0, 3], 0, 2), tie([1, 2], 0, 2), tie([0, 1], 1, null)];
+		expect(layoutBracket(halves).rows).toBe(2);
+		expect(layoutBracket(halves, 1)).toEqual({ middle: [0, 0, 0.5], rows: 1 });
+	});
+});
+
+describe("teams", () => {
+	/** Two boards in each of two rounds; B plays both matches. */
+	const table: Crosstable = {
+		...tableOf(
+			[
+				game(1, 0, 2, "1-0", 1),
+				game(2, 3, 1, "1/2-1/2", 1),
+				game(3, 2, 4, "0-1", 2),
+				game(4, 5, 3, "1-0", 2),
+			],
+			["A1", "A2", "B1", "B2", "C1", "C2"],
+		),
+		format: "team",
+	};
+	const teamOf = (name: string, players: number[]) => ({
+		name,
+		wins: 0,
+		draws: 0,
+		losses: 0,
+		matchPoints: 0,
+		boardPoints: 0,
+		sonnebornBerger: 0,
+		players,
+	});
+	const teams: TeamTable = {
+		format: "swiss",
+		teams: [teamOf("A", [0, 1]), teamOf("B", [2, 3]), teamOf("C", [4, 5])],
+		matches: [
+			{
+				encounter: { sides: [0, 1], points: [1.5, 0.5], games: [0, 1] },
+				round: 1,
+			},
+			{ encounter: { sides: [1, 2], points: [0, 2], games: [2, 3] }, round: 2 },
+		],
+		rounds: [1, 2],
+		sections: [],
+	};
+	const event: Crosstable = { ...table, teamTable: teams };
+
+	it("names what is on show", () => {
+		expect(formatLabel(table)).toBe("Team event");
+		expect(formatLabel(event)).toBe("Team Swiss");
+		expect(viewLabel(table, "scores")).toBe("Scores");
+		expect(viewLabel(event, "scores")).toBe("Players");
+		expect(sideName(table, 1)).toBe("A2");
+		expect(sideName(event, 1)).toBe("B");
+		expect(formatPoints([3.5, 0.5])).toBe("3½–½");
+	});
+
+	it("lists matches by round and by opponent", () => {
+		const byRound = matchesBy(teams, "round");
+		expect(
+			byRound[1].get(2)?.map(({ opponent, side }) => [opponent, side]),
+		).toEqual([[2, 0]]);
+		expect(byRound[0].has(2)).toBe(false);
+		expect(matchesBy(teams, "opponent")[1].get(0)?.[0].side).toBe(1);
+	});
+
+	it("shows boards from the first team's side", () => {
+		const boards = teamBoards(event, teams, teams.matches[0].encounter);
+		expect(boards.map(({ colour, players }) => [colour, players])).toEqual([
+			["white", [0, 2]],
+			["black", [1, 3]],
+		]);
+	});
+
+	it("finds the match or tie of a game", () => {
+		expect(encounterOf(event, "teamRounds", 4)?.title).toBe("Round 2");
+		expect(encounterOf(event, "teamRounds", 9)).toBeNull();
+		expect(encounterOf(table, "scores", 4)).toBeNull();
+		const both = tie([2, 0], 0, null, {
+			encounter: { sides: [2, 0], points: [2, 0], games: [2, 3] },
+		});
+		const knockout = { stages: ["Final"], ties: [both] };
+		expect(encounterOf({ ...event, knockout }, "knockout", 4)?.title).toBe(
+			"Final",
+		);
+		expect(encounterOf({ ...event, knockout }, "teamRounds", 4)?.title).toBe(
+			"Round 2",
+		);
+		const third = { ...knockout, ties: [{ ...both, thirdPlace: true }] };
+		expect(
+			encounterOf({ ...table, knockout: third }, "knockout", 3)?.title,
+		).toBe("Third place");
 	});
 });

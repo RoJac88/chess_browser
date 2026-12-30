@@ -62,7 +62,7 @@ in a d4/d5 pawn structure.
 ### And more
 
 - **Multiple windows.** Open several databases and games side by side.
-- **Crosstables.** Right-click a game, or press `T`, to see the crosstable of its tournament.
+- **Crosstables.** Right-click a game, or press `T`, to see the crosstable of its tournament: grids, rounds, knockout brackets and team standings.
   Works in every database format; the app recognizes round robins, Swisses, matches and more from
   the games themselves.
 - **Clipboard pane.** Copy games from anywhere, collect them in the app's clipboard, then paste
