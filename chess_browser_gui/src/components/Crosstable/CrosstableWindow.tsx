@@ -163,10 +163,8 @@ function LoadedCrosstable(props: CrosstableParams & { table: Crosstable }) {
 			</Show>
 			<Show when={props.table.teamsMissing}>
 				<StatusMessage class="crosstable__notice">
-					{props.format === "chessbase"
-						? "This looks like a team event, but the teams of a ChessBase database can't be read yet."
-						: "This looks like a team event, but its games don't name the teams."}{" "}
-					The table ranks the players individually.
+					This looks like a team event, but its games don't name the teams. The
+					table ranks the players individually.
 				</StatusMessage>
 			</Show>
 			<div class="crosstable__scroll" ref={scrollRef}>

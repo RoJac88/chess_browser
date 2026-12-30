@@ -28,6 +28,9 @@ export interface CrosstableViewProps {
 const LETTER_WIDTH = 0.9;
 const MAX_NAME_WIDTH = 28;
 
+/** Four digits, with room for fonts that round some of them up. */
+export const ELO_WIDTH = 4.5;
+
 export function textWidth(texts: readonly string[], header: string): number {
 	const longest = texts.reduce(
 		(most, text) => Math.max(most, text.length),
@@ -111,7 +114,7 @@ export function playerColumns(
 		columns.push({
 			id: "elo",
 			header: "Elo",
-			width: 4,
+			width: ELO_WIDTH,
 			align: "right",
 			render: (player) => players[player].elo,
 		});

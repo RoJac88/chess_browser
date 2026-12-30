@@ -24,6 +24,7 @@ import { type CrosstableColumn, CrosstableTable } from "./CrosstableTable";
 import {
 	ColourMark,
 	type CrosstableViewProps,
+	ELO_WIDTH,
 	gameColumns,
 	performanceColumns,
 	playerColumns,
@@ -184,7 +185,7 @@ function TeamBoards(
 		const elo = (at: 0 | 1): CrosstableColumn => ({
 			id: `elo-${at}`,
 			header: "Elo",
-			width: 4,
+			width: ELO_WIDTH,
 			align: "right",
 			render: (board) => players[boards()[board].players[at]].elo,
 		});
