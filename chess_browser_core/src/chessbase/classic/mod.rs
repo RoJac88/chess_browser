@@ -4,6 +4,7 @@
 //! Multimedia, source index (`.cbs`), and keys remain deferred.
 
 mod cba;
+mod cbe;
 mod cbh;
 mod cbp;
 mod cbg;
@@ -36,6 +37,7 @@ pub struct ClassicDb {
     players: cbp::PlayerIndex,
     tournaments: cbt::TournamentIndex,
     annotators: cbc::AnnotatorIndex,
+    teams: cbe::TeamIndex,
     cba: Option<cba::CbaFile>,
     // Sources deferred — site data often redundant for browse.
 }
@@ -61,6 +63,7 @@ impl ClassicDb {
         let players = cbp::PlayerIndex::open_maybe(&stem.with_extension("cbp"))?;
         let tournaments = cbt::TournamentIndex::open_maybe(&stem.with_extension("cbt"))?;
         let annotators = cbc::AnnotatorIndex::open_maybe(&stem.with_extension("cbc"))?;
+        let teams = cbe::TeamIndex::open_maybe(stem)?;
         let cba = cba::CbaFile::open_maybe(&stem.with_extension("cba"))?;
         let game_indices = entries
             .iter()
@@ -77,6 +80,7 @@ impl ClassicDb {
             players,
             tournaments,
             annotators,
+            teams,
             cba,
         })
     }
@@ -227,6 +231,22 @@ impl ClassicDb {
             .date(id)
             .filter(|date| date.year.is_some() && date.month.is_some() && date.day.is_some());
         (start.map(|date| date.to_pgn_string()), self.tournaments.format(id))
+    }
+
+    /// The teams the players of record `idx` played for.
+    pub(crate) fn teams_of(&self, idx: usize) -> [Option<&str>; 2] {
+        self.teams.of_game(idx)
+    }
+
+    /// The round of record `idx` as in a PGN tag: `5`, or `5.3` with the
+    /// board of a team match or the game of a longer match.
+    pub(crate) fn full_round(&self, idx: usize) -> Option<String> {
+        let entry = self.cbh_entries.get(idx)?;
+        match (entry.round(), entry.subround()) {
+            (round, None) => round.map(|round| round.to_string()),
+            (Some(round), Some(sub)) => Some(format!("{round}.{sub}")),
+            (None, Some(sub)) => Some(format!("?.{sub}")),
+        }
     }
 
     /// The move count the listing shows (see [`Self::listed_game`]).
@@ -682,6 +702,74 @@ mod tests {
         let outer = crate::chessbase::ChessbaseDb::open(&stem).expect("open outer");
         assert_eq!(outer.num_games(), 2);
         assert_eq!(outer.all_game_ids(), vec![0, 3]);
+    }
+
+    /// Two teams of two players that met in two rounds.
+    #[test]
+    fn team_matches_have_crosstables() {
+        let dir = tempfile::tempdir().unwrap();
+        let stem = dir.path().join("match");
+        let mut cbh = vec![0u8; CBH_HEADER_SIZE];
+        // White, Black, result (2 = 1-0, 1 = draw), round, board. Players
+        // 0 and 1 are from Porz, 2 and 3 from Solingen.
+        for [white, black, result, round, board] in [
+            [0, 2, 2, 1, 1],
+            [3, 1, 1, 1, 2],
+            [2, 0, 1, 2, 1],
+            [1, 3, 2, 2, 2],
+        ] {
+            let mut raw = [0u8; CBH_ENTRY_SIZE];
+            raw[0] = 0x01;
+            raw[4] = 26;
+            (raw[11], raw[14], raw[27]) = (white, black, result);
+            (raw[29], raw[30], raw[45]) = (round, board, 30);
+            cbh.extend_from_slice(&raw);
+        }
+        std::fs::write(stem.with_extension("cbh"), &cbh).unwrap();
+        let mut cbg = vec![0u8; cbg::CBG_HEADER_SIZE];
+        cbg.extend_from_slice(&4u32.to_be_bytes());
+        std::fs::write(stem.with_extension("cbg"), &cbg).unwrap();
+        let names = |extension: &str, size: usize, names: &[&str]| {
+            let mut data = vec![0u8; 28];
+            data[0] = names.len() as u8;
+            for name in names {
+                let start = data.len() + 9;
+                data.resize(data.len() + size, 0);
+                data[start..start + name.len()].copy_from_slice(name.as_bytes());
+            }
+            std::fs::write(stem.with_extension(extension), data).unwrap();
+        };
+        names("cbp", cbp::CBP_RECORD_SIZE, &["Adams", "Brown", "Clark", "Davis"]);
+        names("cbt", cbt::CBT_RECORD_SIZE, &["Porz-Solingen"]);
+        cbe::tests::write_teams(
+            &stem,
+            &[(b"Porz", 0), (b"Solingen", 2)],
+            &[[0, 1], [1, 0], [1, 0], [0, 1]],
+        );
+
+        let db = crate::chessbase::ChessbaseDb::open(&stem).unwrap();
+        let table = crate::crosstable::crosstable(&db, 1).unwrap();
+        assert!(!table.teams_missing);
+        let teams = table.team_table.unwrap();
+        let standings: Vec<_> = teams
+            .teams
+            .iter()
+            .map(|team| (team.name.as_str(), team.match_points, team.board_points))
+            .collect();
+        assert_eq!(standings, [("Porz", 4, 3.0), ("Solingen 2", 0, 1.0)]);
+        // Each match lists its games by board.
+        let games: Vec<_> = teams
+            .matches
+            .iter()
+            .map(|m| {
+                let ids = m.encounter.games.iter();
+                ids.map(|&game| table.games[game as usize].id).collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(games, [[0, 1], [2, 3]]);
+        // The game list keeps showing the plain round.
+        let classic = ClassicDb::open(&stem).unwrap();
+        assert_eq!(classic.listed_game(1).unwrap().round.as_deref(), Some("1"));
     }
 
     /// The semantic table must assign every index except the documented

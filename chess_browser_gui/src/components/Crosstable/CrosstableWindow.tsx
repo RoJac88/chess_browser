@@ -18,9 +18,10 @@ import {
 import { useTauriEvent } from "../../lib/composables";
 import {
 	describeBasis,
-	FORMAT_LABELS,
 	formatDates,
-	VIEW_LABELS,
+	formatLabel,
+	type Selection,
+	viewLabel,
 } from "../../lib/crosstable";
 import { pluralize } from "../../lib/format";
 import type { CrosstableParams } from "../../lib/location";
@@ -31,6 +32,9 @@ import { EmptyState } from "../ui/EmptyState";
 import { LoadingState } from "../ui/LoadingState";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { StatusMessage } from "../ui/StatusMessage";
+import { BracketView } from "./BracketView";
+import { DetailsPanel } from "./DetailsPanel";
+import { TeamGridView, TeamRoundsView } from "./teamViews";
 import { GridView, MatchView, RoundsView, ScoresView } from "./views";
 import "./Crosstable.css";
 
@@ -85,14 +89,24 @@ function LoadedCrosstable(props: CrosstableParams & { table: Crosstable }) {
 			? chosen
 			: props.table.defaultView;
 	});
+	/** Whether there is anything to show the details of. */
+	const hasDetails = () =>
+		["knockout", "teamGrid", "teamRounds"].includes(view());
+	// Starts with the match that the game was played in.
+	const [selection, setSelection] = createSignal<Selection | null>({
+		kind: "encounter",
+		gameId: props.table.seedGame,
+	});
 	const title = () => props.table.event || "Unnamed event";
 	createEffect(() => void setCurrentWindowTitle(`${title()} – crosstable`));
 
 	const facts = () => {
-		const { site, dateFrom, dateTo, players, games } = props.table;
+		const { site, dateFrom, dateTo, players, games, teamTable } = props.table;
+		const teams = teamTable?.teams.length;
 		return [
 			site,
 			formatDates(dateFrom, dateTo),
+			teams && `${teams.toLocaleString()} ${pluralize(teams, "team")}`,
 			`${players.length.toLocaleString()} ${pluralize(players.length, "player")}`,
 			`${games.length.toLocaleString()} ${pluralize(games.length, "game")}`,
 		].filter(Boolean);
@@ -109,6 +123,10 @@ function LoadedCrosstable(props: CrosstableParams & { table: Crosstable }) {
 				format: props.format,
 				gameId,
 			}),
+		get selection() {
+			return selection();
+		},
+		onSelect: setSelection,
 		scrollElement,
 	};
 
@@ -120,7 +138,7 @@ function LoadedCrosstable(props: CrosstableParams & { table: Crosstable }) {
 						<span class="crosstable__event" title={title()}>
 							{title()}
 						</span>
-						<Badge variant="neutral">{FORMAT_LABELS[props.table.format]}</Badge>
+						<Badge variant="neutral">{formatLabel(props.table)}</Badge>
 					</h1>
 					<p class="crosstable__facts">{facts().join(" · ")}</p>
 				</div>
@@ -129,7 +147,7 @@ function LoadedCrosstable(props: CrosstableParams & { table: Crosstable }) {
 						ariaLabel="View as"
 						options={props.table.views.map((value) => ({
 							value,
-							label: VIEW_LABELS[value],
+							label: viewLabel(props.table, value),
 						}))}
 						value={view()}
 						onChange={setChosenView}
@@ -160,8 +178,24 @@ function LoadedCrosstable(props: CrosstableParams & { table: Crosstable }) {
 					<Match when={view() === "match"}>
 						<MatchView {...viewProps} />
 					</Match>
+					<Match when={view() === "knockout" && props.table.knockout}>
+						{(knockout) => <BracketView {...viewProps} knockout={knockout()} />}
+					</Match>
+					<Match when={view() === "teamGrid" && props.table.teamTable}>
+						{(teams) => <TeamGridView {...viewProps} teams={teams()} />}
+					</Match>
+					<Match when={view() === "teamRounds" && props.table.teamTable}>
+						{(teams) => <TeamRoundsView {...viewProps} teams={teams()} />}
+					</Match>
 				</Switch>
 			</div>
+			<Show when={hasDetails()}>
+				<DetailsPanel
+					{...viewProps}
+					view={view()}
+					onClose={() => setSelection(null)}
+				/>
+			</Show>
 			<footer class="crosstable__footer">{describeBasis(props.table)}</footer>
 		</>
 	);

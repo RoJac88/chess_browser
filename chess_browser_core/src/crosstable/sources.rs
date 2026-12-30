@@ -66,6 +66,7 @@ fn from_tags(id: u32, tags: &GameTags, moves: u32) -> TournamentGame {
         site: tags.site.clone().unwrap_or_default(),
         date: tags.date,
         round: tags.round.clone(),
+        board: None,
         result: tags.result.unwrap_or(GameResult::Unknown),
         moves,
         event_date: None,
@@ -98,6 +99,7 @@ pub(crate) fn side_details<'a>(
                     .is_ok_and(|d| super::day_number(Some(d)).is_some());
                 game.event_date = complete.then(|| value.to_string());
             }
+            "Board" => game.board = value.trim().parse().ok(),
             "EventType" => game.declared = declared_format(value),
             _ => {}
         }
@@ -190,12 +192,13 @@ impl TournamentSource for ChessbaseDb {
     fn tournament_game(&self, id: u32) -> Result<Option<TournamentGame>> {
         let Self::Classic(db) = self;
         Ok(db.tags_for(id as usize).map(|tags| {
-            let (event_date, declared) = db.tournament_details(id as usize);
-            TournamentGame {
-                event_date,
-                declared,
-                ..from_tags(id, &tags, db.stored_moves(id as usize))
-            }
+            let idx = id as usize;
+            let mut game = from_tags(id, &tags, db.stored_moves(idx));
+            (game.event_date, game.declared) = db.tournament_details(idx);
+            game.round = db.full_round(idx);
+            [game.white.team, game.black.team] =
+                db.teams_of(idx).map(|team| team.map(str::to_string));
+            game
         }))
     }
 

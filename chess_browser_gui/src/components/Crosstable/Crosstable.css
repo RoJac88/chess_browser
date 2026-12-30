@@ -200,11 +200,13 @@
 }
 
 .crosstable__opponent {
+	margin-right: var(--spacing-2xs);
 	color: var(--color-text-secondary);
 	font-size: var(--text-caption);
 }
 
 .crosstable__colour {
+	display: inline-block;
 	width: 7px;
 	height: 7px;
 	border: 1px solid var(--color-text-secondary);
@@ -225,4 +227,157 @@
 	display: block;
 	height: 100%;
 	background: var(--color-border);
+}
+
+/* A match that the details below belong to. */
+.crosstable__result--selected.btn {
+	background: var(--color-accent-soft);
+}
+
+/* A team's name, which opens its players. */
+.crosstable__name.btn {
+	max-width: 100%;
+	min-height: 22px;
+	padding: 0;
+	justify-content: flex-start;
+	color: inherit;
+	font-size: inherit;
+	font-weight: inherit;
+	line-height: 1.4;
+	vertical-align: middle;
+}
+
+/* --- Bracket --- */
+
+.crosstable__bracket {
+	box-sizing: content-box;
+	padding: 0 var(--spacing-lg) var(--spacing-lg);
+}
+
+.crosstable__stages {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	display: flex;
+	padding: var(--spacing-md) 0 var(--spacing-sm);
+	background: var(--color-bg-surface);
+}
+
+.crosstable__stage {
+	display: flex;
+	align-items: center;
+	flex-shrink: 0;
+}
+
+.crosstable__stage-title {
+	margin: 0;
+	font-size: var(--text-heading);
+	font-weight: var(--font-weight-semibold);
+	color: var(--color-text-primary);
+}
+
+.crosstable__ties {
+	position: relative;
+}
+
+.crosstable__connectors {
+	position: absolute;
+	inset: 0;
+	fill: none;
+	stroke: var(--color-separator);
+}
+
+.crosstable__tie {
+	position: absolute;
+}
+
+.crosstable__tie-heading {
+	position: absolute;
+	bottom: 100%;
+	margin: 0 0 var(--spacing-2xs);
+	font-size: var(--text-caption);
+	font-weight: var(--font-weight-semibold);
+	color: var(--color-text-secondary);
+}
+
+.crosstable__card.btn {
+	flex-direction: column;
+	align-items: stretch;
+	gap: var(--spacing-2xs);
+	width: 100%;
+	padding: 0 var(--spacing-sm);
+	font-weight: var(--font-weight-normal);
+	font-variant-numeric: tabular-nums;
+}
+
+.crosstable__card--seed.btn {
+	background: var(--color-selection-bg-soft);
+}
+
+.crosstable__card--selected.btn,
+.crosstable__card--selected.btn:hover:not(:disabled) {
+	border-color: var(--color-accent);
+}
+
+.crosstable__side {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--spacing-sm);
+	line-height: 1.4;
+}
+
+.crosstable__side--winner {
+	font-weight: var(--font-weight-bold);
+}
+
+.crosstable__side--loser {
+	color: var(--color-text-secondary);
+}
+
+.crosstable__side-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* --- Details of the selected match or team --- */
+
+.crosstable__details {
+	display: flex;
+	flex-direction: column;
+	max-height: 45%;
+	border-top: 1px solid var(--color-border);
+	flex-shrink: 0;
+}
+
+.crosstable__details-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--spacing-sm);
+	padding: var(--spacing-xs) var(--spacing-lg);
+	background: var(--color-bg-primary);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.crosstable__details-title {
+	min-width: 0;
+	margin: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--text-heading);
+	font-weight: var(--font-weight-semibold);
+	color: var(--color-text-primary);
+}
+
+.crosstable__details-stage {
+	margin-right: var(--spacing-xs);
+	color: var(--color-text-secondary);
+	font-weight: var(--font-weight-normal);
+}
+
+.crosstable__details-body {
+	min-height: 0;
+	overflow: auto;
 }

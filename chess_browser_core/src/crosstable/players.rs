@@ -322,6 +322,7 @@ fn fill_in(kept: &mut TournamentGame, copy: TournamentGame, seed: u32) {
     if parse_round(kept.round.as_deref()).major.is_none() {
         kept.round = copy.round.or(kept.round.take());
     }
+    kept.board = kept.board.or(copy.board);
     kept.declared = kept.declared.or(copy.declared);
     for (kept, copy) in [(&mut kept.white, copy.white), (&mut kept.black, copy.black)] {
         kept.elo = kept.elo.or(copy.elo);

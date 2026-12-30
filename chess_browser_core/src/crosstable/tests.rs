@@ -20,6 +20,7 @@ fn game(id: u32, white: &str, black: &str, result: &str, round: &str, day: &str)
         site: "Lisbon POR".into(),
         date: date(day),
         round: (!round.is_empty()).then(|| round.into()),
+        board: None,
         result: result.parse().unwrap(),
         moves: 60 + id,
         event_date: None,
@@ -213,8 +214,207 @@ fn knockouts_are_recognized() {
             TournamentFormat::Knockout,
             "{players} {third_place}"
         );
-        assert_eq!(table.default_view, CrosstableView::Scores);
+        assert_eq!(table.default_view, CrosstableView::Knockout);
+        // The lower number always wins, so they come in this order; those
+        // beaten in the semi-finals only if they played on.
+        let best = if third_place { 4 } else { 2 };
+        for (at, found) in table.players.iter().take(best).enumerate() {
+            assert_eq!(found.name, player(at));
+        }
     }
+}
+
+/// `Quarter-finals: 4`, with the ties between losers after a plus.
+fn stages(table: &Crosstable) -> Vec<String> {
+    let knockout = table.knockout.as_ref().expect("a bracket");
+    let count = |stage: usize, secondary: bool| {
+        let ties = knockout.ties.iter();
+        ties.filter(|tie| tie.stage as usize == stage && tie.secondary == secondary)
+            .count()
+    };
+    knockout
+        .stages
+        .iter()
+        .enumerate()
+        .map(|(at, title)| match (count(at, false), count(at, true)) {
+            (ties, 0) => format!("{title}: {ties}"),
+            (ties, others) => format!("{title}: {ties}+{others}"),
+        })
+        .collect()
+}
+
+#[test]
+fn brackets_have_stages() {
+    let full = knockout((0..16).collect(), true);
+    let expected = [
+        "Round 1: 8",
+        "Quarter-finals: 4",
+        "Semi-finals: 2",
+        "Final: 1+1",
+    ];
+    let table = table_of(games(&full));
+    assert_eq!(stages(&table), expected);
+    let ties = &table.knockout.as_ref().unwrap().ties;
+    // Every winner goes on to a tie one stage later that has it as a side.
+    for tie in ties.iter().filter(|tie| tie.stage < 3) {
+        let next = &ties[tie.next.unwrap() as usize];
+        assert_eq!(next.stage, tie.stage + 1);
+        assert!(next.encounter.sides.contains(&tie.encounter.sides[0]));
+        assert_eq!(tie.encounter.points, [2.0, 0.0]);
+        assert_eq!(tie.encounter.games.len(), 2);
+    }
+    let last = &ties[ties.len() - 1];
+    assert!(last.third_place && last.next.is_none());
+    assert_eq!(last.encounter.sides, [2, 3]);
+
+    // The match for third place in a round of its own, before the final.
+    let shifted: Vec<_> = full
+        .iter()
+        .map(|&(round, a, b)| (round + usize::from(round == 4 && a + b == 1), a, b))
+        .collect();
+    assert_eq!(stages(&table_of(games(&shifted))), expected);
+
+    // Without rounds the days tell the stages, and without either who beat
+    // whom does.
+    let mut undated = games(&knockout((0..16).collect(), false));
+    for game in &mut undated {
+        game.round = None;
+    }
+    assert_eq!(stages(&table_of(undated.clone()))[..3], expected[..3]);
+    for game in &mut undated {
+        game.date = date("1974.??.??");
+        game.declared = Some(TournamentFormat::Knockout);
+    }
+    assert_eq!(stages(&table_of(undated))[..3], expected[..3]);
+}
+
+#[test]
+fn unfinished_brackets_and_byes() {
+    // Sixteen players after two stages: the four winners are still in.
+    let mut running = knockout((0..16).collect(), false);
+    running.retain(|&(round, ..)| round <= 2);
+    assert_eq!(
+        stages(&table_of(games(&running))),
+        ["Round 1: 8", "Quarter-finals: 4"]
+    );
+
+    // No semi-finals in the database, as the round numbers show.
+    let mut gap = knockout((0..32).collect(), false);
+    gap.retain(|&(round, ..)| round != 4);
+    let mut gap = games(&gap);
+    gap[0].declared = Some(TournamentFormat::Knockout);
+    assert_eq!(
+        stages(&table_of(gap)),
+        ["Round 1: 16", "Round 2: 8", "Quarter-finals: 4", "Final: 1"]
+    );
+
+    // The first four enter in the second round.
+    let mut byes = vec![
+        (1, 4, 11),
+        (1, 11, 4),
+        (1, 5, 10),
+        (1, 10, 5),
+        (1, 6, 9),
+        (1, 9, 6),
+        (1, 7, 8),
+        (1, 8, 7),
+    ];
+    byes.extend(
+        knockout((0..8).collect(), false)
+            .iter()
+            .map(|&(round, a, b)| (round + 1, a, b)),
+    );
+    assert_eq!(
+        stages(&table_of(games(&byes))),
+        [
+            "Round 1: 4",
+            "Quarter-finals: 4",
+            "Semi-finals: 2",
+            "Final: 1"
+        ]
+    );
+}
+
+#[test]
+fn drawn_ties_are_settled_by_what_followed() {
+    let mut drawn = games(&knockout((0..8).collect(), true));
+    for game in &mut drawn {
+        let semi_final = [player(0), player(3)];
+        let first = [player(0), player(7)];
+        for pair in [semi_final, first] {
+            if pair.contains(&game.white.name) && pair.contains(&game.black.name) {
+                game.result = GameResult::Draw;
+            }
+        }
+    }
+    let table = table_of(drawn);
+    assert!(
+        table
+            .knockout
+            .as_ref()
+            .unwrap()
+            .ties
+            .iter()
+            .all(|t| t.decided)
+    );
+    assert_eq!(table.players[0].name, player(0));
+    assert_eq!(
+        stages(&table),
+        ["Quarter-finals: 4", "Semi-finals: 2", "Final: 1+1"]
+    );
+}
+
+#[test]
+fn losers_may_come_back() {
+    // Four players, double elimination: the loser of the winners' final
+    // returns to the grand final.
+    let pairings = [
+        (1, 0, 3),
+        (1, 1, 2),
+        (2, 0, 1),
+        (2, 2, 3),
+        (3, 1, 2),
+        (4, 0, 1),
+    ];
+    let twice: Vec<_> = pairings
+        .iter()
+        .flat_map(|&(round, a, b)| [(round, a, b), (round, b, a)])
+        .collect();
+    let mut games = games(&twice);
+    games[0].declared = Some(TournamentFormat::Knockout);
+    let meetings: Vec<_> = twice
+        .iter()
+        .map(|&(round, a, b)| detect::Meeting {
+            sides: [a, b],
+            points: if a < b { [1.0, 0.0] } else { [0.0, 1.0] },
+            round: Some(round as u32),
+            order: (0, round as u32),
+        })
+        .collect();
+    let bracket = bracket::bracket(4, &meetings).unwrap();
+    assert_eq!(bracket.stages, ["Round 1", "Round 2", "Round 3", "Final"]);
+    let secondary: Vec<_> = bracket.ties.iter().map(|tie| tie.secondary).collect();
+    assert_eq!(secondary, [false, false, false, true, true, false]);
+
+    // Two opponents in one round is no knockout.
+    let clash: Vec<_> = meetings
+        .iter()
+        .map(|&meeting| detect::Meeting {
+            round: Some(1),
+            ..meeting
+        })
+        .collect();
+    assert_eq!(bracket::bracket(4, &clash), None);
+}
+
+#[test]
+fn simultaneous_displays_are_not_knockouts() {
+    let display: Vec<_> = (1..24).map(|board| (1, 0, board)).collect();
+    let mut games = games(&display);
+    for game in &mut games {
+        game.round = None;
+    }
+    assert_eq!(table_of(games).format, TournamentFormat::Unknown);
 }
 
 #[test]
@@ -262,30 +462,48 @@ fn fragments_claim_no_format() {
     );
 }
 
-#[test]
-fn team_events_need_team_tags() {
-    // Four teams of four; everyone plays the same board all the time.
+/// Matches between teams of four in which the lower number wins by 3–1.
+/// `(round, a, b)`; everyone always plays the same board.
+fn team_games(matches: &[(usize, usize, usize)]) -> Vec<TournamentGame> {
     let mut games = Vec::new();
-    for (round, a, b) in circle(4) {
+    for &(round, a, b) in matches {
         for board in 0..4 {
-            let id = games.len() as u32;
-            let (white, black) = (player(a * 4 + board), player(b * 4 + board));
+            let (mut white, mut black) = (a, b);
+            if board % 2 == 1 {
+                std::mem::swap(&mut white, &mut black);
+            }
+            let result = match (board, white < black) {
+                (0 | 1, _) => "1/2-1/2",
+                (_, true) => "1-0",
+                (_, false) => "0-1",
+            };
             let mut game = game(
-                id,
-                &white,
-                &black,
-                "1/2-1/2",
-                &format!("{round}.{board}"),
-                "2024.05.01",
+                games.len() as u32,
+                &player(white * 4 + board),
+                &player(black * 4 + board),
+                result,
+                &round.to_string(),
+                &format!("2024.05.{round:02}"),
             );
-            game.white.team = Some(format!("Team {a}"));
-            game.black.team = Some(format!("Team {b}"));
+            game.board = Some(board as u32 + 1);
+            game.white.team = Some(format!("Team {white}"));
+            game.black.team = Some(format!("Team {black}"));
             games.push(game);
         }
     }
+    games
+}
+
+fn team_table(table: &Crosstable) -> &TeamTable {
+    table.team_table.as_ref().expect("a team table")
+}
+
+#[test]
+fn team_events_need_team_tags() {
+    let mut games = team_games(&circle(6));
     let table = table_of(games.clone());
     assert_eq!(table.format, TournamentFormat::Team);
-    assert_eq!(table.default_view, CrosstableView::Scores);
+    assert_eq!(table.default_view, CrosstableView::TeamGrid);
     assert!(!table.teams_missing);
     assert!(table.players.iter().all(|player| player.team.is_some()));
 
@@ -296,7 +514,214 @@ fn team_events_need_team_tags() {
     }
     let table = table_of(games);
     assert_ne!(table.format, TournamentFormat::Team);
-    assert!(table.teams_missing);
+    assert!(table.team_table.is_none() && table.teams_missing);
+}
+
+#[test]
+fn team_matches_are_put_together() {
+    let mut games = team_games(&circle(6));
+    // Any order in the database will do.
+    games.reverse();
+    let table = table_of(games);
+    let teams = team_table(&table);
+    assert_eq!(teams.format, TournamentFormat::RoundRobin);
+    assert_eq!((teams.matches.len(), teams.rounds.len()), (15, 5));
+    assert_eq!(teams.sections.len(), 1);
+    let first = &teams.teams[0];
+    assert_eq!(
+        (first.name.as_str(), first.wins, first.match_points),
+        ("Team 0", 5, 10)
+    );
+    assert_eq!(first.board_points, 15.0);
+    let lineup: Vec<_> = first
+        .players
+        .iter()
+        .map(|&at| table.players[at as usize].name.clone())
+        .collect();
+    assert_eq!(lineup, [0, 1, 2, 3].map(player));
+    for m in &teams.matches {
+        let own = |name: &str| teams.teams.iter().position(|team| team.name == name);
+        for (board, &game) in m.encounter.games.iter().enumerate() {
+            let game = &table.games[game as usize];
+            let white = &table.players[game.white as usize];
+            assert_eq!(game.round, Some(m.round));
+            // White on the first board, Black on the second, and so on.
+            let team = own(white.team.as_deref().unwrap()).unwrap() as u32;
+            assert!(m.encounter.sides.contains(&team));
+            assert!((0..6).any(|team| white.name == player(team * 4 + board)));
+        }
+    }
+}
+
+#[test]
+fn teams_play_every_format() {
+    let swiss: Vec<_> = circle(40)
+        .into_iter()
+        .filter(|&(round, ..)| round <= 7)
+        .collect();
+    let table = table_of(team_games(&swiss));
+    assert_eq!(team_table(&table).format, TournamentFormat::Swiss);
+    assert_eq!(table.default_view, CrosstableView::TeamRounds);
+
+    let single: Vec<_> = knockout((0..8).collect(), true)
+        .into_iter()
+        .step_by(2)
+        .collect();
+    let table = table_of(team_games(&single));
+    assert_eq!(table.format, TournamentFormat::Team);
+    assert_eq!(table.default_view, CrosstableView::Knockout);
+    assert_eq!(
+        stages(&table),
+        ["Quarter-finals: 4", "Semi-finals: 2", "Final: 1+1"]
+    );
+    // The same with a drawn semi-final.
+    let mut drawn = team_games(&single);
+    for game in &mut drawn[16..20] {
+        game.result = GameResult::Draw;
+    }
+    assert_eq!(
+        stages(&table_of(drawn))[1..],
+        ["Semi-finals: 2", "Final: 1+1"]
+    );
+    let tie = &table.knockout.as_ref().unwrap().ties[0];
+    assert_eq!(tie.encounter.points, [3.0, 1.0]);
+    assert_eq!(tie.encounter.games.len(), 4);
+    assert_eq!(team_table(&table).teams[2].name, "Team 2");
+
+    // Two teams face each other player by player.
+    let table = table_of(team_games(&[(1, 0, 1), (2, 1, 0)]));
+    assert_eq!(table.default_view, CrosstableView::Grid);
+    assert_eq!(table.sections[0].title.as_deref(), Some("Team 0"));
+    assert_eq!(table.sections[0].rows, table.sections[1].columns);
+}
+
+#[test]
+fn rounds_within_team_matches_do_not_split_them() {
+    // Every match on a day of its own, each board numbered as a round.
+    let mut games = team_games(&circle(6));
+    for (index, game) in games.iter_mut().enumerate() {
+        game.round = Some((index % 4 + 1).to_string());
+    }
+    let table = table_of(games);
+    let teams = team_table(&table);
+    assert_eq!(teams.matches.len(), 15);
+    assert!(teams.matches.iter().all(|m| m.encounter.games.len() == 4));
+    assert_eq!(teams.rounds, [1, 2, 3, 4, 5]);
+}
+
+#[test]
+fn mistakes_in_team_tags_are_repaired() {
+    let clean = table_of(team_games(&circle(8)));
+    let points = |table: &Crosstable| -> Vec<_> {
+        let teams = team_table(table).teams.iter();
+        teams
+            .map(|team| (team.match_points, team.board_points))
+            .collect()
+    };
+    let retag = |change: &dyn Fn(&str, &mut Option<String>, usize)| {
+        let mut games = team_games(&circle(8));
+        for game in &mut games {
+            let round = game.round.as_deref().unwrap().parse().unwrap();
+            for side in [&mut game.white, &mut game.black] {
+                change(&side.name, &mut side.team, round);
+            }
+        }
+        table_of(games)
+    };
+    let renamed = |from: &'static str, to: &'static str| {
+        move |team: &mut Option<String>| {
+            if team.as_deref() == Some(from) {
+                *team = Some(to.into());
+            }
+        }
+    };
+
+    // A new name from the fifth round on, one player's private spelling,
+    // and a player listed for another club all season.
+    let sponsor = retag(&|_, team, round| {
+        if round > 4 {
+            renamed("Team 2", "Sponsored 2")(team);
+        }
+    });
+    let spelling = retag(&|name, team, _| {
+        if name == player(9) {
+            renamed("Team 2", "Team2x")(team);
+        }
+    });
+    let wrong_club = retag(&|name, team, _| {
+        if name == player(9) {
+            renamed("Team 2", "Team 6")(team);
+        }
+    });
+    for (what, table) in [
+        ("sponsor", &sponsor),
+        ("spelling", &spelling),
+        ("club", &wrong_club),
+    ] {
+        assert_eq!(team_table(table).matches.len(), 28, "{what}");
+        let at = table.players.iter().find(|p| p.name == player(9)).unwrap();
+        assert_eq!(at.team.as_deref(), Some("Team 2"), "{what}");
+    }
+    assert_eq!(points(&sponsor), points(&clean));
+    assert_eq!(points(&spelling), points(&clean));
+    // Only the player's game against the wrong club itself is lost.
+    let boards = |table: &Crosstable| -> usize {
+        let matches = team_table(table).matches.iter();
+        matches.map(|m| m.encounter.games.len()).sum()
+    };
+    assert_eq!(boards(&wrong_club), boards(&clean) - 1);
+
+    // Games of another division, which name no teams.
+    let mut games = team_games(&circle(8));
+    // None of these teams meet in the first round.
+    for (id, (white, black)) in [(0, 4), (8, 12), (5, 10)].into_iter().enumerate() {
+        let (white, black) = (player(white), player(black));
+        games.push(game(
+            900 + id as u32,
+            &white,
+            &black,
+            "1-0",
+            "1",
+            "2024.05.01",
+        ));
+    }
+    let table = table_of(games);
+    assert_eq!(team_table(&table).matches.len(), 28);
+    assert_eq!(points(&table), points(&clean));
+}
+
+#[test]
+fn olympiads_have_their_own_ranking() {
+    let table = |event: &str, year: u16| {
+        // Team 0 wins twice by a point, team 1 once by four; the rest are
+        // drawn matches.
+        let matches = [
+            (1, 0, 2),
+            (1, 1, 3),
+            (2, 0, 3),
+            (2, 1, 2),
+            (3, 0, 1),
+            (3, 2, 3),
+        ];
+        let mut games = team_games(&matches);
+        for (index, game) in games.iter_mut().enumerate() {
+            game.event = event.into();
+            game.date = date(&format!("{year}.05.0{}", index / 8 + 1));
+            let ours = |side: &TournamentSide| matches!(side.team.as_deref(), Some("Team 1"));
+            game.result = match (index / 4, index % 4) {
+                (0 | 2, 3) => game.result,
+                (0 | 2, _) => GameResult::Draw,
+                (1, _) if ours(&game.white) => GameResult::WhiteWins,
+                (1, _) => GameResult::BlackWins,
+                _ => GameResult::Draw,
+            };
+        }
+        table_of(games)
+    };
+    let first = |table: &Crosstable| team_table(table).teams[0].name.clone();
+    assert_eq!(first(&table("Manila ol (Men)", 1992)), "Team 1");
+    assert_eq!(first(&table("42nd Olympiad 2016", 2016)), "Team 0");
+    assert_eq!(first(&table("TCh-EUR", 1992)), "Team 0");
 }
 
 #[test]
@@ -735,7 +1160,7 @@ fn sample_pgn() -> String {
             &player(a),
             &player(b),
             result,
-            "[EventDate \"2024.05.01\"]\n",
+            "[EventDate \"2024.05.01\"]\n[Board \"3\"]\n",
         );
     }
     add("Another", 1, &player(0), &player(1), "0-1", "");
@@ -761,6 +1186,7 @@ fn pgn_files_have_crosstables() {
     check_sample(&db);
     let row = db.tournament_game(0).unwrap().unwrap();
     assert_eq!(row.event_date.as_deref(), Some("2024.05.01"));
+    assert_eq!(row.board, Some(3));
 }
 
 #[test]
@@ -773,6 +1199,7 @@ fn cbdb_databases_have_crosstables() {
     check_sample(&db);
     let row = db.tournament_game(0).unwrap().unwrap();
     assert_eq!(row.event_date.as_deref(), Some("2024.05.01"));
+    assert_eq!(row.board, Some(3));
 
     // Deleted games are neither shown nor openable.
     db.delete_game(crate::CbdbGameId(0)).unwrap();

@@ -11,15 +11,14 @@ use std::collections::{HashMap, HashSet};
 
 use super::TournamentFormat;
 
-/// One game between two players, numbered from zero.
+/// One game between two players or, in a team event, one match between two
+/// teams. The sides are numbered from zero.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Encounter {
-    pub white: usize,
-    pub black: usize,
-    /// White's score; games without a result count as drawn.
-    pub score: f64,
+pub(super) struct Meeting {
+    pub sides: [usize; 2],
+    pub points: [f64; 2],
     pub round: Option<u32>,
-    /// Sorts games by when they were played.
+    /// Sorts meetings by when they were played.
     pub order: (i64, u32),
 }
 
@@ -36,7 +35,7 @@ struct Pair {
     a: usize,
     b: usize,
     games: usize,
-    /// `a`'s points above an even score.
+    /// By how much `a` outscored `b`.
     lead: f64,
     rounds: HashSet<u32>,
     first: (i64, u32),
@@ -52,7 +51,7 @@ const MAX_RUNNING_ROUND_ROBIN: usize = 16;
 
 pub(super) fn detect(
     players: usize,
-    games: &[Encounter],
+    games: &[Meeting],
     declared: Option<TournamentFormat>,
 ) -> Detected {
     use TournamentFormat::*;
@@ -160,11 +159,12 @@ pub(super) fn detect(
     }
 }
 
-fn pairs_of(games: &[Encounter]) -> Vec<Pair> {
+fn pairs_of(games: &[Meeting]) -> Vec<Pair> {
     let mut index: HashMap<(usize, usize), usize> = HashMap::new();
     let mut pairs: Vec<Pair> = Vec::new();
     for game in games {
-        let (a, b) = (game.white.min(game.black), game.white.max(game.black));
+        let [white, black] = game.sides;
+        let (a, b) = (white.min(black), white.max(black));
         let at = *index.entry((a, b)).or_insert_with(|| {
             pairs.push(Pair {
                 a,
@@ -179,11 +179,8 @@ fn pairs_of(games: &[Encounter]) -> Vec<Pair> {
         });
         let pair = &mut pairs[at];
         pair.games += 1;
-        pair.lead += if game.white == a {
-            game.score - 0.5
-        } else {
-            0.5 - game.score
-        };
+        let lead = game.points[0] - game.points[1];
+        pair.lead += if white == a { lead } else { -lead };
         pair.rounds.extend(game.round);
         pair.first = pair.first.min(game.order);
         pair.last = pair.last.max(game.order);
@@ -202,7 +199,7 @@ struct Rounds {
 }
 
 impl Rounds {
-    fn new(games: &[Encounter]) -> Self {
+    fn new(games: &[Meeting]) -> Self {
         let mut opponents: HashMap<(usize, u32), HashSet<usize>> = HashMap::new();
         let mut rounds = HashSet::new();
         let mut known = 0;
@@ -210,14 +207,9 @@ impl Rounds {
             let Some(round) = game.round else { continue };
             known += 1;
             rounds.insert(round);
-            opponents
-                .entry((game.white, round))
-                .or_default()
-                .insert(game.black);
-            opponents
-                .entry((game.black, round))
-                .or_default()
-                .insert(game.white);
+            let [white, black] = game.sides;
+            opponents.entry((white, round)).or_default().insert(black);
+            opponents.entry((black, round)).or_default().insert(white);
         }
         let single = opponents.values().filter(|set| set.len() == 1).count();
         Self {
@@ -255,9 +247,15 @@ fn is_knockout(
 ) -> bool {
     // Two mini-matches in a row, as in a tie-break of three.
     if players == 3 && pairs.len() == 2 {
-        return usual_games >= 2;
+        let in_turn = pairs[0].last < pairs[1].first || pairs[1].last < pairs[0].first;
+        return usual_games >= 2 && in_turn;
     }
     if players < 4 || pairs.len() < 3 || (rounds.count > 0 && rounds.one_opponent < 0.9) {
+        return false;
+    }
+    // One player against all the others is a simultaneous display.
+    let stages = players.next_power_of_two().ilog2() as usize;
+    if degree.iter().any(|&met| met > stages) && (usual_games == 1 || rounds.count == 0) {
         return false;
     }
     let mut later: Vec<Vec<usize>> = vec![Vec::new(); players];
@@ -265,34 +263,50 @@ fn is_knockout(
         later[pair.a].push(index);
         later[pair.b].push(index);
     }
-    let (mut decided, mut eliminated) = (0usize, 0usize);
+    let mut decided = 0usize;
+    // The next pairings of losers who played on.
+    let mut losers_next: Vec<usize> = Vec::new();
     for pair in pairs {
         if pair.lead == 0.0 {
             continue;
         }
         let loser = if pair.lead > 0.0 { pair.b } else { pair.a };
         decided += 1;
-        let plays_on = later[loser]
-            .iter()
-            .any(|&other| pairs[other].first > pair.last);
-        eliminated += usize::from(!plays_on);
+        losers_next.extend(
+            later[loser]
+                .iter()
+                .find(|&&other| pairs[other].first > pair.last),
+        );
     }
     if decided == 0 {
         return false;
     }
-    let eliminated = eliminated as f64 / decided as f64;
+    let share = (decided - losers_next.len()) as f64 / decided as f64;
     let one_match = degree.iter().filter(|&&d| d == 1).count() as f64 / players as f64;
     if one_match < 0.3 {
         return false;
     }
     if usual_games >= 2 {
-        eliminated >= 0.6
+        share >= 0.6
             && extra as f64 <= (pairs.len() as f64 * 0.12).max(1.0)
-            && groups <= (players / 8).max(1)
+            // Before the last stages the winners haven't met yet.
+            && groups <= (players / 4).max(1)
     } else {
         // Single games leave the same trace as the few games that survive
-        // from an open, so nothing may be out of place.
-        eliminated >= 0.95 && extra <= 1 && groups == 1
+        // from an open, so nothing may be out of place. Only a match for
+        // third place lets the beaten semi-finalists play on, one of whom may
+        // have gone out after a draw.
+        let drawn_before = |at: usize| {
+            let Pair { a, b, first, .. } = pairs[at];
+            let mut before = later[a].iter().chain(&later[b]).map(|&other| &pairs[other]);
+            before.any(|pair| pair.lead == 0.0 && pair.last < first)
+        };
+        let third_place = match losers_next[..] {
+            [a, b] => a == b,
+            [a] => extra == 1 && drawn_before(a),
+            _ => false,
+        };
+        (share >= 0.95 || third_place) && extra <= 1 && groups == 1
     }
 }
 

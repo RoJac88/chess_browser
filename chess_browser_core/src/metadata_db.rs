@@ -1988,6 +1988,7 @@ impl MetadataDb {
                 site: listed.site.unwrap_or_default(),
                 date: listed.date,
                 round: listed.round,
+                board: None,
                 result: listed.result.unwrap_or(GameResult::Unknown),
                 moves: u32::from(listed.moves),
                 event_date: None,
