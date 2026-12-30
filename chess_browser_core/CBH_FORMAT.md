@@ -37,10 +37,40 @@ Types 2 to 5 and both time controls were seen in real files; 6 to 8 were not,
 and are taken from other descriptions of the format. The crosstable uses the
 type only as a hint, where the pairings leave the format open.
 
+## Teams (`.cbe`, `.cbj`)
+
+The crosstable reads who played for which team. `.cbe` lists the teams, in
+the same layout family as `.cbp`: a 28-byte header (count at 0, record size
+minus 9 at 12, both little-endian, grown by the byte at 24), then 72-byte
+records:
+
+| Bytes | Meaning |
+|---|---|
+| 0..9 | Search tree node. |
+| 9..54 | Name, Windows-1252, zero-terminated. |
+| 54..58 | Team number, little-endian; 2 and up for a club's further teams. |
+| 58 | 1 for a team of one season. |
+| 59..63 | Year, little-endian. |
+| 63 | Country. |
+| 64..68 | Number of games, little-endian. |
+| 68..72 | First game (1-based), little-endian. |
+
+`.cbj` has a 32-byte header (record size at 4, count at 8, little-endian) and
+one record per `.cbh` record. Bytes 0..4 and 4..8 are the ids of White's and
+Black's team, big-endian, -1 for none; the rest is not read. The records are
+78 bytes long in Mega Database 2010; the size comes from the header.
+
+Checked on Mega Database 2010: 416,262 games name a team, and the game counts
+and first games stored in all 12,503 team records agree with them.
+
+Byte 30 of a `.cbh` record is the subround: the board in team events, the
+game in longer matches.
+
 ## Files used
 
 `cbh` (headers), `cbg` (moves), `cbp` (players), `cbt` (tournaments),
-`cba` (annotations), `cbc` (annotator names). All are optional except
+`cba` (annotations), `cbc` (annotator names), `cbe` and `cbj` (teams, for the
+crosstable). All are optional except
 `cbh`/`cbg`; a missing `.cba` simply means no game carries annotations.
 Not read: `cbs` (source index), multimedia, opening keys, search boosters.
 
@@ -110,6 +140,8 @@ skipped by the transfer pipeline; nothing poisons the destination database.
 | `testbase_annotations_round_trip_through_pgn` | Direct ingest and PGN-text round-trip produce identical annotations and identity hashes for all four fixture games, plus the `Annotator` tag. |
 | `testbase_game_view_carries_annotations` | Game views built from CBH records carry `.cba` comments. |
 | `cba_entries_off_the_mainline_are_dropped`, `cba_text_before_attaches_to_previous_move_and_tags_decode` | Ply-keyed overlay: variation/game-level entries dropped, text-before → previous move, `%csl`/`%cal` tag encoding. |
+| `games_name_their_teams`, `damaged_files_only_cost_the_teams` | Team names, numbers and ids; damaged team files never keep a database from opening. |
+| `team_matches_have_crosstables` | Teams and boards reach the crosstable. |
 
 ### Real-database tests (currently removed, available off-tree)
 

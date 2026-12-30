@@ -192,12 +192,13 @@ impl TournamentSource for ChessbaseDb {
     fn tournament_game(&self, id: u32) -> Result<Option<TournamentGame>> {
         let Self::Classic(db) = self;
         Ok(db.tags_for(id as usize).map(|tags| {
-            let (event_date, declared) = db.tournament_details(id as usize);
-            TournamentGame {
-                event_date,
-                declared,
-                ..from_tags(id, &tags, db.stored_moves(id as usize))
-            }
+            let idx = id as usize;
+            let mut game = from_tags(id, &tags, db.stored_moves(idx));
+            (game.event_date, game.declared) = db.tournament_details(idx);
+            game.round = db.full_round(idx);
+            [game.white.team, game.black.team] =
+                db.teams_of(idx).map(|team| team.map(str::to_string));
+            game
         }))
     }
 

@@ -72,6 +72,12 @@ impl CbhEntry {
         if v == 0 { None } else { Some(v) }
     }
 
+    /// Subround (0 = unset), byte 30: the board in team events, the game in
+    /// longer matches.
+    pub fn subround(&self) -> Option<u8> {
+        Some(self.raw[30]).filter(|&v| v != 0)
+    }
+
     /// Game result, byte 27 per Yarin: 0 = 0-1, 1 = ½-½, 2 = 1-0,
     /// 3 = "line" (evaluation in byte 28), 4/5/6 = evaluation entries
     /// (-:+ / =:+ / +:-), 7 = unset (0-0).
